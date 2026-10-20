@@ -1,0 +1,137 @@
+# Geração e validação de roteiros
+
+O roteiro apresentado ao usuário é o que sobrou depois da validação. O texto do modelo é um candidato.
+
+## Por que as duas fases existem
+
+Structured Outputs faz o candidato obedecer ao schema. A documentação da OpenAI descreve essa garantia como adesão ao schema, não como veracidade. Um JSON válido pode conter um museu inexistente, dois compromissos no mesmo horário ou um deslocamento impossível.
+
+O assistente mockado do frontend responde que vai considerar a alteração sem nenhuma checagem. A arquitetura alvo inverte isso: a interface só recebe um roteiro em estado `aprovado` ou `aprovado_com_ressalvas`.
+
+## Candidato
+
+O gerador recebe somente o necessário para a viagem: partida, destinos, dias, viajantes, data de início, faixa de orçamento, atrações pedidas, observações e preferências relevantes do perfil. Não precisa receber e-mail, telefone nem identificadores internos.
+
+A resposta do gerador usa `responses.parse` ou `text.format` estrito, com objeto raiz. Forma recomendada do candidato, ainda sem virar tabela:
+
+- metadados repetidos do pedido, para a validação conferir fidelidade
+- lista de dias
+- em cada dia, lista ordenada de paradas
+- cada parada com nome informado pelo modelo, cidade, país e janela horária local
+- deslocamento declarado entre paradas consecutivas, como estimativa do modelo, nunca como fato
+- avisos que o próprio modelo queira marcar, sem valor de aprovação
+
+Campos que o modelo não sabe devem ser nulos no schema, não inventados. Identificador de lugar do Google não é saída confiável do modelo: a aplicação é quem resolve o lugar e grava o identificador.
+
+Recusa do modelo não vira roteiro. Erro de schema também não. Os dois encerram a tentativa ou entram no reparo, conforme o teto de [04-selecao-dinamica-de-modelos.md](04-selecao-dinamica-de-modelos.md).
+
+## Validação em camadas
+
+As camadas rodam nesta ordem. Uma falha bloqueante impede chamar a camada seguinte que tenha custo externo.
+
+### 1. Forma e pedido
+
+Código determinístico, sem modelo e sem mapa:
+
+- o schema foi aceito
+- a quantidade de dias do candidato é a duração pedida
+- as datas avançam a partir da data de início, sem buraco e sem repetição
+- os destinos pedidos aparecem e nenhum destino extra foi introduzido sem estar nas observações
+- a quantidade de viajantes permanece a do pedido
+- se o orçamento é “ainda não defini”, o candidato não inventa um total como se fosse fato
+- atrações pedidas aparecem ou o candidato traz uma ressalva explícita dizendo que não couberam
+- horários de um mesmo dia não se sobrepõem
+- toda parada tem cidade e país
+
+Falha nesta camada é bloqueante e pode ir para reparo com a lista de erros.
+
+### 2. Lugar
+
+Para cada parada, resolver o nome contra a Google Maps Platform.
+
+Ordem recomendada, porque a documentação de Routes pede Place ID de preferência a endereço ou coordenada:
+
+1. Text Search da Places API (New), restrito à cidade e ao país quando a parada já os tiver.
+2. Geocoding API quando o que se tem é um endereço estático, não um estabelecimento.
+3. Guardar o Place ID somente se o resultado for único o bastante e estiver na região pedida.
+
+Resultados:
+
+- um lugar compatível com a cidade e o país: seguir
+- vários lugares plausíveis: bloqueante, pedir reparo para desambiguar
+- nenhum lugar: bloqueante
+- lugar em outra cidade ou país: bloqueante
+
+A máscara de campos deve pedir só o que a etapa usa. A Places API (New) cobra por campo e rejeita pedido sem máscara. `displayName`, `formattedAddress`, `addressComponents` e o identificador bastam nesta etapa. Horário fica para a camada seguinte e sobe o SKU: `regularOpeningHours` e `currentOpeningHours` estão na faixa Enterprise da tabela de campos.
+
+### 3. Tempo e deslocamento
+
+Para cada dia, consultar a Routes API `computeRoutes` entre paradas consecutivas, com Place ID e o modo de transporte assumido.
+
+Limites documentados que a geração precisa respeitar:
+
+- até 25 waypoints intermediários por requisição
+- requisições com mais de 10 waypoints intermediários são mais caras do que as de 1 a 10
+
+Por isso a checagem é por dia, não numa rota única da viagem inteira. Um dia com muitas paradas que estoure o limite é falha de planejamento, não motivo para partir a validação em silêncio.
+
+Comparar a duração devolvida pela Routes API com a folga entre o fim de uma parada e o início da próxima. Se o deslocamento não cabe, a falha é bloqueante.
+
+Horário de funcionamento só entra quando a parada tem hora marcada e o campo de horário voltou preenchido. A documentação de Place Details diz que descrições de horário podem vir vazias quando o horário é desconhecido. Horário ausente vira ressalva, não bloqueio. Horário presente e visita fora da janela vira bloqueio.
+
+`openNow` descreve o momento da consulta, não a data futura da viagem. Para uma viagem futura, a decisão usa os períodos regulares ou os horários correntes que cubram a data, não o booleano de “aberto agora”.
+
+### 4. Ressalvas que não bloqueiam
+
+Seguem para `aprovado_com_ressalvas`, visíveis para o usuário:
+
+- horário de funcionamento desconhecido
+- orçamento não verificado, porque esta pesquisa não encontrou uma API do Google que confirme preço de ingresso ou de hospedagem
+- atração pedida que não coube, desde que o candidato diga isso
+- Place ID resolvido com confiança limitada, se no futuro a regra de desambiguação permitir seguir com aviso
+
+Preço, clima, visto, segurança do destino e disponibilidade de ingresso ficam de fora da validação automática. O roteiro não deve afirmá-los como confirmados.
+
+## Reparo
+
+O reparo é uma nova geração com o candidato anterior e a lista estruturada de falhas. Não é um pedido para o modelo “tentar de novo” sem diagnóstico.
+
+- quem escala modelo e esforço é a política de [04-selecao-dinamica-de-modelos.md](04-selecao-dinamica-de-modelos.md)
+- o teto de reparos encerra o ciclo
+- ao estourar o teto, o estado é `bloqueado`
+- `bloqueado` não é exibido como roteiro pronto
+- a aplicação pode mostrar que não foi possível montar uma proposta verificável, sem inventar as paradas que falharam
+
+Um segundo modelo no papel de crítico não substitui mapa nem regra. Ele tem o mesmo tipo de alucinação do gerador. Por isso não entra na primeira versão.
+
+## Estados
+
+| Estado | Pode aparecer como roteiro |
+| --- | --- |
+| `rascunho` | Não. Ainda em geração ou validação |
+| `aprovado` | Sim |
+| `aprovado_com_ressalvas` | Sim, com as ressalvas junto do conteúdo |
+| `bloqueado` | Não |
+
+Não há estado intermediário em que o JSON do modelo seja mostrado “por enquanto”.
+
+## O que a validação não promete
+
+- Que o lugar estará aberto na data se o Google não tiver o horário.
+- Que o preço cabe na faixa escolhida. A faixa do formulário é preferência, não cotação.
+- Que a ordem é a melhor possível. A Routes API documenta otimização de paradas, mas usá-la muda o roteiro e precisa ser uma decisão própria, ainda em aberto.
+- Que o conteúdo do frontend atual, limitado a destino, país, dias, viajantes, imagem e descrição, consegue exibir dias e ressalvas. O contrato visual ainda não foi estendido.
+
+## Fluxo
+
+```text
+pedido
+  -> regras de seleção do modelo
+  -> candidato em schema estrito
+  -> validação de forma e fidelidade ao pedido
+  -> resolução de Place ID
+  -> duração de deslocamento e horário, quando houver
+  -> aprovado | aprovado com ressalvas | reparo | bloqueado
+```
+
+Nenhuma seta chega ao usuário a partir do candidato bruto.

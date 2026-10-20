@@ -1,0 +1,17 @@
+---
+description: Consultar a base de IA do ViaGen antes de implementar modelos, assistentes, validação de roteiros ou novas dependências
+alwaysApply: true
+---
+
+# Base de IA do ViaGen
+
+Antes de implementar ou alterar inteligência artificial, leia `docs/ai/README.md` e o estudo ligado à mudança.
+
+- Só decisão com status **aprovada** em `docs/ai/10-decisoes-arquiteturais.md` autoriza código.
+- Questão listada em `docs/ai/12-questoes-em-aberto.md` não pode ser resolvida em silêncio.
+- Não adicionar LangChain, LangGraph, Agents SDK, banco vetorial ou cliente de mapas além do conjunto mínimo sem decisão aprovada.
+- Roteiro só chega ao usuário depois da validação em `docs/ai/05-geracao-e-validacao-de-roteiros.md`.
+- Modelo, esforço e preço vêm da documentação oficial vigente, não só do recorte de 19 de outubro de 2026.
+- Ao mudar decisão, limite ou fluxo, atualizar `docs/ai/` na mesma tarefa.
+
+Exemplo: uma tarefa que peça “usar LangChain para o assistente” deve parar se D15 continuar rejeitada para a primeira versão, em vez de adicionar a dependência.
