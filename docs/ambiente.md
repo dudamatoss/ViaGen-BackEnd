@@ -1,6 +1,6 @@
 # Ambiente Python
 
-Preparado em 21 de outubro de 2026. A conexão com o PostgreSQL está em `app/`. Não há endpoint nem modelo de ORM.
+Preparado em 21 de outubro de 2026. A aplicação está em `app/main.py`. Não há modelo de ORM nem endpoint de negócio.
 
 ## Versões
 
@@ -45,18 +45,34 @@ source .venv/bin/activate
 python -m app.verificar_banco
 ```
 
-O comando executa `SELECT 1`. Não grava registros. `usar_conexao` fica disponível para uma dependência futura do FastAPI. Ainda não há rota.
+O comando executa `SELECT 1`. Não grava registros. `usar_conexao` fica disponível para uma rota futura que precise do banco. `GET /health` não consulta o PostgreSQL.
 
-Os testes unitários não usam o banco. O teste de integração está em `tests/test_verificacao_integracao.py`.
+## Aplicação
+
+A configuração permanece em `app/configuracao.py` e a conexão em `app/banco.py`. Os módulos novos são `app/main.py`, `app/registro.py` e `app/rotas.py`. Não há uma segunda configuração nem uma segunda conexão.
+
+Para subir em desenvolvimento, na raiz do repositório:
+
+```bash
+source .venv/bin/activate
+uvicorn app.main:criar_aplicacao --factory --reload
+```
+
+Com `VIAGEN_AMBIENTE=local`, a documentação automática fica em <http://127.0.0.1:8000/docs>. Fora desse ambiente, `/docs` e `/openapi.json` não são publicados. A rota técnica é <http://127.0.0.1:8000/health> e responde `{"status": "ok"}`.
+
+O ciclo de vida configura o log e não abre conexão ao importar os módulos nem ao subir a aplicação. Cada uso futuro abre e fecha a própria conexão.
+
+Os testes da aplicação não usam o banco. O teste de integração da conexão está em `tests/test_verificacao_integracao.py`. Não há linter configurado no repositório.
 
 ```bash
 python -m pip install -r requirements-dev.txt
 python -m pytest
 ```
 
+O próximo passo, depois de aprovação, é o primeiro módulo de negócio. Esta etapa não o inicia.
+
 ## O que esta etapa não fez
 
-- Não criou endpoint.
 - Não criou modelo SQLAlchemy.
 - Não criou migração. A ferramenta de migração continua em aberto.
 - Não instalou `openai`, LangChain, LangGraph nem Agents SDK.

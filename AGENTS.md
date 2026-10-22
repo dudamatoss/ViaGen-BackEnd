@@ -1,6 +1,6 @@
 # ViaGen Backend
 
-Este repositório ainda não tem endpoint. A base de inteligência artificial está em `docs/ai/`. O ambiente Python está em `.venv`. A conexão com o PostgreSQL está em `app/banco.py` e o uso está em `docs/ambiente.md`.
+A aplicação FastAPI está em `app/main.py`. A única rota é `GET /health`. A base de inteligência artificial está em `docs/ai/`. O ambiente Python está em `.venv`. A conexão com o PostgreSQL está em `app/banco.py` e o uso está em `docs/ambiente.md`.
 
 ## Antes de implementar IA
 
@@ -26,7 +26,7 @@ Python 3.12 e o driver psycopg 3 estão aceitos em E1 e E2 de `docs/ai/10-deciso
 ## Fora desta fase até autorização explícita
 
 - Frontend, inclusive o repositório `ViaGen-FrontEnd`
-- Endpoints e outras funcionalidades de backend
+- Endpoints de negócio, como cadastro, viagem e roteiro
 - Modelo de ORM
 - Tabela, coluna ou migração além de `db/esquema.sql`
 
