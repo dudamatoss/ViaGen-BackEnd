@@ -1,0 +1,56 @@
+%% Diagrama D. Lugares reconhecidos no Google e trajetos entre paradas.
+%% Dias e versoes permanecem no diagrama C. Aqui a atividade entra pela chave do dia.
+erDiagram
+    VIAGENS }o--o| LUGARES : parte_de
+    DESTINOS }o--o| LUGARES : reconhece
+    PARADAS }o--o| LUGARES : visita
+    PARADAS ||--o| TRAJETOS : sai_de
+    PARADAS ||--o| TRAJETOS : chega_em
+
+    VIAGENS {
+        uuid id PK
+        text local_de_partida
+        uuid id_lugar_partida FK
+    }
+    DESTINOS {
+        uuid id PK
+        uuid id_da_viagem FK
+        integer ordem_do_destino
+        text nome_destino
+        uuid id_lugar FK
+    }
+    PARADAS {
+        uuid id PK
+        uuid id_do_dia FK
+        integer ordem_no_dia
+        uuid id_lugar FK
+        text nome_da_parada
+        text cidade
+        text pais
+        time hora_de_inicio
+        time hora_de_fim
+        text horario_visita
+    }
+    LUGARES {
+        uuid id PK
+        text id_google UK
+        text nome_do_lugar
+        text endereco_completo
+        text cidade
+        text pais
+        char sigla_do_pais
+        numeric latitude
+        numeric longitude
+        text tipo_busca
+        timestamptz data_consulta
+    }
+    TRAJETOS {
+        uuid id PK
+        uuid id_saida FK
+        uuid id_chegada FK
+        text transporte
+        integer distancia_em_metros
+        integer tempo_em_segundos
+        text servico
+        timestamptz data_calculo
+    }

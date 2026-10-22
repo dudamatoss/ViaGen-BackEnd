@@ -1,0 +1,85 @@
+%% Diagrama F. Conversa com o assistente, tentativas de gerar o roteiro e validacao.
+%% Sem prompt, sem resposta bruta e sem tabela de biblioteca.
+%% texto_enviado_para_ia, texto_reusado e texto_resposta sao contagens integer.
+%% Nao guardam o texto. ViaGen -> IA, parte reaproveitada, IA -> ViaGen.
+erDiagram
+    VIAGENS ||--o| CONVERSAS : conversa
+    CONVERSAS ||--o{ MENSAGENS : contem
+    VIAGENS ||--o{ GERACOES : tenta
+    MENSAGENS |o--o{ GERACOES : pede_ajuste
+    GERACOES |o--o| PROPOSTAS : produz
+    GERACOES ||--o{ CHAMADAS_IA : chama
+    PROPOSTAS ||--o{ AVISOS_ROTEIRO : registra
+    CHAMADAS_IA |o--o{ AVISOS_ROTEIRO : explica
+    PARADAS |o--o{ AVISOS_ROTEIRO : aponta
+
+    VIAGENS {
+        uuid id PK
+        uuid id_do_usuario FK
+    }
+    CONVERSAS {
+        uuid id PK
+        uuid id_da_viagem FK
+        timestamptz data_criacao
+        timestamptz data_atualizacao
+    }
+    MENSAGENS {
+        uuid id PK
+        uuid id_da_conversa FK
+        integer ordem_da_mensagem
+        text quem_escreveu
+        text texto_da_mensagem
+        timestamptz data_envio
+    }
+    GERACOES {
+        uuid id PK
+        uuid id_da_viagem FK
+        text origem
+        uuid id_mensagem FK
+        text status_geracao
+        uuid id_proposta_gerada FK
+        text codigo_erro
+        timestamptz data_pedido
+        timestamptz data_inicio
+        timestamptz data_fim
+    }
+    PROPOSTAS {
+        uuid id PK
+        uuid id_da_viagem FK
+        integer numero_da_proposta
+        text status_exibicao
+        boolean atual
+    }
+    CHAMADAS_IA {
+        uuid id PK
+        uuid id_geracao FK
+        integer ordem_da_chamada
+        text fornecedor
+        text modelo
+        text esforco
+        text modo_de_raciocinio
+        text motivo
+        text resultado
+        integer texto_enviado_para_ia
+        integer texto_reusado
+        integer texto_resposta
+        numeric custo_dolar
+        text codigo_erro
+        timestamptz data_inicio
+        timestamptz data_fim
+    }
+    AVISOS_ROTEIRO {
+        uuid id PK
+        uuid id_proposta FK
+        uuid id_chamada FK
+        uuid id_parada FK
+        text conferencia
+        text decisao
+        text problema
+        text mensagem
+        timestamptz data_criacao
+    }
+    PARADAS {
+        uuid id PK
+        uuid id_do_dia FK
+    }

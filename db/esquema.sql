@@ -1,0 +1,370 @@
+-- Esquema físico do ViaGen.
+-- Fonte normativa: docs/database/data-dictionary.md
+-- Banco: viagen
+-- Confirmado em 21 de outubro de 2026.
+--
+-- Este arquivo cria as 16 tabelas. Não inclui dados de exemplo,
+-- senha, prompt nem corpo de roteiro.
+
+BEGIN;
+
+CREATE TABLE usuarios (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    nome_completo text NOT NULL,
+    email text NOT NULL,
+    telefone text,
+    pais_onde_mora text,
+    caminho_da_foto text,
+    senha_protegida text NOT NULL,
+    data_aceite_termos timestamptz NOT NULL,
+    data_criacao timestamptz NOT NULL DEFAULT now(),
+    data_atualizacao timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE UNIQUE INDEX indice_unico_email_do_usuario
+    ON usuarios (lower(email));
+
+CREATE TABLE preferencias (
+    id_do_usuario uuid PRIMARY KEY
+        REFERENCES usuarios (id) ON UPDATE NO ACTION ON DELETE CASCADE,
+    estilo_de_viagem text,
+    tipo_de_acomodacao text,
+    interesses text,
+    destinos_que_quer_evitar text,
+    data_atualizacao timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT preferencias_estilo CHECK (
+        estilo_de_viagem IS NULL
+        OR estilo_de_viagem IN (
+            'relaxante', 'equilibrado', 'aventureiro', 'cultural', 'luxo', 'economico'
+        )
+    ),
+    CONSTRAINT preferencias_acomodacao CHECK (
+        tipo_de_acomodacao IS NULL
+        OR tipo_de_acomodacao IN (
+            'hotel', 'hostel', 'apartamento', 'pousada', 'resort'
+        )
+    )
+);
+
+CREATE TABLE notificacoes (
+    id_do_usuario uuid PRIMARY KEY
+        REFERENCES usuarios (id) ON UPDATE NO ACTION ON DELETE CASCADE,
+    avisa_roteiro boolean NOT NULL DEFAULT true,
+    avisa_viagem boolean NOT NULL DEFAULT true,
+    avisa_novidades boolean NOT NULL DEFAULT false,
+    data_atualizacao timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE configuracoes (
+    id_do_usuario uuid PRIMARY KEY
+        REFERENCES usuarios (id) ON UPDATE NO ACTION ON DELETE CASCADE,
+    idioma text NOT NULL DEFAULT 'pt-BR',
+    aparencia_da_tela text NOT NULL DEFAULT 'sistema',
+    data_atualizacao timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT configuracoes_idioma CHECK (idioma = 'pt-BR'),
+    CONSTRAINT configuracoes_aparencia CHECK (
+        aparencia_da_tela IN ('claro', 'escuro', 'sistema')
+    )
+);
+
+CREATE TABLE lugares (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    id_google text NOT NULL,
+    nome_do_lugar text NOT NULL,
+    endereco_completo text,
+    cidade text,
+    pais text,
+    sigla_do_pais char(2),
+    latitude numeric(9, 6),
+    longitude numeric(9, 6),
+    tipo_busca text NOT NULL,
+    data_consulta timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT indice_unico_id_google UNIQUE (id_google),
+    CONSTRAINT lugares_latitude CHECK (
+        latitude IS NULL OR (latitude >= -90 AND latitude <= 90)
+    ),
+    CONSTRAINT lugares_longitude CHECK (
+        longitude IS NULL OR (longitude >= -180 AND longitude <= 180)
+    ),
+    CONSTRAINT lugares_tipo_busca CHECK (
+        tipo_busca IN ('busca_de_texto_no_google', 'geocodificacao')
+    )
+);
+
+CREATE TABLE viagens (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    id_do_usuario uuid NOT NULL
+        REFERENCES usuarios (id) ON UPDATE NO ACTION ON DELETE CASCADE,
+    local_de_partida text NOT NULL,
+    id_lugar_partida uuid
+        REFERENCES lugares (id) ON UPDATE NO ACTION ON DELETE RESTRICT,
+    quantidade_de_dias integer NOT NULL,
+    quantidade_de_viajantes integer NOT NULL,
+    data_de_inicio date NOT NULL,
+    faixa_de_orcamento text NOT NULL,
+    moeda char(3) NOT NULL DEFAULT 'BRL',
+    atracoes text,
+    observacoes text,
+    link_da_imagem_de_capa text,
+    resumo_do_roteiro text,
+    data_criacao timestamptz NOT NULL DEFAULT now(),
+    data_atualizacao timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT viagens_dias CHECK (quantidade_de_dias > 0),
+    CONSTRAINT viagens_viajantes CHECK (quantidade_de_viajantes > 0),
+    CONSTRAINT viagens_faixa CHECK (
+        faixa_de_orcamento IN (
+            'nao_definido',
+            'ate_3000',
+            'de_3000_a_5000',
+            'de_5000_a_8000',
+            'de_8000_a_12000',
+            'acima_12000'
+        )
+    )
+);
+
+CREATE INDEX indice_viagens_do_usuario_por_data
+    ON viagens (id_do_usuario, data_criacao DESC);
+
+CREATE INDEX indice_lugar_de_partida
+    ON viagens (id_lugar_partida);
+
+CREATE TABLE destinos (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    id_da_viagem uuid NOT NULL
+        REFERENCES viagens (id) ON UPDATE NO ACTION ON DELETE CASCADE,
+    ordem_do_destino integer NOT NULL,
+    nome_destino text NOT NULL,
+    id_lugar uuid
+        REFERENCES lugares (id) ON UPDATE NO ACTION ON DELETE RESTRICT,
+    CONSTRAINT destinos_ordem CHECK (ordem_do_destino > 0),
+    CONSTRAINT indice_unico_destino_na_viagem UNIQUE (id_da_viagem, ordem_do_destino)
+);
+
+CREATE INDEX indice_lugar_do_destino
+    ON destinos (id_lugar);
+
+CREATE TABLE propostas (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    id_da_viagem uuid NOT NULL
+        REFERENCES viagens (id) ON UPDATE NO ACTION ON DELETE CASCADE,
+    numero_da_proposta integer NOT NULL,
+    status_exibicao text NOT NULL DEFAULT 'rascunho',
+    atual boolean NOT NULL DEFAULT false,
+    data_inicio date NOT NULL,
+    quantidade_de_dias integer NOT NULL,
+    data_criacao timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT propostas_numero CHECK (numero_da_proposta > 0),
+    CONSTRAINT propostas_status CHECK (
+        status_exibicao IN (
+            'rascunho', 'aprovado', 'aprovado_com_ressalvas', 'bloqueado'
+        )
+    ),
+    CONSTRAINT propostas_dias CHECK (quantidade_de_dias > 0),
+    CONSTRAINT propostas_atual_so_se_aprovada CHECK (
+        atual = false
+        OR status_exibicao IN ('aprovado', 'aprovado_com_ressalvas')
+    ),
+    CONSTRAINT indice_unico_numero_da_proposta UNIQUE (id_da_viagem, numero_da_proposta)
+);
+
+CREATE UNIQUE INDEX indice_uma_proposta_atual_por_viagem
+    ON propostas (id_da_viagem)
+    WHERE atual;
+
+CREATE TABLE dias_roteiro (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    id_proposta uuid NOT NULL
+        REFERENCES propostas (id) ON UPDATE NO ACTION ON DELETE CASCADE,
+    numero_do_dia integer NOT NULL,
+    data_dia date NOT NULL,
+    titulo_do_dia text,
+    CONSTRAINT dias_numero CHECK (numero_do_dia > 0),
+    CONSTRAINT indice_unico_numero_do_dia UNIQUE (id_proposta, numero_do_dia),
+    CONSTRAINT indice_unico_data_do_dia UNIQUE (id_proposta, data_dia)
+);
+
+CREATE TABLE paradas (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    id_do_dia uuid NOT NULL
+        REFERENCES dias_roteiro (id) ON UPDATE NO ACTION ON DELETE CASCADE,
+    ordem_no_dia integer NOT NULL,
+    id_lugar uuid
+        REFERENCES lugares (id) ON UPDATE NO ACTION ON DELETE RESTRICT,
+    nome_da_parada text NOT NULL,
+    cidade text NOT NULL,
+    pais text NOT NULL,
+    hora_de_inicio time,
+    hora_de_fim time,
+    horario_visita text NOT NULL DEFAULT 'ainda_nao_verificado',
+    comentario text,
+    CONSTRAINT paradas_ordem CHECK (ordem_no_dia > 0),
+    CONSTRAINT paradas_horario CHECK (
+        horario_visita IN (
+            'ainda_nao_verificado',
+            'horario_desconhecido',
+            'dentro_do_horario',
+            'fora_do_horario'
+        )
+    ),
+    CONSTRAINT indice_unico_ordem_no_dia UNIQUE (id_do_dia, ordem_no_dia)
+);
+
+CREATE INDEX indice_lugar_da_parada
+    ON paradas (id_lugar);
+
+CREATE TABLE trajetos (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    id_saida uuid NOT NULL
+        REFERENCES paradas (id) ON UPDATE NO ACTION ON DELETE CASCADE,
+    id_chegada uuid NOT NULL
+        REFERENCES paradas (id) ON UPDATE NO ACTION ON DELETE CASCADE,
+    transporte text,
+    distancia_em_metros integer,
+    tempo_em_segundos integer,
+    servico text NOT NULL DEFAULT 'rotas_do_google',
+    data_calculo timestamptz,
+    CONSTRAINT trajetos_pontas_diferentes CHECK (id_saida <> id_chegada),
+    CONSTRAINT trajetos_distancia CHECK (
+        distancia_em_metros IS NULL OR distancia_em_metros >= 0
+    ),
+    CONSTRAINT trajetos_tempo CHECK (
+        tempo_em_segundos IS NULL OR tempo_em_segundos >= 0
+    ),
+    CONSTRAINT indice_unico_saida_do_trajeto UNIQUE (id_saida),
+    CONSTRAINT indice_unico_chegada_do_trajeto UNIQUE (id_chegada)
+);
+
+CREATE TABLE conversas (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    id_da_viagem uuid NOT NULL
+        REFERENCES viagens (id) ON UPDATE NO ACTION ON DELETE CASCADE,
+    data_criacao timestamptz NOT NULL DEFAULT now(),
+    data_atualizacao timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT indice_unica_conversa_da_viagem UNIQUE (id_da_viagem)
+);
+
+CREATE TABLE mensagens (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    id_da_conversa uuid NOT NULL
+        REFERENCES conversas (id) ON UPDATE NO ACTION ON DELETE CASCADE,
+    ordem_da_mensagem integer NOT NULL,
+    quem_escreveu text NOT NULL,
+    texto_da_mensagem text NOT NULL,
+    data_envio timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT mensagens_ordem CHECK (ordem_da_mensagem > 0),
+    CONSTRAINT mensagens_quem CHECK (quem_escreveu IN ('usuario', 'assistente')),
+    CONSTRAINT indice_unico_ordem_da_mensagem UNIQUE (id_da_conversa, ordem_da_mensagem)
+);
+
+CREATE TABLE geracoes (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    id_da_viagem uuid NOT NULL
+        REFERENCES viagens (id) ON UPDATE NO ACTION ON DELETE CASCADE,
+    origem text NOT NULL,
+    id_mensagem uuid
+        REFERENCES mensagens (id) ON UPDATE NO ACTION ON DELETE SET NULL,
+    status_geracao text NOT NULL DEFAULT 'pendente',
+    id_proposta_gerada uuid
+        REFERENCES propostas (id) ON UPDATE NO ACTION ON DELETE SET NULL,
+    codigo_erro text,
+    data_pedido timestamptz NOT NULL DEFAULT now(),
+    data_inicio timestamptz,
+    data_fim timestamptz,
+    CONSTRAINT geracoes_origem CHECK (
+        origem IN ('planejamento_inicial', 'ajuste_do_assistente')
+    ),
+    CONSTRAINT geracoes_status CHECK (
+        status_geracao IN (
+            'pendente', 'em_andamento', 'concluida', 'bloqueada', 'falhou'
+        )
+    ),
+    CONSTRAINT indice_unica_proposta_gerada UNIQUE (id_proposta_gerada)
+);
+
+CREATE INDEX indice_geracoes_da_viagem_por_data
+    ON geracoes (id_da_viagem, data_pedido DESC);
+
+CREATE INDEX indice_geracoes_em_aberto
+    ON geracoes (status_geracao)
+    WHERE status_geracao IN ('pendente', 'em_andamento');
+
+CREATE INDEX indice_mensagem_da_geracao
+    ON geracoes (id_mensagem);
+
+CREATE TABLE chamadas_ia (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    id_geracao uuid NOT NULL
+        REFERENCES geracoes (id) ON UPDATE NO ACTION ON DELETE CASCADE,
+    ordem_da_chamada integer NOT NULL,
+    fornecedor text NOT NULL,
+    modelo text NOT NULL,
+    esforco text,
+    modo_de_raciocinio text,
+    motivo text NOT NULL,
+    resultado text NOT NULL,
+    texto_enviado_para_ia integer,
+    texto_reusado integer,
+    texto_resposta integer,
+    custo_dolar numeric(12, 6),
+    codigo_erro text,
+    data_inicio timestamptz NOT NULL,
+    data_fim timestamptz,
+    CONSTRAINT chamadas_ordem CHECK (ordem_da_chamada > 0),
+    CONSTRAINT chamadas_motivo CHECK (
+        motivo IN ('extrair_dados', 'gerar_roteiro', 'corrigir_roteiro')
+    ),
+    CONSTRAINT chamadas_resultado CHECK (
+        resultado IN ('concluida', 'falhou', 'recusada')
+    ),
+    CONSTRAINT chamadas_texto_enviado_para_ia CHECK (
+        texto_enviado_para_ia IS NULL OR texto_enviado_para_ia >= 0
+    ),
+    CONSTRAINT chamadas_texto_reusado CHECK (
+        texto_reusado IS NULL OR texto_reusado >= 0
+    ),
+    CONSTRAINT chamadas_texto_resposta CHECK (
+        texto_resposta IS NULL OR texto_resposta >= 0
+    ),
+    CONSTRAINT chamadas_custo CHECK (
+        custo_dolar IS NULL OR custo_dolar >= 0
+    ),
+    CONSTRAINT indice_unico_ordem_da_chamada UNIQUE (id_geracao, ordem_da_chamada)
+);
+
+CREATE INDEX indice_chamadas_por_data_inicio
+    ON chamadas_ia (data_inicio);
+
+CREATE TABLE avisos_roteiro (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    id_proposta uuid NOT NULL
+        REFERENCES propostas (id) ON UPDATE NO ACTION ON DELETE CASCADE,
+    id_chamada uuid
+        REFERENCES chamadas_ia (id) ON UPDATE NO ACTION ON DELETE SET NULL,
+    id_parada uuid
+        REFERENCES paradas (id) ON UPDATE NO ACTION ON DELETE CASCADE,
+    conferencia text NOT NULL,
+    decisao text NOT NULL,
+    problema text NOT NULL,
+    mensagem text NOT NULL,
+    data_criacao timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT avisos_conferencia CHECK (
+        conferencia IN (
+            'formato', 'coerencia_com_o_pedido', 'lugar', 'horario', 'trajeto'
+        )
+    ),
+    CONSTRAINT avisos_decisao CHECK (
+        decisao IN ('nao_mostrar', 'mostrar_com_aviso')
+    )
+);
+
+CREATE INDEX indice_avisos_da_proposta
+    ON avisos_roteiro (id_proposta);
+
+CREATE INDEX indice_avisos_da_chamada
+    ON avisos_roteiro (id_chamada);
+
+CREATE INDEX indice_avisos_da_parada
+    ON avisos_roteiro (id_parada);
+
+COMMIT;

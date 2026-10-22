@@ -1,0 +1,62 @@
+%% Diagrama A. Mapa dos dominios.
+%% Atributos completos ficam nos diagramas B a F e no dicionario.
+erDiagram
+    USUARIOS ||--o{ VIAGENS : possui
+    VIAGENS ||--o{ PROPOSTAS : tem
+    PROPOSTAS ||--o{ DIAS_ROTEIRO : contem
+    DIAS_ROTEIRO ||--o{ PARADAS : programa
+    PARADAS }o--o| LUGARES : reconhece
+    PARADAS ||--o| TRAJETOS : liga
+    VIAGENS ||--o| CONVERSAS : conversa
+    VIAGENS ||--o{ GERACOES : tenta
+    GERACOES ||--o{ CHAMADAS_IA : chama
+    PROPOSTAS ||--o{ AVISOS_ROTEIRO : verifica
+
+    USUARIOS {
+        uuid id PK
+    }
+    VIAGENS {
+        uuid id PK
+        uuid id_do_usuario FK
+    }
+    PROPOSTAS {
+        uuid id PK
+        uuid id_da_viagem FK
+        text status_exibicao
+        boolean atual
+    }
+    DIAS_ROTEIRO {
+        uuid id PK
+        uuid id_proposta FK
+    }
+    PARADAS {
+        uuid id PK
+        uuid id_do_dia FK
+        uuid id_lugar FK
+    }
+    LUGARES {
+        uuid id PK
+        text id_google UK
+    }
+    TRAJETOS {
+        uuid id PK
+        uuid id_saida FK
+        uuid id_chegada FK
+    }
+    CONVERSAS {
+        uuid id PK
+        uuid id_da_viagem FK
+    }
+    GERACOES {
+        uuid id PK
+        uuid id_da_viagem FK
+        text status_geracao
+    }
+    CHAMADAS_IA {
+        uuid id PK
+        uuid id_geracao FK
+    }
+    AVISOS_ROTEIRO {
+        uuid id PK
+        uuid id_proposta FK
+    }

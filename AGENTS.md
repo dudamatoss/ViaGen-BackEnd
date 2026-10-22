@@ -13,15 +13,21 @@ Este repositório ainda não tem aplicação. A base de inteligência artificial
 7. Confirmar identificadores de modelo, esforço aceito e preços na documentação oficial antes de fixá-los. O recorte de 19 de outubro de 2026 pode ter envelhecido.
 8. Atualizar `docs/ai/` na mesma mudança que alterar uma decisão, um limite ou um fluxo.
 
+## Banco de dados
+
+A modelagem lógica está em `docs/database/README.md`. As decisões DB-01 a DB-12 foram confirmadas em 21 de outubro de 2026 para o desenho das 16 tabelas. O esquema físico está em `db/esquema.sql`, no banco `viagen`. Tabelas, colunas e códigos do modelo ficam em português e curtos.
+
+Antes de alterar o esquema, leia o dicionário e as decisões. Não acrescente tabela, coluna nem migração fora desse desenho sem autorização explícita. As pendências de produto em `docs/database/architecture-decisions.md` continuam em aberto.
+
 ## Fora desta fase até autorização explícita
 
 - Frontend, inclusive o repositório `ViaGen-FrontEnd`
 - Endpoints e outras funcionalidades de backend
-- Tabelas de negócio, migrações e execução contra o banco
-- Modelagem física do PostgreSQL
+- Modelo de ORM
+- Tabela, coluna ou migração além de `db/esquema.sql`
 
 ## Convenções
 
-- Escrever documentação nova de IA em português, neste diretório.
+- Escrever documentação nova de IA e de banco em português, neste diretório. Nomes de tabela, coluna e código do modelo também ficam em português e curtos.
 - Não gravar chave, prompt real de usuário nem corpo integral de roteiro em documento ou exemplo commitado.
 - Não tratar recomendação como aprovação.

@@ -1,0 +1,39 @@
+%% Diagrama B. Usuarios, preferencias e configuracoes da conta.
+erDiagram
+    USUARIOS ||--o| PREFERENCIAS : prefere
+    USUARIOS ||--|| NOTIFICACOES : escolhe_avisos
+    USUARIOS ||--|| CONFIGURACOES : configura
+
+    USUARIOS {
+        uuid id PK
+        text nome_completo
+        text email UK
+        text telefone
+        text pais_onde_mora
+        text caminho_da_foto
+        text senha_protegida
+        timestamptz data_aceite_termos
+        timestamptz data_criacao
+        timestamptz data_atualizacao
+    }
+    PREFERENCIAS {
+        uuid id_do_usuario PK
+        text estilo_de_viagem
+        text tipo_de_acomodacao
+        text interesses
+        text destinos_que_quer_evitar
+        timestamptz data_atualizacao
+    }
+    NOTIFICACOES {
+        uuid id_do_usuario PK
+        boolean avisa_roteiro
+        boolean avisa_viagem
+        boolean avisa_novidades
+        timestamptz data_atualizacao
+    }
+    CONFIGURACOES {
+        uuid id_do_usuario PK
+        text idioma
+        text aparencia_da_tela
+        timestamptz data_atualizacao
+    }

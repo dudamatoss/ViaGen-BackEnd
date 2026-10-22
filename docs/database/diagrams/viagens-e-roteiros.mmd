@@ -1,0 +1,74 @@
+%% Diagrama C. Viagem pedida, destinos, versoes, dias e paradas.
+%% O lugar do Google aparece so como vinculo. Coordenadas e trajetos estao no diagrama D.
+erDiagram
+    USUARIOS ||--o{ VIAGENS : possui
+    VIAGENS ||--o{ DESTINOS : inclui
+    VIAGENS ||--o{ PROPOSTAS : gera_propostas
+    PROPOSTAS ||--o{ DIAS_ROTEIRO : tem_dias
+    DIAS_ROTEIRO ||--o{ PARADAS : tem_paradas
+    DESTINOS }o--o| LUGARES : reconhece
+    PARADAS }o--o| LUGARES : visita
+    VIAGENS }o--o| LUGARES : parte_de
+
+    USUARIOS {
+        uuid id PK
+    }
+    VIAGENS {
+        uuid id PK
+        uuid id_do_usuario FK
+        text local_de_partida
+        uuid id_lugar_partida FK
+        integer quantidade_de_dias
+        integer quantidade_de_viajantes
+        date data_de_inicio
+        text faixa_de_orcamento
+        char moeda
+        text atracoes
+        text observacoes
+        text link_da_imagem_de_capa
+        text resumo_do_roteiro
+        timestamptz data_criacao
+        timestamptz data_atualizacao
+    }
+    DESTINOS {
+        uuid id PK
+        uuid id_da_viagem FK
+        integer ordem_do_destino
+        text nome_destino
+        uuid id_lugar FK
+    }
+    PROPOSTAS {
+        uuid id PK
+        uuid id_da_viagem FK
+        integer numero_da_proposta
+        text status_exibicao
+        boolean atual
+        date data_inicio
+        integer quantidade_de_dias
+        timestamptz data_criacao
+    }
+    DIAS_ROTEIRO {
+        uuid id PK
+        uuid id_proposta FK
+        integer numero_do_dia
+        date data_dia
+        text titulo_do_dia
+    }
+    PARADAS {
+        uuid id PK
+        uuid id_do_dia FK
+        integer ordem_no_dia
+        uuid id_lugar FK
+        text nome_da_parada
+        text cidade
+        text pais
+        time hora_de_inicio
+        time hora_de_fim
+        text horario_visita
+        text comentario
+    }
+    LUGARES {
+        uuid id PK
+        text id_google UK
+        text nome_do_lugar
+    }

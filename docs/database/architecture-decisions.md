@@ -1,0 +1,78 @@
+# Decisões da modelagem
+
+Status: **aprovada em 21 de outubro de 2026**. A confirmação autoriza o esquema físico deste desenho, em `db/esquema.sql`, no banco `viagen`.
+
+As decisões D1–D18 de `docs/ai/10-decisoes-arquiteturais.md` continuam sem aprovação. Onde o banco precisa de uma forma, ele segue a recomendação daquela pasta e deixa o conflito explícito nas pendências. As pendências abaixo continuam em aberto. Uma resposta diferente exige decisão nova antes de alterar tabelas.
+
+## Adotadas nesta proposta
+
+### DB-01. Dezesseis tabelas, quatro domínios com persistência
+
+Conta, viagem, lugar e assistente/IA. Favoritos não têm tabela. A recomendação é a versão do roteiro.
+
+### DB-02. Viagem estável e versões
+
+O pedido fica em `viagens`. Cada geração ou ajuste cria `propostas`. A interface lista a proposta em que `atual` é verdadeiro. Tentativa bloqueada não substitui essa proposta.
+
+### DB-03. Dias e atividades normalizados
+
+Ordem por inteiro. Sem JSON do roteiro inteiro. O backend .NET anterior guardava o conteúdo em `ConteudoJson`. Esse formato não impede dia duplicado nem atividade sem cidade. Foi rejeitado para este modelo.
+
+### DB-04. Lugar compartilhado e opcional
+
+`lugares` não tem `id_do_usuario`. A atividade guarda `nome_da_parada` mesmo sem código do Google. Apagar lugar referenciado é recusado.
+
+### DB-05. Sem PostGIS
+
+Coordenadas em `numeric(9,6)`. Distância e duração vêm da Routes API e ficam na perna. Não há polilinha.
+
+### DB-06. Sem JSONB de negócio
+
+Faixas, papéis e status são `text` com `CHECK`. Texto livre continua `text`. JSONB não substitui dia, atividade ou achado.
+
+### DB-07. Histórico visível separado da telemetria
+
+`mensagens.texto_da_mensagem` é a fala exibida. `chamadas_ia` guarda fornecedor, qual IA foi usada, quanto ela pensou, pedaços de texto, custo e o nome curto do erro. Não guarda prompt nem resposta integral.
+
+### DB-08. Provedor e modelo desacoplados
+
+`fornecedor` e `modelo` são texto. Não existe tabela de respostas do fornecedor nem tabela de checkpoint de LangGraph.
+
+### DB-09. Exclusão física em cascata
+
+A interface diz que apagar conta ou roteiro não pode ser desfeito. Não há `data_hora_excluido`. Lugares compartilhados ficam.
+
+### DB-10. Códigos estáveis para listas da interface
+
+Tabelas, colunas e códigos de domínio estão em português. Estilo, acomodação, aparência, faixa de orçamento, situação e papéis usam códigos sem acento (`economico`, `nao_definido`, `aprovado_com_ressalvas`). O rótulo com acento fica na tela. O mapeamento está no dicionário. Tipos do PostgreSQL, como `uuid` e `timestamptz`, e marcas de fornecedor, como `openai` e o identificador do modelo, não são traduzidos.
+
+### DB-11. `uuid` e `timestamptz`
+
+O identificador público não é sequencial. Datas de evento usam fuso. A data escolhida no calendário e a hora local da atração não usam `timestamptz`.
+
+### DB-12. Preferências de perfil fora da viagem
+
+O pedido não copia estilo e acomodação. A leitura da geração junta as duas fontes. Mudar o perfil não reescreve versões antigas.
+
+## Rejeitadas para esta proposta
+
+- Tabela de favoritos.
+- Tabela de voos, hotéis ou preço de pacote.
+- Tabela de sessão.
+- Tabela de auditoria administrativa.
+- Extensão `citext`. O e-mail único usa índice em `lower(email)`.
+- Extensão `pgvector`.
+- Copiar o esquema do repositório `Back-End` em .NET.
+
+## Pendências que mudam o desenho se a revisão divergir
+
+1. Vários destinos continuam um roteiro só? O modelo assume que sim.
+2. A moeda permanece `BRL`?
+3. Versão com ressalva pode ser corrente?
+4. A geração incompleta aparece na lista?
+5. O assistente pode mudar destino e data da viagem, ou só dias e atividades?
+6. Qual meio de transporte padrão gravar em `transporte`?
+7. Logs de custo sobrevivem anonimizados à exclusão da conta? Hoje a cascata os apaga junto com o pedido.
+8. O PDF `Proposta_PDS_Eduarda (3).pdf` pode conter requisitos que este modelo não viu.
+
+O esquema em `db/esquema.sql` executa este desenho, inclusive as premissas das pendências. Uma resposta diferente a uma pendência exige decisão nova antes de alterar tabelas.

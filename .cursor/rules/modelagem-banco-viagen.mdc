@@ -1,0 +1,17 @@
+---
+description: Consultar a modelagem lógica do ViaGen antes de criar tabelas, migrações ou modelos de persistência
+alwaysApply: true
+---
+
+# Modelagem do banco
+
+Antes de alterar persistência, leia `docs/database/README.md` e `docs/database/data-dictionary.md`.
+
+- As 16 tabelas foram confirmadas em 21 de outubro de 2026. O esquema físico está em `db/esquema.sql`, no banco `viagen`.
+- Não acrescente tabela, coluna, migração, modelo ORM nem SQL de negócio fora desse desenho sem autorização explícita.
+- Não acrescente favoritos, voos, hospedagem cotada, PostGIS, JSONB de roteiro nem checkpoint de LangGraph sem decisão nova.
+- Tabelas, colunas e códigos do modelo estão em português e são curtos. O dicionário explica o significado. Tipos do PostgreSQL permanecem como o banco os nomeia.
+- O dicionário prevalece se um diagrama abreviar um tipo.
+- Ao mudar entidade, chave ou cardinalidade, atualize o dicionário e os diagramas `.mmd` no mesmo trabalho.
+
+Exemplo: uma tarefa que peça “tabela de favoritos” deve parar, porque DB-01 não tem essa tabela e a exclusão continua registrada em `docs/database/architecture-decisions.md`.

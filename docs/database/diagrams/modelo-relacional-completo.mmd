@@ -1,0 +1,106 @@
+%% Diagrama G. Modelo relacional completo.
+%% Somente chaves e estado. Colunas de negocio estao nos diagramas por dominio.
+%% Grupos: conta, viagem, lugar, assistente e IA.
+erDiagram
+    USUARIOS ||--o| PREFERENCIAS : prefere
+    USUARIOS ||--|| NOTIFICACOES : escolhe_avisos
+    USUARIOS ||--|| CONFIGURACOES : configura
+    USUARIOS ||--o{ VIAGENS : possui
+    VIAGENS }o--o| LUGARES : parte_de
+    VIAGENS ||--o{ DESTINOS : inclui
+    DESTINOS }o--o| LUGARES : reconhece
+    VIAGENS ||--o{ PROPOSTAS : gera_propostas
+    PROPOSTAS ||--o{ DIAS_ROTEIRO : tem_dias
+    DIAS_ROTEIRO ||--o{ PARADAS : tem_paradas
+    PARADAS }o--o| LUGARES : visita
+    PARADAS ||--o| TRAJETOS : sai_de
+    PARADAS ||--o| TRAJETOS : chega_em
+    VIAGENS ||--o| CONVERSAS : conversa
+    CONVERSAS ||--o{ MENSAGENS : contem
+    VIAGENS ||--o{ GERACOES : tenta
+    MENSAGENS |o--o{ GERACOES : pede_ajuste
+    GERACOES |o--o| PROPOSTAS : produz
+    GERACOES ||--o{ CHAMADAS_IA : chama
+    PROPOSTAS ||--o{ AVISOS_ROTEIRO : registra
+    CHAMADAS_IA |o--o{ AVISOS_ROTEIRO : explica
+    PARADAS |o--o{ AVISOS_ROTEIRO : aponta
+
+    USUARIOS {
+        uuid id PK
+        text email UK
+    }
+    PREFERENCIAS {
+        uuid id_do_usuario PK
+    }
+    NOTIFICACOES {
+        uuid id_do_usuario PK
+    }
+    CONFIGURACOES {
+        uuid id_do_usuario PK
+    }
+    VIAGENS {
+        uuid id PK
+        uuid id_do_usuario FK
+        uuid id_lugar_partida FK
+    }
+    DESTINOS {
+        uuid id PK
+        uuid id_da_viagem FK
+        uuid id_lugar FK
+    }
+    PROPOSTAS {
+        uuid id PK
+        uuid id_da_viagem FK
+        text status_exibicao
+        boolean atual
+    }
+    DIAS_ROTEIRO {
+        uuid id PK
+        uuid id_proposta FK
+    }
+    PARADAS {
+        uuid id PK
+        uuid id_do_dia FK
+        uuid id_lugar FK
+    }
+    LUGARES {
+        uuid id PK
+        text id_google UK
+    }
+    TRAJETOS {
+        uuid id PK
+        uuid id_saida FK
+        uuid id_chegada FK
+    }
+    CONVERSAS {
+        uuid id PK
+        uuid id_da_viagem FK
+    }
+    MENSAGENS {
+        uuid id PK
+        uuid id_da_conversa FK
+        integer ordem_da_mensagem
+        text quem_escreveu
+    }
+    GERACOES {
+        uuid id PK
+        uuid id_da_viagem FK
+        uuid id_mensagem FK
+        text status_geracao
+        uuid id_proposta_gerada FK
+    }
+    CHAMADAS_IA {
+        uuid id PK
+        uuid id_geracao FK
+        integer ordem_da_chamada
+        text fornecedor
+        text modelo
+        text resultado
+    }
+    AVISOS_ROTEIRO {
+        uuid id PK
+        uuid id_proposta FK
+        uuid id_chamada FK
+        uuid id_parada FK
+        text decisao
+    }

@@ -1,0 +1,315 @@
+# Dicionário de dados
+
+Tabelas, colunas e códigos do ViaGen estão em português e são curtos. O dicionário explica cada nome.
+
+Os tipos continuam como o PostgreSQL os nomeia: `uuid`, `text`, `boolean`, `integer`, `date`, `time`, `timestamptz`, `numeric` e `char`.
+
+Obrigatoriedade `sim` significa `NOT NULL`. Padrão vazio significa que a aplicação informa o valor. `gen_random_uuid()` e `now()` aparecem onde o banco pode preencher.
+
+Códigos gravados, iguais aos valores estáveis da interface quando ela os define:
+
+| Campo | Código gravado | Rótulo atual |
+| --- | --- | --- |
+| `estilo_de_viagem` | `relaxante`, `equilibrado`, `aventureiro`, `cultural`, `luxo`, `economico` | Relaxante, Equilibrado, Aventureiro, Cultural, Luxo, Econômico |
+| `tipo_de_acomodacao` | `hotel`, `hostel`, `apartamento`, `pousada`, `resort` | Hotel, Hostel, Apartamento, Pousada, Resort |
+| `aparencia_da_tela` | `claro`, `escuro`, `sistema` | Claro, Escuro, Sistema |
+| `faixa_de_orcamento` | `nao_definido`, `ate_3000`, `de_3000_a_5000`, `de_5000_a_8000`, `de_8000_a_12000`, `acima_12000` | Ainda não defini, até 3.000, 3.000 a 5.000, 5.000 a 8.000, 8.000 a 12.000, acima de 12.000 |
+
+`hostel` e `resort` permanecem assim porque são as palavras da tela.
+
+## `usuarios`
+
+Conta de quem entra no ViaGen: nome, e-mail, senha e perfil.
+
+| Coluna | Tipo | Chave | Obrigatório | Padrão | Restrição |
+| --- | --- | --- | --- | --- | --- |
+| `id` | `uuid` | PK | sim | `gen_random_uuid()` | identificador da conta |
+| `nome_completo` | `text` | — | sim | — | sem ficar em branco, na aplicação |
+| `email` | `text` | — | sim | — | índice único em `lower(email)` |
+| `telefone` | `text` | — | não | — | — |
+| `pais_onde_mora` | `text` | — | não | — | — |
+| `caminho_da_foto` | `text` | — | não | — | caminho do arquivo, não a imagem |
+| `senha_protegida` | `text` | — | sim | — | hash da senha. Nunca o texto digitado |
+| `data_aceite_termos` | `timestamptz` | — | sim | — | momento em que a pessoa aceitou os termos |
+| `data_criacao` | `timestamptz` | — | sim | `now()` | momento em que a conta foi criada |
+| `data_atualizacao` | `timestamptz` | — | sim | `now()` | momento da última alteração da conta |
+
+Índice `indice_unico_email_do_usuario` em `lower(email)`, único. Serve ao login, sem extensão `citext`.
+
+Relacionamentos: pai das preferências, dos avisos, das configurações e das viagens. Excluir a conta apaga esses filhos.
+
+`uuid` evita identificador adivinhável. `timestamptz` guarda o instante com fuso.
+
+## `preferencias`
+
+Como a pessoa gosta de viajar. Uma linha por usuário, e só depois que ela salva essa seção do perfil.
+
+| Coluna | Tipo | Chave | Obrigatório | Padrão | Restrição |
+| --- | --- | --- | --- | --- | --- |
+| `id_do_usuario` | `uuid` | PK, FK `usuarios.id` | sim | — | `ON DELETE CASCADE` |
+| `estilo_de_viagem` | `text` | — | não | — | `CHECK` na lista de estilos ou nulo |
+| `tipo_de_acomodacao` | `text` | — | não | — | `CHECK` na lista de acomodações ou nulo |
+| `interesses` | `text` | — | não | — | texto livre, como o formulário |
+| `destinos_que_quer_evitar` | `text` | — | não | — | texto livre |
+| `data_atualizacao` | `timestamptz` | — | sim | `now()` | — |
+
+Sem índice além da chave. O acesso é sempre pela conta.
+
+## `notificacoes`
+
+Quais avisos a pessoa quer receber. Uma linha por usuário, criada no cadastro.
+
+| Coluna | Tipo | Chave | Obrigatório | Padrão | Restrição |
+| --- | --- | --- | --- | --- | --- |
+| `id_do_usuario` | `uuid` | PK, FK `usuarios.id` | sim | — | `ON DELETE CASCADE` |
+| `avisa_roteiro` | `boolean` | — | sim | `true` | — |
+| `avisa_viagem` | `boolean` | — | sim | `true` | — |
+| `avisa_novidades` | `boolean` | — | sim | `false` | — |
+| `data_atualizacao` | `timestamptz` | — | sim | `now()` | — |
+
+Os padrões repetem o perfil de exemplo da interface.
+
+## `configuracoes`
+
+Idioma e aparência da conta. Uma linha por usuário.
+
+| Coluna | Tipo | Chave | Obrigatório | Padrão | Restrição |
+| --- | --- | --- | --- | --- | --- |
+| `id_do_usuario` | `uuid` | PK, FK `usuarios.id` | sim | — | `ON DELETE CASCADE` |
+| `idioma` | `text` | — | sim | `pt-BR` | `CHECK (idioma = 'pt-BR')` |
+| `aparencia_da_tela` | `text` | — | sim | `sistema` | `CHECK` em `claro`, `escuro`, `sistema` |
+| `data_atualizacao` | `timestamptz` | — | sim | `now()` | — |
+
+O navegador também guarda a aparência em `localStorage`. A coluna é a preferência da conta. Novo idioma exige mudança explícita do `CHECK`.
+
+## `viagens`
+
+O pedido feito no formulário de planejamento: de onde sai, quantos dias, quantas pessoas, quando começa e quanto pretende gastar. O roteiro dia a dia fica em `propostas`.
+
+| Coluna | Tipo | Chave | Obrigatório | Padrão | Restrição |
+| --- | --- | --- | --- | --- | --- |
+| `id` | `uuid` | PK | sim | `gen_random_uuid()` | identificador da viagem |
+| `id_do_usuario` | `uuid` | FK `usuarios.id` | sim | — | `ON DELETE CASCADE`. Dono da viagem |
+| `local_de_partida` | `text` | — | sim | — | texto que a pessoa escreveu |
+| `id_lugar_partida` | `uuid` | FK `lugares.id` | não | — | `ON DELETE RESTRICT`. Preenchido quando o Google reconhece a partida |
+| `quantidade_de_dias` | `integer` | — | sim | — | `CHECK (quantidade_de_dias > 0)` |
+| `quantidade_de_viajantes` | `integer` | — | sim | — | `CHECK (quantidade_de_viajantes > 0)` |
+| `data_de_inicio` | `date` | — | sim | — | dia de início, sem hora |
+| `faixa_de_orcamento` | `text` | — | sim | — | `CHECK` na lista de faixas |
+| `moeda` | `char(3)` | — | sim | `BRL` | código de três letras. `BRL` é inferido dos rótulos em reais |
+| `atracoes` | `text` | — | não | — | — |
+| `observacoes` | `text` | — | não | — | observações livres do formulário |
+| `link_da_imagem_de_capa` | `text` | — | não | — | imagem do cartão na lista de roteiros |
+| `resumo_do_roteiro` | `text` | — | não | — | texto curto do cartão |
+| `data_criacao` | `timestamptz` | — | sim | `now()` | momento em que o pedido foi gravado |
+| `data_atualizacao` | `timestamptz` | — | sim | `now()` | momento da última alteração do pedido |
+
+Índice `indice_viagens_do_usuario_por_data` em `(id_do_usuario, data_criacao DESC)` para a lista. Índice `indice_lugar_de_partida` em `id_lugar_partida`.
+
+`date` foi escolhido porque o formulário pede um dia, não um instante. `char(3)` fixa a moeda. `BRL` é o código ISO, não um nome de coluna.
+
+## `destinos`
+
+Cada destino que a pessoa informou, na ordem em que deve ser considerado.
+
+| Coluna | Tipo | Chave | Obrigatório | Padrão | Restrição |
+| --- | --- | --- | --- | --- | --- |
+| `id` | `uuid` | PK | sim | `gen_random_uuid()` | — |
+| `id_da_viagem` | `uuid` | FK `viagens.id` | sim | — | `ON DELETE CASCADE` |
+| `ordem_do_destino` | `integer` | — | sim | — | `CHECK (ordem_do_destino > 0)`. 1 é o primeiro destino |
+| `nome_destino` | `text` | — | sim | — | texto que a pessoa escreveu |
+| `id_lugar` | `uuid` | FK `lugares.id` | não | — | `ON DELETE RESTRICT` |
+
+Único `(id_da_viagem, ordem_do_destino)`. Índice em `id_lugar`.
+
+## `propostas`
+
+Cada proposta de roteiro gerada ou ajustada. A pessoa vê só a proposta marcada como a que aparece na lista. Uma tentativa que falhou não substitui essa proposta.
+
+| Coluna | Tipo | Chave | Obrigatório | Padrão | Restrição |
+| --- | --- | --- | --- | --- | --- |
+| `id` | `uuid` | PK | sim | `gen_random_uuid()` | — |
+| `id_da_viagem` | `uuid` | FK `viagens.id` | sim | — | `ON DELETE CASCADE` |
+| `numero_da_proposta` | `integer` | — | sim | — | `CHECK (numero_da_proposta > 0)`. 1 é a primeira proposta |
+| `status_exibicao` | `text` | — | sim | `rascunho` | `rascunho` ainda não mostra. `aprovado` mostra. `aprovado_com_ressalvas` mostra com avisos. `bloqueado` não mostra |
+| `atual` | `boolean` | — | sim | `false` | verdadeiro só na proposta que aparece na lista. No máximo uma por viagem |
+| `data_inicio` | `date` | — | sim | — | dia em que esta proposta de roteiro começa |
+| `quantidade_de_dias` | `integer` | — | sim | — | `CHECK (quantidade_de_dias > 0)` |
+| `data_criacao` | `timestamptz` | — | sim | `now()` | momento em que esta proposta foi gravada |
+
+Único `(id_da_viagem, numero_da_proposta)`. Único parcial `(id_da_viagem) WHERE atual`.
+
+O `CHECK` da proposta visível é: `atual = false OR status_exibicao IN ('aprovado', 'aprovado_com_ressalvas')`.
+
+`rascunho` ainda não pode ser mostrado. `aprovado` pode. `aprovado_com_ressalvas` pode, com avisos. `bloqueado` não pode.
+
+## `dias_roteiro`
+
+Um dia do calendário de uma proposta. Se a proposta começa numa segunda-feira, o dia 1 é essa segunda e o dia 2 é a terça.
+
+| Coluna | Tipo | Chave | Obrigatório | Padrão | Restrição |
+| --- | --- | --- | --- | --- | --- |
+| `id` | `uuid` | PK | sim | `gen_random_uuid()` | — |
+| `id_proposta` | `uuid` | FK `propostas.id` | sim | — | `ON DELETE CASCADE` |
+| `numero_do_dia` | `integer` | — | sim | — | `CHECK (numero_do_dia > 0)`. 1 é o primeiro dia |
+| `data_dia` | `date` | — | sim | — | a data desse dia, por exemplo 12 de maio |
+| `titulo_do_dia` | `text` | — | não | — | — |
+
+Único `(id_proposta, numero_do_dia)`. Único `(id_proposta, data_dia)`.
+
+## `paradas`
+
+Uma parada dentro de um dia: o que fazer, em qual cidade e em qual horário.
+
+| Coluna | Tipo | Chave | Obrigatório | Padrão | Restrição |
+| --- | --- | --- | --- | --- | --- |
+| `id` | `uuid` | PK | sim | `gen_random_uuid()` | — |
+| `id_do_dia` | `uuid` | FK `dias_roteiro.id` | sim | — | `ON DELETE CASCADE` |
+| `ordem_no_dia` | `integer` | — | sim | — | `CHECK (ordem_no_dia > 0)`. 1 é a primeira parada do dia |
+| `id_lugar` | `uuid` | FK `lugares.id` | não | — | `ON DELETE RESTRICT` |
+| `nome_da_parada` | `text` | — | sim | — | nome que a proposta deu à atividade |
+| `cidade` | `text` | — | sim | — | — |
+| `pais` | `text` | — | sim | — | — |
+| `hora_de_inicio` | `time` | — | não | — | relógio do destino, sem fuso |
+| `hora_de_fim` | `time` | — | não | — | relógio do destino, sem fuso |
+| `horario_visita` | `text` | — | sim | `ainda_nao_verificado` | `ainda_nao_verificado` = ainda não olhamos. `horario_desconhecido` = o Google não informou. `dentro_do_horario` = a visita cabe. `fora_do_horario` = a visita fica com o lugar fechado |
+| `comentario` | `text` | — | não | — | comentário opcional sobre esta parada |
+
+Único `(id_do_dia, ordem_no_dia)`. Índice em `id_lugar`.
+
+`time` evita converter a atração para o fuso do servidor. A grade semanal de funcionamento do Google não é coluna.
+
+## `lugares`
+
+Lugar que o Google reconheceu. Várias viagens podem apontar para o mesmo lugar. Não guarda texto particular do viajante.
+
+| Coluna | Tipo | Chave | Obrigatório | Padrão | Restrição |
+| --- | --- | --- | --- | --- | --- |
+| `id` | `uuid` | PK | sim | `gen_random_uuid()` | — |
+| `id_google` | `text` | UK | sim | — | o código que o Google dá a esse lugar. Único |
+| `nome_do_lugar` | `text` | — | sim | — | — |
+| `endereco_completo` | `text` | — | não | — | — |
+| `cidade` | `text` | — | não | — | — |
+| `pais` | `text` | — | não | — | — |
+| `sigla_do_pais` | `char(2)` | — | não | — | duas letras, quando conhecida |
+| `latitude` | `numeric(9,6)` | — | não | — | entre -90 e 90 |
+| `longitude` | `numeric(9,6)` | — | não | — | entre -180 e 180 |
+| `tipo_busca` | `text` | — | sim | — | `busca_de_texto_no_google` = pelo nome. `geocodificacao` = pelo endereço |
+| `data_consulta` | `timestamptz` | — | sim | `now()` | quando o Google devolveu esse lugar |
+
+`numeric(9,6)` guarda cerca de 0,11 m. É suficiente para um ponto turístico e não exige PostGIS. As duas coordenadas são nulas juntas ou preenchidas juntas. Essa paridade fica na aplicação, para permitir o lugar recém-criado só com o código do Google.
+
+`busca_de_texto_no_google` é a busca textual da API Places. `geocodificacao` é a API de Geocoding. Os nomes oficiais das APIs não foram traduzidos no valor, porque são o nome do serviço.
+
+## `trajetos`
+
+O caminho entre duas paradas seguidas do mesmo dia: distância, tempo e meio de transporte.
+
+| Coluna | Tipo | Chave | Obrigatório | Padrão | Restrição |
+| --- | --- | --- | --- | --- | --- |
+| `id` | `uuid` | PK | sim | `gen_random_uuid()` | — |
+| `id_saida` | `uuid` | FK `paradas.id`, UK | sim | — | `ON DELETE CASCADE`. Parada de saída |
+| `id_chegada` | `uuid` | FK `paradas.id`, UK | sim | — | `ON DELETE CASCADE`. Parada de chegada |
+| `transporte` | `text` | — | não | — | a pé, carro ou outro meio. A lista ainda não está fechada |
+| `distancia_em_metros` | `integer` | — | não | — | `CHECK (>= 0)` quando não nulo |
+| `tempo_em_segundos` | `integer` | — | não | — | `CHECK (>= 0)` quando não nulo |
+| `servico` | `text` | — | sim | `rotas_do_google` | quem mediu. O padrão é o Google Rotas |
+| `data_calculo` | `timestamptz` | — | não | — | quando essa distância e esse tempo foram calculados |
+
+`CHECK (id_saida <> id_chegada)`.
+
+Cada parada tem no máximo um trajeto de saída e um de chegada, porque as duas chaves são únicas. Não há coluna com o desenho da linha no mapa.
+
+## `conversas`
+
+A conversa do assistente exclusiva de uma viagem. No máximo uma por viagem.
+
+| Coluna | Tipo | Chave | Obrigatório | Padrão | Restrição |
+| --- | --- | --- | --- | --- | --- |
+| `id` | `uuid` | PK | sim | `gen_random_uuid()` | — |
+| `id_da_viagem` | `uuid` | FK, UK `viagens.id` | sim | — | `ON DELETE CASCADE` |
+| `data_criacao` | `timestamptz` | — | sim | `now()` | momento em que a conversa foi aberta |
+| `data_atualizacao` | `timestamptz` | — | sim | `now()` | momento da última mensagem |
+
+## `mensagens`
+
+Cada fala que aparece no chat: o que a pessoa escreveu ou o que o assistente respondeu.
+
+| Coluna | Tipo | Chave | Obrigatório | Padrão | Restrição |
+| --- | --- | --- | --- | --- | --- |
+| `id` | `uuid` | PK | sim | `gen_random_uuid()` | — |
+| `id_da_conversa` | `uuid` | FK `conversas.id` | sim | — | `ON DELETE CASCADE` |
+| `ordem_da_mensagem` | `integer` | — | sim | — | `CHECK (ordem_da_mensagem > 0)`. 1 é a primeira fala, 2 a segunda |
+| `quem_escreveu` | `text` | — | sim | — | `usuario` se a pessoa escreveu, `assistente` se o ViaGen respondeu |
+| `texto_da_mensagem` | `text` | — | sim | — | texto exibido no chat |
+| `data_envio` | `timestamptz` | — | sim | `now()` | momento em que a mensagem foi gravada |
+
+Único `(id_da_conversa, ordem_da_mensagem)`.
+
+## `geracoes`
+
+Cada tentativa de criar o primeiro roteiro ou de aplicar um pedido do assistente. A tentativa pode terminar sem uma versão nova.
+
+| Coluna | Tipo | Chave | Obrigatório | Padrão | Restrição |
+| --- | --- | --- | --- | --- | --- |
+| `id` | `uuid` | PK | sim | `gen_random_uuid()` | — |
+| `id_da_viagem` | `uuid` | FK `viagens.id` | sim | — | `ON DELETE CASCADE` |
+| `origem` | `text` | — | sim | — | `planejamento_inicial` ou `ajuste_do_assistente` |
+| `id_mensagem` | `uuid` | FK `mensagens.id` | não | — | `ON DELETE SET NULL`. Preenchido quando o chat pediu o ajuste |
+| `status_geracao` | `text` | — | sim | `pendente` | `pendente` = ainda não começou. `em_andamento` = está gerando. `concluida` = gerou uma proposta. `bloqueada` = a proposta não pode ser mostrada. `falhou` = deu erro |
+| `id_proposta_gerada` | `uuid` | FK `propostas.id`, UK | não | — | `ON DELETE SET NULL`. Vazio quando a geração não produziu roteiro |
+| `codigo_erro` | `text` | — | não | — | nome curto do erro, para a equipe. Não é a frase que a pessoa lê |
+| `data_pedido` | `timestamptz` | — | sim | `now()` | quando a pessoa pediu para gerar |
+| `data_inicio` | `timestamptz` | — | não | — | quando o trabalho começou |
+| `data_fim` | `timestamptz` | — | não | — | quando o trabalho terminou |
+
+Índice `(id_da_viagem, data_pedido DESC)`. Índice parcial em `status_geracao` para `pendente` e `em_andamento`.
+
+## `chamadas_ia`
+
+Cada chamada feita a um modelo durante uma tentativa. Guarda custo e tamanho, não o texto enviado nem a resposta integral.
+
+| Coluna | Tipo | Chave | Obrigatório | Padrão | Restrição |
+| --- | --- | --- | --- | --- | --- |
+| `id` | `uuid` | PK | sim | `gen_random_uuid()` | — |
+| `id_geracao` | `uuid` | FK `geracoes.id` | sim | — | `ON DELETE CASCADE` |
+| `ordem_da_chamada` | `integer` | — | sim | — | `CHECK (ordem_da_chamada > 0)`. 1 é a primeira chamada daquela tentativa |
+| `fornecedor` | `text` | — | sim | — | nome do serviço, como a marca `openai` |
+| `modelo` | `text` | — | sim | — | qual IA respondeu, por exemplo `gpt-6-luna`. Esse nome é o da OpenAI |
+| `esforco` | `text` | — | não | — | quanto pedimos para a IA pensar antes de responder |
+| `modo_de_raciocinio` | `text` | — | não | — | modo enviado, se houver |
+| `motivo` | `text` | — | sim | — | `extrair_dados` = entender o pedido. `gerar_roteiro` = escrever o roteiro. `corrigir_roteiro` = consertar o que a conferência recusou |
+| `resultado` | `text` | — | sim | — | `concluida` = respondeu. `falhou` = deu erro. `recusada` = a IA não aceitou o pedido |
+| `texto_enviado_para_ia` | `integer` | — | não | — | quantos pedaços o ViaGen enviou à IA. A OpenAI chama cada pedaço de token. É contagem, não o texto. `CHECK (>= 0)` quando não nulo |
+| `texto_reusado` | `integer` | — | não | — | quantos desses pedaços a IA reaproveitou e cobrou mais barato. É contagem, não o texto reaproveitado. `CHECK (>= 0)` quando não nulo |
+| `texto_resposta` | `integer` | — | não | — | quantos pedaços a IA devolveu na resposta. É contagem, não o texto da resposta. `CHECK (>= 0)` quando não nulo |
+| `custo_dolar` | `numeric(12,6)` | — | não | — | quanto essa consulta custou, em dólar. `CHECK (>= 0)` quando não nulo |
+| `codigo_erro` | `text` | — | não | — | nome curto do erro, para a equipe |
+| `data_inicio` | `timestamptz` | — | sim | — | quando a consulta começou |
+| `data_fim` | `timestamptz` | — | não | — | quando a consulta terminou |
+
+Único `(id_geracao, ordem_da_chamada)`. Índice em `data_inicio` para custo por período.
+
+`numeric(12,6)` cabe o custo em dólar sem arredondar chamadas baratas para zero cedo demais. Essa moeda é a da tabela de preço do fornecedor. Não é o preço em reais mostrado ao viajante. O código do modelo não é traduzido, porque a chamada usa o identificador oficial.
+
+## `avisos_roteiro`
+
+Cada problema ou aviso encontrado antes de mostrar o roteiro. Um problema esconde o roteiro. Um aviso deixa mostrar, com uma frase na tela.
+
+| Coluna | Tipo | Chave | Obrigatório | Padrão | Restrição |
+| --- | --- | --- | --- | --- | --- |
+| `id` | `uuid` | PK | sim | `gen_random_uuid()` | — |
+| `id_proposta` | `uuid` | FK `propostas.id` | sim | — | `ON DELETE CASCADE` |
+| `id_chamada` | `uuid` | FK `chamadas_ia.id` | não | — | `ON DELETE SET NULL` |
+| `id_parada` | `uuid` | FK `paradas.id` | não | — | `ON DELETE CASCADE`. Vazio quando o problema não é de uma parada |
+| `conferencia` | `text` | — | sim | — | `formato` = a forma. `coerencia_com_o_pedido` = se respeita o que foi pedido. `lugar` = se o lugar existe. `horario` = se está aberto. `trajeto` = se dá tempo de ir |
+| `decisao` | `text` | — | sim | — | `nao_mostrar` = esconder. `mostrar_com_aviso` = mostrar e avisar |
+| `problema` | `text` | — | sim | — | nome curto do problema, para a equipe |
+| `mensagem` | `text` | — | sim | — | a frase que a pessoa lê |
+| `data_criacao` | `timestamptz` | — | sim | `now()` | momento em que o resultado foi gravado |
+
+Índice em `id_proposta`. Índices nas chaves opcionais.
+
+`formato` confere a forma do roteiro. `coerencia_com_o_pedido` confere se ele respeita o que foi pedido. `lugar`, `horario` e `trajeto` conferem mapa, funcionamento e deslocamento.
+
+Um resultado `nao_mostrar` impede `aprovado`. Um resultado só `mostrar_com_aviso` permite `aprovado_com_ressalvas`. Essa combinação é da aplicação. O banco guarda o fato.
