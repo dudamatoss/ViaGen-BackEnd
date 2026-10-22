@@ -58,11 +58,22 @@ Preços, identificadores de modelo e SKUs mudam. Antes de implementar, reler as 
 
 ## FastAPI
 
+Consulta de 21 de outubro de 2026 para a versão de Python: FastAPI 0.159.1 exige `>=3.10`. O suporte a 3.9 terminou na 0.129.0.
+
 - Visão geral e dependências opcionais: https://fastapi.tiangolo.com/
+- Notas de versão: https://fastapi.tiangolo.com/release-notes/
+- Pacote: https://pypi.org/project/fastapi/
 - Lifespan: https://fastapi.tiangolo.com/advanced/events/
 - `Depends`: https://fastapi.tiangolo.com/reference/dependencies/
 - Dependências com `yield` e tarefas em segundo plano: https://fastapi.tiangolo.com/advanced/advanced-dependencies/
 - Background tasks: https://fastapi.tiangolo.com/tutorial/background-tasks/
+
+## PostgreSQL no Python
+
+Consulta de 21 de outubro de 2026: psycopg 3.3.6 exige Python `>=3.10` e cobre PostgreSQL 10 a 18.
+
+- Instalação: https://www.psycopg.org/psycopg3/docs/basic/install.html
+- Pacote: https://pypi.org/project/psycopg/
 
 ## O que não foi consultado até uma conclusão utilizável
 

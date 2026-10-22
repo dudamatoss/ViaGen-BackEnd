@@ -1,6 +1,6 @@
 # ViaGen Backend
 
-Este repositório ainda não tem aplicação. A base de inteligência artificial está em `docs/ai/`.
+Este repositório ainda não tem aplicação. A base de inteligência artificial está em `docs/ai/`. O ambiente Python está em `.venv`, com Python 3.12, FastAPI, Uvicorn e psycopg 3. O uso está em `docs/ambiente.md`.
 
 ## Antes de implementar IA
 
@@ -18,6 +18,10 @@ Este repositório ainda não tem aplicação. A base de inteligência artificial
 A modelagem lógica está em `docs/database/README.md`. As decisões DB-01 a DB-12 foram confirmadas em 21 de outubro de 2026 para o desenho das 16 tabelas. O esquema físico está em `db/esquema.sql`, no banco `viagen`. Tabelas, colunas e códigos do modelo ficam em português e curtos.
 
 Antes de alterar o esquema, leia o dicionário e as decisões. Não acrescente tabela, coluna nem migração fora desse desenho sem autorização explícita. As pendências de produto em `docs/database/architecture-decisions.md` continuam em aberto.
+
+## Ambiente
+
+Python 3.12 e o driver psycopg 3 estão aceitos em E1 e E2 de `docs/ai/10-decisoes-arquiteturais.md`. A forma de migração continua em aberto. Não instalar `openai`, LangChain, LangGraph nem Agents SDK nesta fase.
 
 ## Fora desta fase até autorização explícita
 

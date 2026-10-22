@@ -7,7 +7,9 @@ Status usados:
 - **adiada**: não entra na primeira versão
 - **rejeitada para a primeira versão**: não adotar agora, mesmo que a biblioteca seja válida
 
-Nenhuma decisão abaixo está **aprovada**. A implementação deve esperar a mudança explícita deste status.
+As decisões D1 a D18 continuam sem aprovação. A implementação de IA deve esperar a mudança explícita desse status.
+
+As decisões de ambiente E1 e E2 foram aceitas em 21 de outubro de 2026, na tarefa de preparar o Python. Elas autorizam o ambiente virtual e as dependências listadas. Não autorizam endpoint, ORM, migração nem chamada de modelo.
 
 ## Recomendadas
 
@@ -86,6 +88,28 @@ A tabela de preços torna Astra inadequado para extração simples e Luna arrisc
 ### D18. Exibir o candidato bruto
 
 Inclui a resposta no estilo do mock atual, que confirma a alteração sem validar.
+
+## Ambiente do backend
+
+Aceitas em 21 de outubro de 2026. Fontes conferidas nessa data: FastAPI 0.159.1 exige Python `>=3.10` e deixou de aceitar 3.9 na versão 0.129.0. O psycopg 3.3.6 exige Python `>=3.10` e declara suporte de PostgreSQL 10 a 18. A instalação do psycopg está em <https://www.psycopg.org/psycopg3/docs/basic/install.html>.
+
+### E1. Python 3.12
+
+O projeto usa Python 3.12, no patch 3.12.15 instalado só para este ambiente. O `python3` do sistema é o 3.9.6 das Command Line Tools. Ele fica abaixo do mínimo atual do FastAPI e do psycopg 3.3, então não é o interpretador do backend. O 3.12 está na faixa que as duas bibliotecas testam, de 3.10 a 3.14 no FastAPI e de 3.10 a 3.15 no psycopg, e não é a linha mais nova, a 3.14.
+
+O ambiente virtual fica em `.venv`, ignorado pelo Git. O arquivo `.python-version` registra `3.12`.
+
+### E2. Driver psycopg 3
+
+O driver inicial é o psycopg 3, pacote `psycopg`, extra `binary`, versão 3.3.6.
+
+| Opção | Leitura |
+| --- | --- |
+| psycopg 3 | Geração atual. API síncrona e asyncio nativa. Compatível com PostgreSQL 18. O extra `binary` traz a biblioteca cliente pronta, sem compilação |
+| psycopg 2 | Ainda suportado e só síncrono. Uma chamada síncrona dentro de endpoint `async` segura o laço de eventos |
+| asyncpg | Só asyncio e com API própria. Um script simples precisaria de outro caminho |
+
+A forma de migração continua em aberto na questão 25. Esta decisão não instala Alembic nem cria migração. O extra `pool` do psycopg também não foi instalado.
 
 ## Condição para virar aprovada
 

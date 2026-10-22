@@ -39,7 +39,7 @@ Não é requisito da primeira versão: trocar de provedor, indexar documentos, v
 
 Quando a implementação for autorizada, o conjunto inicial é:
 
-- Python na versão exigida pelo SDK, 3.9 ou superior, com a versão exata ainda em aberto
+- Python 3.12, decidido em E1. O SDK `openai` pede 3.9 ou superior. O FastAPI e o psycopg atuais pedem 3.10 ou superior
 - `openai`
 - Pydantic, também exigido pelo FastAPI
 - FastAPI, quando houver API
@@ -48,4 +48,4 @@ Quando a implementação for autorizada, o conjunto inicial é:
 
 Fora desse conjunto até nova decisão: `langchain`, `langgraph`, `langgraph-checkpoint-postgres`, Agents SDK, cliente Google legado, framework de vetor e LangSmith.
 
-FastAPI e o driver de PostgreSQL também esperam a tarefa correspondente. Esta comparação não autoriza instalá-los agora.
+FastAPI, Uvicorn e o driver psycopg 3 foram instalados na preparação do ambiente, pela decisão E1 e E2. `openai`, `httpx` como cliente de mapas, LangChain, LangGraph e o Agents SDK continuam fora até decisão própria.
