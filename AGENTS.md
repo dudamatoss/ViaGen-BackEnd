@@ -1,6 +1,6 @@
 # ViaGen Backend
 
-Este repositório ainda não tem aplicação. A base de inteligência artificial está em `docs/ai/`. O ambiente Python está em `.venv`, com Python 3.12, FastAPI, Uvicorn e psycopg 3. O uso está em `docs/ambiente.md`.
+Este repositório ainda não tem endpoint. A base de inteligência artificial está em `docs/ai/`. O ambiente Python está em `.venv`. A conexão com o PostgreSQL está em `app/banco.py` e o uso está em `docs/ambiente.md`.
 
 ## Antes de implementar IA
 

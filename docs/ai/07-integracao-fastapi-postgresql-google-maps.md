@@ -18,7 +18,7 @@ Enquanto a geração for curta e o processo for único, uma requisição que esp
 
 O cliente OpenAI assíncrono existe no SDK. Um endpoint `async` que chame o cliente síncrono bloqueia o event loop. Quando houver implementação, a chamada ao modelo e ao Google deve usar cliente assíncrono, ou uma fila fora do event loop.
 
-Configuração sensível entra por ambiente, no padrão que a referência do SDK Python mostra para `OPENAI_API_KEY`. `pydantic-settings` é uma dependência opcional oficial do FastAPI para isso. Ainda não deve ser instalada.
+Configuração sensível entra por ambiente, no padrão que a referência do SDK Python mostra para `OPENAI_API_KEY`. `pydantic-settings` é a dependência oficial do FastAPI para isso e passou a ser usada na configuração da conexão, em `app/configuracao.py`.
 
 ## PostgreSQL
 

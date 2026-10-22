@@ -1,0 +1,2 @@
+# Dependências só para teste. Não entram no processo da API.
+pytest==9.1.1

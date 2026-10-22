@@ -111,6 +111,8 @@ O driver inicial é o psycopg 3, pacote `psycopg`, extra `binary`, versão 3.3.6
 
 A forma de migração continua em aberto na questão 25. Esta decisão não instala Alembic nem cria migração. O extra `pool` do psycopg também não foi instalado.
 
+O código em `app/banco.py` usa a API assíncrona do psycopg. Cada uso abre uma conexão e a fecha ao terminar. Não há pool e não há SQLAlchemy.
+
 ## Condição para virar aprovada
 
 Uma decisão passa a **aprovada** quando houver aceite explícito nesta lista, com a data. Agentes não devem marcar aprovação por conta própria.

@@ -1,0 +1,49 @@
+import pytest
+from pydantic import ValidationError
+
+from app.configuracao import Configuracao
+
+
+def _dados(**alteracoes):
+    base = {
+        "viagen_banco_host": "localhost",
+        "viagen_banco_porta": 5432,
+        "viagen_banco_nome": "viagen",
+        "viagen_banco_usuario": "usuario_de_teste",
+        "viagen_banco_senha": "",
+    }
+    base.update(alteracoes)
+    return base
+
+
+def test_configuracao_valida_nao_mostra_a_senha():
+    configuracao = Configuracao(_env_file=None, **_dados(viagen_banco_senha="segredo-de-teste"))
+
+    assert configuracao.viagen_banco_nome == "viagen"
+    assert configuracao.viagen_banco_senha == "segredo-de-teste"
+    assert "segredo-de-teste" not in repr(configuracao)
+
+
+def test_textos_em_branco_sao_recusados():
+    with pytest.raises(ValidationError):
+        Configuracao(_env_file=None, **_dados(viagen_banco_host="  "))
+
+
+@pytest.mark.parametrize("porta", [0, 65536])
+def test_porta_fora_do_intervalo_e_recusada(porta):
+    with pytest.raises(ValidationError):
+        Configuracao(_env_file=None, **_dados(viagen_banco_porta=porta))
+
+
+def test_variavel_de_ambiente_preenche_a_configuracao(monkeypatch):
+    monkeypatch.setenv("VIAGEN_BANCO_HOST", "banco.exemplo")
+    monkeypatch.setenv("VIAGEN_BANCO_PORTA", "5433")
+    monkeypatch.setenv("VIAGEN_BANCO_NOME", "viagen")
+    monkeypatch.setenv("VIAGEN_BANCO_USUARIO", "usuario_de_teste")
+    monkeypatch.delenv("VIAGEN_BANCO_SENHA", raising=False)
+
+    configuracao = Configuracao(_env_file=None)
+
+    assert configuracao.viagen_banco_host == "banco.exemplo"
+    assert configuracao.viagen_banco_porta == 5433
+    assert configuracao.viagen_banco_senha == ""
