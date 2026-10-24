@@ -1,0 +1,71 @@
+"""Infraestrutura do SQLAlchemy.
+
+Não declara entidades e não cria tabelas. O banco `viagen` já existe.
+"""
+
+from collections.abc import AsyncIterator
+
+from fastapi import Request
+from sqlalchemy.engine import URL
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
+from sqlalchemy.orm import DeclarativeBase
+from sqlalchemy.pool import NullPool
+
+from app.banco import TEMPO_LIMITE_SEGUNDOS
+from app.configuracao import Configuracao
+
+
+class Base(DeclarativeBase):
+    """Base compartilhada dos modelos futuros."""
+
+
+def registrar_modelos() -> None:
+    """Ponto único de importação dos modelos.
+
+    Os módulos de entidade entram aqui quando forem autorizados.
+    Nesta etapa o registro não declara tabela.
+    """
+
+
+def url_do_banco(configuracao: Configuracao) -> URL:
+    """Monta a URL do motor com a mesma configuração de `app.banco`."""
+
+    return URL.create(
+        drivername="postgresql+psycopg",
+        username=configuracao.viagen_banco_usuario,
+        password=configuracao.viagen_banco_senha or None,
+        host=configuracao.viagen_banco_host,
+        port=configuracao.viagen_banco_porta,
+        database=configuracao.viagen_banco_nome,
+    )
+
+
+def criar_motor(configuracao: Configuracao) -> AsyncEngine:
+    """Cria o motor assíncrono. A criação não abre conexão."""
+
+    return create_async_engine(
+        url_do_banco(configuracao),
+        poolclass=NullPool,
+        connect_args={"connect_timeout": TEMPO_LIMITE_SEGUNDOS},
+    )
+
+
+def criar_fabrica_de_sessoes(motor: AsyncEngine) -> async_sessionmaker[AsyncSession]:
+    return async_sessionmaker(motor, expire_on_commit=False)
+
+
+async def obter_sessao(pedido: Request) -> AsyncIterator[AsyncSession]:
+    """Dependência do FastAPI. Abre uma sessão e a fecha ao fim do pedido.
+
+    Não grava sozinha. O código de negócio futuro chama `commit` quando a
+    operação estiver completa.
+    """
+
+    fabrica: async_sessionmaker[AsyncSession] = pedido.app.state.fabrica_de_sessoes
+    async with fabrica() as sessao:
+        yield sessao

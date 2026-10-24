@@ -58,6 +58,6 @@ O arquivo [`db/esquema.sql`](../../db/esquema.sql) cria as 16 tabelas no banco `
 
 ## O que este modelo não faz
 
-- Não escolhe driver, ORM nem ferramenta de migração.
+- Não escolhe a ferramenta de migração. O driver está em E2 e a infraestrutura do ORM em E3, ambas em `docs/ai/10-decisoes-arquiteturais.md`.
 - Não altera o frontend.
 - Não marca como confirmada uma função que só aparece em texto de marketing ou no backend .NET antigo.

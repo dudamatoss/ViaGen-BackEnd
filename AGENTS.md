@@ -1,6 +1,6 @@
 # ViaGen Backend
 
-A aplicação FastAPI está em `app/main.py`. A única rota é `GET /health`. Validação e erros da API estão em `app/validacao.py`, `app/erros.py` e `docs/validacao-e-erros.md`. A base de inteligência artificial está em `docs/ai/`. O ambiente Python está em `.venv`. A conexão com o PostgreSQL está em `app/banco.py` e o uso está em `docs/ambiente.md`.
+A aplicação FastAPI está em `app/main.py`. A única rota é `GET /health`. Validação e erros da API estão em `app/validacao.py`, `app/erros.py` e `docs/validacao-e-erros.md`. A base de inteligência artificial está em `docs/ai/`. O ambiente Python está em `.venv`. A conexão com o PostgreSQL está em `app/banco.py`. A infraestrutura do SQLAlchemy está em `app/persistencia.py` e o uso está em `docs/ambiente.md` e `docs/persistencia.md`.
 
 ## Antes de implementar IA
 
@@ -21,13 +21,13 @@ Antes de alterar o esquema, leia o dicionário e as decisões. Não acrescente t
 
 ## Ambiente
 
-Python 3.12 e o driver psycopg 3 estão aceitos em E1 e E2 de `docs/ai/10-decisoes-arquiteturais.md`. A forma de migração continua em aberto. Não instalar `openai`, LangChain, LangGraph nem Agents SDK nesta fase.
+Python 3.12 e o driver psycopg 3 estão aceitos em E1 e E2 de `docs/ai/10-decisoes-arquiteturais.md`. A infraestrutura assíncrona do SQLAlchemy está aceita em E3. A forma de migração continua em aberto. Não instalar `openai`, LangChain, LangGraph nem Agents SDK nesta fase.
 
 ## Fora desta fase até autorização explícita
 
 - Frontend, inclusive o repositório `ViaGen-FrontEnd`
 - Endpoints de negócio, como cadastro, viagem e roteiro
-- Modelo de ORM
+- Modelo de entidade do ORM, como usuário, viagem e roteiro
 - Tabela, coluna ou migração além de `db/esquema.sql`
 
 ## Convenções

@@ -75,6 +75,15 @@ Consulta de 21 de outubro de 2026: psycopg 3.3.6 exige Python `>=3.10` e cobre P
 - Instalação: https://www.psycopg.org/psycopg3/docs/basic/install.html
 - Pacote: https://pypi.org/project/psycopg/
 
+## SQLAlchemy
+
+Consulta de 24 de outubro de 2026: SQLAlchemy 2.1.6 exige Python `>=3.11`. A série atual é a 2.1; a 2.0.55 está em manutenção. O extra `asyncio` fornece o `greenlet`. O dialeto assíncrono do psycopg 3 é `postgresql+psycopg`.
+
+- Download e séries: https://www.sqlalchemy.org/download.html
+- Pacote: https://pypi.org/project/SQLAlchemy/
+- Asyncio: https://docs.sqlalchemy.org/en/21/orm/extensions/asyncio.html
+- Dialeto psycopg: https://docs.sqlalchemy.org/en/21/dialects/postgresql.html#module-sqlalchemy.dialects.postgresql.psycopg
+
 ## O que não foi consultado até uma conclusão utilizável
 
 - Termos de atribuição e o prazo permitido para cache de conteúdo do Google Maps. A existência de termos foi considerada; o número de retenção não foi extraído.

@@ -1,6 +1,6 @@
 # Integração com FastAPI, PostgreSQL e Google Maps Platform
 
-Nenhum destes componentes existe no `ViaGen-BackEnd` hoje. Este estudo descreve como encaixá-los quando a implementação for autorizada. Não cria endpoint, tabela nem cliente.
+Atualização de 24 de outubro de 2026: a aplicação FastAPI, a conexão psycopg e a infraestrutura do SQLAlchemy já existem. O ciclo de vida cria o motor assíncrono e o descarta no desligamento. Não há pool de conexões ociosas: E2 e E3 mantêm uma conexão por uso, com `NullPool`. O texto abaixo continua descrevendo o que ainda não foi implementado, como mapas e geração. Não cria endpoint, tabela nem cliente.
 
 ## FastAPI
 
@@ -8,7 +8,7 @@ A documentação oficial define FastAPI sobre Pydantic e Starlette. Isso combina
 
 Pontos da documentação que afetam o desenho:
 
-- **Lifespan** abre e fecha recursos de processo, como um pool de conexões, antes da primeira requisição e no desligamento.
+- **Lifespan** abre e fecha recursos de processo antes da primeira requisição e no desligamento. A documentação do FastAPI cita um pool como exemplo. No ViaGen o ciclo de vida só prepara o motor com `NullPool`.
 - **`Depends`** injeta clientes e configuração por requisição. Dependência com `yield` é o lugar de sessão de banco por pedido.
 - **`BackgroundTasks`** roda trabalho depois da resposta. O guia cita e-mail e processamento que o cliente não precisa esperar. A documentação também deixa claro que a tarefa usa recursos próprios: a sessão de banco da requisição não deve ser reaproveitada dentro da tarefa.
 

@@ -1,6 +1,6 @@
 # Ambiente Python
 
-Preparado em 21 de outubro de 2026. A aplicação está em `app/main.py`. Não há modelo de ORM nem endpoint de negócio.
+Preparado em 21 de outubro de 2026. A aplicação está em `app/main.py`. A infraestrutura do ORM está em `app/persistencia.py`. Não há modelo de entidade nem endpoint de negócio.
 
 ## Versões
 
@@ -11,9 +11,10 @@ Preparado em 21 de outubro de 2026. A aplicação está em `app/main.py`. Não h
 | FastAPI | 0.159.1 | Framework da próxima API |
 | Uvicorn | 0.54.0 | Servidor que sobe o FastAPI |
 | psycopg | 3.3.6, extra `binary` | Driver do PostgreSQL |
+| SQLAlchemy | 2.1.6, extra `asyncio` | ORM assíncrono. O extra instalou o greenlet 3.5.6 |
 | pydantic-settings | 2.16.1 | Leitura e validação das variáveis de ambiente |
 
-A justificativa está em E1 e E2 de [ai/10-decisoes-arquiteturais.md](ai/10-decisoes-arquiteturais.md).
+A justificativa está em E1, E2 e E3 de [ai/10-decisoes-arquiteturais.md](ai/10-decisoes-arquiteturais.md).
 
 O FastAPI 0.159.1 também instalou `opentelemetry-api` porque essa biblioteca passou a depender dele. Isso não é uma decisão de observabilidade do ViaGen. Não há exportador nem coletor configurado.
 
@@ -49,7 +50,7 @@ O comando executa `SELECT 1`. Não grava registros. `usar_conexao` fica disponí
 
 ## Aplicação
 
-A configuração permanece em `app/configuracao.py` e a conexão em `app/banco.py`. Os módulos novos são `app/main.py`, `app/registro.py` e `app/rotas.py`. Não há uma segunda configuração nem uma segunda conexão.
+A configuração permanece em `app/configuracao.py`. A verificação da conexão fica em `app/banco.py` e o motor do ORM em `app/persistencia.py`. Os dois usam as mesmas variáveis. Não há uma segunda configuração.
 
 Para subir em desenvolvimento, na raiz do repositório:
 
@@ -60,22 +61,25 @@ uvicorn app.main:criar_aplicacao --factory --reload
 
 Com `VIAGEN_AMBIENTE=local`, a documentação automática fica em <http://127.0.0.1:8000/docs>. Fora desse ambiente, `/docs` e `/openapi.json` não são publicados. A rota técnica é <http://127.0.0.1:8000/health> e responde `{"status": "ok"}`.
 
-O ciclo de vida configura o log e não abre conexão ao importar os módulos nem ao subir a aplicação. Cada uso futuro abre e fecha a própria conexão.
+O ciclo de vida configura o log, cria o motor do ORM e o descarta no desligamento. Importar os módulos e subir a aplicação não abrem conexão. Cada uso abre e fecha a própria conexão.
+
+A organização dos modelos, a sessão e o motivo de não criar tabelas pelo ORM estão em [persistencia.md](persistencia.md).
 
 Validação e erros da API estão em [validacao-e-erros.md](validacao-e-erros.md). `ModeloApi` é a base dos contratos futuros. Ainda não há schema de cadastro, viagem ou roteiro.
 
-Os testes da aplicação não usam o banco. O teste de integração da conexão está em `tests/test_verificacao_integracao.py`. Não há linter configurado no repositório.
+Os testes da aplicação e de `tests/test_persistencia.py` não usam o banco. Os testes de integração da conexão estão em `tests/test_verificacao_integracao.py` e `tests/test_persistencia_integracao.py`. Não há linter configurado no repositório.
 
 ```bash
 python -m pip install -r requirements-dev.txt
 python -m pytest
 ```
 
-O próximo passo, depois de aprovação, é o primeiro módulo de negócio. Esta etapa não o inicia.
+O próximo passo, depois de aprovação, é o primeiro modelo de entidade. Esta etapa não o inicia.
 
 ## O que esta etapa não fez
 
-- Não criou modelo SQLAlchemy.
+- Não criou modelo de usuário, viagem ou roteiro.
 - Não criou migração. A ferramenta de migração continua em aberto.
+- Não chamou `Base.metadata.create_all()`.
 - Não instalou `openai`, LangChain, LangGraph nem Agents SDK.
 - Não instalou o extra `pool` do psycopg.

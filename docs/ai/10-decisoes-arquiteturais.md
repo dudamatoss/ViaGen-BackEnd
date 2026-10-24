@@ -9,7 +9,7 @@ Status usados:
 
 As decisões D1 a D18 continuam sem aprovação. A implementação de IA deve esperar a mudança explícita desse status.
 
-As decisões de ambiente E1 e E2 foram aceitas em 21 de outubro de 2026, na tarefa de preparar o Python. Elas autorizam o ambiente virtual e as dependências listadas. Não autorizam endpoint, ORM, migração nem chamada de modelo.
+As decisões de ambiente E1 e E2 foram aceitas em 21 de outubro de 2026, na tarefa de preparar o Python. Elas autorizam o ambiente virtual e as dependências listadas nessa data. Não autorizam endpoint, migração nem chamada de modelo. A infraestrutura do ORM, sem modelo de entidade, foi aceita em 24 de outubro de 2026 na decisão E3.
 
 ## Recomendadas
 
@@ -111,7 +111,19 @@ O driver inicial é o psycopg 3, pacote `psycopg`, extra `binary`, versão 3.3.6
 
 A forma de migração continua em aberto na questão 25. Esta decisão não instala Alembic nem cria migração. O extra `pool` do psycopg também não foi instalado.
 
-O código em `app/banco.py` usa a API assíncrona do psycopg. Cada uso abre uma conexão e a fecha ao terminar. Não há pool e não há SQLAlchemy.
+O código em `app/banco.py` usa a API assíncrona do psycopg. Cada uso abre uma conexão e a fecha ao terminar. Não há pool. A infraestrutura do SQLAlchemy entrou depois, na decisão E3, e mantém essa ausência de pool.
+
+### E3. Infraestrutura do SQLAlchemy
+
+Aceita em 24 de outubro de 2026, na tarefa de preparar o ORM. Fonte conferida nessa data: o SQLAlchemy 2.1.6 é a série atual, exige Python `>=3.11` e declara suporte a 3.12. O extra `asyncio` instala o `greenlet`; nesta instalação veio o greenlet 3.5.6. O dialeto `postgresql+psycopg`, criado com `create_async_engine`, usa o psycopg 3 já aceito em E2. A série 2.0.55 permanece em manutenção. Referências: <https://www.sqlalchemy.org/download.html> e <https://docs.sqlalchemy.org/en/21/orm/extensions/asyncio.html>.
+
+O backend usa só a API assíncrona. Não há `create_engine` síncrono.
+
+O motor sai de `Configuracao`, a mesma de `app/banco.py`. Não há segunda leitura de ambiente. `NullPool` desliga o pool do SQLAlchemy, então cada uso abre uma conexão e a fecha. O extra `pool` do psycopg continua de fora.
+
+`Base.metadata.create_all()` não é chamado. O banco `viagen` já foi criado por `db/esquema.sql`. Esta decisão não cria modelo de entidade e não gera migração. A ferramenta de migração continua em aberto na questão 25.
+
+A base declarativa e o registro dos modelos ficam em `app/persistencia.py`. O registro está vazio até a próxima tarefa.
 
 ## Condição para virar aprovada
 

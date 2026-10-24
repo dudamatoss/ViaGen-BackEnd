@@ -40,7 +40,7 @@ Estas questões bloqueiam implementação, modelagem de banco e instalação de 
 22. A orquestração permanece na pipeline Python, ou a retomada durável já é requisito para adotar LangGraph?
 23. O trabalho de geração vive dentro da requisição FastAPI ou em fila?
 24. Qual versão de Python, acima de 3.9, o backend vai fixar? Respondida em 21 de outubro de 2026: Python 3.12. Ver E1 em `10-decisoes-arquiteturais.md`.
-25. Qual driver e qual forma de migração o PostgreSQL vai usar? O driver foi respondido em 21 de outubro de 2026: psycopg 3, extra `binary`. A forma de migração continua em aberto. Ver E2 em `10-decisoes-arquiteturais.md`.
+25. Qual driver e qual forma de migração o PostgreSQL vai usar? O driver foi respondido em 21 de outubro de 2026: psycopg 3, extra `binary`. A infraestrutura do SQLAlchemy foi aceita em 24 de outubro de 2026, na decisão E3, sem escolher ferramenta de migração. A forma de migração continua em aberto. Ver E2 e E3 em `10-decisoes-arquiteturais.md`.
 26. O histórico do assistente guarda toda mensagem ou um resumo a partir de algum tamanho?
 
 ## Verificações ainda não feitas

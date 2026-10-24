@@ -34,4 +34,4 @@ Nada nesta pasta está aprovado para implementação, exceto quando uma decisão
 
 ## Fora de escopo desta base
 
-Esta documentação não autoriza endpoints, tabelas de negócio, alterações de banco, mudanças no frontend nem instalação de bibliotecas de IA. O ambiente Python, o FastAPI, o Uvicorn e o psycopg 3 estão aceitos em E1 e E2 de [10-decisoes-arquiteturais.md](10-decisoes-arquiteturais.md). O restante depende de uma tarefa posterior e de aprovação explícita.
+Esta documentação não autoriza endpoints, tabelas de negócio, alterações de banco, mudanças no frontend nem instalação de bibliotecas de IA. O ambiente Python, o FastAPI, o Uvicorn e o psycopg 3 estão aceitos em E1 e E2 de [10-decisoes-arquiteturais.md](10-decisoes-arquiteturais.md). A infraestrutura do SQLAlchemy está aceita em E3. O restante depende de uma tarefa posterior e de aprovação explícita.

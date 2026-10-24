@@ -24,10 +24,12 @@ def test_importar_os_modulos_nao_abre_conexao(monkeypatch):
 
     monkeypatch.setattr(psycopg.AsyncConnection, "connect", conexao_proibida)
     import app.main
+    import app.persistencia
     import app.registro
     import app.rotas
 
     assert app.main.criar_aplicacao
+    assert app.persistencia.Base
     assert app.registro.configurar_registro
     assert app.rotas.saude
 
