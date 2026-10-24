@@ -62,6 +62,8 @@ Com `VIAGEN_AMBIENTE=local`, a documentação automática fica em <http://127.0.
 
 O ciclo de vida configura o log e não abre conexão ao importar os módulos nem ao subir a aplicação. Cada uso futuro abre e fecha a própria conexão.
 
+Validação e erros da API estão em [validacao-e-erros.md](validacao-e-erros.md). `ModeloApi` é a base dos contratos futuros. Ainda não há schema de cadastro, viagem ou roteiro.
+
 Os testes da aplicação não usam o banco. O teste de integração da conexão está em `tests/test_verificacao_integracao.py`. Não há linter configurado no repositório.
 
 ```bash

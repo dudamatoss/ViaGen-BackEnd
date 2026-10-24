@@ -1,0 +1,140 @@
+"""Respostas de erro da API. O corpo não devolve senha, SQL nem valor recebido."""
+
+import logging
+from typing import Any
+
+import psycopg
+from fastapi import FastAPI, Request
+from fastapi.exceptions import HTTPException as HTTPExceptionDaApi
+from starlette.exceptions import HTTPException
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+
+from app.banco import ConexaoIndisponivel
+
+MENSAGEM_ERRO_INTERNO = "Erro interno."
+MENSAGEM_DADOS_INVALIDOS = "Os dados enviados não são válidos."
+MENSAGEM_NAO_ENCONTRADO = "Recurso não encontrado."
+MENSAGEM_CONFLITO = "Os dados conflitam com uma regra já gravada."
+MENSAGEM_DEPENDENCIA = "Um serviço necessário está indisponível."
+
+_registro = logging.getLogger("viagen.erros")
+
+_MENSAGENS_DE_TIPO = {
+    "missing": "campo obrigatório",
+    "string_too_short": "tamanho inválido",
+    "string_too_long": "tamanho inválido",
+    "too_short": "tamanho inválido",
+    "too_long": "tamanho inválido",
+    "greater_than_equal": "valor fora do limite",
+    "greater_than": "valor fora do limite",
+    "less_than_equal": "valor fora do limite",
+    "less_than": "valor fora do limite",
+    "literal_error": "valor não permitido",
+    "enum": "valor não permitido",
+    "extra_forbidden": "campo não reconhecido",
+    "int_parsing": "tipo inválido",
+    "int_type": "tipo inválido",
+    "float_parsing": "tipo inválido",
+    "float_type": "tipo inválido",
+    "string_type": "tipo inválido",
+    "bool_parsing": "tipo inválido",
+    "bool_type": "tipo inválido",
+    "list_type": "tipo inválido",
+    "dict_type": "tipo inválido",
+    "date_parsing": "formato inválido",
+    "time_parsing": "formato inválido",
+    "datetime_parsing": "formato inválido",
+    "uuid_parsing": "formato inválido",
+    "value_error": "valor inválido",
+}
+
+
+class RecursoNaoEncontrado(Exception):
+    """Um recurso pedido não existe. A mensagem precisa ser segura para a resposta."""
+
+    def __init__(self, mensagem: str = MENSAGEM_NAO_ENCONTRADO) -> None:
+        super().__init__(mensagem)
+
+
+def resposta_erro(
+    status: int,
+    codigo: str,
+    mensagem: str,
+    campos: list[dict[str, str]] | None = None,
+) -> JSONResponse:
+    corpo: dict[str, Any] = {"codigo": codigo, "mensagem": mensagem}
+    if campos:
+        corpo["campos"] = campos
+    return JSONResponse(status_code=status, content=corpo)
+
+
+def _nome_do_campo(local: tuple[Any, ...]) -> str:
+    partes = [str(parte) for parte in local if parte != "body"]
+    return ".".join(partes) if partes else "corpo"
+
+
+def _campos_invalidos(erros: list[dict[str, Any]]) -> list[dict[str, str]]:
+    campos = []
+    for erro in erros:
+        tipo = str(erro.get("type", ""))
+        campos.append(
+            {
+                "campo": _nome_do_campo(tuple(erro.get("loc", ()))),
+                "mensagem": _MENSAGENS_DE_TIPO.get(tipo, "valor inválido"),
+            }
+        )
+    return campos
+
+
+async def tratar_validacao(_pedido: Request, erro: Exception) -> JSONResponse:
+    detalhes = erro.errors() if isinstance(erro, RequestValidationError) else []
+    return resposta_erro(
+        422,
+        "dados_invalidos",
+        MENSAGEM_DADOS_INVALIDOS,
+        _campos_invalidos(detalhes),
+    )
+
+
+async def tratar_http(_pedido: Request, erro: Exception) -> JSONResponse:
+    if not isinstance(erro, HTTPException):
+        return resposta_erro(500, "erro_interno", MENSAGEM_ERRO_INTERNO)
+    if erro.status_code == 404:
+        return resposta_erro(404, "nao_encontrado", MENSAGEM_NAO_ENCONTRADO)
+    if erro.status_code == 409:
+        return resposta_erro(409, "conflito", MENSAGEM_CONFLITO)
+    mensagem = erro.detail if isinstance(erro.detail, str) else MENSAGEM_ERRO_INTERNO
+    codigo = "requisicao_recusada" if erro.status_code < 500 else "erro_interno"
+    return resposta_erro(erro.status_code, codigo, mensagem)
+
+
+async def tratar_nao_encontrado(_pedido: Request, erro: Exception) -> JSONResponse:
+    return resposta_erro(404, "nao_encontrado", str(erro) or MENSAGEM_NAO_ENCONTRADO)
+
+
+async def tratar_dependencia(_pedido: Request, erro: Exception) -> JSONResponse:
+    if isinstance(erro, ConexaoIndisponivel):
+        return resposta_erro(503, "dependencia_indisponivel", str(erro))
+    return resposta_erro(503, "dependencia_indisponivel", MENSAGEM_DEPENDENCIA)
+
+
+async def tratar_integridade(_pedido: Request, erro: Exception) -> JSONResponse:
+    _registro.error("falha de integridade: %s", type(erro).__name__)
+    return resposta_erro(409, "conflito", MENSAGEM_CONFLITO)
+
+
+async def tratar_interno(_pedido: Request, erro: Exception) -> JSONResponse:
+    _registro.exception("erro interno")
+    return resposta_erro(500, "erro_interno", MENSAGEM_ERRO_INTERNO)
+
+
+def registrar_tratadores(aplicacao: FastAPI) -> None:
+    aplicacao.add_exception_handler(RequestValidationError, tratar_validacao)
+    aplicacao.add_exception_handler(HTTPException, tratar_http)
+    aplicacao.add_exception_handler(HTTPExceptionDaApi, tratar_http)
+    aplicacao.add_exception_handler(RecursoNaoEncontrado, tratar_nao_encontrado)
+    aplicacao.add_exception_handler(ConexaoIndisponivel, tratar_dependencia)
+    aplicacao.add_exception_handler(psycopg.OperationalError, tratar_dependencia)
+    aplicacao.add_exception_handler(psycopg.errors.IntegrityError, tratar_integridade)
+    aplicacao.add_exception_handler(Exception, tratar_interno)

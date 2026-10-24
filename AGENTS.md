@@ -1,6 +1,6 @@
 # ViaGen Backend
 
-A aplicação FastAPI está em `app/main.py`. A única rota é `GET /health`. A base de inteligência artificial está em `docs/ai/`. O ambiente Python está em `.venv`. A conexão com o PostgreSQL está em `app/banco.py` e o uso está em `docs/ambiente.md`.
+A aplicação FastAPI está em `app/main.py`. A única rota é `GET /health`. Validação e erros da API estão em `app/validacao.py`, `app/erros.py` e `docs/validacao-e-erros.md`. A base de inteligência artificial está em `docs/ai/`. O ambiente Python está em `.venv`. A conexão com o PostgreSQL está em `app/banco.py` e o uso está em `docs/ambiente.md`.
 
 ## Antes de implementar IA
 

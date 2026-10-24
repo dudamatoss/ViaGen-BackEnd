@@ -2,7 +2,8 @@ import psycopg
 from fastapi.testclient import TestClient
 
 from app.configuracao import Configuracao
-from app.main import MENSAGEM_ERRO_INTERNO, criar_aplicacao
+from app.erros import MENSAGEM_ERRO_INTERNO
+from app.main import criar_aplicacao
 
 
 def _configuracao(ambiente: str = "local") -> Configuracao:
@@ -81,5 +82,5 @@ def test_erro_interno_nao_revela_a_senha():
         resposta = cliente.get("/falha-de-teste")
 
     assert resposta.status_code == 500
-    assert resposta.json() == {"detail": MENSAGEM_ERRO_INTERNO}
+    assert resposta.json() == {"codigo": "erro_interno", "mensagem": MENSAGEM_ERRO_INTERNO}
     assert "segredo-de-teste" not in resposta.text

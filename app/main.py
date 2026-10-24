@@ -3,14 +3,12 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI
 
 from app.configuracao import Configuracao, carregar_configuracao
+from app.erros import registrar_tratadores
 from app.registro import configurar_registro
 from app.rotas import roteador
-
-MENSAGEM_ERRO_INTERNO = "Erro interno."
 
 
 @asynccontextmanager
@@ -33,9 +31,5 @@ def criar_aplicacao(configuracao: Configuracao | None = None) -> FastAPI:
         openapi_url="/openapi.json" if documentacao_ligada else None,
     )
     aplicacao.include_router(roteador)
-
-    @aplicacao.exception_handler(Exception)
-    async def erro_interno(_pedido: Request, _erro: Exception) -> JSONResponse:
-        return JSONResponse(status_code=500, content={"detail": MENSAGEM_ERRO_INTERNO})
-
+    registrar_tratadores(aplicacao)
     return aplicacao
