@@ -1,0 +1,50 @@
+"""Mapeamento da tabela `usuarios`. Não cria a tabela e não grava senha em claro."""
+
+import uuid
+from datetime import datetime
+
+from sqlalchemy import Index, PrimaryKeyConstraint, Text, text
+from sqlalchemy.dialects.postgresql import TIMESTAMP, UUID
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.persistencia import Base
+
+
+class Usuario(Base):
+    """Conta da tabela `usuarios`.
+
+    `senha_protegida` é o hash. A unicidade do e-mail é o índice
+    `indice_unico_email_do_usuario` sobre `lower(email)`, no PostgreSQL.
+    """
+
+    __tablename__ = "usuarios"
+    __table_args__ = (
+        PrimaryKeyConstraint("id", name="usuarios_pkey"),
+        Index("indice_unico_email_do_usuario", text("lower(email)"), unique=True),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        server_default=text("gen_random_uuid()"),
+    )
+    nome_completo: Mapped[str] = mapped_column(Text, nullable=False)
+    email: Mapped[str] = mapped_column(Text, nullable=False)
+    telefone: Mapped[str | None] = mapped_column(Text)
+    pais_onde_mora: Mapped[str | None] = mapped_column(Text)
+    caminho_da_foto: Mapped[str | None] = mapped_column(Text)
+    senha_protegida: Mapped[str] = mapped_column(Text, nullable=False)
+    data_aceite_termos: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True),
+        nullable=False,
+    )
+    data_criacao: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True),
+        nullable=False,
+        server_default=text("now()"),
+    )
+    data_atualizacao: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True),
+        nullable=False,
+        server_default=text("now()"),
+    )

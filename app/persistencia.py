@@ -25,11 +25,15 @@ class Base(DeclarativeBase):
 
 
 def registrar_modelos() -> None:
-    """Ponto único de importação dos modelos.
+    """Importa os modelos autorizados para registrá-los na `Base`.
 
-    Os módulos de entidade entram aqui quando forem autorizados.
-    Nesta etapa o registro não declara tabela.
+    O import é o registro. Não cria tabela.
     """
+
+    from app.modelos import usuario as _usuario
+
+    if _usuario.Usuario.__tablename__ != "usuarios":
+        raise RuntimeError("o modelo Usuario deixou de apontar para usuarios")
 
 
 def url_do_banco(configuracao: Configuracao) -> URL:
