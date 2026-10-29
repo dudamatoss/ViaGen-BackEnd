@@ -157,7 +157,7 @@ def test_relacionamento_com_o_usuario_e_uma_lista():
     assert "viagens" in Usuario.__mapper__.relationships
     ida = Usuario.__mapper__.relationships["viagens"]
     volta = Viagem.__mapper__.relationships["usuario"]
-    assert set(Viagem.__mapper__.relationships.keys()) == {"usuario"}
+    assert set(Viagem.__mapper__.relationships.keys()) == {"usuario", "destinos"}
     assert ida.uselist is True
     assert ida.passive_deletes is True
     assert ida.back_populates == "usuario"

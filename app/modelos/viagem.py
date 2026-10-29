@@ -91,3 +91,13 @@ class Viagem(Base):
         server_default=text("now()"),
     )
     usuario: Mapped["Usuario"] = relationship(back_populates="viagens")
+    destinos: Mapped[list["Destino"]] = relationship(
+        "Destino",
+        back_populates="viagem",
+        passive_deletes=True,
+    )
+
+
+from app.modelos import destino as _destino
+
+assert _destino.Destino.__tablename__ == "destinos"
