@@ -32,11 +32,14 @@ def registrar_modelos() -> None:
 
     from app.modelos import preferencia as _preferencia
     from app.modelos import usuario as _usuario
+    from app.modelos import viagem as _viagem
 
     if _usuario.Usuario.__tablename__ != "usuarios":
         raise RuntimeError("o modelo Usuario deixou de apontar para usuarios")
     if _preferencia.Preferencia.__tablename__ != "preferencias":
         raise RuntimeError("o modelo Preferencia deixou de apontar para preferencias")
+    if _viagem.Viagem.__tablename__ != "viagens":
+        raise RuntimeError("o modelo Viagem deixou de apontar para viagens")
 
 
 def url_do_banco(configuracao: Configuracao) -> URL:

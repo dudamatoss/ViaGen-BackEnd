@@ -1,12 +1,12 @@
 # Persistência com SQLAlchemy
 
-A infraestrutura está em `app/persistencia.py`. Os modelos mapeados são `Usuario` e `Preferencia`. Viagem e roteiro ainda não têm modelo. A decisão da infraestrutura é a E3, de 24 de outubro de 2026.
+A infraestrutura está em `app/persistencia.py`. Os modelos mapeados são `Usuario`, `Preferencia` e `Viagem`. Destino, proposta e roteiro ainda não têm modelo. A decisão da infraestrutura é a E3, de 24 de outubro de 2026.
 
 ## Onde os modelos vão ficar
 
 A classe `Base` é a base declarativa compartilhada. Cada entidade futura será uma subclasse dela, com o nome da tabela e das colunas iguais aos do banco `viagen`.
 
-`registrar_modelos()` é o único lugar que importa esses módulos. O ciclo de vida da aplicação chama essa função ao subir. Hoje o registro contém `usuarios` e `preferencias`.
+`registrar_modelos()` é o único lugar que importa esses módulos. O ciclo de vida da aplicação chama essa função ao subir. Hoje o registro contém `usuarios`, `preferencias` e `viagens`.
 
 ## Sessão
 
@@ -39,6 +39,18 @@ O relacionamento é um par: `Usuario.preferencia` e `Preferencia.usuario`. Uma c
 
 O `CHECK` vale no PostgreSQL. O modelo registra o mesmo contrato e não converte rótulos da tela, como Relaxante ou Econômico. Não há gatilho: uma alteração da linha não muda `data_atualizacao` sozinha. Não há índice além de `preferencias_pkey`.
 
+## Modelo `viagens`
+
+`Viagem` está em `app/modelos/viagem.py`. A tabela já existe. O modelo não a cria.
+
+`id` é `uuid` com `gen_random_uuid()` no banco. `id_do_usuario` referencia `usuarios.id` com `ON DELETE CASCADE` e `ON UPDATE NO ACTION`. Uma conta tem zero ou mais viagens: `Usuario.viagens` e `Viagem.usuario`. O lado da conta usa `passive_deletes`.
+
+`id_lugar_partida` referencia `lugares.id` com `ON DELETE RESTRICT`. O modelo `Lugar` ainda não existe, então essa ligação fica na chave estrangeira, sem relacionamento ORM.
+
+`quantidade_de_dias` e `quantidade_de_viajantes` são `integer` maiores que zero. `data_de_inicio` é `date`. `faixa_de_orcamento` aceita `nao_definido`, `ate_3000`, `de_3000_a_5000`, `de_5000_a_8000`, `de_8000_a_12000` e `acima_12000`. `moeda` é `char(3)`, padrão `BRL`. O PostgreSQL grava esse padrão como `'BRL'::bpchar`.
+
+`atracoes`, `observacoes`, `link_da_imagem_de_capa` e `resumo_do_roteiro` são textos opcionais. `data_criacao` e `data_atualizacao` usam `now()` só na inserção. Não há gatilho. Os índices são `indice_viagens_do_usuario_por_data`, em `(id_do_usuario, data_criacao DESC)`, e `indice_lugar_de_partida`.
+
 ## Por que o ORM não cria as tabelas
 
 O banco foi criado por `db/esquema.sql`. Esse script tem restrições, índices parciais e regras que `Base.metadata.create_all()` não reproduz. A aplicação não chama `create_all` nem `drop_all`. Também não gera migração. A ferramenta de migração continua em aberto na questão 25.
@@ -54,4 +66,4 @@ python -m pytest
 
 Os testes de `tests/test_persistencia.py` não precisam do PostgreSQL. Eles conferem a base, a fábrica de sessões, o fechamento da sessão, o descarte do motor e o uso do psycopg sem abrir conexão.
 
-`tests/test_persistencia_integracao.py` executa `SELECT 1` pela sessão no banco local `viagen`. `tests/test_usuario_integracao.py` e `tests/test_preferencia_integracao.py` comparam o mapeamento com o catálogo. Nenhum deles grava registros. Precisam do PostgreSQL no ar.
+`tests/test_persistencia_integracao.py` executa `SELECT 1` pela sessão no banco local `viagen`. `tests/test_usuario_integracao.py`, `tests/test_preferencia_integracao.py` e `tests/test_viagem_integracao.py` comparam o mapeamento com o catálogo. Nenhum deles grava registros. Precisam do PostgreSQL no ar.

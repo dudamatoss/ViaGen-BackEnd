@@ -54,8 +54,15 @@ class Usuario(Base):
         uselist=False,
         passive_deletes=True,
     )
+    viagens: Mapped[list["Viagem"]] = relationship(
+        "Viagem",
+        back_populates="usuario",
+        passive_deletes=True,
+    )
 
 
 from app.modelos import preferencia as _preferencia
+from app.modelos import viagem as _viagem
 
 assert _preferencia.Preferencia.__tablename__ == "preferencias"
+assert _viagem.Viagem.__tablename__ == "viagens"

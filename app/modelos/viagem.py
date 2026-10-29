@@ -1,0 +1,93 @@
+"""Mapeamento da tabela `viagens`. Não cria a tabela."""
+
+import uuid
+from datetime import date, datetime
+
+from sqlalchemy import (
+    CHAR,
+    CheckConstraint,
+    Date,
+    ForeignKeyConstraint,
+    Index,
+    Integer,
+    PrimaryKeyConstraint,
+    Text,
+    text,
+)
+from sqlalchemy.dialects.postgresql import TIMESTAMP, UUID
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.persistencia import Base
+
+
+class Viagem(Base):
+    """Pedido de planejamento gravado em `viagens`.
+
+    `id` nasce com `gen_random_uuid()` no banco. `id_do_usuario` aponta
+    para o dono; excluir a conta apaga a viagem. `id_lugar_partida` aponta
+    para `lugares` e o banco impede apagar esse lugar enquanto a viagem
+    o referencia. O modelo de `lugares` ainda não existe, então essa chave
+    fica só na restrição.
+    """
+
+    __tablename__ = "viagens"
+    __table_args__ = (
+        PrimaryKeyConstraint("id", name="viagens_pkey"),
+        ForeignKeyConstraint(
+            ["id_do_usuario"],
+            ["usuarios.id"],
+            name="viagens_id_do_usuario_fkey",
+            onupdate="NO ACTION",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["id_lugar_partida"],
+            ["lugares.id"],
+            name="viagens_id_lugar_partida_fkey",
+            onupdate="NO ACTION",
+            ondelete="RESTRICT",
+        ),
+        CheckConstraint("quantidade_de_dias > 0", name="viagens_dias"),
+        CheckConstraint("quantidade_de_viajantes > 0", name="viagens_viajantes"),
+        CheckConstraint(
+            "faixa_de_orcamento IN ("
+            "'nao_definido', 'ate_3000', 'de_3000_a_5000', "
+            "'de_5000_a_8000', 'de_8000_a_12000', 'acima_12000')",
+            name="viagens_faixa",
+        ),
+        Index(
+            "indice_viagens_do_usuario_por_data",
+            text("id_do_usuario"),
+            text("data_criacao DESC"),
+        ),
+        Index("indice_lugar_de_partida", text("id_lugar_partida")),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        server_default=text("gen_random_uuid()"),
+    )
+    id_do_usuario: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    local_de_partida: Mapped[str] = mapped_column(Text, nullable=False)
+    id_lugar_partida: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    quantidade_de_dias: Mapped[int] = mapped_column(Integer, nullable=False)
+    quantidade_de_viajantes: Mapped[int] = mapped_column(Integer, nullable=False)
+    data_de_inicio: Mapped[date] = mapped_column(Date, nullable=False)
+    faixa_de_orcamento: Mapped[str] = mapped_column(Text, nullable=False)
+    moeda: Mapped[str] = mapped_column(CHAR(3), nullable=False, server_default=text("'BRL'"))
+    atracoes: Mapped[str | None] = mapped_column(Text)
+    observacoes: Mapped[str | None] = mapped_column(Text)
+    link_da_imagem_de_capa: Mapped[str | None] = mapped_column(Text)
+    resumo_do_roteiro: Mapped[str | None] = mapped_column(Text)
+    data_criacao: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True),
+        nullable=False,
+        server_default=text("now()"),
+    )
+    data_atualizacao: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True),
+        nullable=False,
+        server_default=text("now()"),
+    )
+    usuario: Mapped["Usuario"] = relationship(back_populates="viagens")
