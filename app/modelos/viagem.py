@@ -101,12 +101,20 @@ class Viagem(Base):
         back_populates="viagem",
         passive_deletes=True,
     )
+    conversa: Mapped["Conversa | None"] = relationship(
+        "Conversa",
+        back_populates="viagem",
+        uselist=False,
+        passive_deletes=True,
+    )
 
 
+from app.modelos import conversa as _conversa
 from app.modelos import destino as _destino
 from app.modelos import lugar as _lugar
 from app.modelos import proposta as _proposta
 
+assert _conversa.Conversa.__tablename__ == "conversas"
 assert _destino.Destino.__tablename__ == "destinos"
 assert _lugar.Lugar.__tablename__ == "lugares"
 assert _proposta.Proposta.__tablename__ == "propostas"

@@ -8,7 +8,7 @@ alwaysApply: true
 Antes de alterar persistência, leia `docs/database/README.md` e `docs/database/data-dictionary.md`.
 
 - As 16 tabelas foram confirmadas em 21 de outubro de 2026. O esquema físico está em `db/esquema.sql`, no banco `viagen`.
-- A infraestrutura do ORM está em `app/persistencia.py`. Os modelos mapeados são `Usuario`, `Preferencia`, `Viagem`, `Destino`, `Proposta`, `DiaRoteiro`, `Parada`, `Lugar` e `Trajeto`. Não acrescente outro modelo de entidade, tabela, coluna, migração nem SQL de negócio fora desse desenho sem autorização explícita. Não chame `Base.metadata.create_all()`.
+- A infraestrutura do ORM está em `app/persistencia.py`. Os modelos mapeados são `Usuario`, `Preferencia`, `Viagem`, `Destino`, `Proposta`, `DiaRoteiro`, `Parada`, `Lugar`, `Trajeto` e `Conversa`. Não acrescente outro modelo de entidade, tabela, coluna, migração nem SQL de negócio fora desse desenho sem autorização explícita. Não chame `Base.metadata.create_all()`.
 - Não acrescente favoritos, voos, hospedagem cotada, PostGIS, JSONB de roteiro nem checkpoint de LangGraph sem decisão nova.
 - Tabelas, colunas e códigos do modelo estão em português e são curtos. O dicionário explica o significado. Tipos do PostgreSQL permanecem como o banco os nomeia.
 - O dicionário prevalece se um diagrama abreviar um tipo.

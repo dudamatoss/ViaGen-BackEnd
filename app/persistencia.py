@@ -30,6 +30,7 @@ def registrar_modelos() -> None:
     O import é o registro. Não cria tabela.
     """
 
+    from app.modelos import conversa as _conversa
     from app.modelos import destino as _destino
     from app.modelos import dia_roteiro as _dia_roteiro
     from app.modelos import lugar as _lugar
@@ -58,6 +59,8 @@ def registrar_modelos() -> None:
         raise RuntimeError("o modelo Lugar deixou de apontar para lugares")
     if _trajeto.Trajeto.__tablename__ != "trajetos":
         raise RuntimeError("o modelo Trajeto deixou de apontar para trajetos")
+    if _conversa.Conversa.__tablename__ != "conversas":
+        raise RuntimeError("o modelo Conversa deixou de apontar para conversas")
 
 
 def url_do_banco(configuracao: Configuracao) -> URL:
