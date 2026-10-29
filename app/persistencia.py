@@ -33,6 +33,7 @@ def registrar_modelos() -> None:
     from app.modelos import conversa as _conversa
     from app.modelos import destino as _destino
     from app.modelos import dia_roteiro as _dia_roteiro
+    from app.modelos import geracao as _geracao
     from app.modelos import lugar as _lugar
     from app.modelos import mensagem as _mensagem
     from app.modelos import parada as _parada
@@ -64,6 +65,8 @@ def registrar_modelos() -> None:
         raise RuntimeError("o modelo Conversa deixou de apontar para conversas")
     if _mensagem.Mensagem.__tablename__ != "mensagens":
         raise RuntimeError("o modelo Mensagem deixou de apontar para mensagens")
+    if _geracao.Geracao.__tablename__ != "geracoes":
+        raise RuntimeError("o modelo Geracao deixou de apontar para geracoes")
 
 
 def url_do_banco(configuracao: Configuracao) -> URL:

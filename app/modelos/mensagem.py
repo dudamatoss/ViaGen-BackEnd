@@ -24,8 +24,8 @@ class Mensagem(Base):
     `id` nasce com `gen_random_uuid()` no banco. Excluir a conversa apaga
     as falas. `quem_escreveu` é `usuario` ou `assistente`. A ordem é única
     dentro da conversa e começa em 1. O incremento fica na aplicação.
-    `geracoes.id_mensagem` aponta para esta tabela, mas o modelo `Geracao`
-    ainda não existe.
+    `id_mensagem` em `geracoes` aponta para esta tabela. Apagar a mensagem
+    esvazia essa coluna, sem apagar a tentativa.
     """
 
     __tablename__ = "mensagens"
@@ -65,3 +65,13 @@ class Mensagem(Base):
         server_default=text("now()"),
     )
     conversa: Mapped["Conversa"] = relationship(back_populates="mensagens")
+    geracoes: Mapped[list["Geracao"]] = relationship(
+        "Geracao",
+        back_populates="mensagem",
+        passive_deletes=True,
+    )
+
+
+from app.modelos import geracao as _geracao
+
+assert _geracao.Geracao.__tablename__ == "geracoes"

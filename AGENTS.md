@@ -27,7 +27,7 @@ Python 3.12 e o driver psycopg 3 estão aceitos em E1 e E2 de `docs/ai/10-deciso
 
 - Frontend, inclusive o repositório `ViaGen-FrontEnd`
 - Endpoints de negócio, como cadastro, viagem e roteiro
-- Outro modelo de entidade do ORM, além de `Usuario`, `Preferencia`, `Viagem`, `Destino`, `Proposta`, `DiaRoteiro`, `Parada`, `Lugar`, `Trajeto`, `Conversa` e `Mensagem`
+- Outro modelo de entidade do ORM, além de `Usuario`, `Preferencia`, `Viagem`, `Destino`, `Proposta`, `DiaRoteiro`, `Parada`, `Lugar`, `Trajeto`, `Conversa`, `Mensagem` e `Geracao`
 - Tabela, coluna ou migração além de `db/esquema.sql`
 
 ## Convenções

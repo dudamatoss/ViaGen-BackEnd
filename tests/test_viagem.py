@@ -163,6 +163,7 @@ def test_relacionamento_com_o_usuario_e_uma_lista():
         "propostas",
         "lugar_partida",
         "conversa",
+        "geracoes",
     }
     assert ida.uselist is True
     assert ida.passive_deletes is True

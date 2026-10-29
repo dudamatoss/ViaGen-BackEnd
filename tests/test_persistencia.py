@@ -48,6 +48,7 @@ def test_base_e_declarativa_e_o_registro_declara_os_modelos_autorizados():
         "trajetos",
         "conversas",
         "mensagens",
+        "geracoes",
     }
 
 

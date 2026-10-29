@@ -104,7 +104,7 @@ def test_ordem_remetente_texto_e_data():
 def test_relacionamento_com_a_conversa_e_uma_lista():
     registrar_modelos()
 
-    assert set(Mensagem.__mapper__.relationships.keys()) == {"conversa"}
+    assert set(Mensagem.__mapper__.relationships.keys()) == {"conversa", "geracoes"}
     volta = Mensagem.__mapper__.relationships["conversa"]
     ida = Conversa.__mapper__.relationships["mensagens"]
     assert volta.uselist is False
