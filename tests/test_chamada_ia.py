@@ -154,7 +154,7 @@ def test_metadados_contagens_custo_e_indice():
 def test_relacionamento_com_a_geracao_e_uma_lista():
     registrar_modelos()
 
-    assert set(ChamadaIA.__mapper__.relationships.keys()) == {"geracao"}
+    assert set(ChamadaIA.__mapper__.relationships.keys()) == {"geracao", "avisos"}
     volta = ChamadaIA.__mapper__.relationships["geracao"]
     ida = Geracao.__mapper__.relationships["chamadas"]
     assert volta.uselist is False

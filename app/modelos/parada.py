@@ -91,10 +91,17 @@ class Parada(Base):
         back_populates="parada_chegada",
         passive_deletes=True,
     )
+    avisos: Mapped[list["AvisoRoteiro"]] = relationship(
+        "AvisoRoteiro",
+        back_populates="parada",
+        passive_deletes=True,
+    )
 
 
+from app.modelos import aviso_roteiro as _aviso_roteiro
 from app.modelos import lugar as _lugar
 from app.modelos import trajeto as _trajeto
 
+assert _aviso_roteiro.AvisoRoteiro.__tablename__ == "avisos_roteiro"
 assert _lugar.Lugar.__tablename__ == "lugares"
 assert _trajeto.Trajeto.__tablename__ == "trajetos"

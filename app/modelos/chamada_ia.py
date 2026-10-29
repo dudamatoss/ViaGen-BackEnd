@@ -26,8 +26,8 @@ class ChamadaIA(Base):
 
     `id` nasce com `gen_random_uuid()` no banco. Excluir a geração apaga
     as chamadas. As contagens e o custo são números, não o texto enviado
-    nem a resposta. `avisos_roteiro.id_chamada` aponta para esta tabela,
-    mas o modelo `AvisoRoteiro` ainda não existe.
+    nem a resposta. `id_chamada` em `avisos_roteiro` aponta para esta
+    tabela. Apagar a chamada esvazia essa coluna, sem apagar o aviso.
     """
 
     __tablename__ = "chamadas_ia"
@@ -94,3 +94,13 @@ class ChamadaIA(Base):
     data_inicio: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False)
     data_fim: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
     geracao: Mapped["Geracao"] = relationship(back_populates="chamadas")
+    avisos: Mapped[list["AvisoRoteiro"]] = relationship(
+        "AvisoRoteiro",
+        back_populates="chamada",
+        passive_deletes=True,
+    )
+
+
+from app.modelos import aviso_roteiro as _aviso_roteiro
+
+assert _aviso_roteiro.AvisoRoteiro.__tablename__ == "avisos_roteiro"

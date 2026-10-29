@@ -97,10 +97,17 @@ class Proposta(Base):
         uselist=False,
         passive_deletes=True,
     )
+    avisos: Mapped[list["AvisoRoteiro"]] = relationship(
+        "AvisoRoteiro",
+        back_populates="proposta",
+        passive_deletes=True,
+    )
 
 
+from app.modelos import aviso_roteiro as _aviso_roteiro
 from app.modelos import dia_roteiro as _dia_roteiro
 from app.modelos import geracao as _geracao
 
+assert _aviso_roteiro.AvisoRoteiro.__tablename__ == "avisos_roteiro"
 assert _dia_roteiro.DiaRoteiro.__tablename__ == "dias_roteiro"
 assert _geracao.Geracao.__tablename__ == "geracoes"

@@ -50,6 +50,7 @@ def test_base_e_declarativa_e_o_registro_declara_os_modelos_autorizados():
         "mensagens",
         "geracoes",
         "chamadas_ia",
+        "avisos_roteiro",
     }
 
 
