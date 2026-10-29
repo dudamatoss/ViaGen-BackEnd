@@ -26,8 +26,7 @@ class Viagem(Base):
     `id` nasce com `gen_random_uuid()` no banco. `id_do_usuario` aponta
     para o dono; excluir a conta apaga a viagem. `id_lugar_partida` aponta
     para `lugares` e o banco impede apagar esse lugar enquanto a viagem
-    o referencia. O modelo de `lugares` ainda não existe, então essa chave
-    fica só na restrição.
+    o referencia.
     """
 
     __tablename__ = "viagens"
@@ -91,6 +90,7 @@ class Viagem(Base):
         server_default=text("now()"),
     )
     usuario: Mapped["Usuario"] = relationship(back_populates="viagens")
+    lugar_partida: Mapped["Lugar | None"] = relationship(back_populates="viagens")
     destinos: Mapped[list["Destino"]] = relationship(
         "Destino",
         back_populates="viagem",
@@ -104,7 +104,9 @@ class Viagem(Base):
 
 
 from app.modelos import destino as _destino
+from app.modelos import lugar as _lugar
 from app.modelos import proposta as _proposta
 
 assert _destino.Destino.__tablename__ == "destinos"
+assert _lugar.Lugar.__tablename__ == "lugares"
 assert _proposta.Proposta.__tablename__ == "propostas"

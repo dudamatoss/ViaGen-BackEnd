@@ -23,8 +23,7 @@ class Destino(Base):
 
     `id` nasce com `gen_random_uuid()` no banco. Excluir a viagem apaga
     os destinos. `id_lugar` aponta para `lugares` e o banco impede apagar
-    esse lugar enquanto o destino o referencia. O modelo de `lugares`
-    ainda não existe, então essa chave fica só na restrição.
+    esse lugar enquanto o destino o referencia.
     """
 
     __tablename__ = "destinos"
@@ -63,3 +62,9 @@ class Destino(Base):
     nome_destino: Mapped[str] = mapped_column(Text, nullable=False)
     id_lugar: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     viagem: Mapped["Viagem"] = relationship(back_populates="destinos")
+    lugar: Mapped["Lugar | None"] = relationship(back_populates="destinos")
+
+
+from app.modelos import lugar as _lugar
+
+assert _lugar.Lugar.__tablename__ == "lugares"
