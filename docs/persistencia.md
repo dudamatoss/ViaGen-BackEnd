@@ -1,12 +1,12 @@
 # Persistência com SQLAlchemy
 
-A infraestrutura está em `app/persistencia.py`. Os modelos mapeados são `Usuario`, `Preferencia`, `Viagem`, `Destino`, `Proposta`, `DiaRoteiro`, `Parada` e `Lugar`. Trajeto e os demais ainda não têm modelo. A decisão da infraestrutura é a E3, de 24 de outubro de 2026.
+A infraestrutura está em `app/persistencia.py`. Os modelos mapeados são `Usuario`, `Preferencia`, `Viagem`, `Destino`, `Proposta`, `DiaRoteiro`, `Parada`, `Lugar` e `Trajeto`. Os demais ainda não têm modelo. A decisão da infraestrutura é a E3, de 24 de outubro de 2026.
 
 ## Onde os modelos vão ficar
 
 A classe `Base` é a base declarativa compartilhada. Cada entidade futura será uma subclasse dela, com o nome da tabela e das colunas iguais aos do banco `viagen`.
 
-`registrar_modelos()` é o único lugar que importa esses módulos. O ciclo de vida da aplicação chama essa função ao subir. Hoje o registro contém `usuarios`, `preferencias`, `viagens`, `destinos`, `propostas`, `dias_roteiro`, `paradas` e `lugares`.
+`registrar_modelos()` é o único lugar que importa esses módulos. O ciclo de vida da aplicação chama essa função ao subir. Hoje o registro contém `usuarios`, `preferencias`, `viagens`, `destinos`, `propostas`, `dias_roteiro`, `paradas`, `lugares` e `trajetos`.
 
 ## Sessão
 
@@ -85,7 +85,15 @@ O índice `indice_uma_proposta_atual_por_viagem` é único e parcial: vale para 
 
 `ordem_no_dia` é `integer` maior que zero e é única dentro do dia. `nome_da_parada`, `cidade` e `pais` são `text` obrigatórios. `hora_de_inicio` e `hora_de_fim` são `time` sem fuso, opcionais. O banco não compara as duas. `horario_visita` é `text`, padrão `ainda_nao_verificado`, e só aceita `ainda_nao_verificado`, `horario_desconhecido`, `dentro_do_horario` e `fora_do_horario`. `comentario` é `text` opcional.
 
-`id_lugar` referencia `lugares.id` com `ON DELETE RESTRICT` e tem o índice `indice_lugar_da_parada`. O relacionamento é `Parada.lugar` e `Lugar.paradas`. Apagar o lugar não apaga a parada: o banco recusa enquanto ela existir. Os trajetos entre paradas ainda não têm modelo.
+`id_lugar` referencia `lugares.id` com `ON DELETE RESTRICT` e tem o índice `indice_lugar_da_parada`. O relacionamento é `Parada.lugar` e `Lugar.paradas`. Apagar o lugar não apaga a parada: o banco recusa enquanto ela existir. Cada parada tem no máximo um trajeto de saída e um de chegada: `Parada.trajeto_saida` e `Parada.trajeto_chegada`.
+
+## Modelo `trajetos`
+
+`Trajeto` está em `app/modelos/trajeto.py`. A tabela já existe. O modelo não a cria.
+
+`id` é `uuid` com `gen_random_uuid()` no banco. `id_saida` e `id_chegada` referenciam `paradas.id` com `ON DELETE CASCADE` e `ON UPDATE NO ACTION`. As duas são obrigatórias, distintas e cada uma é única. Os pares são `Trajeto.parada_saida` com `Parada.trajeto_saida`, e `Trajeto.parada_chegada` com `Parada.trajeto_chegada`. O lado da parada usa `passive_deletes`.
+
+`transporte` é `text` opcional e não tem lista fechada. `distancia_em_metros` e `tempo_em_segundos` são `integer` opcionais, zero ou mais quando preenchidos. `servico` é `text` obrigatório, padrão `rotas_do_google`. `data_calculo` é `timestamptz` opcional. Não há coluna de custo, índice extra nem gatilho. O banco também não exige que as duas paradas sejam do mesmo dia nem que as ordens sejam consecutivas.
 
 ## Modelo `lugares`
 
@@ -110,4 +118,4 @@ python -m pytest
 
 Os testes de `tests/test_persistencia.py` não precisam do PostgreSQL. Eles conferem a base, a fábrica de sessões, o fechamento da sessão, o descarte do motor e o uso do psycopg sem abrir conexão.
 
-`tests/test_persistencia_integracao.py` executa `SELECT 1` pela sessão no banco local `viagen`. `tests/test_usuario_integracao.py`, `tests/test_preferencia_integracao.py`, `tests/test_viagem_integracao.py`, `tests/test_destino_integracao.py`, `tests/test_proposta_integracao.py`, `tests/test_dia_roteiro_integracao.py`, `tests/test_parada_integracao.py` e `tests/test_lugar_integracao.py` comparam o mapeamento com o catálogo. Nenhum deles grava registros. Precisam do PostgreSQL no ar.
+`tests/test_persistencia_integracao.py` executa `SELECT 1` pela sessão no banco local `viagen`. `tests/test_usuario_integracao.py`, `tests/test_preferencia_integracao.py`, `tests/test_viagem_integracao.py`, `tests/test_destino_integracao.py`, `tests/test_proposta_integracao.py`, `tests/test_dia_roteiro_integracao.py`, `tests/test_parada_integracao.py`, `tests/test_lugar_integracao.py` e `tests/test_trajeto_integracao.py` comparam o mapeamento com o catálogo. Nenhum deles grava registros. Precisam do PostgreSQL no ar.

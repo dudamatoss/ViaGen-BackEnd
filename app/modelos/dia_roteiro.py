@@ -24,7 +24,7 @@ class DiaRoteiro(Base):
 
     `id` nasce com `gen_random_uuid()` no banco. Excluir a proposta apaga
     os dias. O dia é identificado pelo número e pela data, ambos únicos
-    dentro da proposta. Os trajetos entre paradas ainda não têm modelo.
+    dentro da proposta.
     """
 
     __tablename__ = "dias_roteiro"

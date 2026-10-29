@@ -27,6 +27,7 @@ class Parada(Base):
     paradas. `hora_de_inicio` e `hora_de_fim` são relógios sem fuso. O
     banco não compara um com o outro. `id_lugar` aponta para `lugares`
     e o banco impede apagar esse lugar enquanto a parada o referencia.
+    Cada parada tem no máximo um trajeto de saída e um de chegada.
     """
 
     __tablename__ = "paradas"
@@ -78,8 +79,22 @@ class Parada(Base):
     comentario: Mapped[str | None] = mapped_column(Text)
     dia: Mapped["DiaRoteiro"] = relationship(back_populates="paradas")
     lugar: Mapped["Lugar | None"] = relationship(back_populates="paradas")
+    trajeto_saida: Mapped["Trajeto | None"] = relationship(
+        "Trajeto",
+        foreign_keys="Trajeto.id_saida",
+        back_populates="parada_saida",
+        passive_deletes=True,
+    )
+    trajeto_chegada: Mapped["Trajeto | None"] = relationship(
+        "Trajeto",
+        foreign_keys="Trajeto.id_chegada",
+        back_populates="parada_chegada",
+        passive_deletes=True,
+    )
 
 
 from app.modelos import lugar as _lugar
+from app.modelos import trajeto as _trajeto
 
 assert _lugar.Lugar.__tablename__ == "lugares"
+assert _trajeto.Trajeto.__tablename__ == "trajetos"

@@ -36,6 +36,7 @@ def registrar_modelos() -> None:
     from app.modelos import parada as _parada
     from app.modelos import preferencia as _preferencia
     from app.modelos import proposta as _proposta
+    from app.modelos import trajeto as _trajeto
     from app.modelos import usuario as _usuario
     from app.modelos import viagem as _viagem
 
@@ -55,6 +56,8 @@ def registrar_modelos() -> None:
         raise RuntimeError("o modelo Parada deixou de apontar para paradas")
     if _lugar.Lugar.__tablename__ != "lugares":
         raise RuntimeError("o modelo Lugar deixou de apontar para lugares")
+    if _trajeto.Trajeto.__tablename__ != "trajetos":
+        raise RuntimeError("o modelo Trajeto deixou de apontar para trajetos")
 
 
 def url_do_banco(configuracao: Configuracao) -> URL:

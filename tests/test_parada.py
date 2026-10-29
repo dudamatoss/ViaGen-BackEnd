@@ -128,7 +128,12 @@ def test_campos_ordem_horarios_e_unicidade():
 def test_relacionamento_com_o_dia_e_uma_lista():
     registrar_modelos()
 
-    assert set(Parada.__mapper__.relationships.keys()) == {"dia", "lugar"}
+    assert set(Parada.__mapper__.relationships.keys()) == {
+        "dia",
+        "lugar",
+        "trajeto_saida",
+        "trajeto_chegada",
+    }
     ida = DiaRoteiro.__mapper__.relationships["paradas"]
     volta = Parada.__mapper__.relationships["dia"]
     assert ida.uselist is True
