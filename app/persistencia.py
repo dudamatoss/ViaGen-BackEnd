@@ -32,6 +32,7 @@ def registrar_modelos() -> None:
 
     from app.modelos import destino as _destino
     from app.modelos import dia_roteiro as _dia_roteiro
+    from app.modelos import parada as _parada
     from app.modelos import preferencia as _preferencia
     from app.modelos import proposta as _proposta
     from app.modelos import usuario as _usuario
@@ -49,6 +50,8 @@ def registrar_modelos() -> None:
         raise RuntimeError("o modelo Proposta deixou de apontar para propostas")
     if _dia_roteiro.DiaRoteiro.__tablename__ != "dias_roteiro":
         raise RuntimeError("o modelo DiaRoteiro deixou de apontar para dias_roteiro")
+    if _parada.Parada.__tablename__ != "paradas":
+        raise RuntimeError("o modelo Parada deixou de apontar para paradas")
 
 
 def url_do_banco(configuracao: Configuracao) -> URL:

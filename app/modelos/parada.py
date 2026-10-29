@@ -1,0 +1,80 @@
+"""Mapeamento da tabela `paradas`. Não cria a tabela."""
+
+import uuid
+from datetime import time
+
+from sqlalchemy import (
+    CheckConstraint,
+    ForeignKeyConstraint,
+    Index,
+    Integer,
+    PrimaryKeyConstraint,
+    Text,
+    Time,
+    UniqueConstraint,
+    text,
+)
+from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.persistencia import Base
+
+
+class Parada(Base):
+    """Atividade de um dia do roteiro.
+
+    `id` nasce com `gen_random_uuid()` no banco. Excluir o dia apaga as
+    paradas. `hora_de_inicio` e `hora_de_fim` são relógios sem fuso. O
+    banco não compara um com o outro. `id_lugar` aponta para `lugares`;
+    o modelo de lugar ainda não existe, então essa chave fica só na
+    restrição.
+    """
+
+    __tablename__ = "paradas"
+    __table_args__ = (
+        PrimaryKeyConstraint("id", name="paradas_pkey"),
+        ForeignKeyConstraint(
+            ["id_do_dia"],
+            ["dias_roteiro.id"],
+            name="paradas_id_do_dia_fkey",
+            onupdate="NO ACTION",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["id_lugar"],
+            ["lugares.id"],
+            name="paradas_id_lugar_fkey",
+            onupdate="NO ACTION",
+            ondelete="RESTRICT",
+        ),
+        CheckConstraint("ordem_no_dia > 0", name="paradas_ordem"),
+        CheckConstraint(
+            "horario_visita IN ("
+            "'ainda_nao_verificado', 'horario_desconhecido', "
+            "'dentro_do_horario', 'fora_do_horario')",
+            name="paradas_horario",
+        ),
+        UniqueConstraint("id_do_dia", "ordem_no_dia", name="indice_unico_ordem_no_dia"),
+        Index("indice_lugar_da_parada", text("id_lugar")),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        server_default=text("gen_random_uuid()"),
+    )
+    id_do_dia: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    ordem_no_dia: Mapped[int] = mapped_column(Integer, nullable=False)
+    id_lugar: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    nome_da_parada: Mapped[str] = mapped_column(Text, nullable=False)
+    cidade: Mapped[str] = mapped_column(Text, nullable=False)
+    pais: Mapped[str] = mapped_column(Text, nullable=False)
+    hora_de_inicio: Mapped[time | None] = mapped_column(Time(timezone=False))
+    hora_de_fim: Mapped[time | None] = mapped_column(Time(timezone=False))
+    horario_visita: Mapped[str] = mapped_column(
+        Text,
+        nullable=False,
+        server_default=text("'ainda_nao_verificado'"),
+    )
+    comentario: Mapped[str | None] = mapped_column(Text)
+    dia: Mapped["DiaRoteiro"] = relationship(back_populates="paradas")

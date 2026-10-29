@@ -24,7 +24,7 @@ class DiaRoteiro(Base):
 
     `id` nasce com `gen_random_uuid()` no banco. Excluir a proposta apaga
     os dias. O dia é identificado pelo número e pela data, ambos únicos
-    dentro da proposta. As paradas ainda não têm modelo.
+    dentro da proposta. Os trajetos entre paradas ainda não têm modelo.
     """
 
     __tablename__ = "dias_roteiro"
@@ -52,3 +52,13 @@ class DiaRoteiro(Base):
     data_dia: Mapped[date] = mapped_column(Date, nullable=False)
     titulo_do_dia: Mapped[str | None] = mapped_column(Text)
     proposta: Mapped["Proposta"] = relationship(back_populates="dias")
+    paradas: Mapped[list["Parada"]] = relationship(
+        "Parada",
+        back_populates="dia",
+        passive_deletes=True,
+    )
+
+
+from app.modelos import parada as _parada
+
+assert _parada.Parada.__tablename__ == "paradas"

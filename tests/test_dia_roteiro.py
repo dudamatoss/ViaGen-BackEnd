@@ -95,7 +95,7 @@ def test_numero_data_titulo_e_unicidade():
 def test_relacionamento_com_a_proposta_e_uma_lista():
     registrar_modelos()
 
-    assert set(DiaRoteiro.__mapper__.relationships.keys()) == {"proposta"}
+    assert set(DiaRoteiro.__mapper__.relationships.keys()) == {"proposta", "paradas"}
     ida = Proposta.__mapper__.relationships["dias"]
     volta = DiaRoteiro.__mapper__.relationships["proposta"]
     assert ida.uselist is True
