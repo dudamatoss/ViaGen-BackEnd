@@ -96,8 +96,15 @@ class Viagem(Base):
         back_populates="viagem",
         passive_deletes=True,
     )
+    propostas: Mapped[list["Proposta"]] = relationship(
+        "Proposta",
+        back_populates="viagem",
+        passive_deletes=True,
+    )
 
 
 from app.modelos import destino as _destino
+from app.modelos import proposta as _proposta
 
 assert _destino.Destino.__tablename__ == "destinos"
+assert _proposta.Proposta.__tablename__ == "propostas"

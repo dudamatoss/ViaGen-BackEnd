@@ -36,7 +36,13 @@ def test_base_e_declarativa_e_o_registro_declara_os_modelos_autorizados():
     registrar_modelos()
 
     assert issubclass(Base, DeclarativeBase)
-    assert set(Base.metadata.tables) == {"usuarios", "preferencias", "viagens", "destinos"}
+    assert set(Base.metadata.tables) == {
+        "usuarios",
+        "preferencias",
+        "viagens",
+        "destinos",
+        "propostas",
+    }
 
 
 def test_url_usa_o_driver_psycopg_e_omite_senha_vazia():
