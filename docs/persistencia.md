@@ -1,12 +1,12 @@
 # Persistência com SQLAlchemy
 
-A infraestrutura está em `app/persistencia.py`. Os modelos mapeados são `Usuario`, `Preferencia`, `Viagem`, `Destino`, `Proposta`, `DiaRoteiro`, `Parada`, `Lugar`, `Trajeto`, `Conversa`, `Mensagem` e `Geracao`. Os demais ainda não têm modelo. A decisão da infraestrutura é a E3, de 24 de outubro de 2026.
+A infraestrutura está em `app/persistencia.py`. Os modelos mapeados são `Usuario`, `Preferencia`, `Viagem`, `Destino`, `Proposta`, `DiaRoteiro`, `Parada`, `Lugar`, `Trajeto`, `Conversa`, `Mensagem`, `Geracao` e `ChamadaIA`. Os demais ainda não têm modelo. A decisão da infraestrutura é a E3, de 24 de outubro de 2026.
 
 ## Onde os modelos vão ficar
 
 A classe `Base` é a base declarativa compartilhada. Cada entidade futura será uma subclasse dela, com o nome da tabela e das colunas iguais aos do banco `viagen`.
 
-`registrar_modelos()` é o único lugar que importa esses módulos. O ciclo de vida da aplicação chama essa função ao subir. Hoje o registro contém `usuarios`, `preferencias`, `viagens`, `destinos`, `propostas`, `dias_roteiro`, `paradas`, `lugares`, `trajetos`, `conversas`, `mensagens` e `geracoes`.
+`registrar_modelos()` é o único lugar que importa esses módulos. O ciclo de vida da aplicação chama essa função ao subir. Hoje o registro contém `usuarios`, `preferencias`, `viagens`, `destinos`, `propostas`, `dias_roteiro`, `paradas`, `lugares`, `trajetos`, `conversas`, `mensagens`, `geracoes` e `chamadas_ia`.
 
 ## Sessão
 
@@ -129,7 +129,19 @@ A tabela `mensagens` não aponta para `geracoes`. Quem aponta para ela é `gerac
 
 `id_mensagem` é opcional. `id_proposta_gerada` também é opcional, referencia `propostas.id` com `ON DELETE SET NULL` e é única na restrição `indice_unica_proposta_gerada`. Várias tentativas podem ficar sem proposta, porque o PostgreSQL aceita mais de um nulo nessa unicidade. Cada proposta produzida aparece em no máximo uma tentativa: `Proposta.geracao` e `Geracao.proposta_gerada`.
 
-O índice `indice_geracoes_da_viagem_por_data` ordena `(id_da_viagem, data_pedido DESC)`. `indice_geracoes_em_aberto` é parcial e cobre `pendente` e `em_andamento`. `indice_mensagem_da_geracao` indexa `id_mensagem`. Não há gatilho nem coluna com o texto enviado à IA. As chamadas de cada tentativa ainda não têm modelo.
+O índice `indice_geracoes_da_viagem_por_data` ordena `(id_da_viagem, data_pedido DESC)`. `indice_geracoes_em_aberto` é parcial e cobre `pendente` e `em_andamento`. `indice_mensagem_da_geracao` indexa `id_mensagem`. Não há gatilho nem coluna com o texto enviado à IA. Uma tentativa tem zero ou mais chamadas: `Geracao.chamadas` e `ChamadaIA.geracao`. O lado da geração usa `passive_deletes`.
+
+## Modelo `chamadas_ia`
+
+`ChamadaIA` está em `app/modelos/chamada_ia.py`. A tabela já existe. O modelo não a cria.
+
+`id` é `uuid` com `gen_random_uuid()` no banco. `id_geracao` referencia `geracoes.id` com `ON DELETE CASCADE` e `ON UPDATE NO ACTION`. `ordem_da_chamada` é `integer` maior que zero e é única dentro da geração, na restrição `indice_unico_ordem_da_chamada`.
+
+`fornecedor`, `modelo`, `motivo` e `resultado` são `text` obrigatórios. `motivo` só aceita `extrair_dados`, `gerar_roteiro` e `corrigir_roteiro`. `resultado` só aceita `concluida`, `falhou` e `recusada`. `esforco`, `modo_de_raciocinio` e `codigo_erro` são `text` opcionais. `texto_enviado_para_ia`, `texto_reusado` e `texto_resposta` são `integer` opcionais, zero ou mais quando preenchidos. São contagens, não o texto da chamada. `custo_dolar` é `numeric(12,6)` opcional, zero ou mais quando preenchido.
+
+`data_inicio` é `timestamptz` obrigatório e não tem padrão. `data_fim` é `timestamptz` opcional. O índice `indice_chamadas_por_data_inicio` cobre `data_inicio`. Não há gatilho.
+
+A tabela `chamadas_ia` não aponta para `avisos_roteiro`. Quem aponta para ela é `avisos_roteiro.id_chamada`, opcional e com `ON DELETE SET NULL`. O modelo `AvisoRoteiro` ainda não existe, então essa ligação fica só no banco.
 
 ## Por que o ORM não cria as tabelas
 
@@ -146,4 +158,4 @@ python -m pytest
 
 Os testes de `tests/test_persistencia.py` não precisam do PostgreSQL. Eles conferem a base, a fábrica de sessões, o fechamento da sessão, o descarte do motor e o uso do psycopg sem abrir conexão.
 
-`tests/test_persistencia_integracao.py` executa `SELECT 1` pela sessão no banco local `viagen`. `tests/test_usuario_integracao.py`, `tests/test_preferencia_integracao.py`, `tests/test_viagem_integracao.py`, `tests/test_destino_integracao.py`, `tests/test_proposta_integracao.py`, `tests/test_dia_roteiro_integracao.py`, `tests/test_parada_integracao.py`, `tests/test_lugar_integracao.py`, `tests/test_trajeto_integracao.py`, `tests/test_conversa_integracao.py`, `tests/test_mensagem_integracao.py` e `tests/test_geracao_integracao.py` comparam o mapeamento com o catálogo. Nenhum deles grava registros. Precisam do PostgreSQL no ar.
+`tests/test_persistencia_integracao.py` executa `SELECT 1` pela sessão no banco local `viagen`. `tests/test_usuario_integracao.py`, `tests/test_preferencia_integracao.py`, `tests/test_viagem_integracao.py`, `tests/test_destino_integracao.py`, `tests/test_proposta_integracao.py`, `tests/test_dia_roteiro_integracao.py`, `tests/test_parada_integracao.py`, `tests/test_lugar_integracao.py`, `tests/test_trajeto_integracao.py`, `tests/test_conversa_integracao.py`, `tests/test_mensagem_integracao.py`, `tests/test_geracao_integracao.py` e `tests/test_chamada_ia_integracao.py` comparam o mapeamento com o catálogo. Nenhum deles grava registros. Precisam do PostgreSQL no ar.

@@ -164,6 +164,7 @@ def test_relacionamentos_respeitam_cascata_e_set_null():
         "viagem",
         "mensagem",
         "proposta_gerada",
+        "chamadas",
     }
     viagem = Geracao.__mapper__.relationships["viagem"]
     mensagem = Geracao.__mapper__.relationships["mensagem"]

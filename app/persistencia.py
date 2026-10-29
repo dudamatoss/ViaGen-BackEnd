@@ -30,6 +30,7 @@ def registrar_modelos() -> None:
     O import é o registro. Não cria tabela.
     """
 
+    from app.modelos import chamada_ia as _chamada_ia
     from app.modelos import conversa as _conversa
     from app.modelos import destino as _destino
     from app.modelos import dia_roteiro as _dia_roteiro
@@ -67,6 +68,8 @@ def registrar_modelos() -> None:
         raise RuntimeError("o modelo Mensagem deixou de apontar para mensagens")
     if _geracao.Geracao.__tablename__ != "geracoes":
         raise RuntimeError("o modelo Geracao deixou de apontar para geracoes")
+    if _chamada_ia.ChamadaIA.__tablename__ != "chamadas_ia":
+        raise RuntimeError("o modelo ChamadaIA deixou de apontar para chamadas_ia")
 
 
 def url_do_banco(configuracao: Configuracao) -> URL:

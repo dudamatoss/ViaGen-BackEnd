@@ -25,7 +25,7 @@ class Geracao(Base):
     tentativa. `id_mensagem` e `id_proposta_gerada` são opcionais: apagar
     a mensagem ou a proposta esvazia a coluna, sem apagar a tentativa.
     Cada proposta aparece em no máximo uma geração. Não guarda o texto
-    enviado à IA. As chamadas dessa tentativa ainda não têm modelo.
+    enviado à IA. Excluir a tentativa apaga as chamadas.
     """
 
     __tablename__ = "geracoes"
@@ -100,3 +100,13 @@ class Geracao(Base):
     viagem: Mapped["Viagem"] = relationship(back_populates="geracoes")
     mensagem: Mapped["Mensagem | None"] = relationship(back_populates="geracoes")
     proposta_gerada: Mapped["Proposta | None"] = relationship(back_populates="geracao")
+    chamadas: Mapped[list["ChamadaIA"]] = relationship(
+        "ChamadaIA",
+        back_populates="geracao",
+        passive_deletes=True,
+    )
+
+
+from app.modelos import chamada_ia as _chamada_ia
+
+assert _chamada_ia.ChamadaIA.__tablename__ == "chamadas_ia"
