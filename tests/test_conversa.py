@@ -82,7 +82,7 @@ def test_as_datas_nascem_no_banco_e_nao_se_atualizam_sozinhas():
 def test_relacionamento_e_no_maximo_uma_conversa_por_viagem():
     registrar_modelos()
 
-    assert set(Conversa.__mapper__.relationships.keys()) == {"viagem"}
+    assert set(Conversa.__mapper__.relationships.keys()) == {"viagem", "mensagens"}
     volta = Conversa.__mapper__.relationships["viagem"]
     ida = Viagem.__mapper__.relationships["conversa"]
     assert volta.uselist is False

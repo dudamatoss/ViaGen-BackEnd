@@ -20,7 +20,7 @@ class Conversa(Base):
 
     `id` nasce com `gen_random_uuid()` no banco. `id_da_viagem` é único,
     então cada viagem tem no máximo uma conversa. Excluir a viagem apaga
-    a conversa. As mensagens ainda não têm modelo.
+    a conversa. Excluir a conversa apaga as mensagens.
     """
 
     __tablename__ = "conversas"
@@ -53,3 +53,13 @@ class Conversa(Base):
         server_default=text("now()"),
     )
     viagem: Mapped["Viagem"] = relationship(back_populates="conversa")
+    mensagens: Mapped[list["Mensagem"]] = relationship(
+        "Mensagem",
+        back_populates="conversa",
+        passive_deletes=True,
+    )
+
+
+from app.modelos import mensagem as _mensagem
+
+assert _mensagem.Mensagem.__tablename__ == "mensagens"
