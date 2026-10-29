@@ -5,7 +5,7 @@ from datetime import datetime
 
 from sqlalchemy import Index, PrimaryKeyConstraint, Text, text
 from sqlalchemy.dialects.postgresql import TIMESTAMP, UUID
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.persistencia import Base
 
@@ -48,3 +48,14 @@ class Usuario(Base):
         nullable=False,
         server_default=text("now()"),
     )
+    preferencia: Mapped["Preferencia | None"] = relationship(
+        "Preferencia",
+        back_populates="usuario",
+        uselist=False,
+        passive_deletes=True,
+    )
+
+
+from app.modelos import preferencia as _preferencia
+
+assert _preferencia.Preferencia.__tablename__ == "preferencias"

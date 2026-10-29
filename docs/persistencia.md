@@ -1,12 +1,12 @@
 # Persistência com SQLAlchemy
 
-A infraestrutura está em `app/persistencia.py`. Não há modelo de usuário, viagem ou roteiro. A decisão é a E3, de 24 de outubro de 2026.
+A infraestrutura está em `app/persistencia.py`. Os modelos mapeados são `Usuario` e `Preferencia`. Viagem e roteiro ainda não têm modelo. A decisão da infraestrutura é a E3, de 24 de outubro de 2026.
 
 ## Onde os modelos vão ficar
 
 A classe `Base` é a base declarativa compartilhada. Cada entidade futura será uma subclasse dela, com o nome da tabela e das colunas iguais aos do banco `viagen`.
 
-`registrar_modelos()` é o único lugar que vai importar esses módulos. O ciclo de vida da aplicação chama essa função ao subir. Hoje ela não declara tabela.
+`registrar_modelos()` é o único lugar que importa esses módulos. O ciclo de vida da aplicação chama essa função ao subir. Hoje o registro contém `usuarios` e `preferencias`.
 
 ## Sessão
 
@@ -21,6 +21,23 @@ O motor usa `Configuracao`, as variáveis `VIAGEN_BANCO_*` e o dialeto `postgres
 O pool do SQLAlchemy fica desligado, com `NullPool`. Cada uso abre uma conexão e a fecha, como `app/banco.py` já faz na verificação. O tempo limite continua sendo os 5 segundos de `TEMPO_LIMITE_SEGUNDOS`. Senha vazia não é enviada.
 
 `app/banco.py` segue responsável por `SELECT 1` na verificação. `GET /health` não consulta o banco.
+
+## Modelo `preferencias`
+
+`Preferencia` está em `app/modelos/preferencia.py`. A tabela já existe. O modelo não a cria.
+
+| Coluna | No modelo |
+| --- | --- |
+| `id_do_usuario` | `uuid`, chave primária e chave estrangeira de `usuarios.id`. Sem `gen_random_uuid()`: o valor é o id da conta |
+| `estilo_de_viagem` | `text`, opcional. `CHECK` `preferencias_estilo`: `relaxante`, `equilibrado`, `aventureiro`, `cultural`, `luxo`, `economico`, ou nulo |
+| `tipo_de_acomodacao` | `text`, opcional. `CHECK` `preferencias_acomodacao`: `hotel`, `hostel`, `apartamento`, `pousada`, `resort`, ou nulo |
+| `interesses` | `text`, opcional, livre |
+| `destinos_que_quer_evitar` | `text`, opcional, livre |
+| `data_atualizacao` | `timestamptz`, obrigatório, padrão `now()` só na inserção |
+
+O relacionamento é um par: `Usuario.preferencia` e `Preferencia.usuario`. Uma conta tem zero ou uma preferência. A exclusão em cascata é a regra do PostgreSQL, `ON DELETE CASCADE` e `ON UPDATE NO ACTION`. O lado da conta usa `passive_deletes`, para o ORM deixar essa exclusão com o banco. Não há segundo relacionamento.
+
+O `CHECK` vale no PostgreSQL. O modelo registra o mesmo contrato e não converte rótulos da tela, como Relaxante ou Econômico. Não há gatilho: uma alteração da linha não muda `data_atualizacao` sozinha. Não há índice além de `preferencias_pkey`.
 
 ## Por que o ORM não cria as tabelas
 
@@ -37,4 +54,4 @@ python -m pytest
 
 Os testes de `tests/test_persistencia.py` não precisam do PostgreSQL. Eles conferem a base, a fábrica de sessões, o fechamento da sessão, o descarte do motor e o uso do psycopg sem abrir conexão.
 
-`tests/test_persistencia_integracao.py` executa `SELECT 1` pela sessão no banco local `viagen`. Não grava registros. Precisa do PostgreSQL no ar.
+`tests/test_persistencia_integracao.py` executa `SELECT 1` pela sessão no banco local `viagen`. `tests/test_usuario_integracao.py` e `tests/test_preferencia_integracao.py` comparam o mapeamento com o catálogo. Nenhum deles grava registros. Precisam do PostgreSQL no ar.
