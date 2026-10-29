@@ -1,12 +1,12 @@
 # Persistência com SQLAlchemy
 
-A infraestrutura está em `app/persistencia.py`. Os modelos mapeados são `Usuario`, `Preferencia`, `Viagem`, `Destino` e `Proposta`. O roteiro dia a dia ainda não tem modelo. A decisão da infraestrutura é a E3, de 24 de outubro de 2026.
+A infraestrutura está em `app/persistencia.py`. Os modelos mapeados são `Usuario`, `Preferencia`, `Viagem`, `Destino`, `Proposta` e `DiaRoteiro`. Parada e os demais ainda não têm modelo. A decisão da infraestrutura é a E3, de 24 de outubro de 2026.
 
 ## Onde os modelos vão ficar
 
 A classe `Base` é a base declarativa compartilhada. Cada entidade futura será uma subclasse dela, com o nome da tabela e das colunas iguais aos do banco `viagen`.
 
-`registrar_modelos()` é o único lugar que importa esses módulos. O ciclo de vida da aplicação chama essa função ao subir. Hoje o registro contém `usuarios`, `preferencias`, `viagens`, `destinos` e `propostas`.
+`registrar_modelos()` é o único lugar que importa esses módulos. O ciclo de vida da aplicação chama essa função ao subir. Hoje o registro contém `usuarios`, `preferencias`, `viagens`, `destinos`, `propostas` e `dias_roteiro`.
 
 ## Sessão
 
@@ -67,7 +67,15 @@ O `CHECK` vale no PostgreSQL. O modelo registra o mesmo contrato e não converte
 
 `numero_da_proposta` é `integer` maior que zero. O par `(id_da_viagem, numero_da_proposta)` é único. `status_exibicao` é `text`, padrão `rascunho`, e só aceita `rascunho`, `aprovado`, `aprovado_com_ressalvas` e `bloqueado`. `atual` é `boolean`, padrão `false`. Ele só pode ser verdadeiro quando o status é `aprovado` ou `aprovado_com_ressalvas`.
 
-O índice `indice_uma_proposta_atual_por_viagem` é único e parcial: vale para `(id_da_viagem) WHERE atual`. Assim o banco aceita várias propostas com `atual` falso e no máximo uma com `atual` verdadeiro por viagem. `data_inicio` é `date`. `quantidade_de_dias` é `integer` maior que zero. `data_criacao` usa `now()` só na inserção. Os dias do roteiro ainda não têm modelo.
+O índice `indice_uma_proposta_atual_por_viagem` é único e parcial: vale para `(id_da_viagem) WHERE atual`. Assim o banco aceita várias propostas com `atual` falso e no máximo uma com `atual` verdadeiro por viagem. `data_inicio` é `date`. `quantidade_de_dias` é `integer` maior que zero. `data_criacao` usa `now()` só na inserção.
+
+## Modelo `dias_roteiro`
+
+`DiaRoteiro` está em `app/modelos/dia_roteiro.py`. A tabela já existe. O modelo não a cria.
+
+`id` é `uuid` com `gen_random_uuid()` no banco. `id_proposta` referencia `propostas.id` com `ON DELETE CASCADE` e `ON UPDATE NO ACTION`. Uma proposta tem zero ou mais dias: `Proposta.dias` e `DiaRoteiro.proposta`. O lado da proposta usa `passive_deletes`.
+
+`numero_do_dia` é `integer` maior que zero. `data_dia` é `date`. Os dois são obrigatórios e cada um é único dentro da proposta, nas restrições `indice_unico_numero_do_dia` e `indice_unico_data_do_dia`. `titulo_do_dia` é `text` opcional. Não há outro índice nem gatilho. As paradas ainda não têm modelo.
 
 ## Por que o ORM não cria as tabelas
 
@@ -84,4 +92,4 @@ python -m pytest
 
 Os testes de `tests/test_persistencia.py` não precisam do PostgreSQL. Eles conferem a base, a fábrica de sessões, o fechamento da sessão, o descarte do motor e o uso do psycopg sem abrir conexão.
 
-`tests/test_persistencia_integracao.py` executa `SELECT 1` pela sessão no banco local `viagen`. `tests/test_usuario_integracao.py`, `tests/test_preferencia_integracao.py`, `tests/test_viagem_integracao.py`, `tests/test_destino_integracao.py` e `tests/test_proposta_integracao.py` comparam o mapeamento com o catálogo. Nenhum deles grava registros. Precisam do PostgreSQL no ar.
+`tests/test_persistencia_integracao.py` executa `SELECT 1` pela sessão no banco local `viagen`. `tests/test_usuario_integracao.py`, `tests/test_preferencia_integracao.py`, `tests/test_viagem_integracao.py`, `tests/test_destino_integracao.py`, `tests/test_proposta_integracao.py` e `tests/test_dia_roteiro_integracao.py` comparam o mapeamento com o catálogo. Nenhum deles grava registros. Precisam do PostgreSQL no ar.

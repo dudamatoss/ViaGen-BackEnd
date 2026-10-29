@@ -130,7 +130,7 @@ def test_indice_parcial_permite_uma_proposta_atual_por_viagem():
 def test_relacionamento_com_a_viagem_e_uma_lista():
     registrar_modelos()
 
-    assert set(Proposta.__mapper__.relationships.keys()) == {"viagem"}
+    assert set(Proposta.__mapper__.relationships.keys()) == {"viagem", "dias"}
     ida = Viagem.__mapper__.relationships["propostas"]
     volta = Proposta.__mapper__.relationships["viagem"]
     assert ida.uselist is True

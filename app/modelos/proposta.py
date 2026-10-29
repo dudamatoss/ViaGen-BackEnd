@@ -27,8 +27,8 @@ class Proposta(Base):
     `id` nasce com `gen_random_uuid()` no banco. Excluir a viagem apaga
     as propostas. `atual` marca a proposta que aparece na lista. O índice
     parcial `indice_uma_proposta_atual_por_viagem` permite no máximo uma
-    linha com `atual` verdadeiro por viagem. Os dias do roteiro ainda não
-    têm modelo.
+    linha com `atual` verdadeiro por viagem. As paradas de cada dia ainda
+    não têm modelo.
     """
 
     __tablename__ = "propostas"
@@ -86,3 +86,13 @@ class Proposta(Base):
         server_default=text("now()"),
     )
     viagem: Mapped["Viagem"] = relationship(back_populates="propostas")
+    dias: Mapped[list["DiaRoteiro"]] = relationship(
+        "DiaRoteiro",
+        back_populates="proposta",
+        passive_deletes=True,
+    )
+
+
+from app.modelos import dia_roteiro as _dia_roteiro
+
+assert _dia_roteiro.DiaRoteiro.__tablename__ == "dias_roteiro"
