@@ -107,7 +107,11 @@ def test_data_atualizacao_so_tem_padrao_de_insercao():
 def test_relacionamento_e_um_par_opcional():
     registrar_modelos()
 
-    assert set(Usuario.__mapper__.relationships.keys()) == {"preferencia", "viagens"}
+    assert set(Usuario.__mapper__.relationships.keys()) == {
+        "preferencia",
+        "viagens",
+        "notificacao",
+    }
     assert set(Preferencia.__mapper__.relationships.keys()) == {"usuario"}
     ida = Usuario.__mapper__.relationships["preferencia"]
     volta = Preferencia.__mapper__.relationships["usuario"]

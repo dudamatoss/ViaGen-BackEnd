@@ -1,6 +1,6 @@
 # Ambiente Python
 
-Preparado em 21 de outubro de 2026. A aplicação está em `app/main.py`. A infraestrutura do ORM está em `app/persistencia.py`. Os modelos de entidade são `Usuario`, `Preferencia`, `Viagem`, `Destino`, `Proposta`, `DiaRoteiro`, `Parada`, `Lugar`, `Trajeto`, `Conversa`, `Mensagem`, `Geracao`, `ChamadaIA` e `AvisoRoteiro`. Não há endpoint de negócio.
+Preparado em 21 de outubro de 2026. A aplicação está em `app/main.py`. A infraestrutura do ORM está em `app/persistencia.py`. Os modelos de entidade são `Usuario`, `Preferencia`, `Notificacao`, `Viagem`, `Destino`, `Proposta`, `DiaRoteiro`, `Parada`, `Lugar`, `Trajeto`, `Conversa`, `Mensagem`, `Geracao`, `ChamadaIA` e `AvisoRoteiro`. Não há endpoint de negócio.
 
 ## Versões
 

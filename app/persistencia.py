@@ -38,6 +38,7 @@ def registrar_modelos() -> None:
     from app.modelos import geracao as _geracao
     from app.modelos import lugar as _lugar
     from app.modelos import mensagem as _mensagem
+    from app.modelos import notificacao as _notificacao
     from app.modelos import parada as _parada
     from app.modelos import preferencia as _preferencia
     from app.modelos import proposta as _proposta
@@ -49,6 +50,8 @@ def registrar_modelos() -> None:
         raise RuntimeError("o modelo Usuario deixou de apontar para usuarios")
     if _preferencia.Preferencia.__tablename__ != "preferencias":
         raise RuntimeError("o modelo Preferencia deixou de apontar para preferencias")
+    if _notificacao.Notificacao.__tablename__ != "notificacoes":
+        raise RuntimeError("o modelo Notificacao deixou de apontar para notificacoes")
     if _viagem.Viagem.__tablename__ != "viagens":
         raise RuntimeError("o modelo Viagem deixou de apontar para viagens")
     if _destino.Destino.__tablename__ != "destinos":
