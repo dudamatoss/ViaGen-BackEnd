@@ -63,7 +63,7 @@ O `CHECK` vale no PostgreSQL. O modelo registra o mesmo contrato e não converte
 
 `id` é `uuid` com `gen_random_uuid()` no banco. `id_do_usuario` referencia `usuarios.id` com `ON DELETE CASCADE` e `ON UPDATE NO ACTION`. Uma conta tem zero ou mais viagens: `Usuario.viagens` e `Viagem.usuario`. O lado da conta usa `passive_deletes`.
 
-`id_lugar_partida` referencia `lugares.id` com `ON DELETE RESTRICT`. O modelo `Lugar` ainda não existe, então essa ligação fica na chave estrangeira, sem relacionamento ORM.
+`id_lugar_partida` referencia `lugares.id` com `ON DELETE RESTRICT`. O par é `Viagem.lugar_partida` e `Lugar.viagens`. O lado do lugar usa `passive_deletes="all"`.
 
 `quantidade_de_dias` e `quantidade_de_viajantes` são `integer` maiores que zero. `data_de_inicio` é `date`. `faixa_de_orcamento` aceita `nao_definido`, `ate_3000`, `de_3000_a_5000`, `de_5000_a_8000`, `de_8000_a_12000` e `acima_12000`. `moeda` é `char(3)`, padrão `BRL`. O PostgreSQL grava esse padrão como `'BRL'::bpchar`.
 
@@ -75,7 +75,7 @@ O `CHECK` vale no PostgreSQL. O modelo registra o mesmo contrato e não converte
 
 `id` é `uuid` com `gen_random_uuid()` no banco. `id_da_viagem` referencia `viagens.id` com `ON DELETE CASCADE` e `ON UPDATE NO ACTION`. Uma viagem tem zero ou mais destinos: `Viagem.destinos` e `Destino.viagem`. O lado da viagem usa `passive_deletes`. O banco não exige ao menos um destino; essa exigência, quando existir, fica na aplicação.
 
-`ordem_do_destino` é `integer` maior que zero. O par `(id_da_viagem, ordem_do_destino)` é único, na restrição `indice_unico_destino_na_viagem`. `nome_destino` é `text` obrigatório. `id_lugar` referencia `lugares.id` com `ON DELETE RESTRICT` e tem o índice `indice_lugar_do_destino`. O modelo `Lugar` ainda não existe, então essa ligação fica na chave estrangeira, sem relacionamento ORM.
+`ordem_do_destino` é `integer` maior que zero. O par `(id_da_viagem, ordem_do_destino)` é único, na restrição `indice_unico_destino_na_viagem`. `nome_destino` é `text` obrigatório. `id_lugar` referencia `lugares.id` com `ON DELETE RESTRICT` e tem o índice `indice_lugar_do_destino`. O par é `Destino.lugar` e `Lugar.destinos`. O lado do lugar usa `passive_deletes="all"`.
 
 ## Modelo `propostas`
 
@@ -173,6 +173,14 @@ A tabela `chamadas_ia` não aponta para `avisos_roteiro`. Quem aponta para ela �
 
 Os índices `indice_avisos_da_proposta`, `indice_avisos_da_chamada` e `indice_avisos_da_parada` cobrem as três chaves. Não há unicidade extra nem gatilho. O banco não liga `nao_mostrar` ao status da proposta. Essa combinação fica na aplicação.
 
+## Exclusão deixada no banco
+
+O ORM não usa `cascade="delete"`. Quem apaga ou anula a linha dependente é o `ON DELETE` do PostgreSQL.
+
+Nos relacionamentos de `CASCADE` e de `RESTRICT`, o lado pai usa `passive_deletes="all"`. Com o valor `True`, o SQLAlchemy deixa de carregar filhos ausentes, mas ainda anula a chave estrangeira dos que já estão na sessão. Essa anulação grava `NULL` em `viagens.id_lugar_partida` e em seguida apaga o lugar, furando o `RESTRICT`. Nas colunas obrigatórias, a mesma anulação quebra a cascata com violação de `NOT NULL`, como em `viagens.id_do_usuario` e `preferencias.id_do_usuario`.
+
+O valor `True` permanece só onde o banco faz `SET NULL`: `Mensagem.geracoes`, `Proposta.geracao` e `ChamadaIA.avisos`. Aí anular a coluna dos filhos já carregados coincide com a regra do banco.
+
 ## Por que o ORM não cria as tabelas
 
 O banco foi criado por `db/esquema.sql`. Esse script tem restrições, índices parciais e regras que `Base.metadata.create_all()` não reproduz. A aplicação não chama `create_all` nem `drop_all`. Também não gera migração. A ferramenta de migração continua em aberto na questão 25.
@@ -189,3 +197,5 @@ python -m pytest
 Os testes de `tests/test_persistencia.py` não precisam do PostgreSQL. Eles conferem a base, a fábrica de sessões, o fechamento da sessão, o descarte do motor e o uso do psycopg sem abrir conexão. `tests/test_usuario_repositorio.py`, `tests/test_preferencia_repositorio.py`, `tests/test_viagem_repositorio.py`, `tests/test_destino_repositorio.py`, `tests/test_proposta_repositorio.py`, `tests/test_dia_roteiro_repositorio.py`, `tests/test_parada_repositorio.py`, `tests/test_lugar_repositorio.py`, `tests/test_trajeto_repositorio.py`, `tests/test_conversa_repositorio.py`, `tests/test_mensagem_repositorio.py`, `tests/test_geracao_repositorio.py`, `tests/test_chamada_ia_repositorio.py` e `tests/test_aviso_roteiro_repositorio.py` também não abrem o banco: usam uma sessão simulada.
 
 `tests/test_persistencia_integracao.py` executa `SELECT 1` pela sessão no banco local `viagen`. `tests/test_usuario_integracao.py`, `tests/test_preferencia_integracao.py`, `tests/test_notificacao_integracao.py`, `tests/test_configuracao_integracao.py`, `tests/test_viagem_integracao.py`, `tests/test_destino_integracao.py`, `tests/test_proposta_integracao.py`, `tests/test_dia_roteiro_integracao.py`, `tests/test_parada_integracao.py`, `tests/test_lugar_integracao.py`, `tests/test_trajeto_integracao.py`, `tests/test_conversa_integracao.py`, `tests/test_mensagem_integracao.py`, `tests/test_geracao_integracao.py`, `tests/test_chamada_ia_integracao.py`, `tests/test_aviso_roteiro_integracao.py` e `tests/test_modelos_integracao.py` comparam o mapeamento com o catálogo. Nenhum deles grava registros. Precisam do PostgreSQL no ar.
+
+`tests/test_auditoria_persistencia.py` grava e desfaz no banco isolado `viagen_auditoria`. Ele não abre o banco `viagen`. Se `viagen_auditoria` ainda não existir, o teste cria esse banco e aplica `db/esquema.sql`. Cada caso termina em `rollback`.

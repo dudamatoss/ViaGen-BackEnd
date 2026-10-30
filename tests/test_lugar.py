@@ -118,7 +118,7 @@ def test_relacionamentos_respeitam_o_restrict():
     ):
         relacao = Lugar.__mapper__.relationships[nome]
         assert relacao.uselist is True
-        assert relacao.passive_deletes is True
+        assert relacao.passive_deletes == "all"
         assert "delete" not in relacao.cascade
         assert relacao.mapper.class_ is classe
 

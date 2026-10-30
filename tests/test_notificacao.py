@@ -89,7 +89,7 @@ def test_relacionamento_e_no_maximo_uma_linha_por_usuario():
     assert volta.back_populates == "notificacao"
     assert volta.mapper.class_ is Usuario
     assert ida.uselist is False
-    assert ida.passive_deletes is True
+    assert ida.passive_deletes == "all"
     assert ida.back_populates == "usuario"
     assert ida.mapper.class_ is Notificacao
     assert "delete" not in ida.cascade

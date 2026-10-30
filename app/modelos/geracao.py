@@ -103,7 +103,7 @@ class Geracao(Base):
     chamadas: Mapped[list["ChamadaIA"]] = relationship(
         "ChamadaIA",
         back_populates="geracao",
-        passive_deletes=True,
+        passive_deletes="all",
     )
 
 

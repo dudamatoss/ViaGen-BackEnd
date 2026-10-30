@@ -52,6 +52,32 @@ def test_relacionamentos_formam_pares_sem_exclusao_no_orm():
             assert "delete-orphan" not in relacao.cascade
 
 
+def test_passive_deletes_acompanha_o_ondelete():
+    registrar_modelos()
+    configure_mappers()
+
+    conferidos = 0
+    for mapeador in Base.registry.mappers:
+        for relacao in mapeador.relationships:
+            if not relacao.passive_deletes:
+                continue
+            conferidos += 1
+            regras = set()
+            for local, remoto in relacao.local_remote_pairs:
+                coluna = remoto if remoto.foreign_keys else local
+                for chave in coluna.foreign_keys:
+                    regras.add(chave.ondelete)
+            assert len(regras) == 1
+            regra = regras.pop()
+            if regra in {"CASCADE", "RESTRICT"}:
+                assert relacao.passive_deletes == "all"
+            else:
+                assert regra == "SET NULL"
+                assert relacao.passive_deletes is True
+
+    assert conferidos == 22
+
+
 def test_trajeto_distingue_a_parada_de_saida_da_de_chegada():
     registrar_modelos()
     configure_mappers()

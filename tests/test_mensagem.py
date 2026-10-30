@@ -111,7 +111,7 @@ def test_relacionamento_com_a_conversa_e_uma_lista():
     assert volta.back_populates == "mensagens"
     assert volta.mapper.class_ is Conversa
     assert ida.uselist is True
-    assert ida.passive_deletes is True
+    assert ida.passive_deletes == "all"
     assert ida.back_populates == "conversa"
     assert ida.mapper.class_ is Mensagem
     assert "delete" not in ida.cascade

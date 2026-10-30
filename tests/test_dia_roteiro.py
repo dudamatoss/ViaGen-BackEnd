@@ -99,7 +99,7 @@ def test_relacionamento_com_a_proposta_e_uma_lista():
     ida = Proposta.__mapper__.relationships["dias"]
     volta = DiaRoteiro.__mapper__.relationships["proposta"]
     assert ida.uselist is True
-    assert ida.passive_deletes is True
+    assert ida.passive_deletes == "all"
     assert ida.back_populates == "proposta"
     assert ida.mapper.class_ is DiaRoteiro
     assert volta.uselist is False

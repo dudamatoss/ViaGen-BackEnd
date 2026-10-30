@@ -55,7 +55,7 @@ class DiaRoteiro(Base):
     paradas: Mapped[list["Parada"]] = relationship(
         "Parada",
         back_populates="dia",
-        passive_deletes=True,
+        passive_deletes="all",
     )
 
 

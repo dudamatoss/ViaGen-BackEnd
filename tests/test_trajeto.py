@@ -131,8 +131,8 @@ def test_os_dois_papeis_da_parada_ficam_distintos():
     volta = Parada.__mapper__.relationships["trajeto_chegada"]
     assert ida.uselist is False
     assert volta.uselist is False
-    assert ida.passive_deletes is True
-    assert volta.passive_deletes is True
+    assert ida.passive_deletes == "all"
+    assert volta.passive_deletes == "all"
     assert ida.back_populates == "parada_saida"
     assert volta.back_populates == "parada_chegada"
     assert ida.mapper.class_ is Trajeto

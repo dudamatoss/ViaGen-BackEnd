@@ -52,24 +52,24 @@ class Usuario(Base):
         "Preferencia",
         back_populates="usuario",
         uselist=False,
-        passive_deletes=True,
+        passive_deletes="all",
     )
     viagens: Mapped[list["Viagem"]] = relationship(
         "Viagem",
         back_populates="usuario",
-        passive_deletes=True,
+        passive_deletes="all",
     )
     notificacao: Mapped["Notificacao | None"] = relationship(
         "Notificacao",
         back_populates="usuario",
         uselist=False,
-        passive_deletes=True,
+        passive_deletes="all",
     )
     configuracao: Mapped["Configuracao | None"] = relationship(
         "Configuracao",
         back_populates="usuario",
         uselist=False,
-        passive_deletes=True,
+        passive_deletes="all",
     )
 
 

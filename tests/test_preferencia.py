@@ -117,7 +117,7 @@ def test_relacionamento_e_um_par_opcional():
     ida = Usuario.__mapper__.relationships["preferencia"]
     volta = Preferencia.__mapper__.relationships["usuario"]
     assert ida.uselist is False
-    assert ida.passive_deletes is True
+    assert ida.passive_deletes == "all"
     assert ida.back_populates == "usuario"
     assert ida.mapper.class_ is Preferencia
     assert volta.uselist is False

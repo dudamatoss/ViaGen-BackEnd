@@ -161,7 +161,7 @@ def test_relacionamento_com_a_geracao_e_uma_lista():
     assert volta.back_populates == "chamadas"
     assert volta.mapper.class_ is Geracao
     assert ida.uselist is True
-    assert ida.passive_deletes is True
+    assert ida.passive_deletes == "all"
     assert ida.back_populates == "geracao"
     assert ida.mapper.class_ is ChamadaIA
     assert "delete" not in ida.cascade

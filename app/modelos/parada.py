@@ -83,18 +83,18 @@ class Parada(Base):
         "Trajeto",
         foreign_keys="Trajeto.id_saida",
         back_populates="parada_saida",
-        passive_deletes=True,
+        passive_deletes="all",
     )
     trajeto_chegada: Mapped["Trajeto | None"] = relationship(
         "Trajeto",
         foreign_keys="Trajeto.id_chegada",
         back_populates="parada_chegada",
-        passive_deletes=True,
+        passive_deletes="all",
     )
     avisos: Mapped[list["AvisoRoteiro"]] = relationship(
         "AvisoRoteiro",
         back_populates="parada",
-        passive_deletes=True,
+        passive_deletes="all",
     )
 
 

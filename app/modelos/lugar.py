@@ -68,15 +68,15 @@ class Lugar(Base):
     viagens: Mapped[list["Viagem"]] = relationship(
         "Viagem",
         back_populates="lugar_partida",
-        passive_deletes=True,
+        passive_deletes="all",
     )
     destinos: Mapped[list["Destino"]] = relationship(
         "Destino",
         back_populates="lugar",
-        passive_deletes=True,
+        passive_deletes="all",
     )
     paradas: Mapped[list["Parada"]] = relationship(
         "Parada",
         back_populates="lugar",
-        passive_deletes=True,
+        passive_deletes="all",
     )

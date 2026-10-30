@@ -89,7 +89,7 @@ def test_relacionamento_e_no_maximo_uma_conversa_por_viagem():
     assert volta.back_populates == "conversa"
     assert volta.mapper.class_ is Viagem
     assert ida.uselist is False
-    assert ida.passive_deletes is True
+    assert ida.passive_deletes == "all"
     assert ida.back_populates == "viagem"
     assert ida.mapper.class_ is Conversa
     assert "delete" not in ida.cascade

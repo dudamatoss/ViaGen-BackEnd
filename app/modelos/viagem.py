@@ -94,23 +94,23 @@ class Viagem(Base):
     destinos: Mapped[list["Destino"]] = relationship(
         "Destino",
         back_populates="viagem",
-        passive_deletes=True,
+        passive_deletes="all",
     )
     propostas: Mapped[list["Proposta"]] = relationship(
         "Proposta",
         back_populates="viagem",
-        passive_deletes=True,
+        passive_deletes="all",
     )
     conversa: Mapped["Conversa | None"] = relationship(
         "Conversa",
         back_populates="viagem",
         uselist=False,
-        passive_deletes=True,
+        passive_deletes="all",
     )
     geracoes: Mapped[list["Geracao"]] = relationship(
         "Geracao",
         back_populates="viagem",
-        passive_deletes=True,
+        passive_deletes="all",
     )
 
 

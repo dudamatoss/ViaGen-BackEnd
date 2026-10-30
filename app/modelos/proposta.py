@@ -89,7 +89,7 @@ class Proposta(Base):
     dias: Mapped[list["DiaRoteiro"]] = relationship(
         "DiaRoteiro",
         back_populates="proposta",
-        passive_deletes=True,
+        passive_deletes="all",
     )
     geracao: Mapped["Geracao | None"] = relationship(
         "Geracao",
@@ -100,7 +100,7 @@ class Proposta(Base):
     avisos: Mapped[list["AvisoRoteiro"]] = relationship(
         "AvisoRoteiro",
         back_populates="proposta",
-        passive_deletes=True,
+        passive_deletes="all",
     )
 
 

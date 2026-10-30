@@ -140,7 +140,7 @@ def test_relacionamentos_respeitam_cascata_e_set_null():
 
     da_proposta = Proposta.__mapper__.relationships["avisos"]
     assert da_proposta.uselist is True
-    assert da_proposta.passive_deletes is True
+    assert da_proposta.passive_deletes == "all"
     assert da_proposta.back_populates == "proposta"
     assert "delete" not in da_proposta.cascade
 
@@ -152,6 +152,6 @@ def test_relacionamentos_respeitam_cascata_e_set_null():
 
     da_parada = Parada.__mapper__.relationships["avisos"]
     assert da_parada.uselist is True
-    assert da_parada.passive_deletes is True
+    assert da_parada.passive_deletes == "all"
     assert da_parada.back_populates == "parada"
     assert "delete" not in da_parada.cascade

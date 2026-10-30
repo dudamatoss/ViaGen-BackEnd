@@ -180,7 +180,7 @@ def test_relacionamentos_respeitam_cascata_e_set_null():
 
     lista = Viagem.__mapper__.relationships["geracoes"]
     assert lista.uselist is True
-    assert lista.passive_deletes is True
+    assert lista.passive_deletes == "all"
     assert lista.back_populates == "viagem"
     assert "delete" not in lista.cascade
 

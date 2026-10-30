@@ -139,7 +139,7 @@ def test_relacionamento_com_a_viagem_e_uma_lista():
     ida = Viagem.__mapper__.relationships["propostas"]
     volta = Proposta.__mapper__.relationships["viagem"]
     assert ida.uselist is True
-    assert ida.passive_deletes is True
+    assert ida.passive_deletes == "all"
     assert ida.back_populates == "viagem"
     assert ida.mapper.class_ is Proposta
     assert volta.uselist is False

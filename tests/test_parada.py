@@ -138,7 +138,7 @@ def test_relacionamento_com_o_dia_e_uma_lista():
     ida = DiaRoteiro.__mapper__.relationships["paradas"]
     volta = Parada.__mapper__.relationships["dia"]
     assert ida.uselist is True
-    assert ida.passive_deletes is True
+    assert ida.passive_deletes == "all"
     assert ida.back_populates == "dia"
     assert ida.mapper.class_ is Parada
     assert volta.uselist is False

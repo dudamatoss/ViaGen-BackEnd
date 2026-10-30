@@ -56,7 +56,7 @@ class Conversa(Base):
     mensagens: Mapped[list["Mensagem"]] = relationship(
         "Mensagem",
         back_populates="conversa",
-        passive_deletes=True,
+        passive_deletes="all",
     )
 
 

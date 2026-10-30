@@ -166,7 +166,7 @@ def test_relacionamento_com_o_usuario_e_uma_lista():
         "geracoes",
     }
     assert ida.uselist is True
-    assert ida.passive_deletes is True
+    assert ida.passive_deletes == "all"
     assert ida.back_populates == "usuario"
     assert ida.mapper.class_ is Viagem
     assert volta.uselist is False
