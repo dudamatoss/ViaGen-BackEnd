@@ -1,0 +1,152 @@
+"""Grava viagens no banco isolado `viagen_auditoria` e desfaz ao fim."""
+
+import asyncio
+import os
+import uuid
+from datetime import date, datetime, timezone
+
+import pytest
+from sqlalchemy import text
+
+from app.configuracao import Configuracao
+from app.erros import RecursoNaoEncontrado
+from app.esquemas.usuario import CadastroDeUsuario
+from app.esquemas.viagem import AtualizacaoDeViagem, CadastroDeViagem
+from app.persistencia import criar_fabrica_de_sessoes, criar_motor
+from app.servicos.usuario import UsuarioServico
+from app.servicos.viagem import ViagemServico
+from tests.test_auditoria_persistencia import BANCO, _contar_linhas, _garantir_banco
+
+
+@pytest.fixture(scope="module", autouse=True)
+def banco_isolado():
+    assert BANCO != "viagen"
+    _garantir_banco()
+    yield
+    restantes = {tabela: qtd for tabela, qtd in _contar_linhas().items() if qtd}
+    assert restantes == {}
+
+
+def _configuracao() -> Configuracao:
+    return Configuracao(
+        _env_file=None,
+        viagen_ambiente="local",
+        viagen_banco_host="localhost",
+        viagen_banco_porta=5432,
+        viagen_banco_nome=BANCO,
+        viagen_banco_usuario=os.environ.get("USER", ""),
+        viagen_banco_senha="",
+    )
+
+
+def _conta(email: str) -> CadastroDeUsuario:
+    return CadastroDeUsuario(
+        nome_completo="Pessoa de teste",
+        email=email,
+        senha="segredo-de-teste",
+        data_aceite_termos=datetime(2026, 10, 30, tzinfo=timezone.utc),
+    )
+
+
+def _pedido() -> CadastroDeViagem:
+    return CadastroDeViagem(
+        local_de_partida="São Paulo",
+        quantidade_de_dias=4,
+        quantidade_de_viajantes=2,
+        data_de_inicio=date(2026, 12, 1),
+        faixa_de_orcamento="até 3.000",
+        atracoes="museus",
+    )
+
+
+def test_faixa_isolamento_e_ausencia_de_filhos_no_banco_isolado():
+    motor = criar_motor(_configuracao())
+    fabrica = criar_fabrica_de_sessoes(motor)
+
+    async def limpar(contas: UsuarioServico, identificadores: list[uuid.UUID]) -> None:
+        for identificador in identificadores:
+            if await contas.existe(identificador, identificador):
+                await contas.excluir(identificador, identificador)
+
+    async def executar() -> None:
+        criadas: list[uuid.UUID] = []
+        try:
+            async with fabrica() as sessao:
+                contas = UsuarioServico(sessao)
+                dona = await contas.cadastrar(_conta("viagem-dona@exemplo.com"))
+                outra = await contas.cadastrar(_conta("viagem-outra@exemplo.com"))
+                criadas.extend((dona.id, outra.id))
+                servico = ViagemServico(sessao)
+
+                ausente = uuid.uuid4()
+                with pytest.raises(RecursoNaoEncontrado):
+                    await servico.cadastrar(ausente, ausente, _pedido())
+
+                salva = await servico.cadastrar(dona.id, dona.id, _pedido())
+                assert salva.faixa_de_orcamento == "ate_3000"
+                assert salva.moeda == "BRL"
+                assert await servico.pertence(dona.id, salva.id, dona.id) is True
+                assert await servico.pertence(outra.id, salva.id, dona.id) is False
+
+                linha = (
+                    await sessao.execute(
+                        text(
+                            "SELECT faixa_de_orcamento, moeda "
+                            "FROM viagens WHERE id = :id"
+                        ),
+                        {"id": salva.id},
+                    )
+                ).one()
+                assert linha == ("ate_3000", "BRL")
+                for tabela in ("destinos", "propostas", "geracoes", "conversas"):
+                    quantidade = (
+                        await sessao.execute(text(f"SELECT count(*) FROM {tabela}"))
+                    ).scalar_one()
+                    assert quantidade == 0
+
+                listadas = await servico.listar(dona.id, dona.id, limite=10, deslocamento=0)
+                assert [item.id for item in listadas] == [salva.id]
+                with pytest.raises(RecursoNaoEncontrado):
+                    await servico.buscar(outra.id, salva.id)
+                with pytest.raises(RecursoNaoEncontrado):
+                    await servico.listar(outra.id, dona.id, limite=10)
+
+                atualizada = await servico.atualizar(
+                    dona.id,
+                    salva.id,
+                    AtualizacaoDeViagem(
+                        local_de_partida="Curitiba",
+                        quantidade_de_dias=4,
+                        quantidade_de_viajantes=2,
+                        data_de_inicio=date(2026, 12, 1),
+                        faixa_de_orcamento="Ainda não defini",
+                    ),
+                )
+                assert atualizada.local_de_partida == "Curitiba"
+                assert atualizada.faixa_de_orcamento == "nao_definido"
+                with pytest.raises(RecursoNaoEncontrado):
+                    await servico.atualizar(
+                        outra.id,
+                        salva.id,
+                        AtualizacaoDeViagem(
+                            local_de_partida="Rio",
+                            quantidade_de_dias=1,
+                            quantidade_de_viajantes=1,
+                            data_de_inicio=date(2026, 12, 2),
+                            faixa_de_orcamento="nao_definido",
+                        ),
+                    )
+                preservada = await servico.buscar(dona.id, salva.id)
+                assert preservada.local_de_partida == "Curitiba"
+
+                with pytest.raises(RecursoNaoEncontrado):
+                    await servico.excluir(outra.id, salva.id)
+                await servico.excluir(dona.id, salva.id)
+                with pytest.raises(RecursoNaoEncontrado):
+                    await servico.buscar(dona.id, salva.id)
+        finally:
+            async with fabrica() as sessao:
+                await limpar(UsuarioServico(sessao), criadas)
+            await motor.dispose()
+
+    asyncio.run(executar())

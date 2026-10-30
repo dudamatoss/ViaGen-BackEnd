@@ -1,0 +1,153 @@
+"""Regras da viagem. Não abre outra sessão e não gera roteiro."""
+
+import uuid
+from datetime import datetime, timezone
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.erros import RecursoNaoEncontrado
+from app.esquemas.viagem import AtualizacaoDeViagem, CadastroDeViagem, ViagemSaida
+from app.modelos.viagem import Viagem
+from app.repositorios.usuario import UsuarioRepository
+from app.repositorios.viagem import ViagemRepository
+from app.servicos.base import Servico
+
+
+class ViagemServico(Servico):
+    """Pedidos de planejamento da própria conta.
+
+    A sessão chega pronta. Os repositórios saem dela. Gravação chama
+    `concluir` uma vez. Leitura não grava. Esta camada não cria destino,
+    proposta, geração nem conversa, e não percorre esses relacionamentos.
+    A exclusão apaga a linha de `viagens`; o banco remove os filhos em cascata.
+    """
+
+    def __init__(self, sessao: AsyncSession) -> None:
+        super().__init__(sessao)
+        self._usuarios = self.na_sessao(UsuarioRepository)
+        self._viagens = self.na_sessao(ViagemRepository)
+
+    async def cadastrar(
+        self,
+        id_do_solicitante: uuid.UUID,
+        id_do_usuario: uuid.UUID,
+        dados: CadastroDeViagem,
+    ) -> ViagemSaida:
+        await self._exigir_a_propria_conta(id_do_solicitante, id_do_usuario)
+        viagem = _nova(id_do_usuario, dados)
+        await self._viagens.adicionar(viagem)
+        await self.concluir()
+        return _saida(viagem)
+
+    async def buscar(
+        self,
+        id_do_solicitante: uuid.UUID,
+        id_da_viagem: uuid.UUID,
+    ) -> ViagemSaida:
+        viagem = await self._viagens.buscar_do_usuario(id_da_viagem, id_do_solicitante)
+        if viagem is None:
+            raise RecursoNaoEncontrado()
+        return _saida(viagem)
+
+    async def listar(
+        self,
+        id_do_solicitante: uuid.UUID,
+        id_do_usuario: uuid.UUID,
+        *,
+        limite: int,
+        deslocamento: int = 0,
+    ) -> list[ViagemSaida]:
+        await self._exigir_a_propria_conta(id_do_solicitante, id_do_usuario)
+        viagens = await self._viagens.listar(
+            id_do_usuario,
+            limite=limite,
+            deslocamento=deslocamento,
+        )
+        return [_saida(viagem) for viagem in viagens]
+
+    async def atualizar(
+        self,
+        id_do_solicitante: uuid.UUID,
+        id_da_viagem: uuid.UUID,
+        dados: AtualizacaoDeViagem,
+    ) -> ViagemSaida:
+        viagem = await self._viagens.buscar_do_usuario(id_da_viagem, id_do_solicitante)
+        if viagem is None:
+            raise RecursoNaoEncontrado()
+        _aplicar(viagem, dados)
+        viagem.data_atualizacao = datetime.now(timezone.utc)
+        await self._viagens.atualizar(viagem)
+        await self.concluir()
+        return _saida(viagem)
+
+    async def excluir(
+        self,
+        id_do_solicitante: uuid.UUID,
+        id_da_viagem: uuid.UUID,
+    ) -> None:
+        if not await self._viagens.pertence_ao_usuario(id_da_viagem, id_do_solicitante):
+            raise RecursoNaoEncontrado()
+        removida = await self._viagens.excluir(id_da_viagem)
+        if removida is None:
+            raise RecursoNaoEncontrado()
+        await self.concluir()
+
+    async def pertence(
+        self,
+        id_do_solicitante: uuid.UUID,
+        id_da_viagem: uuid.UUID,
+        id_do_usuario: uuid.UUID,
+    ) -> bool:
+        if id_do_solicitante != id_do_usuario:
+            return False
+        return await self._viagens.pertence_ao_usuario(id_da_viagem, id_do_usuario)
+
+    async def _exigir_a_propria_conta(
+        self,
+        id_do_solicitante: uuid.UUID,
+        id_do_usuario: uuid.UUID,
+    ) -> None:
+        if id_do_solicitante != id_do_usuario:
+            raise RecursoNaoEncontrado()
+        if not await self._usuarios.existe(id_do_usuario):
+            raise RecursoNaoEncontrado()
+
+
+def _nova(id_do_usuario: uuid.UUID, dados: CadastroDeViagem) -> Viagem:
+    viagem = Viagem(id_do_usuario=id_do_usuario)
+    _aplicar(viagem, dados)
+    return viagem
+
+
+def _aplicar(viagem: Viagem, dados: CadastroDeViagem | AtualizacaoDeViagem) -> None:
+    viagem.local_de_partida = dados.local_de_partida
+    viagem.id_lugar_partida = dados.id_lugar_partida
+    viagem.quantidade_de_dias = dados.quantidade_de_dias
+    viagem.quantidade_de_viajantes = dados.quantidade_de_viajantes
+    viagem.data_de_inicio = dados.data_de_inicio
+    viagem.faixa_de_orcamento = dados.faixa_de_orcamento
+    viagem.moeda = dados.moeda
+    viagem.atracoes = dados.atracoes
+    viagem.observacoes = dados.observacoes
+    viagem.link_da_imagem_de_capa = dados.link_da_imagem_de_capa
+    viagem.resumo_do_roteiro = dados.resumo_do_roteiro
+
+
+def _saida(viagem: Viagem) -> ViagemSaida:
+    return ViagemSaida(
+        id=viagem.id,
+        id_do_usuario=viagem.id_do_usuario,
+        local_de_partida=viagem.local_de_partida,
+        id_lugar_partida=viagem.id_lugar_partida,
+        quantidade_de_dias=viagem.quantidade_de_dias,
+        quantidade_de_viajantes=viagem.quantidade_de_viajantes,
+        data_de_inicio=viagem.data_de_inicio,
+        faixa_de_orcamento=viagem.faixa_de_orcamento,
+        moeda=viagem.moeda,
+        atracoes=viagem.atracoes,
+        observacoes=viagem.observacoes,
+        link_da_imagem_de_capa=viagem.link_da_imagem_de_capa,
+        resumo_do_roteiro=viagem.resumo_do_roteiro,
+        data_criacao=viagem.data_criacao,
+        data_atualizacao=viagem.data_atualizacao,
+    )

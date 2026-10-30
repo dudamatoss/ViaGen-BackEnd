@@ -110,6 +110,16 @@ O contrato de entrada aceita o código do banco e o rótulo do dicionário, como
 
 Quem pede informa o próprio id e o id da conta. Se diferem, a operação não lê a preferência da outra conta.
 
+## Serviço de viagens
+
+`ViagemServico` está em `app/servicos/viagem.py`. Os contratos estão em `app/esquemas/viagem.py`.
+
+Cada conta tem zero ou mais viagens. O cadastro exige a própria conta. Busca, listagem, atualização, exclusão e a pergunta de posse usam o id de quem pede. Viagem de outra conta responde como recurso inexistente, ou `False` na pergunta de posse, e a listagem dela não é lida.
+
+A listagem repassa `limite` e `deslocamento` ao repositório, que aceita de 1 a 100 linhas e ordena por `data_criacao` decrescente. O contrato da faixa aceita o código do banco e o rótulo do dicionário, como `ate_3000` e `até 3.000`. O valor gravado e devolvido é o código. Texto fora dessas duas formas falha na validação. A moeda aceita neste contrato é `BRL`, o padrão já gravado na coluna; outra moeda não é convertida para esse padrão. A questão da moeda em `docs/ai/12-questoes-em-aberto.md` continua em aberto.
+
+A atualização substitui os campos do pedido e não muda o dono. Campo de texto omitido fica nulo. O serviço não cria destino, proposta, geração nem conversa, e não percorre esses relacionamentos. A exclusão apaga a linha de `viagens`; filhos em cascata ficam com o banco.
+
 ## O que o próximo serviço precisa trazer
 
 1. O módulo do domínio, herdando `Servico`.
@@ -124,4 +134,4 @@ Quem pede informa o próprio id e o id da conta. Se diferem, a operação não l
 - Os outros serviços de domínio.
 - Endpoint de negócio e autenticação.
 - Login, token e troca de senha.
-- Alteração de modelo, repositório ou `db/esquema.sql` por causa da conta ou das preferências.
+- Alteração de modelo, repositório ou `db/esquema.sql` por causa da conta, das preferências ou das viagens.
