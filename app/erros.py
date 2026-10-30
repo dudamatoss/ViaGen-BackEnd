@@ -5,6 +5,7 @@ from typing import Any
 
 import psycopg
 from fastapi import FastAPI, Request
+from sqlalchemy.exc import IntegrityError, OperationalError
 from fastapi.exceptions import HTTPException as HTTPExceptionDaApi
 from starlette.exceptions import HTTPException
 from fastapi.exceptions import RequestValidationError
@@ -136,5 +137,7 @@ def registrar_tratadores(aplicacao: FastAPI) -> None:
     aplicacao.add_exception_handler(RecursoNaoEncontrado, tratar_nao_encontrado)
     aplicacao.add_exception_handler(ConexaoIndisponivel, tratar_dependencia)
     aplicacao.add_exception_handler(psycopg.OperationalError, tratar_dependencia)
+    aplicacao.add_exception_handler(OperationalError, tratar_dependencia)
     aplicacao.add_exception_handler(psycopg.errors.IntegrityError, tratar_integridade)
+    aplicacao.add_exception_handler(IntegrityError, tratar_integridade)
     aplicacao.add_exception_handler(Exception, tratar_interno)

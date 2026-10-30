@@ -5,6 +5,7 @@ import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from pydantic import Field, ValidationError
+from sqlalchemy.exc import IntegrityError, OperationalError
 
 from app.banco import ConexaoIndisponivel
 from app.configuracao import Configuracao
@@ -155,6 +156,44 @@ def test_integridade_nao_devolve_o_valor_duplicado():
 
     assert resposta.status_code == 409
     assert resposta.json()["codigo"] == "conflito"
+    assert "segredo-de-teste" not in resposta.text
+
+
+def test_integridade_do_orm_nao_devolve_o_sql():
+    aplicacao = criar_aplicacao(_configuracao())
+
+    @aplicacao.post("/conflito-do-orm")
+    async def conflito() -> None:
+        raise IntegrityError(
+            "INSERT INTO usuarios (email) VALUES (%(email)s)",
+            {"email": "segredo-de-teste"},
+            Exception("duplicado"),
+        )
+
+    with TestClient(aplicacao, raise_server_exceptions=False) as cliente:
+        resposta = cliente.post("/conflito-do-orm")
+
+    assert resposta.status_code == 409
+    assert resposta.json() == {
+        "codigo": "conflito",
+        "mensagem": "Os dados conflitam com uma regra já gravada.",
+    }
+    assert "segredo-de-teste" not in resposta.text
+    assert "INSERT" not in resposta.text
+
+
+def test_falha_operacional_do_orm_nao_devolve_a_senha():
+    aplicacao = criar_aplicacao(_configuracao())
+
+    @aplicacao.get("/operacao-do-orm")
+    async def operacao() -> None:
+        raise OperationalError("SELECT 1", {}, Exception("password=segredo-de-teste"))
+
+    with TestClient(aplicacao, raise_server_exceptions=False) as cliente:
+        resposta = cliente.get("/operacao-do-orm")
+
+    assert resposta.status_code == 503
+    assert resposta.json()["codigo"] == "dependencia_indisponivel"
     assert "segredo-de-teste" not in resposta.text
 
 

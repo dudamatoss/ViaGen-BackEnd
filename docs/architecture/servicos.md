@@ -1,0 +1,107 @@
+# Camada de serviços
+
+A coordenação está em `app/servicos/base.py`. Os serviços de domínio ainda não existem. Cada um entra em `app/servicos/` quando a tarefa correspondente autorizar. Esta página fixa o padrão que eles vão seguir.
+
+## Onde cada peça fica
+
+| Peça | Onde | O que faz |
+| --- | --- | --- |
+| Endpoint | `app/rotas.py` e os módulos que ele incluir | Recebe o HTTP, declara o schema de entrada e de saída, chama um serviço e devolve a resposta |
+| Schema | subclasse de `ModeloApi`, em `app/validacao.py` | Tipo, limite e valor permitido do contrato. Campo desconhecido é recusado |
+| Serviço | subclasse de `Servico` | Regra de negócio, ordem dos passos e a transação |
+| Repositório | `app/repositorios/` | Consulta e gravação pendente de uma tabela. Não decide regra de negócio |
+| Modelo | `app/modelos/` | Tabela, coluna e relacionamento do SQLAlchemy |
+
+O endpoint não abre sessão, não instancia repositório e não chama `commit`. O repositório não chama `commit` nem `rollback`. O serviço não devolve `JSONResponse` e não escolhe o código HTTP.
+
+## Nomes
+
+O pacote segue o mesmo critério de `app/modelos/` e `app/repositorios/`: módulo em português, curto, no singular. A classe termina em `Servico`.
+
+| Domínio | Módulo | Classe | Repositório que usa |
+| --- | --- | --- | --- |
+| Conta | `usuario.py` | `UsuarioServico` | `UsuarioRepository` |
+| Preferência | `preferencia.py` | `PreferenciaServico` | `PreferenciaRepository` |
+| Viagem | `viagem.py` | `ViagemServico` | `ViagemRepository` |
+| Destino | `destino.py` | `DestinoServico` | `DestinoRepository` |
+| Proposta | `proposta.py` | `PropostaServico` | `PropostaRepository` |
+| Dia do roteiro | `dia_roteiro.py` | `DiaRoteiroServico` | `DiaRoteiroRepository` |
+| Parada | `parada.py` | `ParadaServico` | `ParadaRepository` |
+| Lugar | `lugar.py` | `LugarServico` | `LugarRepository` |
+| Trajeto | `trajeto.py` | `TrajetoServico` | `TrajetoRepository` |
+| Conversa | `conversa.py` | `ConversaServico` | `ConversaRepository` |
+| Mensagem | `mensagem.py` | `MensagemServico` | `MensagemRepository` |
+| Geração | `geracao.py` | `GeracaoServico` | `GeracaoRepository` |
+| Chamada à IA | `chamada_ia.py` | `ChamadaIAServico` | `ChamadaIARepository` |
+| Aviso do roteiro | `aviso_roteiro.py` | `AvisoRoteiroServico` | `AvisoRoteiroRepository` |
+| Notificação | `notificacao.py` | `NotificacaoServico` | ainda sem repositório |
+| Configuração da conta | `configuracao.py` | `ConfiguracaoServico` | ainda sem repositório |
+
+`ConfiguracaoServico` é o registro da conta. A classe de ambiente em `app/configuracao.py` continua sendo outra coisa.
+
+Notificação e configuração da conta esperam o repositório. O módulo do serviço não entra antes disso. Os outros módulos também não entram vazios: o arquivo nasce junto com a primeira operação autorizada.
+
+## Dependência e a mesma sessão
+
+`obter_sessao` abre uma `AsyncSession` por pedido e a fecha no fim, também quando o pedido falha. O endpoint pede o serviço assim:
+
+```python
+servico: UsuarioServico = Depends(dependencia_do_servico(UsuarioServico))
+```
+
+`dependencia_do_servico` usa `obter_sessao`. Duas dependências no mesmo pedido recebem a mesma sessão, porque o FastAPI reutiliza essa dependência durante a requisição.
+
+Dentro do serviço, repositório e outro serviço saem de `na_sessao`:
+
+```python
+usuarios = self.na_sessao(UsuarioRepository)
+viagens = self.na_sessao(ViagemServico)
+```
+
+Os dois objetos guardam a sessão recebida. Não há segunda fábrica, segundo motor nem `sessionmaker` novo.
+
+## Transação
+
+O repositório chama `flush` para o banco preencher chave e data e para uma violação aparecer ali. O serviço que o endpoint chamou é quem grava, com um único `await self.concluir()` depois que todos os passos deram certo.
+
+Uma operação que só lê não chama `concluir`. Um serviço usado por outro, pelo `na_sessao`, também não chama `concluir`. Quem grava é o serviço da borda do pedido. Dois `concluir` na mesma sessão gravariam a transação no meio do fluxo.
+
+Se o método levanta exceção antes de `concluir`, o serviço não chama `rollback`. O `async with` de `obter_sessao` fecha a sessão e o fechamento desfaz a transação aberta. O mesmo vale quando `concluir` falha: a exceção sobe e o fechamento desfaz.
+
+## Erros
+
+Validação de formato fica no schema e responde `422`. O serviço valida o que depende de registro já gravado ou de mais de uma tabela. Quando a busca do dono não acha o registro, o serviço levanta `RecursoNaoEncontrado`. A mensagem dessa exceção pode ir na resposta, então ela não leva senha, SQL, e-mail nem valor recebido.
+
+Violação de unicidade ou de chave estrangeira não é traduzida no serviço. O `flush` ou o `concluir` deixa subir `sqlalchemy.exc.IntegrityError`. O tratador em `app/erros.py` responde `409` com o código `conflito`, sem o SQL. Falha de conexão sobe como `sqlalchemy.exc.OperationalError` e o mesmo tratador responde `503`.
+
+Outra exceção de domínio, quando uma tarefa precisar, entra em `app/erros.py` com um tratador. O corpo segue [validacao-e-erros.md](../validacao-e-erros.md).
+
+## Relacionamentos
+
+A sessão é assíncrona. Percorrer um relacionamento que ainda não foi carregado dispara consulta implícita e falha. O serviço lê pelos métodos do repositório. Não usa a coleção lazy para decidir regra.
+
+`passive_deletes="all"` nos relacionamentos de `CASCADE` e de `RESTRICT` continua valendo. O serviço não anula chave estrangeira para imitar o banco.
+
+## Como testar um serviço novo
+
+O teste de unidade passa uma `AsyncSession` simulada. Confere a ordem das consultas, o filtro pelo dono e que `concluir` foi chamado uma vez no sucesso. No caminho que levanta `RecursoNaoEncontrado` ou que recebe `IntegrityError` do repositório, `commit` não é chamado.
+
+O teste da dependência sobe a aplicação com `TestClient` e uma rota declarada só no teste. Confere que dois serviços do mesmo pedido compartilham a sessão. Não grava no banco `viagen`.
+
+Integração com PostgreSQL, quando a tarefa do serviço pedir, usa o banco `viagen_auditoria`, desfaz a transação e não abre o banco `viagen` para gravar.
+
+## O que o primeiro serviço precisa trazer
+
+1. O módulo do domínio, herdando `Servico`.
+2. Os repositórios obtidos com `na_sessao`.
+3. A regra autorizada nessa tarefa, e só ela.
+4. `concluir` só na operação que grava e só no serviço chamado pelo endpoint.
+5. Teste sem banco para o fluxo e para a ausência de `commit` quando a operação falha.
+6. Atualização desta página se o fluxo ou o limite mudarem.
+
+## O que esta etapa não fez
+
+- Não criou os dezesseis serviços.
+- Não criou endpoint de negócio.
+- Não implementou autenticação.
+- Não alterou modelo, repositório nem `db/esquema.sql`.
