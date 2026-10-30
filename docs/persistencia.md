@@ -14,7 +14,7 @@ A classe `Base` é a base declarativa compartilhada. Cada entidade futura será 
 
 `obter_sessao` é a dependência do FastAPI para um pedido futuro. Ela abre uma `AsyncSession` e a fecha ao terminar, mesmo quando o pedido falha. A sessão não grava sozinha: o código de negócio chama `commit` quando a operação estiver completa. Sem esse chamado, o fechamento desfaz a transação aberta.
 
-`UsuarioRepository`, em `app/repositorios/usuario.py`, e `PreferenciaRepository`, em `app/repositorios/preferencia.py`, recebem essa sessão. Não abrem outra e não chamam `commit` nem `rollback`. A busca de usuário por e-mail usa `lower`, como o índice `indice_unico_email_do_usuario`. A preferência é lida e gravada pela chave `id_do_usuario`: zero ou uma linha por conta. Ainda não há repositório para as outras tabelas nem uma classe base comum.
+`UsuarioRepository`, em `app/repositorios/usuario.py`, `PreferenciaRepository`, em `app/repositorios/preferencia.py`, e `ViagemRepository`, em `app/repositorios/viagem.py`, recebem essa sessão. Não abrem outra e não chamam `commit` nem `rollback`. A busca de usuário por e-mail usa `lower`, como o índice `indice_unico_email_do_usuario`. A preferência é lida e gravada pela chave `id_do_usuario`: zero ou uma linha por conta. A listagem de viagens filtra `id_do_usuario`, ordena por `data_criacao` decrescente e `id`, e pede de 1 a 100 linhas com `deslocamento`. Ainda não há repositório para as outras tabelas nem uma classe base comum.
 
 ## A mesma conexão
 
@@ -186,6 +186,6 @@ source .venv/bin/activate
 python -m pytest
 ```
 
-Os testes de `tests/test_persistencia.py` não precisam do PostgreSQL. Eles conferem a base, a fábrica de sessões, o fechamento da sessão, o descarte do motor e o uso do psycopg sem abrir conexão. `tests/test_usuario_repositorio.py` e `tests/test_preferencia_repositorio.py` também não abrem o banco: usam uma sessão simulada.
+Os testes de `tests/test_persistencia.py` não precisam do PostgreSQL. Eles conferem a base, a fábrica de sessões, o fechamento da sessão, o descarte do motor e o uso do psycopg sem abrir conexão. `tests/test_usuario_repositorio.py`, `tests/test_preferencia_repositorio.py` e `tests/test_viagem_repositorio.py` também não abrem o banco: usam uma sessão simulada.
 
 `tests/test_persistencia_integracao.py` executa `SELECT 1` pela sessão no banco local `viagen`. `tests/test_usuario_integracao.py`, `tests/test_preferencia_integracao.py`, `tests/test_notificacao_integracao.py`, `tests/test_configuracao_integracao.py`, `tests/test_viagem_integracao.py`, `tests/test_destino_integracao.py`, `tests/test_proposta_integracao.py`, `tests/test_dia_roteiro_integracao.py`, `tests/test_parada_integracao.py`, `tests/test_lugar_integracao.py`, `tests/test_trajeto_integracao.py`, `tests/test_conversa_integracao.py`, `tests/test_mensagem_integracao.py`, `tests/test_geracao_integracao.py`, `tests/test_chamada_ia_integracao.py`, `tests/test_aviso_roteiro_integracao.py` e `tests/test_modelos_integracao.py` comparam o mapeamento com o catálogo. Nenhum deles grava registros. Precisam do PostgreSQL no ar.
