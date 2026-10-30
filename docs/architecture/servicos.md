@@ -120,6 +120,18 @@ A listagem repassa `limite` e `deslocamento` ao repositório, que aceita de 1 a 
 
 A atualização substitui os campos do pedido e não muda o dono. Campo de texto omitido fica nulo. O serviço não cria destino, proposta, geração nem conversa, e não percorre esses relacionamentos. A exclusão apaga a linha de `viagens`; filhos em cascata ficam com o banco.
 
+## Serviço de destinos
+
+`DestinoServico` está em `app/servicos/destino.py`. Os contratos estão em `app/esquemas/destino.py`.
+
+Cada viagem tem zero ou mais destinos. O cadastro exige a viagem da própria conta e grava o nome inteiro, sem dividir o texto. A posição nova é a maior `ordem_do_destino` já gravada, mais um. A listagem devolve uma página, de 1 a 100 linhas, na ordem dessa coluna.
+
+A atualização troca o nome e o lugar e mantém a posição. Campo de lugar omitido fica nulo. `reordenar` recebe todos os identificadores da viagem e reescreve a sequência a partir de 1. A reescrita passa por posições temporárias para não esbarrar na unicidade `(id_da_viagem, ordem_do_destino)`. Lista incompleta, repetida ou com identificador de outra viagem não grava. A exclusão renumera os destinos restantes a partir de 1, na ordem em que estavam.
+
+`id_lugar` é opcional. Quando vem preenchido, o lugar precisa já existir. O serviço não cria lugar e não consulta mapa. A separação de um texto em vários destinos continua pendente, como a regra RN-09.
+
+Quem pede informa o próprio id e o id da viagem. Viagem de outra conta, ou destino de outra viagem, responde como recurso inexistente. A pergunta de posse devolve `False` sem ler o destino da outra conta.
+
 ## O que o próximo serviço precisa trazer
 
 1. O módulo do domínio, herdando `Servico`.
@@ -134,4 +146,4 @@ A atualização substitui os campos do pedido e não muda o dono. Campo de texto
 - Os outros serviços de domínio.
 - Endpoint de negócio e autenticação.
 - Login, token e troca de senha.
-- Alteração de modelo, repositório ou `db/esquema.sql` por causa da conta, das preferências ou das viagens.
+- Alteração de modelo, repositório ou `db/esquema.sql` por causa da conta, das preferências, das viagens ou dos destinos.
