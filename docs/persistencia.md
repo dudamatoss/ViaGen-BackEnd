@@ -1,12 +1,12 @@
 # Persistência com SQLAlchemy
 
-A infraestrutura está em `app/persistencia.py`. Os modelos mapeados são `Usuario`, `Preferencia`, `Notificacao`, `Viagem`, `Destino`, `Proposta`, `DiaRoteiro`, `Parada`, `Lugar`, `Trajeto`, `Conversa`, `Mensagem`, `Geracao`, `ChamadaIA` e `AvisoRoteiro`. `Configuracao` ainda não tem modelo. A decisão da infraestrutura é a E3, de 24 de outubro de 2026.
+A infraestrutura está em `app/persistencia.py`. Os modelos mapeados são `Usuario`, `Preferencia`, `Notificacao`, `Configuracao`, `Viagem`, `Destino`, `Proposta`, `DiaRoteiro`, `Parada`, `Lugar`, `Trajeto`, `Conversa`, `Mensagem`, `Geracao`, `ChamadaIA` e `AvisoRoteiro`. São as 16 tabelas de `db/esquema.sql`. A decisão da infraestrutura é a E3, de 24 de outubro de 2026.
 
 ## Onde os modelos vão ficar
 
 A classe `Base` é a base declarativa compartilhada. Cada entidade futura será uma subclasse dela, com o nome da tabela e das colunas iguais aos do banco `viagen`.
 
-`registrar_modelos()` é o único lugar que importa esses módulos. O ciclo de vida da aplicação chama essa função ao subir. Hoje o registro contém `usuarios`, `preferencias`, `notificacoes`, `viagens`, `destinos`, `propostas`, `dias_roteiro`, `paradas`, `lugares`, `trajetos`, `conversas`, `mensagens`, `geracoes`, `chamadas_ia` e `avisos_roteiro`.
+`registrar_modelos()` é o único lugar que importa esses módulos. O ciclo de vida da aplicação chama essa função ao subir. Hoje o registro contém `usuarios`, `preferencias`, `notificacoes`, `configuracoes`, `viagens`, `destinos`, `propostas`, `dias_roteiro`, `paradas`, `lugares`, `trajetos`, `conversas`, `mensagens`, `geracoes`, `chamadas_ia` e `avisos_roteiro`.
 
 ## Sessão
 
@@ -46,6 +46,14 @@ O `CHECK` vale no PostgreSQL. O modelo registra o mesmo contrato e não converte
 `id_do_usuario` é `uuid`, chave primária e chave estrangeira de `usuarios.id`, com `ON DELETE CASCADE` e `ON UPDATE NO ACTION`. Não há `gen_random_uuid()`: o valor é o id da conta. Uma conta tem zero ou uma linha: `Usuario.notificacao` e `Notificacao.usuario`. O lado da conta usa `passive_deletes` e não é uma lista. O banco não cria essa linha junto com a conta.
 
 `avisa_roteiro` e `avisa_viagem` são `boolean`, padrão `true`. `avisa_novidades` é `boolean`, padrão `false`. `data_atualizacao` é `timestamptz`, padrão `now()` só na inserção. Não há `CHECK`, índice extra nem gatilho.
+
+## Modelo `configuracoes`
+
+`Configuracao` está em `app/modelos/configuracao.py`. A tabela já existe. O modelo não a cria. Essa classe é o registro da conta. A classe de ambiente em `app/configuracao.py` tem o mesmo nome e é outra coisa.
+
+`id_do_usuario` é `uuid`, chave primária e chave estrangeira de `usuarios.id`, com `ON DELETE CASCADE` e `ON UPDATE NO ACTION`. Não há `gen_random_uuid()`: o valor é o id da conta. Uma conta tem zero ou uma linha: `Usuario.configuracao` e `Configuracao.usuario`. O lado da conta usa `passive_deletes` e não é uma lista. O banco não cria essa linha junto com a conta.
+
+`idioma` é `text`, padrão `pt-BR`, e o `CHECK` `configuracoes_idioma` só aceita esse código. `aparencia_da_tela` é `text`, padrão `sistema`, e o `CHECK` `configuracoes_aparencia` só aceita `claro`, `escuro` e `sistema`. `data_atualizacao` é `timestamptz`, padrão `now()` só na inserção. Não há índice extra nem gatilho.
 
 ## Modelo `viagens`
 
@@ -178,4 +186,4 @@ python -m pytest
 
 Os testes de `tests/test_persistencia.py` não precisam do PostgreSQL. Eles conferem a base, a fábrica de sessões, o fechamento da sessão, o descarte do motor e o uso do psycopg sem abrir conexão.
 
-`tests/test_persistencia_integracao.py` executa `SELECT 1` pela sessão no banco local `viagen`. `tests/test_usuario_integracao.py`, `tests/test_preferencia_integracao.py`, `tests/test_notificacao_integracao.py`, `tests/test_viagem_integracao.py`, `tests/test_destino_integracao.py`, `tests/test_proposta_integracao.py`, `tests/test_dia_roteiro_integracao.py`, `tests/test_parada_integracao.py`, `tests/test_lugar_integracao.py`, `tests/test_trajeto_integracao.py`, `tests/test_conversa_integracao.py`, `tests/test_mensagem_integracao.py`, `tests/test_geracao_integracao.py`, `tests/test_chamada_ia_integracao.py` e `tests/test_aviso_roteiro_integracao.py` comparam o mapeamento com o catálogo. Nenhum deles grava registros. Precisam do PostgreSQL no ar.
+`tests/test_persistencia_integracao.py` executa `SELECT 1` pela sessão no banco local `viagen`. `tests/test_usuario_integracao.py`, `tests/test_preferencia_integracao.py`, `tests/test_notificacao_integracao.py`, `tests/test_configuracao_integracao.py`, `tests/test_viagem_integracao.py`, `tests/test_destino_integracao.py`, `tests/test_proposta_integracao.py`, `tests/test_dia_roteiro_integracao.py`, `tests/test_parada_integracao.py`, `tests/test_lugar_integracao.py`, `tests/test_trajeto_integracao.py`, `tests/test_conversa_integracao.py`, `tests/test_mensagem_integracao.py`, `tests/test_geracao_integracao.py`, `tests/test_chamada_ia_integracao.py` e `tests/test_aviso_roteiro_integracao.py` comparam o mapeamento com o catálogo. Nenhum deles grava registros. Precisam do PostgreSQL no ar.

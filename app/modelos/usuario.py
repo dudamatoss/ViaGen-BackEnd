@@ -65,12 +65,20 @@ class Usuario(Base):
         uselist=False,
         passive_deletes=True,
     )
+    configuracao: Mapped["Configuracao | None"] = relationship(
+        "Configuracao",
+        back_populates="usuario",
+        uselist=False,
+        passive_deletes=True,
+    )
 
 
+from app.modelos import configuracao as _configuracao
 from app.modelos import notificacao as _notificacao
 from app.modelos import preferencia as _preferencia
 from app.modelos import viagem as _viagem
 
+assert _configuracao.Configuracao.__tablename__ == "configuracoes"
 assert _notificacao.Notificacao.__tablename__ == "notificacoes"
 assert _preferencia.Preferencia.__tablename__ == "preferencias"
 assert _viagem.Viagem.__tablename__ == "viagens"

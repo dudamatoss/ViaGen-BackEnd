@@ -111,6 +111,7 @@ def test_relacionamento_e_um_par_opcional():
         "preferencia",
         "viagens",
         "notificacao",
+        "configuracao",
     }
     assert set(Preferencia.__mapper__.relationships.keys()) == {"usuario"}
     ida = Usuario.__mapper__.relationships["preferencia"]
