@@ -1,6 +1,6 @@
 # ViaGen Backend
 
-A aplicação FastAPI está em `app/main.py`. A única rota é `GET /health`. Validação e erros da API estão em `app/validacao.py`, `app/erros.py` e `docs/validacao-e-erros.md`. A base de inteligência artificial está em `docs/ai/`. O ambiente Python está em `.venv`. A conexão com o PostgreSQL está em `app/banco.py`. A infraestrutura do SQLAlchemy está em `app/persistencia.py` e o uso está em `docs/ambiente.md` e `docs/persistencia.md`.
+A aplicação FastAPI está em `app/main.py`. A única rota é `GET /health`. Validação e erros da API estão em `app/validacao.py`, `app/erros.py` e `docs/validacao-e-erros.md`. A base de inteligência artificial está em `docs/ai/`. O ambiente Python está em `.venv`. A conexão com o PostgreSQL está em `app/banco.py`. A infraestrutura do SQLAlchemy está em `app/persistencia.py` e o uso está em `docs/ambiente.md` e `docs/persistencia.md`. O acesso à tabela `usuarios` está em `app/repositorios/usuario.py`.
 
 ## Antes de implementar IA
 

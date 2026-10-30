@@ -14,6 +14,8 @@ A classe `Base` é a base declarativa compartilhada. Cada entidade futura será 
 
 `obter_sessao` é a dependência do FastAPI para um pedido futuro. Ela abre uma `AsyncSession` e a fecha ao terminar, mesmo quando o pedido falha. A sessão não grava sozinha: o código de negócio chama `commit` quando a operação estiver completa. Sem esse chamado, o fechamento desfaz a transação aberta.
 
+`UsuarioRepository`, em `app/repositorios/usuario.py`, recebe essa sessão. Não abre outra e não chama `commit` nem `rollback`. A busca por e-mail usa `lower`, como o índice `indice_unico_email_do_usuario`. Ainda não há repositório para as outras tabelas nem uma classe base comum.
+
 ## A mesma conexão
 
 O motor usa `Configuracao`, as variáveis `VIAGEN_BANCO_*` e o dialeto `postgresql+psycopg`. É o psycopg 3 já aceito em E2, na API assíncrona. Não há `create_engine` síncrono e não há uma segunda leitura de ambiente.
