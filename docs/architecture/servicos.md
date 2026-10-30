@@ -98,7 +98,17 @@ O cadastro recusa e-mail já usado. A comparação passa por `existe_email` e `b
 
 Busca, atualização, exclusão e existência recebem o id de quem pede e o id do registro. Se os dois diferem, a operação responde como recurso inexistente e não lê a outra conta. A atualização não aceita senha nem id no contrato. Não há listagem de contas: o modelo não tem administrador.
 
-A exclusão apaga a linha de `usuarios` pelo repositório. Filhos em cascata ficam com o `ON DELETE CASCADE` do banco. O serviço não percorre esses relacionamentos.
+A exclusão apaga a linha de `usuarios` pelo repositório. Filhos em cascata ficam com o `ON DELETE CASCADE` do banco. O serviço não percorre esses relacionamentos. O cadastro da conta não cria preferências.
+
+## Serviço de preferências
+
+`PreferenciaServico` está em `app/servicos/preferencia.py`. Os contratos estão em `app/esquemas/preferencia.py`.
+
+Cada conta tem zero ou uma linha. O cadastro exige a conta e recusa a segunda linha. Busca sem linha devolve ausência. Atualização e exclusão de linha ausente respondem como recurso inexistente.
+
+O contrato de entrada aceita o código do banco e o rótulo do dicionário, como `economico` e `Econômico`, `hotel` e `Hotel`. O valor gravado e devolvido é o código. Texto fora dessas duas formas falha na validação e não vira nulo nem outro código. Campo omitido na atualização fica nulo: o contrato substitui o conjunto inteiro e não guarda o valor anterior de um campo ausente.
+
+Quem pede informa o próprio id e o id da conta. Se diferem, a operação não lê a preferência da outra conta.
 
 ## O que o próximo serviço precisa trazer
 
@@ -114,4 +124,4 @@ A exclusão apaga a linha de `usuarios` pelo repositório. Filhos em cascata fic
 - Os outros serviços de domínio.
 - Endpoint de negócio e autenticação.
 - Login, token e troca de senha.
-- Alteração de modelo, repositório ou `db/esquema.sql` por causa da conta.
+- Alteração de modelo, repositório ou `db/esquema.sql` por causa da conta ou das preferências.
