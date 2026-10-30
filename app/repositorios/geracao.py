@@ -1,0 +1,104 @@
+"""Acesso à tabela `geracoes`. Não abre sessão e não grava a transação."""
+
+import uuid
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.modelos.geracao import Geracao
+
+
+class GeracaoRepository:
+    """Consultas e gravações pendentes de `Geracao`.
+
+    A sessão chega pronta. Os métodos não chamam `commit` nem `rollback`.
+    Quem coordena a transação grava ou desfaz depois. `flush` só envia o
+    SQL pendente dentro dessa transação, para o banco preencher `id` e
+    `data_pedido` na inserção e para um conflito aparecer aqui, sem ser
+    escondido.
+
+    A listagem filtra `id_da_viagem` e ordena por `data_pedido`
+    decrescente e, no empate, `id`, como o índice
+    `indice_geracoes_da_viagem_por_data`. Cada página pede de 1 a
+    `LIMITE_MAXIMO` linhas. `id_proposta_gerada` e `id_mensagem` permanecem
+    o que veio no objeto. Este repositório não grava proposta, mensagem
+    nem chamada.
+    """
+
+    LIMITE_MAXIMO = 100
+
+    def __init__(self, sessao: AsyncSession) -> None:
+        self._sessao = sessao
+
+    async def buscar_por_id(self, identificador: uuid.UUID) -> Geracao | None:
+        return await self._sessao.get(Geracao, identificador)
+
+    async def buscar_da_viagem(
+        self,
+        identificador: uuid.UUID,
+        id_da_viagem: uuid.UUID,
+    ) -> Geracao | None:
+        consulta = select(Geracao).where(
+            Geracao.id == identificador,
+            Geracao.id_da_viagem == id_da_viagem,
+        )
+        resultado = await self._sessao.execute(consulta)
+        return resultado.scalar_one_or_none()
+
+    async def buscar_por_proposta(self, id_proposta_gerada: uuid.UUID) -> Geracao | None:
+        consulta = select(Geracao).where(Geracao.id_proposta_gerada == id_proposta_gerada)
+        resultado = await self._sessao.execute(consulta)
+        return resultado.scalar_one_or_none()
+
+    async def listar(
+        self,
+        id_da_viagem: uuid.UUID,
+        *,
+        limite: int,
+        deslocamento: int,
+    ) -> list[Geracao]:
+        if limite < 1 or limite > self.LIMITE_MAXIMO or deslocamento < 0:
+            raise ValueError("paginação fora do limite")
+        consulta = (
+            select(Geracao)
+            .where(Geracao.id_da_viagem == id_da_viagem)
+            .order_by(Geracao.data_pedido.desc(), Geracao.id)
+            .limit(limite)
+            .offset(deslocamento)
+        )
+        resultado = await self._sessao.execute(consulta)
+        return list(resultado.scalars().all())
+
+    async def existe(self, identificador: uuid.UUID) -> bool:
+        consulta = select(Geracao.id).where(Geracao.id == identificador)
+        resultado = await self._sessao.execute(consulta)
+        return resultado.scalar_one_or_none() is not None
+
+    async def pertence_a_viagem(
+        self,
+        identificador: uuid.UUID,
+        id_da_viagem: uuid.UUID,
+    ) -> bool:
+        consulta = select(Geracao.id).where(
+            Geracao.id == identificador,
+            Geracao.id_da_viagem == id_da_viagem,
+        )
+        resultado = await self._sessao.execute(consulta)
+        return resultado.scalar_one_or_none() is not None
+
+    async def adicionar(self, geracao: Geracao) -> Geracao:
+        self._sessao.add(geracao)
+        await self._sessao.flush()
+        return geracao
+
+    async def atualizar(self, geracao: Geracao) -> Geracao:
+        await self._sessao.flush()
+        return geracao
+
+    async def excluir(self, identificador: uuid.UUID) -> Geracao | None:
+        geracao = await self.buscar_por_id(identificador)
+        if geracao is None:
+            return None
+        await self._sessao.delete(geracao)
+        await self._sessao.flush()
+        return geracao
