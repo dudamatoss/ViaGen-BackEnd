@@ -9,7 +9,7 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 
 from app.banco import ConexaoIndisponivel
 from app.configuracao import Configuracao
-from app.erros import RecursoNaoEncontrado
+from app.erros import Conflito, RecursoNaoEncontrado
 from app.main import criar_aplicacao
 from app.validacao import ModeloApi
 
@@ -195,6 +195,23 @@ def test_falha_operacional_do_orm_nao_devolve_a_senha():
     assert resposta.status_code == 503
     assert resposta.json()["codigo"] == "dependencia_indisponivel"
     assert "segredo-de-teste" not in resposta.text
+
+
+def test_conflito_de_regra_nao_repete_o_email():
+    aplicacao = criar_aplicacao(_configuracao())
+
+    @aplicacao.post("/conflito-de-regra")
+    async def conflito() -> None:
+        raise Conflito()
+
+    with TestClient(aplicacao, raise_server_exceptions=False) as cliente:
+        resposta = cliente.post("/conflito-de-regra")
+
+    assert resposta.status_code == 409
+    assert resposta.json() == {
+        "codigo": "conflito",
+        "mensagem": "Os dados conflitam com uma regra já gravada.",
+    }
 
 
 def test_banco_indisponivel_nao_devolve_usuario_nem_senha():

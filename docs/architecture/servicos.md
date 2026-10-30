@@ -1,6 +1,6 @@
 # Camada de serviços
 
-A coordenação está em `app/servicos/base.py`. Os serviços de domínio ainda não existem. Cada um entra em `app/servicos/` quando a tarefa correspondente autorizar. Esta página fixa o padrão que eles vão seguir.
+A coordenação está em `app/servicos/base.py`. O primeiro serviço de domínio é `UsuarioServico`, em `app/servicos/usuario.py`. Os demais entram em `app/servicos/` quando a tarefa correspondente autorizar. Esta página fixa o padrão que eles vão seguir.
 
 ## Onde cada peça fica
 
@@ -90,7 +90,17 @@ O teste da dependência sobe a aplicação com `TestClient` e uma rota declarada
 
 Integração com PostgreSQL, quando a tarefa do serviço pedir, usa o banco `viagen_auditoria`, desfaz a transação e não abre o banco `viagen` para gravar.
 
-## O que o primeiro serviço precisa trazer
+## Serviço de conta
+
+`UsuarioServico` cadastra, busca, atualiza, exclui e verifica a existência da própria conta. Os contratos estão em `app/esquemas/usuario.py`.
+
+O cadastro recusa e-mail já usado. A comparação passa por `existe_email` e `buscar_por_email`, que usam `lower`, o mesmo critério do índice `indice_unico_email_do_usuario`. A senha digitada vira hash `scrypt` com sal aleatório em `senha_protegida`. A resposta é `UsuarioSaida`, sem senha e sem hash.
+
+Busca, atualização, exclusão e existência recebem o id de quem pede e o id do registro. Se os dois diferem, a operação responde como recurso inexistente e não lê a outra conta. A atualização não aceita senha nem id no contrato. Não há listagem de contas: o modelo não tem administrador.
+
+A exclusão apaga a linha de `usuarios` pelo repositório. Filhos em cascata ficam com o `ON DELETE CASCADE` do banco. O serviço não percorre esses relacionamentos.
+
+## O que o próximo serviço precisa trazer
 
 1. O módulo do domínio, herdando `Servico`.
 2. Os repositórios obtidos com `na_sessao`.
@@ -99,9 +109,9 @@ Integração com PostgreSQL, quando a tarefa do serviço pedir, usa o banco `via
 5. Teste sem banco para o fluxo e para a ausência de `commit` quando a operação falha.
 6. Atualização desta página se o fluxo ou o limite mudarem.
 
-## O que esta etapa não fez
+## O que ainda fica de fora
 
-- Não criou os dezesseis serviços.
-- Não criou endpoint de negócio.
-- Não implementou autenticação.
-- Não alterou modelo, repositório nem `db/esquema.sql`.
+- Os outros serviços de domínio.
+- Endpoint de negócio e autenticação.
+- Login, token e troca de senha.
+- Alteração de modelo, repositório ou `db/esquema.sql` por causa da conta.

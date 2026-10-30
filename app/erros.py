@@ -58,6 +58,13 @@ class RecursoNaoEncontrado(Exception):
         super().__init__(mensagem)
 
 
+class Conflito(Exception):
+    """A operação esbarra numa regra já gravada. A mensagem não leva o valor recebido."""
+
+    def __init__(self, mensagem: str = MENSAGEM_CONFLITO) -> None:
+        super().__init__(mensagem)
+
+
 def resposta_erro(
     status: int,
     codigo: str,
@@ -120,6 +127,10 @@ async def tratar_dependencia(_pedido: Request, erro: Exception) -> JSONResponse:
     return resposta_erro(503, "dependencia_indisponivel", MENSAGEM_DEPENDENCIA)
 
 
+async def tratar_conflito(_pedido: Request, _erro: Exception) -> JSONResponse:
+    return resposta_erro(409, "conflito", MENSAGEM_CONFLITO)
+
+
 async def tratar_integridade(_pedido: Request, erro: Exception) -> JSONResponse:
     _registro.error("falha de integridade: %s", type(erro).__name__)
     return resposta_erro(409, "conflito", MENSAGEM_CONFLITO)
@@ -135,6 +146,7 @@ def registrar_tratadores(aplicacao: FastAPI) -> None:
     aplicacao.add_exception_handler(HTTPException, tratar_http)
     aplicacao.add_exception_handler(HTTPExceptionDaApi, tratar_http)
     aplicacao.add_exception_handler(RecursoNaoEncontrado, tratar_nao_encontrado)
+    aplicacao.add_exception_handler(Conflito, tratar_conflito)
     aplicacao.add_exception_handler(ConexaoIndisponivel, tratar_dependencia)
     aplicacao.add_exception_handler(psycopg.OperationalError, tratar_dependencia)
     aplicacao.add_exception_handler(OperationalError, tratar_dependencia)
