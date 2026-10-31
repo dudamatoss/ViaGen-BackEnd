@@ -230,6 +230,22 @@ A listagem devolve uma página, de 1 a 100 linhas, por `data_inicio` e, no empat
 
 Esta camada não escolhe modelo, não calcula custo, não consulta provedor e não gera roteiro.
 
+## Serviço de avisos do roteiro
+
+`AvisoRoteiroServico` está em `app/servicos/aviso_roteiro.py`. Os contratos estão em `app/esquemas/aviso_roteiro.py`.
+
+Todo aviso pertence à proposta da viagem de quem pede. A cadeia é aviso, proposta, viagem e conta. Fora dela, a resposta é recurso inexistente, sem ler o aviso de outra conta. Proposta ausente ou de outra viagem recebe o mesmo tratamento.
+
+O cadastro exige a proposta já gravada. `conferencia` aceita `formato`, `coerencia_com_o_pedido`, `lugar`, `horario` e `trajeto`. `decisao` aceita `nao_mostrar` e `mostrar_com_aviso`. `problema` é um nome curto de até 64 caracteres em minúsculas, dígitos e `_`, o mesmo formato de `codigo_erro`. `mensagem` é a frase obrigatória. A data fica com o padrão do banco.
+
+`id_chamada` e `id_parada` são opcionais. A chamada, quando vem, precisa estar numa geração dessa viagem. A parada, quando vem, precisa estar num dia dessa proposta. Chamada ou parada ausente, ou de outra viagem, responde como recurso inexistente. O serviço percorre as gerações da viagem e os dias da proposta em páginas de até 100, e não lê a chamada nem a parada de outra conta.
+
+A alteração substitui conferência, decisão, problema, mensagem e os dois vínculos. Vínculo omitido fica nulo. Proposta e `data_criacao` permanecem. O serviço não muda `status_exibicao` da proposta: a combinação de `nao_mostrar` com `aprovado` continua fora desta camada.
+
+A listagem devolve uma página, de 1 a 100 linhas, por `data_criacao` e, no empate, `id`. A exclusão apaga só o aviso. A proposta, a chamada e a parada permanecem. Apagar a chamada esvazia `id_chamada` pelo `ON DELETE SET NULL`. Apagar a parada apaga o aviso pelo `ON DELETE CASCADE`. O serviço não percorre esses relacionamentos para imitar o banco.
+
+Esta camada não gera aviso, não confere o roteiro e não consulta provedor.
+
 ## O que o próximo serviço precisa trazer
 
 1. O módulo do domínio, herdando `Servico`.
@@ -241,8 +257,8 @@ Esta camada não escolhe modelo, não calcula custo, não consulta provedor e n�
 
 ## O que ainda fica de fora
 
-- `AvisoRoteiroServico`, `NotificacaoServico` e `ConfiguracaoServico`.
+- `NotificacaoServico` e `ConfiguracaoServico`.
 - Endpoint de negócio e autenticação.
 - Login, token e troca de senha.
-- Chamada a um provedor de IA e geração de roteiro.
-- Alteração de modelo, repositório ou `db/esquema.sql` por causa da conta, das preferências, das viagens, dos destinos, das propostas, dos dias, das paradas, dos lugares, dos trajetos, das conversas, das mensagens, das gerações ou das chamadas à IA.
+- Chamada a um provedor de IA, geração de roteiro e geração automática de avisos.
+- Alteração de modelo, repositório ou `db/esquema.sql` por causa da conta, das preferências, das viagens, dos destinos, das propostas, dos dias, das paradas, dos lugares, dos trajetos, das conversas, das mensagens, das gerações, das chamadas à IA ou dos avisos do roteiro.
