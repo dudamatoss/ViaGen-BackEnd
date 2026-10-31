@@ -1,0 +1,242 @@
+"""Regras das propostas de roteiro. Não abre outra sessão e não gera roteiro."""
+
+import uuid
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.erros import Conflito, RecursoNaoEncontrado
+from app.esquemas.proposta import (
+    AtualizacaoDeProposta,
+    CadastroDeProposta,
+    DiaDeProposta,
+    PropostaDetalhe,
+    PropostaSaida,
+)
+from app.modelos.dia_roteiro import DiaRoteiro
+from app.modelos.proposta import Proposta
+from app.repositorios.dia_roteiro import DiaRoteiroRepository
+from app.repositorios.proposta import PropostaRepository
+from app.repositorios.viagem import ViagemRepository
+from app.servicos.base import Servico
+
+_STATUS_VISIVEL = frozenset({"aprovado", "aprovado_com_ressalvas"})
+
+
+class PropostaServico(Servico):
+    """Versões de roteiro da viagem de quem pede.
+
+    A sessão chega pronta. Os repositórios saem dela. Gravação chama
+    `concluir` uma vez. Leitura não grava. O cadastro não apaga versão
+    anterior, não aprova e não marca a proposta como a que aparece na
+    lista. A troca da atual desmarca a anterior na mesma transação.
+    Dias, avisos e geração não são percorridos pelos relacionamentos.
+    """
+
+    def __init__(self, sessao: AsyncSession) -> None:
+        super().__init__(sessao)
+        self._viagens = self.na_sessao(ViagemRepository)
+        self._propostas = self.na_sessao(PropostaRepository)
+        self._dias = self.na_sessao(DiaRoteiroRepository)
+
+    async def cadastrar(
+        self,
+        id_do_solicitante: uuid.UUID,
+        id_da_viagem: uuid.UUID,
+        dados: CadastroDeProposta,
+    ) -> PropostaSaida:
+        await self._exigir_viagem_da_conta(id_do_solicitante, id_da_viagem)
+        existentes = await self._todas(id_da_viagem)
+        proxima = 1 + max((proposta.numero_da_proposta for proposta in existentes), default=0)
+        proposta = Proposta(
+            id_da_viagem=id_da_viagem,
+            numero_da_proposta=proxima,
+            status_exibicao=dados.status_exibicao,
+            atual=False,
+            data_inicio=dados.data_inicio,
+            quantidade_de_dias=dados.quantidade_de_dias,
+        )
+        await self._propostas.adicionar(proposta)
+        await self.concluir()
+        return _saida(proposta)
+
+    async def buscar(
+        self,
+        id_do_solicitante: uuid.UUID,
+        id_da_viagem: uuid.UUID,
+        id_da_proposta: uuid.UUID,
+    ) -> PropostaSaida:
+        proposta = await self._da_conta(id_do_solicitante, id_da_viagem, id_da_proposta)
+        return _saida(proposta)
+
+    async def detalhar(
+        self,
+        id_do_solicitante: uuid.UUID,
+        id_da_viagem: uuid.UUID,
+        id_da_proposta: uuid.UUID,
+    ) -> PropostaDetalhe:
+        proposta = await self._da_conta(id_do_solicitante, id_da_viagem, id_da_proposta)
+        dias = await self._dias_da_proposta(proposta.id)
+        return PropostaDetalhe(
+            **_saida(proposta).model_dump(),
+            dias=[_dia(dia) for dia in dias],
+        )
+
+    async def listar(
+        self,
+        id_do_solicitante: uuid.UUID,
+        id_da_viagem: uuid.UUID,
+        *,
+        limite: int,
+        deslocamento: int = 0,
+    ) -> list[PropostaSaida]:
+        await self._exigir_viagem_da_conta(id_do_solicitante, id_da_viagem)
+        propostas = await self._propostas.listar(
+            id_da_viagem,
+            limite=limite,
+            deslocamento=deslocamento,
+        )
+        return [_saida(proposta) for proposta in propostas]
+
+    async def buscar_atual(
+        self,
+        id_do_solicitante: uuid.UUID,
+        id_da_viagem: uuid.UUID,
+    ) -> PropostaSaida | None:
+        await self._exigir_viagem_da_conta(id_do_solicitante, id_da_viagem)
+        proposta = await self._propostas.buscar_atual(id_da_viagem)
+        if proposta is None:
+            return None
+        return _saida(proposta)
+
+    async def atualizar(
+        self,
+        id_do_solicitante: uuid.UUID,
+        id_da_viagem: uuid.UUID,
+        id_da_proposta: uuid.UUID,
+        dados: AtualizacaoDeProposta,
+    ) -> PropostaSaida:
+        proposta = await self._da_conta(id_do_solicitante, id_da_viagem, id_da_proposta)
+        if proposta.atual and dados.status_exibicao not in _STATUS_VISIVEL:
+            raise Conflito()
+        proposta.data_inicio = dados.data_inicio
+        proposta.quantidade_de_dias = dados.quantidade_de_dias
+        proposta.status_exibicao = dados.status_exibicao
+        await self._propostas.atualizar(proposta)
+        await self.concluir()
+        return _saida(proposta)
+
+    async def excluir(
+        self,
+        id_do_solicitante: uuid.UUID,
+        id_da_viagem: uuid.UUID,
+        id_da_proposta: uuid.UUID,
+    ) -> None:
+        await self._exigir_viagem_da_conta(id_do_solicitante, id_da_viagem)
+        if not await self._propostas.pertence_a_viagem(id_da_proposta, id_da_viagem):
+            raise RecursoNaoEncontrado()
+        removida = await self._propostas.excluir(id_da_proposta)
+        if removida is None:
+            raise RecursoNaoEncontrado()
+        await self.concluir()
+
+    async def pertence(
+        self,
+        id_do_solicitante: uuid.UUID,
+        id_da_viagem: uuid.UUID,
+        id_da_proposta: uuid.UUID,
+    ) -> bool:
+        if not await self._viagens.pertence_ao_usuario(id_da_viagem, id_do_solicitante):
+            return False
+        return await self._propostas.pertence_a_viagem(id_da_proposta, id_da_viagem)
+
+    async def definir_atual(
+        self,
+        id_do_solicitante: uuid.UUID,
+        id_da_viagem: uuid.UUID,
+        id_da_proposta: uuid.UUID,
+    ) -> PropostaSaida:
+        proposta = await self._da_conta(id_do_solicitante, id_da_viagem, id_da_proposta)
+        if proposta.status_exibicao not in _STATUS_VISIVEL:
+            raise Conflito()
+        if proposta.atual:
+            return _saida(proposta)
+        anterior = await self._propostas.buscar_atual(id_da_viagem)
+        if anterior is not None:
+            anterior.atual = False
+            await self._propostas.atualizar(anterior)
+        proposta.atual = True
+        await self._propostas.atualizar(proposta)
+        await self.concluir()
+        return _saida(proposta)
+
+    async def _exigir_viagem_da_conta(
+        self,
+        id_do_solicitante: uuid.UUID,
+        id_da_viagem: uuid.UUID,
+    ) -> None:
+        if not await self._viagens.pertence_ao_usuario(id_da_viagem, id_do_solicitante):
+            raise RecursoNaoEncontrado()
+
+    async def _da_conta(
+        self,
+        id_do_solicitante: uuid.UUID,
+        id_da_viagem: uuid.UUID,
+        id_da_proposta: uuid.UUID,
+    ) -> Proposta:
+        await self._exigir_viagem_da_conta(id_do_solicitante, id_da_viagem)
+        proposta = await self._propostas.buscar_da_viagem(id_da_proposta, id_da_viagem)
+        if proposta is None:
+            raise RecursoNaoEncontrado()
+        return proposta
+
+    async def _todas(self, id_da_viagem: uuid.UUID) -> list[Proposta]:
+        acumulado: list[Proposta] = []
+        deslocamento = 0
+        limite = PropostaRepository.LIMITE_MAXIMO
+        while True:
+            pagina = await self._propostas.listar(
+                id_da_viagem,
+                limite=limite,
+                deslocamento=deslocamento,
+            )
+            acumulado.extend(pagina)
+            if len(pagina) < limite:
+                return acumulado
+            deslocamento += limite
+
+    async def _dias_da_proposta(self, id_da_proposta: uuid.UUID) -> list[DiaRoteiro]:
+        acumulado: list[DiaRoteiro] = []
+        deslocamento = 0
+        limite = DiaRoteiroRepository.LIMITE_MAXIMO
+        while True:
+            pagina = await self._dias.listar(
+                id_da_proposta,
+                limite=limite,
+                deslocamento=deslocamento,
+            )
+            acumulado.extend(pagina)
+            if len(pagina) < limite:
+                return acumulado
+            deslocamento += limite
+
+
+def _saida(proposta: Proposta) -> PropostaSaida:
+    return PropostaSaida(
+        id=proposta.id,
+        id_da_viagem=proposta.id_da_viagem,
+        numero_da_proposta=proposta.numero_da_proposta,
+        status_exibicao=proposta.status_exibicao,
+        atual=proposta.atual,
+        data_inicio=proposta.data_inicio,
+        quantidade_de_dias=proposta.quantidade_de_dias,
+        data_criacao=proposta.data_criacao,
+    )
+
+
+def _dia(dia: DiaRoteiro) -> DiaDeProposta:
+    return DiaDeProposta(
+        id=dia.id,
+        numero_do_dia=dia.numero_do_dia,
+        data_dia=dia.data_dia,
+        titulo_do_dia=dia.titulo_do_dia,
+    )

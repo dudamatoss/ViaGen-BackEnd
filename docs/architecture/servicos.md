@@ -132,6 +132,18 @@ A atualização troca o nome e o lugar e mantém a posição. Campo de lugar omi
 
 Quem pede informa o próprio id e o id da viagem. Viagem de outra conta, ou destino de outra viagem, responde como recurso inexistente. A pergunta de posse devolve `False` sem ler o destino da outra conta.
 
+## Serviço de propostas
+
+`PropostaServico` está em `app/servicos/proposta.py`. Os contratos estão em `app/esquemas/proposta.py`.
+
+Cada viagem tem zero ou mais versões. O cadastro exige a viagem da própria conta, numera a versão a partir de 1 e grava `atual` falso. O status omitido no cadastro fica `rascunho`. O status enviado é gravado como veio. A nova versão não apaga nem altera as anteriores.
+
+A listagem devolve o histórico, em páginas de 1 a 100, por `numero_da_proposta`. `buscar_atual` devolve a versão com `atual` verdadeiro, ou ausência quando não há. `detalhar` acrescenta os dias já gravados, lidos por `DiaRoteiroRepository`. O serviço não cria dia, aviso nem geração e não percorre esses relacionamentos.
+
+`definir_atual` só aceita `aprovado` ou `aprovado_com_ressalvas`. Não muda o status para tornar a versão visível. Na mesma transação, desmarca a atual anterior e só então marca a nova, para o índice `indice_uma_proposta_atual_por_viagem` continuar com uma linha. Se a marcação falha, o serviço não confirma a transação. Atualizar uma versão que já é a atual para `rascunho` ou `bloqueado` responde conflito e mantém o status.
+
+Quem pede informa o próprio id e o id da viagem. Versão de outra viagem ou de outra conta responde como recurso inexistente.
+
 ## O que o próximo serviço precisa trazer
 
 1. O módulo do domínio, herdando `Servico`.
@@ -146,4 +158,4 @@ Quem pede informa o próprio id e o id da viagem. Viagem de outra conta, ou dest
 - Os outros serviços de domínio.
 - Endpoint de negócio e autenticação.
 - Login, token e troca de senha.
-- Alteração de modelo, repositório ou `db/esquema.sql` por causa da conta, das preferências, das viagens ou dos destinos.
+- Alteração de modelo, repositório ou `db/esquema.sql` por causa da conta, das preferências, das viagens, dos destinos ou das propostas.
