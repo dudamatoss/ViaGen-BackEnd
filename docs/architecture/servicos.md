@@ -34,12 +34,12 @@ O pacote segue o mesmo critério de `app/modelos/` e `app/repositorios/`: módul
 | Geração | `geracao.py` | `GeracaoServico` | `GeracaoRepository` |
 | Chamada à IA | `chamada_ia.py` | `ChamadaIAServico` | `ChamadaIARepository` |
 | Aviso do roteiro | `aviso_roteiro.py` | `AvisoRoteiroServico` | `AvisoRoteiroRepository` |
-| Notificação | `notificacao.py` | `NotificacaoServico` | ainda sem repositório |
+| Notificação | `notificacao.py` | `NotificacaoServico` | `NotificacaoRepository` |
 | Configuração da conta | `configuracao.py` | `ConfiguracaoServico` | ainda sem repositório |
 
 `ConfiguracaoServico` é o registro da conta. A classe de ambiente em `app/configuracao.py` continua sendo outra coisa.
 
-Notificação e configuração da conta esperam o repositório. O módulo do serviço não entra antes disso. Os outros módulos também não entram vazios: o arquivo nasce junto com a primeira operação autorizada.
+Configuração da conta espera o repositório. O módulo do serviço não entra antes disso. Os outros módulos também não entram vazios: o arquivo nasce junto com a primeira operação autorizada.
 
 ## Dependência e a mesma sessão
 
@@ -246,6 +246,18 @@ A listagem devolve uma página, de 1 a 100 linhas, por `data_criacao` e, no empa
 
 Esta camada não gera aviso, não confere o roteiro e não consulta provedor.
 
+## Serviço de notificações
+
+`NotificacaoServico` está em `app/servicos/notificacao.py`. Os contratos estão em `app/esquemas/notificacao.py`. O repositório está em `app/repositorios/notificacao.py`.
+
+Cada conta tem zero ou uma linha. A chave é `id_do_usuario`, a mesma da conta: não há outro identificador, nem página, nem filtro. O cadastro da conta não cria a linha. O cadastro desta linha exige a própria conta e recusa a segunda. Busca sem linha devolve ausência. A listagem devolve essa única linha, ou uma lista vazia. Atualização e exclusão de linha ausente respondem como recurso inexistente.
+
+Os três campos são `avisa_roteiro`, `avisa_viagem` e `avisa_novidades`. No cadastro, o omitido fica com o padrão da coluna: roteiro e viagem ligados, novidades desligadas. A alteração exige os três e substitui o conjunto. `data_atualizacao` avança na alteração. Não há campo de leitura, categoria, prioridade nem canal.
+
+Quem pede informa o próprio id e o id da conta. Se diferem, a operação não lê a linha da outra conta. A exclusão apaga só essa linha. A conta permanece. Apagar a conta apaga a linha pelo `ON DELETE CASCADE`.
+
+Esta camada não envia e-mail, não envia aviso para o aparelho e não cria a linha ao gravar viagem ou roteiro.
+
 ## O que o próximo serviço precisa trazer
 
 1. O módulo do domínio, herdando `Servico`.
@@ -257,8 +269,8 @@ Esta camada não gera aviso, não confere o roteiro e não consulta provedor.
 
 ## O que ainda fica de fora
 
-- `NotificacaoServico` e `ConfiguracaoServico`.
+- `ConfiguracaoServico`.
 - Endpoint de negócio e autenticação.
 - Login, token e troca de senha.
-- Chamada a um provedor de IA, geração de roteiro e geração automática de avisos.
-- Alteração de modelo, repositório ou `db/esquema.sql` por causa da conta, das preferências, das viagens, dos destinos, das propostas, dos dias, das paradas, dos lugares, dos trajetos, das conversas, das mensagens, das gerações, das chamadas à IA ou dos avisos do roteiro.
+- Chamada a um provedor de IA, geração de roteiro, geração automática de avisos e envio de notificação.
+- Alteração de modelo ou `db/esquema.sql` por causa da conta, das preferências, das viagens, dos destinos, das propostas, dos dias, das paradas, dos lugares, dos trajetos, das conversas, das mensagens, das gerações, das chamadas à IA, dos avisos do roteiro ou das notificações.
