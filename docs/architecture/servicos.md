@@ -144,6 +144,16 @@ A listagem devolve o histórico, em páginas de 1 a 100, por `numero_da_proposta
 
 Quem pede informa o próprio id e o id da viagem. Versão de outra viagem ou de outra conta responde como recurso inexistente.
 
+## Serviço de dias do roteiro
+
+`DiaRoteiroServico` está em `app/servicos/dia_roteiro.py`. Os contratos estão em `app/esquemas/dia_roteiro.py`.
+
+Cada proposta tem zero ou mais dias. O cadastro exige a proposta da viagem da própria conta. O número é maior que zero. A data gravada é a que veio no pedido, e ela precisa ser `data_inicio + numero_do_dia - 1`. Data diferente responde conflito e não é reescrita.
+
+A listagem devolve uma página, de 1 a 100 linhas, por `numero_do_dia`. A atualização substitui número, data e título. Título omitido fica nulo. A exclusão apaga o dia e não renumera os demais. O serviço não cria parada e não exige que os dias já formem a sequência completa da proposta aprovada.
+
+Quem pede informa o próprio id, a viagem e a proposta. Viagem de outra conta, proposta de outra viagem ou dia de outra proposta responde como recurso inexistente. A pergunta de posse devolve `False` sem ler o dia da outra conta.
+
 ## O que o próximo serviço precisa trazer
 
 1. O módulo do domínio, herdando `Servico`.
@@ -158,4 +168,4 @@ Quem pede informa o próprio id e o id da viagem. Versão de outra viagem ou de 
 - Os outros serviços de domínio.
 - Endpoint de negócio e autenticação.
 - Login, token e troca de senha.
-- Alteração de modelo, repositório ou `db/esquema.sql` por causa da conta, das preferências, das viagens, dos destinos ou das propostas.
+- Alteração de modelo, repositório ou `db/esquema.sql` por causa da conta, das preferências, das viagens, dos destinos, das propostas ou dos dias.
