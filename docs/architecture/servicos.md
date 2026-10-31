@@ -204,6 +204,16 @@ Toda fala pertence à conversa da viagem de quem pede. A cadeia é mensagem, con
 
 A mensagem não tem coluna de geração. Se o cadastro informa `id_da_geracao`, a tentativa precisa existir na mesma viagem; o serviço grava `geracoes.id_mensagem`. Sem esse id, nenhuma tentativa é criada. A alteração troca remetente e texto e não mexe na geração. A exclusão apaga a fala e deixa o banco esvaziar `id_mensagem` com `ON DELETE SET NULL`. O serviço não carrega esse relacionamento e não chama o assistente.
 
+## Serviço de gerações
+
+`GeracaoServico` está em `app/servicos/geracao.py`. Os contratos estão em `app/esquemas/geracao.py`.
+
+Toda tentativa pertence à viagem de quem pede. Fora dela, a resposta é recurso inexistente, sem ler a geração de outra conta. O cadastro exige `origem` (`planejamento_inicial` ou `ajuste_do_assistente`) e grava `status_geracao` como `pendente`. A data do pedido fica com o padrão do banco.
+
+Mensagem e proposta são opcionais e precisam existir nessa viagem. A mensagem é conferida pela conversa da viagem, sem leitura da fala de outra conta. Cada proposta entra em no máximo uma tentativa; a repetição responde conflito. A alteração substitui status, vínculos, código de erro e as datas de trabalho. Origem, viagem e data do pedido permanecem. O status `concluida` pode ficar sem proposta. O código de erro, quando vem, é um nome curto de até 64 caracteres em minúsculas, dígitos e `_`.
+
+A exclusão apaga a tentativa. As chamadas saem pelo `ON DELETE CASCADE`. A mensagem e a proposta permanecem. O serviço não percorre esses relacionamentos, não marca a proposta como a versão exibida e não chama modelo nenhum.
+
 ## O que o próximo serviço precisa trazer
 
 1. O módulo do domínio, herdando `Servico`.
@@ -218,4 +228,4 @@ A mensagem não tem coluna de geração. Se o cadastro informa `id_da_geracao`, 
 - Os outros serviços de domínio.
 - Endpoint de negócio e autenticação.
 - Login, token e troca de senha.
-- Alteração de modelo, repositório ou `db/esquema.sql` por causa da conta, das preferências, das viagens, dos destinos, das propostas, dos dias, das paradas, dos lugares, dos trajetos, das conversas ou das mensagens.
+- Alteração de modelo, repositório ou `db/esquema.sql` por causa da conta, das preferências, das viagens, dos destinos, das propostas, dos dias, das paradas, dos lugares, dos trajetos, das conversas, das mensagens ou das gerações.
