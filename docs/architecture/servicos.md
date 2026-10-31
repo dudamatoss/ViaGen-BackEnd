@@ -214,6 +214,22 @@ Mensagem e proposta são opcionais e precisam existir nessa viagem. A mensagem �
 
 A exclusão apaga a tentativa. As chamadas saem pelo `ON DELETE CASCADE`. A mensagem e a proposta permanecem. O serviço não percorre esses relacionamentos, não marca a proposta como a versão exibida e não chama modelo nenhum.
 
+## Serviço de chamadas à IA
+
+`ChamadaIAServico` está em `app/servicos/chamada_ia.py`. Os contratos estão em `app/esquemas/chamada_ia.py`.
+
+Toda chamada pertence à geração da viagem de quem pede. A cadeia é chamada, geração, viagem e conta. Fora dela, a resposta é recurso inexistente, sem ler a chamada de outra conta. Geração ausente ou de outra viagem recebe o mesmo tratamento.
+
+O cadastro exige a geração já gravada. `ordem_da_chamada` vem no pedido, é maior que zero e é única nessa geração. Ordem repetida sobe como erro de integridade e a transação não é confirmada. O serviço não calcula a próxima ordem. `fornecedor` e `modelo` são texto obrigatório, gravados como vieram. `motivo` aceita `extrair_dados`, `gerar_roteiro` e `corrigir_roteiro`. `resultado` aceita `concluida`, `falhou` e `recusada`. A coluna de resultado não tem padrão, então ele entra no cadastro, junto com `data_inicio`. Esforço e modo de raciocínio são opcionais; texto vazio fica nulo.
+
+Contagens e `custo_dolar`, quando vêm, são não negativos. O custo cabe em `numeric(12, 6)`: no máximo seis dígitos antes da vírgula e seis depois. `codigo_erro`, quando vem, é um nome curto de até 64 caracteres em minúsculas, dígitos e `_`, o mesmo formato da geração. Não há campo de prompt nem de resposta.
+
+A alteração substitui resultado, contagens, custo, código de erro e `data_fim`. Campo de consumo omitido fica nulo. Geração, ordem, fornecedor, modelo, esforço, modo, motivo e `data_inicio` permanecem.
+
+A listagem devolve uma página, de 1 a 100 linhas, por `data_inicio` e, no empate, `ordem_da_chamada`. A exclusão apaga a chamada. O aviso que apontava para ela fica com `id_chamada` vazio pelo `ON DELETE SET NULL`. O serviço não percorre esse relacionamento e não apaga o aviso.
+
+Esta camada não escolhe modelo, não calcula custo, não consulta provedor e não gera roteiro.
+
 ## O que o próximo serviço precisa trazer
 
 1. O módulo do domínio, herdando `Servico`.
@@ -225,7 +241,8 @@ A exclusão apaga a tentativa. As chamadas saem pelo `ON DELETE CASCADE`. A mens
 
 ## O que ainda fica de fora
 
-- Os outros serviços de domínio.
+- `AvisoRoteiroServico`, `NotificacaoServico` e `ConfiguracaoServico`.
 - Endpoint de negócio e autenticação.
 - Login, token e troca de senha.
-- Alteração de modelo, repositório ou `db/esquema.sql` por causa da conta, das preferências, das viagens, dos destinos, das propostas, dos dias, das paradas, dos lugares, dos trajetos, das conversas, das mensagens ou das gerações.
+- Chamada a um provedor de IA e geração de roteiro.
+- Alteração de modelo, repositório ou `db/esquema.sql` por causa da conta, das preferências, das viagens, dos destinos, das propostas, dos dias, das paradas, dos lugares, dos trajetos, das conversas, das mensagens, das gerações ou das chamadas à IA.
