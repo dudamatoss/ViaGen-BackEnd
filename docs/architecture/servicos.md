@@ -176,6 +176,16 @@ Latitude e longitude ficam as duas vazias ou as duas preenchidas, dentro dos int
 
 A atualização substitui os dados do catálogo e não avança `data_consulta`. A exclusão de um lugar ainda apontado por viagem, destino ou parada segue o `RESTRICT` do banco: o `flush` deixa subir o erro de integridade e a transação não é confirmada. O serviço não percorre esses relacionamentos e não chama mapa.
 
+## Serviço de trajetos
+
+`TrajetoServico` está em `app/servicos/trajeto.py`. Os contratos estão em `app/esquemas/trajeto.py`.
+
+O trajeto liga duas paradas do dia da viagem de quem pede. `id_saida` e `id_chegada` são colunas distintas. As duas paradas precisam existir nesse dia, ser diferentes, e a chegada precisa ser a ordem seguinte à saída. Fora disso, a resposta é conflito ou recurso inexistente, e as pontas não são trocadas.
+
+Cada parada tem no máximo um trajeto de saída e um de chegada. A segunda ligação na mesma ponta responde conflito. Distância e tempo, quando vêm, são não negativos. O serviço não os calcula. O campo `servico` omitido no cadastro fica `rotas_do_google`, o padrão da coluna; isso não consulta o mapa. `data_calculo` só é gravada se vier no pedido.
+
+A busca pelo id percorre as paradas do dia e a listagem de saída, para não ler um trajeto de outra viagem. A listagem por saída ou por chegada devolve no máximo uma linha, porque a chave é única. A exclusão apaga só o trajeto encontrado nesse dia.
+
 ## O que o próximo serviço precisa trazer
 
 1. O módulo do domínio, herdando `Servico`.
@@ -190,4 +200,4 @@ A atualização substitui os dados do catálogo e não avança `data_consulta`. 
 - Os outros serviços de domínio.
 - Endpoint de negócio e autenticação.
 - Login, token e troca de senha.
-- Alteração de modelo, repositório ou `db/esquema.sql` por causa da conta, das preferências, das viagens, dos destinos, das propostas, dos dias, das paradas ou dos lugares.
+- Alteração de modelo, repositório ou `db/esquema.sql` por causa da conta, das preferências, das viagens, dos destinos, das propostas, dos dias, das paradas, dos lugares ou dos trajetos.
