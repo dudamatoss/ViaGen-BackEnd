@@ -192,7 +192,17 @@ A busca pelo id percorre as paradas do dia e a listagem de saída, para não ler
 
 Cada viagem tem zero ou uma conversa. O cadastro exige a viagem da própria conta e recusa a segunda. Não há corpo de entrada: a conversa nasce só com a viagem, e as datas ficam com o padrão do banco. Nenhuma mensagem é criada.
 
-A busca pela viagem devolve a conversa ou ausência. A busca pelo id só devolve a conversa dessa viagem. A pergunta de existência devolve `False` quando a viagem é de outra conta, sem ler a conversa. A exclusão apaga a linha de `conversas`. As mensagens saem pelo `ON DELETE CASCADE`. O serviço não percorre esse relacionamento e não chama o assistente.
+A busca pela viagem devolve a conversa ou ausência. A busca pelo id só devolve a conversa dessa viagem. A pergunta de existência devolve `False` quando a viagem é de outra conta, sem ler a conversa. A exclusão apaga a linha de `conversas`. As mensagens saem pelo `ON DELETE CASCADE`. O serviço não percorre esse relacionamento e não chama o assistente. `data_atualizacao` passa a ser o momento da última mensagem quando uma fala é gravada ou alterada.
+
+## Serviço de mensagens
+
+`MensagemServico` está em `app/servicos/mensagem.py`. Os contratos estão em `app/esquemas/mensagem.py`.
+
+Toda fala pertence à conversa da viagem de quem pede. A cadeia é mensagem, conversa, viagem e conta. Fora dela, a resposta é recurso inexistente, sem ler a mensagem de outra conta.
+
+`quem_escreveu` aceita só `usuario` e `assistente`. O texto é obrigatório. A ordem começa em 1 e o serviço soma um ao maior número já gravado na conversa. O horário de envio fica com o padrão do banco. Cadastro e alteração avançam `data_atualizacao` da conversa na mesma transação.
+
+A mensagem não tem coluna de geração. Se o cadastro informa `id_da_geracao`, a tentativa precisa existir na mesma viagem; o serviço grava `geracoes.id_mensagem`. Sem esse id, nenhuma tentativa é criada. A alteração troca remetente e texto e não mexe na geração. A exclusão apaga a fala e deixa o banco esvaziar `id_mensagem` com `ON DELETE SET NULL`. O serviço não carrega esse relacionamento e não chama o assistente.
 
 ## O que o próximo serviço precisa trazer
 
@@ -208,4 +218,4 @@ A busca pela viagem devolve a conversa ou ausência. A busca pelo id só devolve
 - Os outros serviços de domínio.
 - Endpoint de negócio e autenticação.
 - Login, token e troca de senha.
-- Alteração de modelo, repositório ou `db/esquema.sql` por causa da conta, das preferências, das viagens, dos destinos, das propostas, dos dias, das paradas, dos lugares, dos trajetos ou das conversas.
+- Alteração de modelo, repositório ou `db/esquema.sql` por causa da conta, das preferências, das viagens, dos destinos, das propostas, dos dias, das paradas, dos lugares, dos trajetos, das conversas ou das mensagens.
