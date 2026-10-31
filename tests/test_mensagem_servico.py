@@ -7,12 +7,15 @@ import pytest
 from pydantic import ValidationError
 from sqlalchemy.exc import IntegrityError
 
-from app.erros import RecursoNaoEncontrado
+from app.erros import Conflito, RecursoNaoEncontrado
 from app.esquemas.mensagem import AtualizacaoDeMensagem, CadastroDeMensagem, MensagemSaida
 from app.modelos.conversa import Conversa
 from app.modelos.geracao import Geracao
 from app.modelos.mensagem import Mensagem
+from app.persistencia import registrar_modelos
 from app.servicos.mensagem import MensagemServico
+
+registrar_modelos()
 
 
 def _agora() -> datetime:
@@ -142,6 +145,16 @@ def test_ligar_geracao_da_viagem_e_recusar_a_ausente():
         assert geracao.id_mensagem == saida.id
         geracoes.atualizar.assert_awaited_once_with(geracao)
         sessao.commit.assert_awaited_once()
+
+        with pytest.raises(Conflito):
+            await servico.cadastrar(
+                uuid.uuid4(),
+                conversa.id_da_viagem,
+                conversa.id,
+                _cadastro(id_da_geracao=geracao.id),
+            )
+        assert mensagens.adicionar.await_count == 1
+        assert sessao.commit.await_count == 1
 
         geracoes.buscar_da_viagem.return_value = None
         with pytest.raises(RecursoNaoEncontrado):
@@ -273,6 +286,8 @@ def test_excluir_a_propria_e_recusar_a_de_outra_conta():
 
         await servico.excluir(uuid.uuid4(), conversa.id_da_viagem, conversa.id, atual.id)
         mensagens.excluir.assert_awaited_once_with(atual.id)
+        assert conversa.data_atualizacao > _agora()
+        conversas.atualizar.assert_awaited_once_with(conversa)
         geracoes.atualizar.assert_not_called()
         sessao.commit.assert_awaited_once()
 

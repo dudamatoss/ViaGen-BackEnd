@@ -10,7 +10,10 @@ from sqlalchemy.exc import IntegrityError
 from app.erros import RecursoNaoEncontrado
 from app.esquemas.viagem import AtualizacaoDeViagem, CadastroDeViagem, ViagemSaida
 from app.modelos.viagem import Viagem
+from app.persistencia import registrar_modelos
 from app.servicos.viagem import ViagemServico
+
+registrar_modelos()
 
 
 def _agora() -> datetime:
@@ -151,6 +154,38 @@ def test_cadastrar_para_conta_inexistente_ou_alheia_nao_grava():
             await servico.cadastrar(uuid.uuid4(), pessoa, _cadastro())
         assert usuarios.existe.await_count == 1
         viagens.adicionar.assert_not_called()
+        sessao.commit.assert_not_called()
+
+    asyncio.run(executar())
+
+
+def test_lugar_de_partida_ausente_nao_grava():
+    async def executar() -> None:
+        servico, sessao, _usuarios, viagens = _servico()
+        lugares = AsyncMock()
+        lugares.existe.return_value = False
+        servico._lugares = lugares
+        pessoa = uuid.uuid4()
+        lugar = uuid.uuid4()
+        pedido = _cadastro(id_lugar_partida=lugar)
+
+        with pytest.raises(RecursoNaoEncontrado):
+            await servico.cadastrar(pessoa, pessoa, pedido)
+        viagens.adicionar.assert_not_called()
+
+        atual = _viagem(id_do_usuario=pessoa)
+        viagens.buscar_do_usuario.return_value = atual
+        with pytest.raises(RecursoNaoEncontrado):
+            await servico.atualizar(pessoa, atual.id, AtualizacaoDeViagem(
+                local_de_partida="Curitiba",
+                id_lugar_partida=lugar,
+                quantidade_de_dias=3,
+                quantidade_de_viajantes=1,
+                data_de_inicio=date(2027, 1, 10),
+                faixa_de_orcamento="nao_definido",
+            ))
+        viagens.atualizar.assert_not_called()
+        assert lugares.existe.await_count == 2
         sessao.commit.assert_not_called()
 
     asyncio.run(executar())

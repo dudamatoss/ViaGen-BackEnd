@@ -12,7 +12,10 @@ from app.esquemas.trajeto import AtualizacaoDeTrajeto, CadastroDeTrajeto, Trajet
 from app.modelos.dia_roteiro import DiaRoteiro
 from app.modelos.parada import Parada
 from app.modelos.trajeto import Trajeto
+from app.persistencia import registrar_modelos
 from app.servicos.trajeto import TrajetoServico
+
+registrar_modelos()
 
 
 def _cadastro(**alteracoes) -> CadastroDeTrajeto:

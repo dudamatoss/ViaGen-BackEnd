@@ -9,7 +9,7 @@ import pytest
 from sqlalchemy import text
 
 from app.configuracao import Configuracao
-from app.erros import RecursoNaoEncontrado
+from app.erros import Conflito, RecursoNaoEncontrado
 from app.esquemas.mensagem import AtualizacaoDeMensagem, CadastroDeMensagem
 from app.esquemas.usuario import CadastroDeUsuario
 from app.esquemas.viagem import CadastroDeViagem
@@ -129,6 +129,17 @@ def test_ordem_geracao_e_isolamento_no_banco_isolado():
                     )
                 ).scalar_one()
                 assert ligada == primeira.id
+                with pytest.raises(Conflito):
+                    await servico.cadastrar(
+                        dona.id,
+                        viagem.id,
+                        conversa.id,
+                        CadastroDeMensagem(
+                            quem_escreveu="usuario",
+                            texto_da_mensagem="Outra",
+                            id_da_geracao=geracao.id,
+                        ),
+                    )
 
                 segunda = await servico.cadastrar(
                     dona.id,

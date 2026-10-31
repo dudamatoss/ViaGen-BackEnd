@@ -60,8 +60,11 @@ class UsuarioServico(Servico):
         id_do_solicitante: uuid.UUID,
         email: str,
     ) -> UsuarioSaida:
-        usuario = await self._usuarios.buscar_por_email(email)
-        if usuario is None or usuario.id != id_do_solicitante:
+        identificador = await self._usuarios.buscar_id_por_email(email)
+        if identificador is None or identificador != id_do_solicitante:
+            raise RecursoNaoEncontrado()
+        usuario = await self._usuarios.buscar_por_id(identificador)
+        if usuario is None:
             raise RecursoNaoEncontrado()
         return _saida(usuario)
 
@@ -75,8 +78,8 @@ class UsuarioServico(Servico):
         usuario = await self._usuarios.buscar_por_id(identificador)
         if usuario is None:
             raise RecursoNaoEncontrado()
-        outro = await self._usuarios.buscar_por_email(dados.email)
-        if outro is not None and outro.id != usuario.id:
+        ocupante = await self._usuarios.buscar_id_por_email(dados.email)
+        if ocupante is not None and ocupante != usuario.id:
             raise Conflito()
         usuario.nome_completo = dados.nome_completo
         usuario.email = dados.email

@@ -15,7 +15,13 @@ class UsuarioRepository:
     Quem coordena a transação grava ou desfaz depois. `flush` só envia o
     SQL pendente dentro dessa transação, para o banco preencher `id` e as
     datas e para um conflito de e-mail aparecer aqui, sem ser escondido.
+
+    `buscar_id_por_email` seleciona só o id. A listagem pede de 1 a
+    `LIMITE_MAXIMO` linhas e devolve a entidade, inclusive o hash. O
+    serviço da conta não a chama.
     """
+
+    LIMITE_MAXIMO = 100
 
     def __init__(self, sessao: AsyncSession) -> None:
         self._sessao = sessao
@@ -28,7 +34,14 @@ class UsuarioRepository:
         resultado = await self._sessao.execute(consulta)
         return resultado.scalar_one_or_none()
 
+    async def buscar_id_por_email(self, email: str) -> uuid.UUID | None:
+        consulta = select(Usuario.id).where(self._mesmo_email(email))
+        resultado = await self._sessao.execute(consulta)
+        return resultado.scalar_one_or_none()
+
     async def listar(self, *, limite: int, deslocamento: int) -> list[Usuario]:
+        if limite < 1 or limite > self.LIMITE_MAXIMO or deslocamento < 0:
+            raise ValueError("paginação fora do limite")
         consulta = (
             select(Usuario)
             .order_by(Usuario.data_criacao, Usuario.id)

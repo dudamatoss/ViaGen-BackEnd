@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.erros import RecursoNaoEncontrado
+from app.erros import Conflito, RecursoNaoEncontrado
 from app.esquemas.mensagem import AtualizacaoDeMensagem, CadastroDeMensagem, MensagemSaida
 from app.modelos.conversa import Conversa
 from app.modelos.geracao import Geracao
@@ -47,6 +47,8 @@ class MensagemServico(Servico):
             id_da_conversa,
         )
         geracao = await self._geracao_da_viagem(id_da_viagem, dados.id_da_geracao)
+        if geracao is not None and geracao.id_mensagem is not None:
+            raise Conflito()
         mensagem = Mensagem(
             id_da_conversa=conversa.id,
             ordem_da_mensagem=await self._proxima_ordem(conversa.id),
@@ -123,12 +125,18 @@ class MensagemServico(Servico):
         id_da_conversa: uuid.UUID,
         id_da_mensagem: uuid.UUID,
     ) -> None:
-        await self._conversa_da_conta(id_do_solicitante, id_da_viagem, id_da_conversa)
+        conversa = await self._conversa_da_conta(
+            id_do_solicitante,
+            id_da_viagem,
+            id_da_conversa,
+        )
         if not await self._mensagens.pertence_a_conversa(id_da_mensagem, id_da_conversa):
             raise RecursoNaoEncontrado()
         removida = await self._mensagens.excluir(id_da_mensagem)
         if removida is None:
             raise RecursoNaoEncontrado()
+        _marcar_conversa(conversa)
+        await self._conversas.atualizar(conversa)
         await self.concluir()
 
     async def _conversa_da_conta(

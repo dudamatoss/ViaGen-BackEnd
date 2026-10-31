@@ -11,7 +11,10 @@ from app.erros import Conflito, RecursoNaoEncontrado
 from app.esquemas.geracao import AtualizacaoDeGeracao, CadastroDeGeracao, GeracaoSaida
 from app.modelos.conversa import Conversa
 from app.modelos.geracao import Geracao
+from app.persistencia import registrar_modelos
 from app.servicos.geracao import GeracaoServico
+
+registrar_modelos()
 
 
 def _agora() -> datetime:

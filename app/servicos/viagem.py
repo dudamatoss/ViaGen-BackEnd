@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.erros import RecursoNaoEncontrado
 from app.esquemas.viagem import AtualizacaoDeViagem, CadastroDeViagem, ViagemSaida
 from app.modelos.viagem import Viagem
+from app.repositorios.lugar import LugarRepository
 from app.repositorios.usuario import UsuarioRepository
 from app.repositorios.viagem import ViagemRepository
 from app.servicos.base import Servico
@@ -26,6 +27,7 @@ class ViagemServico(Servico):
         super().__init__(sessao)
         self._usuarios = self.na_sessao(UsuarioRepository)
         self._viagens = self.na_sessao(ViagemRepository)
+        self._lugares = self.na_sessao(LugarRepository)
 
     async def cadastrar(
         self,
@@ -34,6 +36,7 @@ class ViagemServico(Servico):
         dados: CadastroDeViagem,
     ) -> ViagemSaida:
         await self._exigir_a_propria_conta(id_do_solicitante, id_do_usuario)
+        await self._exigir_lugar(dados.id_lugar_partida)
         viagem = _nova(id_do_usuario, dados)
         await self._viagens.adicionar(viagem)
         await self.concluir()
@@ -74,6 +77,7 @@ class ViagemServico(Servico):
         viagem = await self._viagens.buscar_do_usuario(id_da_viagem, id_do_solicitante)
         if viagem is None:
             raise RecursoNaoEncontrado()
+        await self._exigir_lugar(dados.id_lugar_partida)
         _aplicar(viagem, dados)
         viagem.data_atualizacao = datetime.now(timezone.utc)
         await self._viagens.atualizar(viagem)
@@ -110,6 +114,12 @@ class ViagemServico(Servico):
         if id_do_solicitante != id_do_usuario:
             raise RecursoNaoEncontrado()
         if not await self._usuarios.existe(id_do_usuario):
+            raise RecursoNaoEncontrado()
+
+    async def _exigir_lugar(self, id_lugar: uuid.UUID | None) -> None:
+        if id_lugar is None:
+            return
+        if not await self._lugares.existe(id_lugar):
             raise RecursoNaoEncontrado()
 
 

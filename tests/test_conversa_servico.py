@@ -9,7 +9,10 @@ from sqlalchemy.exc import IntegrityError
 from app.erros import Conflito, RecursoNaoEncontrado
 from app.esquemas.conversa import ConversaSaida
 from app.modelos.conversa import Conversa
+from app.persistencia import registrar_modelos
 from app.servicos.conversa import ConversaServico
+
+registrar_modelos()
 
 
 def _agora() -> datetime:

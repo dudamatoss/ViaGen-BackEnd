@@ -94,7 +94,7 @@ Integração com PostgreSQL, quando a tarefa do serviço pedir, usa o banco `via
 
 `UsuarioServico` cadastra, busca, atualiza, exclui e verifica a existência da própria conta. Os contratos estão em `app/esquemas/usuario.py`.
 
-O cadastro recusa e-mail já usado. A comparação passa por `existe_email` e `buscar_por_email`, que usam `lower`, o mesmo critério do índice `indice_unico_email_do_usuario`. A senha digitada vira hash `scrypt` com sal aleatório em `senha_protegida`. A resposta é `UsuarioSaida`, sem senha e sem hash.
+O cadastro recusa e-mail já usado. A comparação passa por `existe_email` e `buscar_id_por_email`, que usam `lower`, o mesmo critério do índice `indice_unico_email_do_usuario`. Essas duas consultas selecionam só o id. A busca pelo próprio e-mail lê a linha inteira só depois de confirmar que o id é o de quem pede. E-mail de outra conta não carrega o cadastro. A senha digitada vira hash `scrypt` com sal aleatório em `senha_protegida`. A resposta é `UsuarioSaida`, sem senha e sem hash.
 
 Busca, atualização, exclusão e existência recebem o id de quem pede e o id do registro. Se os dois diferem, a operação responde como recurso inexistente e não lê a outra conta. A atualização não aceita senha nem id no contrato. Não há listagem de contas: o modelo não tem administrador.
 
@@ -118,7 +118,7 @@ Cada conta tem zero ou mais viagens. O cadastro exige a própria conta. Busca, l
 
 A listagem repassa `limite` e `deslocamento` ao repositório, que aceita de 1 a 100 linhas e ordena por `data_criacao` decrescente. O contrato da faixa aceita o código do banco e o rótulo do dicionário, como `ate_3000` e `até 3.000`. O valor gravado e devolvido é o código. Texto fora dessas duas formas falha na validação. A moeda aceita neste contrato é `BRL`, o padrão já gravado na coluna; outra moeda não é convertida para esse padrão. A questão da moeda em `docs/ai/12-questoes-em-aberto.md` continua em aberto.
 
-A atualização substitui os campos do pedido e não muda o dono. Campo de texto omitido fica nulo. O serviço não cria destino, proposta, geração nem conversa, e não percorre esses relacionamentos. A exclusão apaga a linha de `viagens`; filhos em cascata ficam com o banco.
+A atualização substitui os campos do pedido e não muda o dono. Campo de texto omitido fica nulo. `id_lugar_partida`, quando vem preenchido, precisa ser um lugar já gravado. Lugar ausente responde como recurso inexistente, antes do `flush`, e o serviço não cria esse lugar. O serviço não cria destino, proposta, geração nem conversa, e não percorre esses relacionamentos. A exclusão apaga a linha de `viagens`; filhos em cascata ficam com o banco.
 
 ## Serviço de destinos
 
@@ -192,7 +192,7 @@ A busca pelo id percorre as paradas do dia e a listagem de saída, para não ler
 
 Cada viagem tem zero ou uma conversa. O cadastro exige a viagem da própria conta e recusa a segunda. Não há corpo de entrada: a conversa nasce só com a viagem, e as datas ficam com o padrão do banco. Nenhuma mensagem é criada.
 
-A busca pela viagem devolve a conversa ou ausência. A busca pelo id só devolve a conversa dessa viagem. A pergunta de existência devolve `False` quando a viagem é de outra conta, sem ler a conversa. A exclusão apaga a linha de `conversas`. As mensagens saem pelo `ON DELETE CASCADE`. O serviço não percorre esse relacionamento e não chama o assistente. `data_atualizacao` passa a ser o momento da última mensagem quando uma fala é gravada ou alterada.
+A busca pela viagem devolve a conversa ou ausência. A busca pelo id só devolve a conversa dessa viagem. A pergunta de existência devolve `False` quando a viagem é de outra conta, sem ler a conversa. A exclusão apaga a linha de `conversas`. As mensagens saem pelo `ON DELETE CASCADE`. O serviço não percorre esse relacionamento e não chama o assistente. `data_atualizacao` passa a ser o momento da última mensagem quando uma fala é gravada, alterada ou excluída.
 
 ## Serviço de mensagens
 
@@ -200,9 +200,9 @@ A busca pela viagem devolve a conversa ou ausência. A busca pelo id só devolve
 
 Toda fala pertence à conversa da viagem de quem pede. A cadeia é mensagem, conversa, viagem e conta. Fora dela, a resposta é recurso inexistente, sem ler a mensagem de outra conta.
 
-`quem_escreveu` aceita só `usuario` e `assistente`. O texto é obrigatório. A ordem começa em 1 e o serviço soma um ao maior número já gravado na conversa. O horário de envio fica com o padrão do banco. Cadastro e alteração avançam `data_atualizacao` da conversa na mesma transação.
+`quem_escreveu` aceita só `usuario` e `assistente`. O texto é obrigatório. A ordem começa em 1 e o serviço soma um ao maior número já gravado na conversa. O horário de envio fica com o padrão do banco. Cadastro, alteração e exclusão avançam `data_atualizacao` da conversa na mesma transação.
 
-A mensagem não tem coluna de geração. Se o cadastro informa `id_da_geracao`, a tentativa precisa existir na mesma viagem; o serviço grava `geracoes.id_mensagem`. Sem esse id, nenhuma tentativa é criada. A alteração troca remetente e texto e não mexe na geração. A exclusão apaga a fala e deixa o banco esvaziar `id_mensagem` com `ON DELETE SET NULL`. O serviço não carrega esse relacionamento e não chama o assistente.
+A mensagem não tem coluna de geração. Se o cadastro informa `id_da_geracao`, a tentativa precisa existir na mesma viagem e ainda não apontar para uma fala. O serviço grava `geracoes.id_mensagem`. Se a tentativa já tem fala, a resposta é conflito e a mensagem nova não é gravada. Sem esse id, nenhuma tentativa é criada. A alteração troca remetente e texto e não mexe na geração. A exclusão apaga a fala e deixa o banco esvaziar `id_mensagem` com `ON DELETE SET NULL`. O serviço não carrega esse relacionamento e não chama o assistente.
 
 ## Serviço de gerações
 

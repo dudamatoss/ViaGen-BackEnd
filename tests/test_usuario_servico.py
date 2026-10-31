@@ -10,7 +10,10 @@ from sqlalchemy.exc import IntegrityError
 from app.erros import Conflito, RecursoNaoEncontrado
 from app.esquemas.usuario import AtualizacaoDeUsuario, CadastroDeUsuario, UsuarioSaida
 from app.modelos.usuario import Usuario
+from app.persistencia import registrar_modelos
 from app.servicos.usuario import UsuarioServico
+
+registrar_modelos()
 
 
 def _agora() -> datetime:
@@ -172,14 +175,17 @@ def test_buscar_por_email_ignora_maiusculas_e_esconde_outra_conta():
     async def executar() -> None:
         servico, sessao, repositorio = _servico()
         pessoa = _usuario(email="pessoa@exemplo.com")
-        repositorio.buscar_por_email.return_value = pessoa
+        repositorio.buscar_id_por_email.return_value = pessoa.id
+        repositorio.buscar_por_id.return_value = pessoa
 
         saida = await servico.buscar_por_email(pessoa.id, "PESSOA@exemplo.com")
         assert saida.id == pessoa.id
-        repositorio.buscar_por_email.assert_awaited_with("PESSOA@exemplo.com")
+        repositorio.buscar_id_por_email.assert_awaited_with("PESSOA@exemplo.com")
+        repositorio.buscar_por_email.assert_not_called()
 
         with pytest.raises(RecursoNaoEncontrado):
             await servico.buscar_por_email(uuid.uuid4(), "PESSOA@exemplo.com")
+        assert repositorio.buscar_por_id.await_count == 1
 
         sessao.commit.assert_not_called()
 
@@ -192,7 +198,7 @@ def test_atualizar_grava_os_dados_cadastrais_e_preserva_o_hash():
         pessoa = _usuario()
         hash_original = pessoa.senha_protegida
         repositorio.buscar_por_id.return_value = pessoa
-        repositorio.buscar_por_email.return_value = pessoa
+        repositorio.buscar_id_por_email.return_value = pessoa.id
 
         saida = await servico.atualizar(pessoa.id, pessoa.id, _atualizacao())
 
@@ -230,7 +236,7 @@ def test_atualizar_para_email_de_outra_conta_nao_grava():
         pessoa = _usuario()
         outra = _usuario(email="outra@exemplo.com")
         repositorio.buscar_por_id.return_value = pessoa
-        repositorio.buscar_por_email.return_value = outra
+        repositorio.buscar_id_por_email.return_value = outra.id
 
         with pytest.raises(Conflito):
             await servico.atualizar(

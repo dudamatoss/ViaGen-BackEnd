@@ -16,8 +16,11 @@ from app.esquemas.proposta import (
 )
 from app.modelos.dia_roteiro import DiaRoteiro
 from app.modelos.proposta import Proposta
+from app.persistencia import registrar_modelos
 from app.repositorios.proposta import PropostaRepository
 from app.servicos.proposta import PropostaServico
+
+registrar_modelos()
 
 
 def _agora() -> datetime:

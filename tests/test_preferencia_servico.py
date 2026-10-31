@@ -14,7 +14,10 @@ from app.esquemas.preferencia import (
     PreferenciaSaida,
 )
 from app.modelos.preferencia import Preferencia
+from app.persistencia import registrar_modelos
 from app.servicos.preferencia import PreferenciaServico
+
+registrar_modelos()
 
 
 def _agora() -> datetime:

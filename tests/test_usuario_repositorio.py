@@ -3,10 +3,14 @@ import uuid
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock, Mock
 
+import pytest
 from sqlalchemy.dialects import postgresql
 
 from app.modelos.usuario import Usuario
+from app.persistencia import registrar_modelos
 from app.repositorios.usuario import UsuarioRepository
+
+registrar_modelos()
 
 
 def _usuario(**alteracoes) -> Usuario:
@@ -101,6 +105,15 @@ def test_listar_aplica_limite_deslocamento_e_ordem_estavel():
         assert 20 in valores
         sessao.commit.assert_not_called()
 
+        sessao.execute.reset_mock()
+        with pytest.raises(ValueError):
+            await repositorio.listar(limite=0, deslocamento=0)
+        with pytest.raises(ValueError):
+            await repositorio.listar(limite=101, deslocamento=0)
+        with pytest.raises(ValueError):
+            await repositorio.listar(limite=1, deslocamento=-1)
+        sessao.execute.assert_not_called()
+
     asyncio.run(executar())
 
 
@@ -120,6 +133,14 @@ def test_existe_e_existe_email_nao_carregam_a_linha_inteira():
         consulta_email = sessao.execute.await_args.args[0]
         assert "lower" in _sql(consulta_email)
         assert [coluna.name for coluna in consulta_email.selected_columns] == ["id"]
+
+        sessao.execute.return_value = _resultado(identificador)
+        assert await repositorio.buscar_id_por_email("Outra@Exemplo.com") == identificador
+        consulta_id = sessao.execute.await_args.args[0]
+        sql_id = _sql(consulta_id)
+        assert "lower" in sql_id
+        assert "senha_protegida" not in sql_id
+        assert [coluna.name for coluna in consulta_id.selected_columns] == ["id"]
 
     asyncio.run(executar())
 

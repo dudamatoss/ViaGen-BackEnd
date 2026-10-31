@@ -11,7 +11,10 @@ from sqlalchemy.exc import IntegrityError
 from app.erros import Conflito, RecursoNaoEncontrado
 from app.esquemas.lugar import AtualizacaoDeLugar, CadastroDeLugar, LugarSaida
 from app.modelos.lugar import Lugar
+from app.persistencia import registrar_modelos
 from app.servicos.lugar import LugarServico
+
+registrar_modelos()
 
 
 def _agora() -> datetime:

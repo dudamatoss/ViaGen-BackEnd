@@ -14,8 +14,11 @@ from app.esquemas.destino import (
     ReordenacaoDeDestinos,
 )
 from app.modelos.destino import Destino
+from app.persistencia import registrar_modelos
 from app.repositorios.destino import DestinoRepository
 from app.servicos.destino import DestinoServico
+
+registrar_modelos()
 
 
 def _cadastro(**alteracoes) -> CadastroDeDestino:

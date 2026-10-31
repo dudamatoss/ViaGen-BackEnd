@@ -11,7 +11,10 @@ from app.erros import RecursoNaoEncontrado
 from app.esquemas.parada import AtualizacaoDeParada, CadastroDeParada, ParadaSaida
 from app.modelos.dia_roteiro import DiaRoteiro
 from app.modelos.parada import Parada
+from app.persistencia import registrar_modelos
 from app.servicos.parada import ParadaServico
+
+registrar_modelos()
 
 
 def _cadastro(**alteracoes) -> CadastroDeParada:

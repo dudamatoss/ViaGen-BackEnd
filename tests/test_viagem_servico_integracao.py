@@ -81,6 +81,19 @@ def test_faixa_isolamento_e_ausencia_de_filhos_no_banco_isolado():
                 ausente = uuid.uuid4()
                 with pytest.raises(RecursoNaoEncontrado):
                     await servico.cadastrar(ausente, ausente, _pedido())
+                with pytest.raises(RecursoNaoEncontrado):
+                    await servico.cadastrar(
+                        dona.id,
+                        dona.id,
+                        CadastroDeViagem(
+                            local_de_partida="São Paulo",
+                            id_lugar_partida=uuid.uuid4(),
+                            quantidade_de_dias=4,
+                            quantidade_de_viajantes=2,
+                            data_de_inicio=date(2026, 12, 1),
+                            faixa_de_orcamento="até 3.000",
+                        ),
+                    )
 
                 salva = await servico.cadastrar(dona.id, dona.id, _pedido())
                 assert salva.faixa_de_orcamento == "ate_3000"
