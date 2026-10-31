@@ -186,6 +186,14 @@ Cada parada tem no máximo um trajeto de saída e um de chegada. A segunda liga�
 
 A busca pelo id percorre as paradas do dia e a listagem de saída, para não ler um trajeto de outra viagem. A listagem por saída ou por chegada devolve no máximo uma linha, porque a chave é única. A exclusão apaga só o trajeto encontrado nesse dia.
 
+## Serviço de conversas
+
+`ConversaServico` está em `app/servicos/conversa.py`. O contrato de saída está em `app/esquemas/conversa.py`.
+
+Cada viagem tem zero ou uma conversa. O cadastro exige a viagem da própria conta e recusa a segunda. Não há corpo de entrada: a conversa nasce só com a viagem, e as datas ficam com o padrão do banco. Nenhuma mensagem é criada.
+
+A busca pela viagem devolve a conversa ou ausência. A busca pelo id só devolve a conversa dessa viagem. A pergunta de existência devolve `False` quando a viagem é de outra conta, sem ler a conversa. A exclusão apaga a linha de `conversas`. As mensagens saem pelo `ON DELETE CASCADE`. O serviço não percorre esse relacionamento e não chama o assistente.
+
 ## O que o próximo serviço precisa trazer
 
 1. O módulo do domínio, herdando `Servico`.
@@ -200,4 +208,4 @@ A busca pelo id percorre as paradas do dia e a listagem de saída, para não ler
 - Os outros serviços de domínio.
 - Endpoint de negócio e autenticação.
 - Login, token e troca de senha.
-- Alteração de modelo, repositório ou `db/esquema.sql` por causa da conta, das preferências, das viagens, dos destinos, das propostas, dos dias, das paradas, dos lugares ou dos trajetos.
+- Alteração de modelo, repositório ou `db/esquema.sql` por causa da conta, das preferências, das viagens, dos destinos, das propostas, dos dias, das paradas, dos lugares, dos trajetos ou das conversas.
