@@ -35,11 +35,11 @@ O pacote segue o mesmo critério de `app/modelos/` e `app/repositorios/`: módul
 | Chamada à IA | `chamada_ia.py` | `ChamadaIAServico` | `ChamadaIARepository` |
 | Aviso do roteiro | `aviso_roteiro.py` | `AvisoRoteiroServico` | `AvisoRoteiroRepository` |
 | Notificação | `notificacao.py` | `NotificacaoServico` | `NotificacaoRepository` |
-| Configuração da conta | `configuracao.py` | `ConfiguracaoServico` | ainda sem repositório |
+| Configuração da conta | `configuracao.py` | `ConfiguracaoServico` | `ConfiguracaoRepository` |
 
 `ConfiguracaoServico` é o registro da conta. A classe de ambiente em `app/configuracao.py` continua sendo outra coisa.
 
-Configuração da conta espera o repositório. O módulo do serviço não entra antes disso. Os outros módulos também não entram vazios: o arquivo nasce junto com a primeira operação autorizada.
+Os módulos não entram vazios: o arquivo nasce junto com a primeira operação autorizada.
 
 ## Dependência e a mesma sessão
 
@@ -258,6 +258,16 @@ Quem pede informa o próprio id e o id da conta. Se diferem, a operação não l
 
 Esta camada não envia e-mail, não envia aviso para o aparelho e não cria a linha ao gravar viagem ou roteiro.
 
+## Serviço de configurações da conta
+
+`ConfiguracaoServico` está em `app/servicos/configuracao.py`. O repositório está em `app/repositorios/configuracao.py`. Esta etapa não criou contrato Pydantic. A classe de ambiente em `app/configuracao.py` continua sendo outra coisa. Preferência de viagem continua em `PreferenciaServico`.
+
+Cada conta tem zero ou uma linha. A chave é `id_do_usuario`, a mesma da conta: buscar pelo identificador e buscar pela conta são a mesma operação. Não há página nem filtro. O cadastro da conta não cria a linha. O cadastro desta linha exige a própria conta e recusa a segunda. Busca sem linha devolve ausência. Atualização e exclusão de linha ausente respondem como recurso inexistente.
+
+`idioma` só aceita `pt-BR`. `aparencia_da_tela` só aceita `claro`, `escuro` e `sistema`. No cadastro, o omitido fica com o padrão da coluna: `pt-BR` e `sistema`. A alteração exige os dois e substitui o conjunto. Código fora dessa lista levanta `ValueError` antes do `flush`. `data_atualizacao` avança na alteração. Não há outro campo.
+
+Quem pede informa o próprio id e o id da conta. Se diferem, a operação não lê a linha da outra conta. A exclusão apaga só essa linha. A conta permanece. Apagar a conta apaga a linha pelo `ON DELETE CASCADE`.
+
 ## O que o próximo serviço precisa trazer
 
 1. O módulo do domínio, herdando `Servico`.
@@ -269,8 +279,7 @@ Esta camada não envia e-mail, não envia aviso para o aparelho e não cria a li
 
 ## O que ainda fica de fora
 
-- `ConfiguracaoServico`.
 - Endpoint de negócio e autenticação.
 - Login, token e troca de senha.
 - Chamada a um provedor de IA, geração de roteiro, geração automática de avisos e envio de notificação.
-- Alteração de modelo ou `db/esquema.sql` por causa da conta, das preferências, das viagens, dos destinos, das propostas, dos dias, das paradas, dos lugares, dos trajetos, das conversas, das mensagens, das gerações, das chamadas à IA, dos avisos do roteiro ou das notificações.
+- Alteração de modelo ou `db/esquema.sql` por causa da conta, das preferências, das viagens, dos destinos, das propostas, dos dias, das paradas, dos lugares, dos trajetos, das conversas, das mensagens, das gerações, das chamadas à IA, dos avisos do roteiro, das notificações ou das configurações da conta.
