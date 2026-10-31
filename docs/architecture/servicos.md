@@ -154,6 +154,18 @@ A listagem devolve uma página, de 1 a 100 linhas, por `numero_do_dia`. A atuali
 
 Quem pede informa o próprio id, a viagem e a proposta. Viagem de outra conta, proposta de outra viagem ou dia de outra proposta responde como recurso inexistente. A pergunta de posse devolve `False` sem ler o dia da outra conta.
 
+## Serviço de paradas
+
+`ParadaServico` está em `app/servicos/parada.py`. Os contratos estão em `app/esquemas/parada.py`.
+
+Cada dia tem zero ou mais paradas. O cadastro exige o dia da proposta da viagem da própria conta. A ordem chega no pedido e é maior que zero. Nome, cidade e país são obrigatórios. O horário de visita omitido no cadastro fica `ainda_nao_verificado`. Na atualização, esse horário precisa ser enviado.
+
+`id_lugar` é opcional. Quando vem preenchido, o lugar precisa já existir. O serviço não cria lugar, não consulta mapa e não grava trajeto. Horário de início posterior ao fim permanece aceito: a travessia da meia-noite continua pendente, e o serviço não reescreve os relógios. A sobreposição entre paradas do mesmo dia também não é decidida aqui.
+
+A listagem devolve uma página, de 1 a 100 linhas, por `ordem_no_dia`. A exclusão apaga a parada e não renumera as demais. Trajetos ligados a ela saem pelo banco.
+
+Quem pede informa o próprio id, a viagem, a proposta e o dia. Elo quebrado nessa cadeia responde como recurso inexistente. A pergunta de posse devolve `False` sem ler a parada da outra conta.
+
 ## O que o próximo serviço precisa trazer
 
 1. O módulo do domínio, herdando `Servico`.
@@ -168,4 +180,4 @@ Quem pede informa o próprio id, a viagem e a proposta. Viagem de outra conta, p
 - Os outros serviços de domínio.
 - Endpoint de negócio e autenticação.
 - Login, token e troca de senha.
-- Alteração de modelo, repositório ou `db/esquema.sql` por causa da conta, das preferências, das viagens, dos destinos, das propostas ou dos dias.
+- Alteração de modelo, repositório ou `db/esquema.sql` por causa da conta, das preferências, das viagens, dos destinos, das propostas, dos dias ou das paradas.

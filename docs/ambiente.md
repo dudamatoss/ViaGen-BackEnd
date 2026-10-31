@@ -63,7 +63,7 @@ Com `VIAGEN_AMBIENTE=local`, a documentação automática fica em <http://127.0.
 
 O ciclo de vida configura o log, cria o motor do ORM e o descarta no desligamento. Importar os módulos e subir a aplicação não abrem conexão. Cada uso abre e fecha a própria conexão.
 
-A organização dos modelos, a sessão e o motivo de não criar tabelas pelo ORM estão em [persistencia.md](persistencia.md). A camada entre o endpoint e os repositórios está em [architecture/servicos.md](architecture/servicos.md). O serviço da conta está em `app/servicos/usuario.py`. O serviço das preferências está em `app/servicos/preferencia.py`. O serviço das viagens está em `app/servicos/viagem.py`. O serviço dos destinos está em `app/servicos/destino.py`. O serviço das propostas está em `app/servicos/proposta.py`. O serviço dos dias de roteiro está em `app/servicos/dia_roteiro.py`.
+A organização dos modelos, a sessão e o motivo de não criar tabelas pelo ORM estão em [persistencia.md](persistencia.md). A camada entre o endpoint e os repositórios está em [architecture/servicos.md](architecture/servicos.md). O serviço da conta está em `app/servicos/usuario.py`. O serviço das preferências está em `app/servicos/preferencia.py`. O serviço das viagens está em `app/servicos/viagem.py`. O serviço dos destinos está em `app/servicos/destino.py`. O serviço das propostas está em `app/servicos/proposta.py`. O serviço dos dias de roteiro está em `app/servicos/dia_roteiro.py`. O serviço das paradas está em `app/servicos/parada.py`.
 
 Validação e erros da API estão em [validacao-e-erros.md](validacao-e-erros.md). `ModeloApi` é a base dos contratos futuros. Ainda não há schema de cadastro, viagem ou roteiro.
 
