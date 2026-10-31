@@ -166,6 +166,16 @@ A listagem devolve uma página, de 1 a 100 linhas, por `ordem_no_dia`. A exclus�
 
 Quem pede informa o próprio id, a viagem, a proposta e o dia. Elo quebrado nessa cadeia responde como recurso inexistente. A pergunta de posse devolve `False` sem ler a parada da outra conta.
 
+## Serviço de lugares
+
+`LugarServico` está em `app/servicos/lugar.py`. Os contratos estão em `app/esquemas/lugar.py`.
+
+O lugar é um catálogo compartilhado e não tem dono. `id_google` é obrigatório e único, comparado como foi gravado. Código repetido responde conflito. O tipo de busca aceita `busca_de_texto_no_google` e `geocodificacao`.
+
+Latitude e longitude ficam as duas vazias ou as duas preenchidas, dentro dos intervalos do `CHECK`. Uma só coordenada falha na validação e não é completada com zero. A listagem repassa `limite` e `deslocamento` ao repositório, que não oferece outro filtro e ordena por `data_consulta`.
+
+A atualização substitui os dados do catálogo e não avança `data_consulta`. A exclusão de um lugar ainda apontado por viagem, destino ou parada segue o `RESTRICT` do banco: o `flush` deixa subir o erro de integridade e a transação não é confirmada. O serviço não percorre esses relacionamentos e não chama mapa.
+
 ## O que o próximo serviço precisa trazer
 
 1. O módulo do domínio, herdando `Servico`.
@@ -180,4 +190,4 @@ Quem pede informa o próprio id, a viagem, a proposta e o dia. Elo quebrado ness
 - Os outros serviços de domínio.
 - Endpoint de negócio e autenticação.
 - Login, token e troca de senha.
-- Alteração de modelo, repositório ou `db/esquema.sql` por causa da conta, das preferências, das viagens, dos destinos, das propostas, dos dias ou das paradas.
+- Alteração de modelo, repositório ou `db/esquema.sql` por causa da conta, das preferências, das viagens, dos destinos, das propostas, dos dias, das paradas ou dos lugares.
