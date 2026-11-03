@@ -1,11 +1,15 @@
-"""Contratos da viagem. A faixa chega ao banco como código, não como rótulo."""
+"""Contratos da viagem.
 
-import uuid
-from datetime import date, datetime
+O banco grava o código da faixa. O rótulo listado no dicionário entra
+neste contrato e sai como esse código. O dono chega pelo serviço.
+Destino, proposta, conversa e geração ficam fora daqui.
+"""
 
 from pydantic import Field, field_validator
+from pydantic_core import PydanticCustomError
 
-from app.validacao import ModeloApi
+from app.esquemas.base import EsquemaAtualizacao, EsquemaCadastro, EsquemaSaida
+from app.esquemas.tipos import Dia, Identificador, Instante, InteiroPositivo, TextoOpcional
 
 _FAIXAS = {
     "nao_definido": "nao_definido",
@@ -23,87 +27,194 @@ _FAIXAS = {
 }
 
 
-def _faixa(valor: object) -> str:
-    if not isinstance(valor, str):
-        raise ValueError("valor não permitido")
-    try:
-        return _FAIXAS[valor.strip()]
-    except KeyError:
-        raise ValueError("valor não permitido") from None
-
-
-def _moeda(valor: object) -> str:
-    if valor == "BRL":
-        return "BRL"
-    raise ValueError("valor não permitido")
-
-
-def _texto_opcional(valor: object) -> object:
-    if valor == "":
-        return None
+def _recusar_nulo(valor: object, codigo: str) -> object:
+    if valor is None:
+        raise PydanticCustomError(codigo, "tipo inválido")
     return valor
 
 
-class _CamposDeViagem(ModeloApi):
-    """Pedido do formulário. Destino, proposta e geração ficam fora deste contrato."""
+def _faixa(valor: object) -> object:
+    valor = _recusar_nulo(valor, "literal_error")
+    if not isinstance(valor, str):
+        raise PydanticCustomError("literal_error", "valor não permitido")
+    try:
+        return _FAIXAS[valor.strip()]
+    except KeyError:
+        raise PydanticCustomError("literal_error", "valor não permitido") from None
 
-    local_de_partida: str = Field(min_length=1)
-    id_lugar_partida: uuid.UUID | None = None
-    quantidade_de_dias: int = Field(gt=0)
-    quantidade_de_viajantes: int = Field(gt=0)
-    data_de_inicio: date
-    faixa_de_orcamento: str
-    moeda: str = "BRL"
-    atracoes: str | None = None
-    observacoes: str | None = None
-    link_da_imagem_de_capa: str | None = None
-    resumo_do_roteiro: str | None = None
+
+def _moeda(valor: object) -> object:
+    valor = _recusar_nulo(valor, "literal_error")
+    if isinstance(valor, str):
+        valor = valor.strip()
+    if valor == "BRL":
+        return "BRL"
+    raise PydanticCustomError("literal_error", "valor não permitido")
+
+
+class CadastroDeViagem(EsquemaCadastro):
+    """Viagem que a pessoa abre. O dono vem do serviço, não deste corpo."""
+
+    local_de_partida: str = Field(
+        min_length=1,
+        description="Texto da partida. Não fica em branco.",
+        examples=["São Paulo"],
+    )
+    id_lugar_partida: Identificador | None = Field(
+        default=None,
+        description="Lugar já reconhecido. A existência fica no serviço.",
+    )
+    quantidade_de_dias: InteiroPositivo = Field(
+        description="Duração em dias, maior que zero.",
+        examples=[4],
+    )
+    quantidade_de_viajantes: InteiroPositivo = Field(
+        description="Quantidade de pessoas, maior que zero.",
+        examples=[2],
+    )
+    data_de_inicio: Dia = Field(description="Dia de início, sem hora.")
+    faixa_de_orcamento: str = Field(
+        description="Faixa gravada. Aceita o código do CHECK ou o rótulo do dicionário.",
+        examples=["ate_3000"],
+    )
+    moeda: str = Field(
+        default="BRL",
+        min_length=3,
+        max_length=3,
+        description="Código de três letras. Neste contrato, BRL.",
+        examples=["BRL"],
+    )
+    atracoes: TextoOpcional = Field(
+        default=None,
+        description="Atrações pedidas. Vazio fica nulo.",
+        examples=["museus"],
+    )
+    observacoes: TextoOpcional = Field(
+        default=None,
+        description="Observações livres. Vazio fica nulo.",
+        examples=["sem escada"],
+    )
+    link_da_imagem_de_capa: TextoOpcional = Field(
+        default=None,
+        description="Endereço da imagem do cartão. Vazio fica nulo.",
+        examples=["https://exemplo.test/capa"],
+    )
+    resumo_do_roteiro: TextoOpcional = Field(
+        default=None,
+        description="Texto curto do cartão. Vazio fica nulo.",
+        examples=["Quatro dias na cidade"],
+    )
 
     @field_validator("faixa_de_orcamento", mode="before")
     @classmethod
-    def _normalizar_faixa(cls, valor: object) -> str:
+    def _normalizar_faixa(cls, valor: object) -> object:
         return _faixa(valor)
 
     @field_validator("moeda", mode="before")
     @classmethod
-    def _restringir_moeda(cls, valor: object) -> str:
+    def _restringir_moeda(cls, valor: object) -> object:
         return _moeda(valor)
 
-    @field_validator(
-        "atracoes",
-        "observacoes",
-        "link_da_imagem_de_capa",
-        "resumo_do_roteiro",
-        mode="before",
+
+class AtualizacaoDeViagem(EsquemaAtualizacao):
+    """Pedido editável. Campo ausente conserva; nulo só entra se a coluna aceita."""
+
+    local_de_partida: str | None = Field(
+        default=None,
+        min_length=1,
+        description="Texto da partida. Nulo não substitui o gravado.",
+        examples=["São Paulo"],
     )
+    id_lugar_partida: Identificador | None = Field(
+        default=None,
+        description="Lugar da partida. Ausente conserva; nulo apaga.",
+    )
+    quantidade_de_dias: InteiroPositivo | None = Field(
+        default=None,
+        description="Duração em dias. Nulo não substitui o gravado.",
+        examples=[4],
+    )
+    quantidade_de_viajantes: InteiroPositivo | None = Field(
+        default=None,
+        description="Quantidade de pessoas. Nulo não substitui o gravado.",
+        examples=[2],
+    )
+    data_de_inicio: Dia | None = Field(
+        default=None,
+        description="Dia de início. Nulo não substitui o gravado.",
+    )
+    faixa_de_orcamento: str | None = Field(
+        default=None,
+        description="Faixa gravada. Nulo não substitui a gravada.",
+        examples=["ate_3000"],
+    )
+    moeda: str = Field(
+        default="BRL",
+        min_length=3,
+        max_length=3,
+        description="Código de três letras. Ausente permanece BRL neste contrato.",
+        examples=["BRL"],
+    )
+    atracoes: TextoOpcional = Field(
+        default=None,
+        description="Atrações. Ausente conserva; vazio ou nulo apaga.",
+        examples=["museus"],
+    )
+    observacoes: TextoOpcional = Field(
+        default=None,
+        description="Observações. Ausente conserva; vazio ou nulo apaga.",
+        examples=["sem escada"],
+    )
+    link_da_imagem_de_capa: TextoOpcional = Field(
+        default=None,
+        description="Imagem do cartão. Ausente conserva; vazio ou nulo apaga.",
+    )
+    resumo_do_roteiro: TextoOpcional = Field(
+        default=None,
+        description="Resumo do cartão. Ausente conserva; vazio ou nulo apaga.",
+    )
+
+    @field_validator("local_de_partida", mode="before")
     @classmethod
-    def _vazio_fica_nulo(cls, valor: object) -> object:
-        return _texto_opcional(valor)
+    def _local_informado(cls, valor: object) -> object:
+        return _recusar_nulo(valor, "string_type")
+
+    @field_validator("quantidade_de_dias", "quantidade_de_viajantes", mode="before")
+    @classmethod
+    def _quantidade_informada(cls, valor: object) -> object:
+        return _recusar_nulo(valor, "int_type")
+
+    @field_validator("data_de_inicio", mode="before")
+    @classmethod
+    def _dia_informado(cls, valor: object) -> object:
+        return _recusar_nulo(valor, "date_type")
+
+    @field_validator("faixa_de_orcamento", mode="before")
+    @classmethod
+    def _faixa_informada(cls, valor: object) -> object:
+        return _faixa(valor)
+
+    @field_validator("moeda", mode="before")
+    @classmethod
+    def _moeda_informada(cls, valor: object) -> object:
+        return _moeda(valor)
 
 
-class CadastroDeViagem(_CamposDeViagem):
-    """Viagem que a pessoa abre. O dono vem do serviço, não deste corpo."""
+class ViagemSaida(EsquemaSaida):
+    """Pedido devolvido. Sem destino, proposta, conversa nem geração."""
 
-
-class AtualizacaoDeViagem(_CamposDeViagem):
-    """Conjunto do pedido que substitui a linha. Não transfere a viagem de conta."""
-
-
-class ViagemSaida(ModeloApi):
-    """Pedido devolvido com os códigos do banco. Não inclui destinos nem propostas."""
-
-    id: uuid.UUID
-    id_do_usuario: uuid.UUID
+    id: Identificador
+    id_do_usuario: Identificador = Field(description="Conta dona da viagem.")
     local_de_partida: str
-    id_lugar_partida: uuid.UUID | None
+    id_lugar_partida: Identificador | None
     quantidade_de_dias: int
     quantidade_de_viajantes: int
-    data_de_inicio: date
+    data_de_inicio: Dia
     faixa_de_orcamento: str
     moeda: str
     atracoes: str | None
     observacoes: str | None
     link_da_imagem_de_capa: str | None
     resumo_do_roteiro: str | None
-    data_criacao: datetime
-    data_atualizacao: datetime
+    data_criacao: Instante
+    data_atualizacao: Instante
