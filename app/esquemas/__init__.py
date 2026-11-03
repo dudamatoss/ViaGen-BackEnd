@@ -1,7 +1,7 @@
 """Contratos de entrada e saída da API.
 
-O padrão comum está em `base` e `tipos`. Cada entidade continua no próprio módulo
-e herda `ModeloApi`. O módulo da entidade entra quando a tarefa do domínio autorizar.
+O padrão comum está em `base` e `tipos`. Cada entidade continua no próprio módulo.
+A conta herda o papel em `base`. As outras herdam `ModeloApi` até a tarefa do domínio.
 """
 
 from app.esquemas.base import EsquemaAtualizacao, EsquemaCadastro, EsquemaSaida

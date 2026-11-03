@@ -2,7 +2,7 @@
 
 Os contratos da API ficam em `app/esquemas/`. A configuração comum continua em `ModeloApi`, em `app/validacao.py`. O papel de cada operação está em `app/esquemas/base.py`. Os tipos reutilizáveis estão em `app/esquemas/tipos.py`.
 
-Esta página fixa o padrão. Os contratos de cada entidade que já existem permanecem nos módulos atuais. A etapa que preparou este padrão não criou contrato novo de entidade e não alterou os que os serviços já usam.
+Esta página fixa o padrão. O módulo da conta já segue os três papéis. Os outros contratos que os serviços já usam permanecem como estavam até a tarefa de cada um.
 
 ## Objetivo
 
@@ -18,7 +18,7 @@ Subpacotes por domínio separariam arquivos que os serviços já importam como `
 
 | Domínio | Módulos | Situação nesta etapa |
 | --- | --- | --- |
-| Conta e usuários | `usuario.py` | Contrato já usado por `UsuarioServico` |
+| Conta e usuários | `usuario.py` | `CadastroDeUsuario`, `AtualizacaoDeUsuario` e `UsuarioSaida` |
 | Preferências e configurações | `preferencia.py` | Preferência já tem contrato. Configuração da conta ainda não |
 | Viagens e destinos | `viagem.py`, `destino.py` | Contratos já usados pelos serviços |
 | Propostas e roteiros | `proposta.py`, `dia_roteiro.py`, `parada.py` | Contratos já usados pelos serviços |
@@ -52,7 +52,7 @@ A classe diz a operação e a entidade:
 | Atualização | `EsquemaAtualizacao` | `AtualizacaoDeUsuario` |
 | Resposta | `EsquemaSaida` | `UsuarioSaida` |
 
-Os contratos já gravados herdam `ModeloApi` direto. Os próximos herdam a classe do papel, que também herda `ModeloApi`. Nas duas formas, campo desconhecido é recusado e o texto perde os espaços das pontas.
+`CadastroDeUsuario`, `AtualizacaoDeUsuario` e `UsuarioSaida` herdam a classe do papel. Os outros contratos já gravados herdam `ModeloApi` direto. Nas duas formas, campo desconhecido é recusado e o texto perde os espaços das pontas.
 
 ## Cadastro, atualização e saída
 
@@ -77,7 +77,9 @@ O mesmo conjunto de campos não serve às três operações. Cada uma publica s�
 - `foi_informado` responde se aquele nome veio no pedido.
 - `campos_informados` devolve os tipos Python do contrato, como `UUID` e `Decimal`. A resposta HTTP usa `para_json`.
 
-Os contratos de atualização já usados pelos serviços substituem o conjunto que o próprio módulo declara. Vários deles tratam o opcional omitido como nulo, e o serviço grava esse nulo. Esta etapa não mudou esses módulos. Alinhar cada um ao corpo parcial fica para a tarefa que for autorizada a mexer naquele contrato.
+`AtualizacaoDeUsuario` segue este corpo parcial. `UsuarioServico.atualizar` ainda copia todos os atributos do objeto, então um campo ausente chega ao serviço como `None` e a gravação atual substitui o valor. A leitura correta da omissão é `campos_informados`, quando o serviço for autorizado a usá-la.
+
+Os outros contratos de atualização já usados pelos serviços substituem o conjunto que o próprio módulo declara. O opcional omitido vira nulo, e o serviço grava esse nulo. Alinhar cada um ao corpo parcial fica para a tarefa daquele módulo.
 
 ### Saída
 
@@ -186,10 +188,95 @@ assert corpo["id"] == "6b9c1c2e-8f4a-4d1e-9a3b-1c2d3e4f5a6b"
 assert corpo["data_criacao"] == "2026-11-03T19:00:00Z"
 ```
 
+## Conta
+
+O módulo é `app/esquemas/usuario.py`. Estes são os contratos do cadastro, da atualização do perfil e da resposta. Não há contrato de login, de sessão nem de troca de senha.
+
+| Papel desta etapa | Classe |
+| --- | --- |
+| Criação | `CadastroDeUsuario` |
+| Atualização | `AtualizacaoDeUsuario` |
+| Resposta | `UsuarioSaida` |
+
+### Cadastro
+
+| Campo | Obrigatório | Regra |
+| --- | --- | --- |
+| `nome_completo` | sim | Texto com ao menos um caractere |
+| `email` | sim | Texto com nome, `@` e domínio com ponto. A unicidade fica no serviço |
+| `senha` | sim | Texto digitado, com ao menos um caractere. Não é coluna |
+| `telefone` | não | Texto. Vazio vira nulo |
+| `pais_onde_mora` | não | Texto. Vazio vira nulo |
+| `caminho_da_foto` | não | Caminho do arquivo. Vazio vira nulo |
+| `data_aceite_termos` | sim | Instante com fuso |
+
+`id`, `senha_protegida`, `data_criacao` e `data_atualizacao` não entram. O banco gera a chave e as duas datas. O serviço calcula o hash.
+
+As colunas de texto não têm tamanho máximo no PostgreSQL nem no dicionário. O contrato não inventa teto. O mínimo do nome e da senha é não ficar em branco.
+
+### Atualização
+
+Só os campos do perfil em RF-U03:
+
+| Campo | Ausente | `null` ou texto vazio |
+| --- | --- | --- |
+| `nome_completo` | Conserva o gravado | Recusado. A coluna não aceita nulo |
+| `email` | Conserva o gravado | Recusado. A coluna não aceita nulo |
+| `telefone` | Conserva o gravado | Apaga |
+| `pais_onde_mora` | Conserva o gravado | Apaga |
+| `caminho_da_foto` | Conserva o gravado | Apaga |
+
+`id`, `senha`, `senha_protegida`, `data_aceite_termos`, `data_criacao` e `data_atualizacao` são recusados como campo não reconhecido.
+
+### Resposta
+
+`UsuarioSaida` devolve `id`, `nome_completo`, `email`, `telefone`, `pais_onde_mora`, `caminho_da_foto`, `data_aceite_termos`, `data_criacao` e `data_atualizacao`.
+
+Não devolve `senha` nem `senha_protegida`. Não embute preferência, viagem, notificação nem configuração. `para_json` escreve o UUID como texto e os instantes em ISO-8601 com fuso.
+
+### Exemplo
+
+Os valores são fictícios.
+
+```json
+{
+  "nome_completo": "Pessoa de exemplo",
+  "email": "pessoa@exemplo.com",
+  "senha": "uma-frase-de-exemplo",
+  "telefone": "11900000000",
+  "pais_onde_mora": "Brasil",
+  "caminho_da_foto": "fotos/perfil",
+  "data_aceite_termos": "2026-11-03T19:00:00Z"
+}
+```
+
+Atualização que só apaga o telefone:
+
+```json
+{ "telefone": null }
+```
+
+Resposta:
+
+```json
+{
+  "id": "6b9c1c2e-8f4a-4d1e-9a3b-1c2d3e4f5a6b",
+  "nome_completo": "Pessoa de exemplo",
+  "email": "pessoa@exemplo.com",
+  "telefone": null,
+  "pais_onde_mora": "Brasil",
+  "caminho_da_foto": "fotos/perfil",
+  "data_aceite_termos": "2026-11-03T19:00:00Z",
+  "data_criacao": "2026-11-03T19:00:00Z",
+  "data_atualizacao": "2026-11-03T19:00:00Z"
+}
+```
+
 ## Fora desta etapa
 
-- Criar ou reescrever o contrato de uma entidade, inclusive o da tabela `configuracoes`.
+- Reescrever o contrato das outras entidades, inclusive o da tabela `configuracoes`.
 - Mudar o model, o repositório, o serviço, o esquema físico ou o frontend.
 - Publicar endpoint de negócio.
-- Escolher se cada atualização já existente passa a ser parcial.
-- Definir formato de e-mail e tamanho mínimo de senha. Isso continua com a autenticação.
+- Fazer `UsuarioServico.atualizar` gravar só `campos_informados`.
+- Login, sessão e troca de senha. O mínimo de oito caracteres de RF-U07 continua nessa troca.
+- Escolher se cada atualização das outras entidades passa a ser parcial.
