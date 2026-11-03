@@ -1,82 +1,117 @@
-"""Contratos da proposta. O status gravado é o código do banco."""
+"""Contratos da proposta.
 
-import uuid
-from datetime import date, datetime
+A viagem chega pelo serviço. O número da versão e a marca de atual também.
+O status gravado é o código do CHECK. A combinação com `atual` e a
+unicidade da proposta visível ficam no serviço e no banco.
+"""
 
 from pydantic import Field, field_validator
+from pydantic_core import PydanticCustomError
 
-from app.validacao import ModeloApi
+from app.esquemas.base import EsquemaAtualizacao, EsquemaCadastro, EsquemaSaida
+from app.esquemas.tipos import Dia, Identificador, Instante, InteiroPositivo
 
-_STATUS = {
-    "rascunho": "rascunho",
-    "aprovado": "aprovado",
-    "aprovado_com_ressalvas": "aprovado_com_ressalvas",
-    "bloqueado": "bloqueado",
-}
+_STATUS = frozenset(
+    {
+        "rascunho",
+        "aprovado",
+        "aprovado_com_ressalvas",
+        "bloqueado",
+    }
+)
+
+
+def _recusar_nulo(valor: object, codigo: str) -> object:
+    if valor is None:
+        raise PydanticCustomError(codigo, "tipo inválido")
+    return valor
 
 
 def _status(valor: object) -> str:
-    if not isinstance(valor, str):
-        raise ValueError("valor não permitido")
-    try:
-        return _STATUS[valor.strip()]
-    except KeyError:
-        raise ValueError("valor não permitido") from None
+    if isinstance(valor, str):
+        codigo = valor.strip()
+        if codigo in _STATUS:
+            return codigo
+    raise PydanticCustomError("literal_error", "valor não permitido")
 
 
-class _CamposDeProposta(ModeloApi):
-    """Dados do roteiro que a pessoa informa. A versão e a marca de atual ficam no serviço."""
-
-    data_inicio: date
-    quantidade_de_dias: int = Field(gt=0)
-    status_exibicao: str = "rascunho"
-
-    @field_validator("status_exibicao", mode="before")
-    @classmethod
-    def _normalizar_status(cls, valor: object) -> str:
-        return _status(valor)
-
-
-class CadastroDeProposta(_CamposDeProposta):
+class CadastroDeProposta(EsquemaCadastro):
     """Nova versão da viagem. Nasce sem ser a proposta que aparece na lista."""
 
-
-class AtualizacaoDeProposta(ModeloApi):
-    """Substitui data, duração e status. O status precisa ser enviado."""
-
-    data_inicio: date
-    quantidade_de_dias: int = Field(gt=0)
-    status_exibicao: str
+    data_inicio: Dia = Field(description="Dia em que esta proposta começa.")
+    quantidade_de_dias: InteiroPositivo = Field(
+        description="Duração em dias, maior que zero.",
+        examples=[4],
+    )
+    status_exibicao: str = Field(
+        default="rascunho",
+        description="Código do CHECK. Ausente fica rascunho.",
+        examples=["rascunho"],
+    )
 
     @field_validator("status_exibicao", mode="before")
     @classmethod
-    def _normalizar_status(cls, valor: object) -> str:
+    def _status_informado(cls, valor: object) -> str:
         return _status(valor)
 
 
-class PropostaSaida(ModeloApi):
+class AtualizacaoDeProposta(EsquemaAtualizacao):
+    """Data, duração e status. A viagem, o número e a marca de atual ficam de fora."""
+
+    data_inicio: Dia | None = Field(
+        default=None,
+        description="Dia de início. Nulo não substitui o gravado.",
+    )
+    quantidade_de_dias: InteiroPositivo | None = Field(
+        default=None,
+        description="Duração em dias. Nulo não substitui a gravada.",
+        examples=[4],
+    )
+    status_exibicao: str | None = Field(
+        default=None,
+        description="Código do CHECK. Ausente conserva; nulo é recusado.",
+        examples=["aprovado"],
+    )
+
+    @field_validator("data_inicio", mode="before")
+    @classmethod
+    def _dia_informado(cls, valor: object) -> object:
+        return _recusar_nulo(valor, "date_type")
+
+    @field_validator("quantidade_de_dias", mode="before")
+    @classmethod
+    def _dias_informados(cls, valor: object) -> object:
+        return _recusar_nulo(valor, "int_type")
+
+    @field_validator("status_exibicao", mode="before")
+    @classmethod
+    def _status_informado(cls, valor: object) -> str:
+        return _status(valor)
+
+
+class PropostaSaida(EsquemaSaida):
     """Versão devolvida. Não inclui dias, avisos nem geração."""
 
-    id: uuid.UUID
-    id_da_viagem: uuid.UUID
+    id: Identificador
+    id_da_viagem: Identificador = Field(description="Viagem dona da proposta.")
     numero_da_proposta: int
     status_exibicao: str
     atual: bool
-    data_inicio: date
+    data_inicio: Dia
     quantidade_de_dias: int
-    data_criacao: datetime
+    data_criacao: Instante
 
 
-class DiaDeProposta(ModeloApi):
+class DiaDeProposta(EsquemaSaida):
     """Dia já gravado da proposta. Não inclui as paradas."""
 
-    id: uuid.UUID
+    id: Identificador
     numero_do_dia: int
-    data_dia: date
+    data_dia: Dia
     titulo_do_dia: str | None
 
 
 class PropostaDetalhe(PropostaSaida):
-    """Proposta com os dias consultados no repositório."""
+    """Proposta com os dias já consultados. Não embute a viagem."""
 
     dias: list[DiaDeProposta]

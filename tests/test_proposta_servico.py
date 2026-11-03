@@ -103,7 +103,11 @@ def test_status_aceita_o_codigo_e_rejeita_o_que_esta_fora_da_lista():
     with pytest.raises(ValidationError):
         _cadastro(quantidade_de_dias=0)
     with pytest.raises(ValidationError):
-        AtualizacaoDeProposta(data_inicio=date(2026, 12, 1), quantidade_de_dias=1)
+        AtualizacaoDeProposta(
+            data_inicio=date(2026, 12, 1),
+            quantidade_de_dias=1,
+            status_exibicao="Aprovado",
+        )
 
 
 def test_cadastrar_guarda_rascunho_sem_marcar_como_atual():
