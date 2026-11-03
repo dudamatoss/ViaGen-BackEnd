@@ -2,7 +2,7 @@
 
 Os contratos da API ficam em `app/esquemas/`. A configuração comum continua em `ModeloApi`, em `app/validacao.py`. O papel de cada operação está em `app/esquemas/base.py`. Os tipos reutilizáveis estão em `app/esquemas/tipos.py`.
 
-Esta página fixa o padrão. Conta, preferências, viagens, destinos e propostas já seguem os três papéis. Os outros contratos que os serviços já usam permanecem como estavam até a tarefa de cada um.
+Esta página fixa o padrão. Conta, preferências, viagens, destinos, propostas e dias de roteiro já seguem os três papéis. Os outros contratos que os serviços já usam permanecem como estavam até a tarefa de cada um.
 
 ## Objetivo
 
@@ -21,7 +21,7 @@ Subpacotes por domínio separariam arquivos que os serviços já importam como `
 | Conta e usuários | `usuario.py` | `CadastroDeUsuario`, `AtualizacaoDeUsuario` e `UsuarioSaida` |
 | Preferências e configurações | `preferencia.py` | `CadastroDePreferencia`, `AtualizacaoDePreferencia` e `PreferenciaSaida`. Configuração da conta ainda não |
 | Viagens e destinos | `viagem.py`, `destino.py` | `CadastroDeViagem`, `AtualizacaoDeViagem`, `ViagemSaida`, `CadastroDeDestino`, `AtualizacaoDeDestino`, `DestinoSaida` e `ReordenacaoDeDestinos` |
-| Propostas e roteiros | `proposta.py`, `dia_roteiro.py`, `parada.py` | `CadastroDeProposta`, `AtualizacaoDeProposta`, `PropostaSaida` e `PropostaDetalhe`. Dia e parada ainda no contrato anterior |
+| Propostas e roteiros | `proposta.py`, `dia_roteiro.py`, `parada.py` | `CadastroDeProposta`, `AtualizacaoDeProposta`, `PropostaSaida`, `PropostaDetalhe`, `CadastroDeDiaRoteiro`, `AtualizacaoDeDiaRoteiro` e `DiaRoteiroSaida`. Parada ainda no contrato anterior |
 | Lugares e trajetos | `lugar.py`, `trajeto.py` | Contratos já usados pelos serviços |
 | Conversas e mensagens | `conversa.py`, `mensagem.py` | Contratos já usados pelos serviços |
 | Gerações e chamadas de IA | `geracao.py`, `chamada_ia.py` | Contratos já usados pelos serviços |
@@ -52,7 +52,7 @@ A classe diz a operação e a entidade:
 | Atualização | `EsquemaAtualizacao` | `AtualizacaoDeUsuario` |
 | Resposta | `EsquemaSaida` | `UsuarioSaida` |
 
-Conta, preferências, viagens, destinos e propostas herdam a classe do papel. Os outros contratos já gravados herdam `ModeloApi` direto. Nas duas formas, campo desconhecido é recusado e o texto perde os espaços das pontas.
+Conta, preferências, viagens, destinos, propostas e dias de roteiro herdam a classe do papel. Os outros contratos já gravados herdam `ModeloApi` direto. Nas duas formas, campo desconhecido é recusado e o texto perde os espaços das pontas.
 
 ## Cadastro, atualização e saída
 
@@ -77,7 +77,7 @@ O mesmo conjunto de campos não serve às três operações. Cada uma publica s�
 - `foi_informado` responde se aquele nome veio no pedido.
 - `campos_informados` devolve os tipos Python do contrato, como `UUID` e `Decimal`. A resposta HTTP usa `para_json`.
 
-`AtualizacaoDeUsuario`, `AtualizacaoDePreferencia`, `AtualizacaoDeViagem`, `AtualizacaoDeDestino` e `AtualizacaoDeProposta` seguem este corpo parcial. `UsuarioServico.atualizar`, `PreferenciaServico.atualizar`, `ViagemServico.atualizar`, `DestinoServico.atualizar` e `PropostaServico.atualizar` ainda copiam todos os atributos do objeto, então um campo ausente chega ao serviço como `None` e a gravação atual substitui o valor. A moeda omitida da viagem é a exceção: o atributo permanece `BRL`, o padrão da coluna. A leitura correta da omissão é `campos_informados`, quando o serviço for autorizado a usá-la.
+`AtualizacaoDeUsuario`, `AtualizacaoDePreferencia`, `AtualizacaoDeViagem`, `AtualizacaoDeDestino`, `AtualizacaoDeProposta` e `AtualizacaoDeDiaRoteiro` seguem este corpo parcial. `UsuarioServico.atualizar`, `PreferenciaServico.atualizar`, `ViagemServico.atualizar`, `DestinoServico.atualizar`, `PropostaServico.atualizar` e `DiaRoteiroServico.atualizar` ainda copiam todos os atributos do objeto, então um campo ausente chega ao serviço como `None` e a gravação atual substitui o valor. A moeda omitida da viagem é a exceção: o atributo permanece `BRL`, o padrão da coluna. A leitura correta da omissão é `campos_informados`, quando o serviço for autorizado a usá-la.
 
 Os outros contratos de atualização já usados pelos serviços substituem o conjunto que o próprio módulo declara. O opcional omitido vira nulo, e o serviço grava esse nulo. Alinhar cada um ao corpo parcial fica para a tarefa daquele módulo.
 
@@ -411,11 +411,41 @@ A resposta devolve `id`, `id_da_viagem`, `numero_da_proposta`, `status_exibicao`
 }
 ```
 
+## Dias de roteiro
+
+O módulo é `app/esquemas/dia_roteiro.py`. Cada dia pertence a uma proposta. O serviço recebe a proposta, confere o dono da viagem e confere a data.
+
+| Papel | Classe |
+| --- | --- |
+| Criação | `CadastroDeDiaRoteiro` |
+| Atualização | `AtualizacaoDeDiaRoteiro` |
+| Resposta | `DiaRoteiroSaida` |
+
+`id` e `id_proposta` não entram no cadastro nem na atualização. A atualização não transfere o dia para outra proposta.
+
+| Campo | No cadastro | Na atualização |
+| --- | --- | --- |
+| `numero_do_dia` | Obrigatório, inteiro maior que zero | Ausente conserva; nulo é recusado |
+| `data_dia` | Obrigatório, dia de calendário | Ausente conserva; nulo é recusado |
+| `titulo_do_dia` | Opcional. Vazio fica nulo | Ausente conserva; vazio ou nulo apaga |
+
+O `CHECK` é `numero_do_dia > 0`. O dicionário explica que 1 é o primeiro dia. O schema não completa a sequência, não procura lacuna e não consulta os outros dias da proposta. Os únicos `(id_proposta, numero_do_dia)` e `(id_proposta, data_dia)` continuam no banco. A fórmula `data_inicio + numero_do_dia - 1` continua em `DiaRoteiroServico`. A coluna de título não tem teto. A resposta não inclui paradas.
+
+`DiaRoteiroServico.atualizar` ainda grava os três atributos do objeto. A omissão que o schema separa em `campos_informados` ainda não chega ao banco como conservação.
+
+```json
+{
+  "numero_do_dia": 1,
+  "data_dia": "2026-12-01",
+  "titulo_do_dia": "Chegada"
+}
+```
+
 ## Fora desta etapa
 
 - Reescrever o contrato das outras entidades, inclusive o da tabela `configuracoes`.
 - Mudar o model, o repositório, o serviço, o esquema físico ou o frontend.
 - Publicar endpoint de negócio.
-- Fazer `UsuarioServico.atualizar`, `PreferenciaServico.atualizar`, `ViagemServico.atualizar`, `DestinoServico.atualizar` e `PropostaServico.atualizar` gravarem só `campos_informados`.
+- Fazer `UsuarioServico.atualizar`, `PreferenciaServico.atualizar`, `ViagemServico.atualizar`, `DestinoServico.atualizar`, `PropostaServico.atualizar` e `DiaRoteiroServico.atualizar` gravarem só `campos_informados`.
 - Login, sessão e troca de senha. O mínimo de oito caracteres de RF-U07 continua nessa troca.
 - Escolher se cada atualização das outras entidades passa a ser parcial.

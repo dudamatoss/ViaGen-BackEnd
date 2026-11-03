@@ -1,48 +1,72 @@
-"""Contratos do dia de roteiro. A data conferida com a proposta fica no serviço."""
+"""Contratos do dia de roteiro.
 
-import uuid
-from datetime import date
+A proposta chega pelo serviço. O número e a data entram aqui; a conferência
+com o início da proposta, a sequência e a lacuna ficam no serviço. A parada
+não entra neste contrato.
+"""
 
 from pydantic import Field, field_validator
+from pydantic_core import PydanticCustomError
 
-from app.validacao import ModeloApi
+from app.esquemas.base import EsquemaAtualizacao, EsquemaCadastro, EsquemaSaida
+from app.esquemas.tipos import Dia, Identificador, InteiroPositivo, TextoOpcional
 
 
-def _titulo(valor: object) -> object:
+def _recusar_nulo(valor: object, codigo: str) -> object:
     if valor is None:
-        return None
-    if not isinstance(valor, str):
-        return valor
-    texto = valor.strip()
-    return texto or None
+        raise PydanticCustomError(codigo, "tipo inválido")
+    return valor
 
 
-class _CamposDeDia(ModeloApi):
-    """Número, data e título. A proposta vem do serviço."""
-
-    numero_do_dia: int = Field(gt=0)
-    data_dia: date
-    titulo_do_dia: str | None = None
-
-    @field_validator("titulo_do_dia", mode="before")
-    @classmethod
-    def _titulo_vazio(cls, valor: object) -> object:
-        return _titulo(valor)
-
-
-class CadastroDeDiaRoteiro(_CamposDeDia):
+class CadastroDeDiaRoteiro(EsquemaCadastro):
     """Dia que entra numa proposta já gravada."""
 
+    numero_do_dia: InteiroPositivo = Field(
+        description="Posição do dia na proposta. O CHECK exige maior que zero.",
+        examples=[1],
+    )
+    data_dia: Dia = Field(description="Data desse dia, sem hora.")
+    titulo_do_dia: TextoOpcional = Field(
+        default=None,
+        description="Título opcional. Vazio fica nulo.",
+        examples=["Chegada"],
+    )
 
-class AtualizacaoDeDiaRoteiro(_CamposDeDia):
-    """Substitui número, data e título. Título omitido fica nulo."""
+
+class AtualizacaoDeDiaRoteiro(EsquemaAtualizacao):
+    """Número, data e título. A proposta de origem fica de fora."""
+
+    numero_do_dia: InteiroPositivo | None = Field(
+        default=None,
+        description="Posição do dia. Nulo não substitui a gravada.",
+        examples=[1],
+    )
+    data_dia: Dia | None = Field(
+        default=None,
+        description="Data do dia. Nulo não substitui a gravada.",
+    )
+    titulo_do_dia: TextoOpcional = Field(
+        default=None,
+        description="Título. Ausente conserva; vazio ou nulo apaga.",
+        examples=["Chegada"],
+    )
+
+    @field_validator("numero_do_dia", mode="before")
+    @classmethod
+    def _numero_informado(cls, valor: object) -> object:
+        return _recusar_nulo(valor, "int_type")
+
+    @field_validator("data_dia", mode="before")
+    @classmethod
+    def _dia_informado(cls, valor: object) -> object:
+        return _recusar_nulo(valor, "date_type")
 
 
-class DiaRoteiroSaida(ModeloApi):
+class DiaRoteiroSaida(EsquemaSaida):
     """Dia devolvido. Não inclui as paradas."""
 
-    id: uuid.UUID
-    id_proposta: uuid.UUID
+    id: Identificador
+    id_proposta: Identificador = Field(description="Proposta a que o dia pertence.")
     numero_do_dia: int
-    data_dia: date
+    data_dia: Dia
     titulo_do_dia: str | None
