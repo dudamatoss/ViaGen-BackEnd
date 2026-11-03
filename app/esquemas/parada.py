@@ -1,89 +1,167 @@
-"""Contratos da parada. O horário de visita gravado é o código do banco."""
+"""Contratos da parada.
 
-import uuid
-from datetime import time
+O dia chega pelo serviço. A ordem vem no pedido; o schema não numera.
+O lugar, quando vem, é só o identificador. Os dois relógios não são
+comparados entre si. O horário de visita gravado é o código do CHECK.
+"""
 
 from pydantic import Field, field_validator
+from pydantic_core import PydanticCustomError
 
-from app.validacao import ModeloApi
+from app.esquemas.base import EsquemaAtualizacao, EsquemaCadastro, EsquemaSaida
+from app.esquemas.tipos import Horario, Identificador, InteiroPositivo, TextoOpcional
 
-_HORARIOS = {
-    "ainda_nao_verificado": "ainda_nao_verificado",
-    "horario_desconhecido": "horario_desconhecido",
-    "dentro_do_horario": "dentro_do_horario",
-    "fora_do_horario": "fora_do_horario",
-}
-
-
-def _horario(valor: object) -> str:
-    if not isinstance(valor, str):
-        raise ValueError("valor não permitido")
-    try:
-        return _HORARIOS[valor.strip()]
-    except KeyError:
-        raise ValueError("valor não permitido") from None
+_VISITA = frozenset(
+    {
+        "ainda_nao_verificado",
+        "horario_desconhecido",
+        "dentro_do_horario",
+        "fora_do_horario",
+    }
+)
 
 
-def _texto_opcional(valor: object) -> object:
+def _recusar_nulo(valor: object, codigo: str) -> object:
     if valor is None:
-        return None
-    if not isinstance(valor, str):
-        return valor
-    texto = valor.strip()
-    return texto or None
+        raise PydanticCustomError(codigo, "tipo inválido")
+    return valor
 
 
-class _CamposDeParada(ModeloApi):
-    """Atividade do dia. O dia vem do serviço. A ordem vem no pedido."""
-
-    ordem_no_dia: int = Field(gt=0)
-    nome_da_parada: str = Field(min_length=1)
-    cidade: str = Field(min_length=1)
-    pais: str = Field(min_length=1)
-    id_lugar: uuid.UUID | None = None
-    hora_de_inicio: time | None = None
-    hora_de_fim: time | None = None
-    comentario: str | None = None
-
-    @field_validator("comentario", mode="before")
-    @classmethod
-    def _comentario_vazio(cls, valor: object) -> object:
-        return _texto_opcional(valor)
+def _visita(valor: object) -> str:
+    if isinstance(valor, str):
+        codigo = valor.strip()
+        if codigo in _VISITA:
+            return codigo
+    raise PydanticCustomError("literal_error", "valor não permitido")
 
 
-class CadastroDeParada(_CamposDeParada):
-    """Parada nova. Sem horário informado, a visita ainda não foi verificada."""
+class CadastroDeParada(EsquemaCadastro):
+    """Parada nova. Sem código de visita, ela ainda não foi verificada."""
 
-    horario_visita: str = "ainda_nao_verificado"
+    ordem_no_dia: InteiroPositivo = Field(
+        description="Posição no dia. O CHECK exige maior que zero.",
+        examples=[1],
+    )
+    nome_da_parada: str = Field(
+        min_length=1,
+        description="Nome da atividade. Não fica em branco.",
+        examples=["Museu"],
+    )
+    cidade: str = Field(
+        min_length=1,
+        description="Cidade da parada. Não fica em branco.",
+        examples=["Paris"],
+    )
+    pais: str = Field(
+        min_length=1,
+        description="País da parada. Não fica em branco.",
+        examples=["França"],
+    )
+    id_lugar: Identificador | None = Field(
+        default=None,
+        description="Lugar já cadastrado. A existência fica no serviço.",
+    )
+    hora_de_inicio: Horario | None = Field(
+        default=None,
+        description="Relógio do destino, sem fuso.",
+    )
+    hora_de_fim: Horario | None = Field(
+        default=None,
+        description="Relógio do destino, sem fuso.",
+    )
+    horario_visita: str = Field(
+        default="ainda_nao_verificado",
+        description="Código do CHECK. Ausente fica ainda_nao_verificado.",
+        examples=["ainda_nao_verificado"],
+    )
+    comentario: TextoOpcional = Field(
+        default=None,
+        description="Comentário opcional. Vazio fica nulo.",
+        examples=["fila curta"],
+    )
 
     @field_validator("horario_visita", mode="before")
     @classmethod
-    def _normalizar_horario(cls, valor: object) -> str:
-        return _horario(valor)
+    def _visita_informada(cls, valor: object) -> str:
+        return _visita(valor)
 
 
-class AtualizacaoDeParada(_CamposDeParada):
-    """Substitui os dados da parada. O horário de visita precisa ser enviado."""
+class AtualizacaoDeParada(EsquemaAtualizacao):
+    """Dados editáveis. O dia de origem fica de fora."""
 
-    horario_visita: str
+    ordem_no_dia: InteiroPositivo | None = Field(
+        default=None,
+        description="Posição no dia. Nulo não substitui a gravada.",
+        examples=[1],
+    )
+    nome_da_parada: str | None = Field(
+        default=None,
+        min_length=1,
+        description="Nome da atividade. Nulo não substitui o gravado.",
+        examples=["Museu"],
+    )
+    cidade: str | None = Field(
+        default=None,
+        min_length=1,
+        description="Cidade. Nulo não substitui a gravada.",
+        examples=["Paris"],
+    )
+    pais: str | None = Field(
+        default=None,
+        min_length=1,
+        description="País. Nulo não substitui o gravado.",
+        examples=["França"],
+    )
+    id_lugar: Identificador | None = Field(
+        default=None,
+        description="Lugar. Ausente conserva; nulo apaga.",
+    )
+    hora_de_inicio: Horario | None = Field(
+        default=None,
+        description="Início. Ausente conserva; nulo apaga.",
+    )
+    hora_de_fim: Horario | None = Field(
+        default=None,
+        description="Fim. Ausente conserva; nulo apaga.",
+    )
+    horario_visita: str | None = Field(
+        default=None,
+        description="Código do CHECK. Ausente conserva; nulo é recusado.",
+        examples=["dentro_do_horario"],
+    )
+    comentario: TextoOpcional = Field(
+        default=None,
+        description="Comentário. Ausente conserva; vazio ou nulo apaga.",
+        examples=["fila curta"],
+    )
+
+    @field_validator("ordem_no_dia", mode="before")
+    @classmethod
+    def _ordem_informada(cls, valor: object) -> object:
+        return _recusar_nulo(valor, "int_type")
+
+    @field_validator("nome_da_parada", "cidade", "pais", mode="before")
+    @classmethod
+    def _texto_informado(cls, valor: object) -> object:
+        return _recusar_nulo(valor, "string_type")
 
     @field_validator("horario_visita", mode="before")
     @classmethod
-    def _normalizar_horario(cls, valor: object) -> str:
-        return _horario(valor)
+    def _visita_informada(cls, valor: object) -> str:
+        return _visita(valor)
 
 
-class ParadaSaida(ModeloApi):
-    """Parada devolvida. Não inclui dia, lugar nem trajeto aninhados."""
+class ParadaSaida(EsquemaSaida):
+    """Parada devolvida. Não inclui dia, lugar nem trajeto."""
 
-    id: uuid.UUID
-    id_do_dia: uuid.UUID
+    id: Identificador
+    id_do_dia: Identificador = Field(description="Dia a que a parada pertence.")
     ordem_no_dia: int
-    id_lugar: uuid.UUID | None
+    id_lugar: Identificador | None
     nome_da_parada: str
     cidade: str
     pais: str
-    hora_de_inicio: time | None
-    hora_de_fim: time | None
+    hora_de_inicio: Horario | None
+    hora_de_fim: Horario | None
     horario_visita: str
     comentario: str | None

@@ -108,7 +108,13 @@ def test_contrato_exige_texto_e_aceita_o_horario_padrao():
     with pytest.raises(ValidationError):
         _cadastro(horario_visita="aberto")
     with pytest.raises(ValidationError):
-        AtualizacaoDeParada(ordem_no_dia=1, nome_da_parada="Museu", cidade="Paris", pais="França")
+        AtualizacaoDeParada(
+            ordem_no_dia=1,
+            nome_da_parada="Museu",
+            cidade="Paris",
+            pais="França",
+            horario_visita="aberto",
+        )
 
 
 def test_cadastrar_grava_a_ordem_informada_sem_lugar():
