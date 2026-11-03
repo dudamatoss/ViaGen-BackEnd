@@ -2,7 +2,7 @@
 
 Os contratos da API ficam em `app/esquemas/`. A configuração comum continua em `ModeloApi`, em `app/validacao.py`. O papel de cada operação está em `app/esquemas/base.py`. Os tipos reutilizáveis estão em `app/esquemas/tipos.py`.
 
-Esta página fixa o padrão. Conta, preferências e viagens já seguem os três papéis. Os outros contratos que os serviços já usam permanecem como estavam até a tarefa de cada um.
+Esta página fixa o padrão. Conta, preferências, viagens e destinos já seguem os três papéis. Os outros contratos que os serviços já usam permanecem como estavam até a tarefa de cada um.
 
 ## Objetivo
 
@@ -20,7 +20,7 @@ Subpacotes por domínio separariam arquivos que os serviços já importam como `
 | --- | --- | --- |
 | Conta e usuários | `usuario.py` | `CadastroDeUsuario`, `AtualizacaoDeUsuario` e `UsuarioSaida` |
 | Preferências e configurações | `preferencia.py` | `CadastroDePreferencia`, `AtualizacaoDePreferencia` e `PreferenciaSaida`. Configuração da conta ainda não |
-| Viagens e destinos | `viagem.py`, `destino.py` | `CadastroDeViagem`, `AtualizacaoDeViagem` e `ViagemSaida`. Destino ainda no contrato anterior |
+| Viagens e destinos | `viagem.py`, `destino.py` | `CadastroDeViagem`, `AtualizacaoDeViagem`, `ViagemSaida`, `CadastroDeDestino`, `AtualizacaoDeDestino`, `DestinoSaida` e `ReordenacaoDeDestinos` |
 | Propostas e roteiros | `proposta.py`, `dia_roteiro.py`, `parada.py` | Contratos já usados pelos serviços |
 | Lugares e trajetos | `lugar.py`, `trajeto.py` | Contratos já usados pelos serviços |
 | Conversas e mensagens | `conversa.py`, `mensagem.py` | Contratos já usados pelos serviços |
@@ -52,7 +52,7 @@ A classe diz a operação e a entidade:
 | Atualização | `EsquemaAtualizacao` | `AtualizacaoDeUsuario` |
 | Resposta | `EsquemaSaida` | `UsuarioSaida` |
 
-Conta, preferências e viagens herdam a classe do papel. Os outros contratos já gravados herdam `ModeloApi` direto. Nas duas formas, campo desconhecido é recusado e o texto perde os espaços das pontas.
+Conta, preferências, viagens e destinos herdam a classe do papel. Os outros contratos já gravados herdam `ModeloApi` direto. Nas duas formas, campo desconhecido é recusado e o texto perde os espaços das pontas.
 
 ## Cadastro, atualização e saída
 
@@ -77,7 +77,7 @@ O mesmo conjunto de campos não serve às três operações. Cada uma publica s�
 - `foi_informado` responde se aquele nome veio no pedido.
 - `campos_informados` devolve os tipos Python do contrato, como `UUID` e `Decimal`. A resposta HTTP usa `para_json`.
 
-`AtualizacaoDeUsuario`, `AtualizacaoDePreferencia` e `AtualizacaoDeViagem` seguem este corpo parcial. `UsuarioServico.atualizar`, `PreferenciaServico.atualizar` e `ViagemServico.atualizar` ainda copiam todos os atributos do objeto, então um campo ausente chega ao serviço como `None` e a gravação atual substitui o valor. A moeda omitida é a exceção: o atributo permanece `BRL`, o padrão da coluna. A leitura correta da omissão é `campos_informados`, quando o serviço for autorizado a usá-la.
+`AtualizacaoDeUsuario`, `AtualizacaoDePreferencia`, `AtualizacaoDeViagem` e `AtualizacaoDeDestino` seguem este corpo parcial. `UsuarioServico.atualizar`, `PreferenciaServico.atualizar`, `ViagemServico.atualizar` e `DestinoServico.atualizar` ainda copiam todos os atributos do objeto, então um campo ausente chega ao serviço como `None` e a gravação atual substitui o valor. A moeda omitida da viagem é a exceção: o atributo permanece `BRL`, o padrão da coluna. A leitura correta da omissão é `campos_informados`, quando o serviço for autorizado a usá-la.
 
 Os outros contratos de atualização já usados pelos serviços substituem o conjunto que o próprio módulo declara. O opcional omitido vira nulo, e o serviço grava esse nulo. Alinhar cada um ao corpo parcial fica para a tarefa daquele módulo.
 
@@ -343,11 +343,44 @@ Os códigos da faixa são `nao_definido`, `ate_3000`, `de_3000_a_5000`, `de_5000
 }
 ```
 
+## Destinos
+
+O módulo é `app/esquemas/destino.py`. Cada destino pertence a uma viagem e pode apontar para um lugar já cadastrado.
+
+| Papel | Classe |
+| --- | --- |
+| Criação | `CadastroDeDestino` |
+| Atualização | `AtualizacaoDeDestino` |
+| Resposta | `DestinoSaida` |
+| Reordenação pedida | `ReordenacaoDeDestinos` |
+
+`id`, `id_da_viagem` e `ordem_do_destino` não entram no cadastro nem na atualização. O banco gera a chave. O serviço recebe a viagem, confere o dono e calcula a posição. A atualização não transfere o destino para outra viagem e não muda a ordem.
+
+| Campo | No cadastro | Na atualização |
+| --- | --- | --- |
+| `nome_destino` | Obrigatório, sem ficar em branco | Ausente conserva; nulo é recusado |
+| `id_lugar` | Opcional | Ausente conserva; nulo apaga |
+
+O schema só confere o formato do identificador. A existência do lugar, a posse da viagem e a próxima posição ficam no serviço. O contrato não cria lugar e não divide o nome em vários destinos. A coluna de texto não tem teto.
+
+`ReordenacaoDeDestinos` recebe `ids`, a lista de identificadores da viagem na ordem desejada. Não calcula a sequência. Lista incompleta, repetida ou de outra viagem continua sendo regra do serviço.
+
+A resposta devolve `id`, `id_da_viagem`, `ordem_do_destino`, `nome_destino` e `id_lugar`. Não embute a viagem nem o lugar.
+
+`DestinoServico.atualizar` ainda grava os dois atributos do objeto. A omissão que o schema separa em `campos_informados` ainda não chega ao banco como conservação.
+
+```json
+{
+  "nome_destino": "Paris",
+  "id_lugar": null
+}
+```
+
 ## Fora desta etapa
 
 - Reescrever o contrato das outras entidades, inclusive o da tabela `configuracoes`.
 - Mudar o model, o repositório, o serviço, o esquema físico ou o frontend.
 - Publicar endpoint de negócio.
-- Fazer `UsuarioServico.atualizar`, `PreferenciaServico.atualizar` e `ViagemServico.atualizar` gravarem só `campos_informados`.
+- Fazer `UsuarioServico.atualizar`, `PreferenciaServico.atualizar`, `ViagemServico.atualizar` e `DestinoServico.atualizar` gravarem só `campos_informados`.
 - Login, sessão e troca de senha. O mínimo de oito caracteres de RF-U07 continua nessa troca.
 - Escolher se cada atualização das outras entidades passa a ser parcial.
