@@ -1,13 +1,13 @@
 # Camada de serviços
 
-A coordenação está em `app/servicos/base.py`. O primeiro serviço de domínio é `UsuarioServico`, em `app/servicos/usuario.py`. Os demais entram em `app/servicos/` quando a tarefa correspondente autorizar. Esta página fixa o padrão que eles vão seguir.
+A coordenação está em `app/servicos/base.py`. O primeiro serviço de domínio é `UsuarioServico`, em `app/servicos/usuario.py`. Os demais entram em `app/servicos/` quando a tarefa correspondente autorizar. Esta página fixa o padrão que eles vão seguir. O contrato de entrada e saída está em [schemas.md](schemas.md).
 
 ## Onde cada peça fica
 
 | Peça | Onde | O que faz |
 | --- | --- | --- |
 | Endpoint | `app/rotas.py` e os módulos que ele incluir | Recebe o HTTP, declara o schema de entrada e de saída, chama um serviço e devolve a resposta |
-| Schema | subclasse de `ModeloApi`, em `app/validacao.py` | Tipo, limite e valor permitido do contrato. Campo desconhecido é recusado |
+| Schema | subclasse de `ModeloApi`, em `app/validacao.py`; cadastro, atualização e saída em `app/esquemas/base.py` | Tipo, limite e valor permitido do contrato. Campo desconhecido é recusado |
 | Serviço | subclasse de `Servico` | Regra de negócio, ordem dos passos e a transação |
 | Repositório | `app/repositorios/` | Consulta e gravação pendente de uma tabela. Não decide regra de negócio |
 | Modelo | `app/modelos/` | Tabela, coluna e relacionamento do SQLAlchemy |

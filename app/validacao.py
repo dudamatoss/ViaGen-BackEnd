@@ -1,8 +1,8 @@
 """Padrão de validação dos dados recebidos pela API.
 
-Os contratos de cadastro, viagem e roteiro ainda não ficam aqui.
-Cada contrato futuro herda `ModeloApi` e declara tipo, limite e valores permitidos
-nos próprios campos.
+Cada contrato herda `ModeloApi`. Os papéis de cadastro, atualização e saída
+estão em `app.esquemas.base`. Tipo, limite e valores permitidos ficam nos
+campos de cada contrato.
 """
 
 from pydantic import BaseModel, ConfigDict

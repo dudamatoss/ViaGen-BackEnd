@@ -1,0 +1,195 @@
+# Camada de schemas
+
+Os contratos da API ficam em `app/esquemas/`. A configuração comum continua em `ModeloApi`, em `app/validacao.py`. O papel de cada operação está em `app/esquemas/base.py`. Os tipos reutilizáveis estão em `app/esquemas/tipos.py`.
+
+Esta página fixa o padrão. Os contratos de cada entidade que já existem permanecem nos módulos atuais. A etapa que preparou este padrão não criou contrato novo de entidade e não alterou os que os serviços já usam.
+
+## Objetivo
+
+O schema valida e descreve o que entra e o que sai da API. Ele declara tipo, obrigatoriedade, tamanho, limite e o texto que a documentação da rota mostra.
+
+O schema recebe o corpo já entregue pelo FastAPI. Ele não abre sessão, não chama repositório e não decide posse, conflito nem o que fazer quando um registro falta. Isso continua no serviço, como em [servicos.md](servicos.md).
+
+## Organização dos arquivos
+
+Models, repositórios e serviços usam um módulo por entidade, em português e no singular. Os schemas seguem o mesmo desenho: um pacote plano, `app/esquemas/`, com um módulo por entidade.
+
+Subpacotes por domínio separariam arquivos que os serviços já importam como `app.esquemas.viagem` e criariam pastas com um ou dois módulos. O agrupamento por domínio fica nesta página. O arquivo continua ao lado dos outros contratos.
+
+| Domínio | Módulos | Situação nesta etapa |
+| --- | --- | --- |
+| Conta e usuários | `usuario.py` | Contrato já usado por `UsuarioServico` |
+| Preferências e configurações | `preferencia.py` | Preferência já tem contrato. Configuração da conta ainda não |
+| Viagens e destinos | `viagem.py`, `destino.py` | Contratos já usados pelos serviços |
+| Propostas e roteiros | `proposta.py`, `dia_roteiro.py`, `parada.py` | Contratos já usados pelos serviços |
+| Lugares e trajetos | `lugar.py`, `trajeto.py` | Contratos já usados pelos serviços |
+| Conversas e mensagens | `conversa.py`, `mensagem.py` | Contratos já usados pelos serviços |
+| Gerações e chamadas de IA | `geracao.py`, `chamada_ia.py` | Contratos já usados pelos serviços |
+| Notificações e avisos | `notificacao.py`, `aviso_roteiro.py` | Contratos já usados pelos serviços |
+
+A base compartilhada, nova nesta etapa:
+
+| Arquivo | O que guarda |
+| --- | --- |
+| `app/validacao.py` | `ModeloApi`: campo desconhecido é recusado e o texto perde espaços nas pontas |
+| `app/esquemas/base.py` | `EsquemaCadastro`, `EsquemaAtualizacao` e `EsquemaSaida` |
+| `app/esquemas/tipos.py` | UUID, data, hora, instante, decimal, inteiro, página, booleano e texto opcional |
+| `app/esquemas/<entidade>.py` | Campos daquela entidade, quando a tarefa dela autorizar |
+
+`app/configuracao.py` lê o ambiente. Não é o contrato da tabela `configuracoes`.
+
+Uma operação que não é cadastro, atualização nem saída ganha a própria classe no módulo da entidade. `ReordenacaoDeDestinos` já segue esse caminho.
+
+## Nomenclatura
+
+O módulo repete o nome da tabela no singular: `usuario.py`, `dia_roteiro.py`, `chamada_ia.py`.
+
+A classe diz a operação e a entidade:
+
+| Papel | Classe base | Classe da entidade |
+| --- | --- | --- |
+| Criação | `EsquemaCadastro` | `CadastroDeUsuario` |
+| Atualização | `EsquemaAtualizacao` | `AtualizacaoDeUsuario` |
+| Resposta | `EsquemaSaida` | `UsuarioSaida` |
+
+Os contratos já gravados herdam `ModeloApi` direto. Os próximos herdam a classe do papel, que também herda `ModeloApi`. Nas duas formas, campo desconhecido é recusado e o texto perde os espaços das pontas.
+
+## Cadastro, atualização e saída
+
+O mesmo conjunto de campos não serve às três operações. Cada uma publica só o que aquela chamada aceita ou devolve.
+
+### Cadastro
+
+`EsquemaCadastro` é o corpo de um registro novo.
+
+- O campo obrigatório não tem valor padrão.
+- O campo opcional nasce em `None`, ou no padrão que a coluna já documenta.
+- A chave gerada pelo banco, `data_criacao` e `data_atualizacao` ficam de fora.
+- O identificador de quem pede fica de fora. O serviço recebe esse identificador da autenticação, quando ela existir.
+
+### Atualização
+
+`EsquemaAtualizacao` é um corpo parcial.
+
+- Campo ausente no JSON conserva o valor gravado.
+- `null` no JSON entra em `campos_informados` como `None`. Se a coluna aceita nulo, o serviço pode apagar o valor.
+- Texto vazio em `TextoOpcional` também entra como `None`: o cliente enviou o campo.
+- `foi_informado` responde se aquele nome veio no pedido.
+- `campos_informados` devolve os tipos Python do contrato, como `UUID` e `Decimal`. A resposta HTTP usa `para_json`.
+
+Os contratos de atualização já usados pelos serviços substituem o conjunto que o próprio módulo declara. Vários deles tratam o opcional omitido como nulo, e o serviço grava esse nulo. Esta etapa não mudou esses módulos. Alinhar cada um ao corpo parcial fica para a tarefa que for autorizada a mexer naquele contrato.
+
+### Saída
+
+`EsquemaSaida` é o que a API devolve.
+
+- Inclui a chave e as datas que o banco preencheu.
+- Omite senha, hash e qualquer coluna que a resposta daquela entidade não publica.
+- Traz o registro plano. Viagem devolvida não embute destinos, propostas nem conversa.
+- O serviço copia os atributos que já leu. O schema não usa `from_attributes` e não dispara consulta por relacionamento.
+- `para_json` produz o corpo JSON.
+
+## Convenções de validação
+
+`ModeloApi` permanece com `extra="forbid"` e `str_strip_whitespace=True`. A validação permanece no modo padrão do Pydantic 2.14: o texto do JSON é interpretado. Os tipos de `app/esquemas/tipos.py` recusam a coerção que mudaria o sentido do valor.
+
+| Coluna no PostgreSQL | Tipo do contrato | No JSON |
+| --- | --- | --- |
+| `uuid` | `Identificador` | texto do UUID |
+| `date` | `Dia` | `AAAA-MM-DD` |
+| `time` | `Horario` | `HH:MM:SS`, sem fuso |
+| `timestamptz` | `Instante` | ISO-8601 com fuso, como `2026-11-03T19:00:00Z` |
+| `integer` positivo | `InteiroPositivo` | número inteiro |
+| página de 1 a 100 | `LimiteDePagina` e `Deslocamento` | números inteiros |
+| `numeric` | `ValorDecimal` | texto, para conservar a escala |
+| `boolean` | `Booleano` | `true` ou `false` |
+| `text` opcional | `TextoOpcional` | texto; vazio vira nulo |
+
+O intervalo, a escala e a lista de códigos ficam no campo da entidade, com `Field` e `Literal` ou um validador. Latitude, custo em dólar e status da proposta não sobem para o tipo compartilhado.
+
+Número solto não vira data, hora nem instante. `1` não vira verdadeiro em `Booleano` nem em `InteiroPositivo`. Float não vira `ValorDecimal`: o ponto flutuante não guarda `numeric(12, 6)`. Inteiro e texto numérico continuam aceitos, porque são exatos. O separador decimal é o ponto.
+
+Campo de texto obrigatório usa `str` com `Field(min_length=1)`. A descrição e o exemplo entram no mesmo `Field` quando ajudam a documentação da rota:
+
+```python
+nome: str = Field(min_length=1, description="Nome informado.", examples=["Centro"])
+```
+
+A mensagem pública não repete o valor recebido. O validador levanta o erro do Pydantic sem copiar a senha, o e-mail ou o texto do pedido. `app/erros.py` traduz o código para uma destas frases: `campo obrigatório`, `tipo inválido`, `formato inválido`, `valor inválido`, `valor fora do limite`, `valor não permitido`, `tamanho inválido` e `campo não reconhecido`. O detalhe do corpo está em [validacao-e-erros.md](../validacao-e-erros.md).
+
+## Integração com as outras camadas
+
+| Camada | Responsabilidade |
+| --- | --- |
+| Roteador | Recebe o HTTP, declara o schema de entrada e o de saída, chama o serviço |
+| Schema | Valida formato e publica o contrato |
+| Serviço | Aplica a regra, confere posse e grava uma vez |
+| Repositório | Lê e grava uma tabela |
+| Model | Mapeia a tabela e o relacionamento |
+
+O roteador de negócio ainda não existe. `GET /health` continua a única rota. Quando um endpoint for autorizado, ele declara as classes do módulo da entidade. O teste do padrão sobe uma rota só dentro do teste, no mesmo jeito de `tests/test_validacao_e_erros.py`.
+
+O serviço continua montando a saída campo a campo, como `_saida` já faz. Ele não pede ao schema para ler o model.
+
+## Exemplo
+
+O exemplo é um contrato fictício, para mostrar o papel das três classes. Ele não é entidade do ViaGen.
+
+```python
+import uuid
+from datetime import datetime, timezone
+
+from pydantic import Field
+
+from app.esquemas.base import EsquemaAtualizacao, EsquemaCadastro, EsquemaSaida
+from app.esquemas.tipos import Dia, Identificador, Instante, TextoOpcional
+
+
+class CadastroDeExemplo(EsquemaCadastro):
+    nome: str = Field(min_length=1, description="Nome informado.", examples=["Centro"])
+    dia: Dia
+    observacao: TextoOpcional = None
+
+
+class AtualizacaoDeExemplo(EsquemaAtualizacao):
+    nome: str | None = Field(default=None, min_length=1)
+    observacao: TextoOpcional = None
+
+
+class ExemploSaida(EsquemaSaida):
+    id: Identificador
+    nome: str
+    dia: Dia
+    observacao: str | None
+    data_criacao: Instante
+
+
+pedido = CadastroDeExemplo.model_validate(
+    {"nome": "  Centro  ", "dia": "2026-11-03", "observacao": ""}
+)
+assert pedido.nome == "Centro"
+assert pedido.observacao is None
+
+alteracao = AtualizacaoDeExemplo.model_validate({"observacao": None})
+assert alteracao.campos_informados() == {"observacao": None}
+assert alteracao.foi_informado("nome") is False
+
+resposta = ExemploSaida(
+    id=uuid.UUID("6b9c1c2e-8f4a-4d1e-9a3b-1c2d3e4f5a6b"),
+    nome=pedido.nome,
+    dia=pedido.dia,
+    observacao=None,
+    data_criacao=datetime(2026, 11, 3, 19, 0, tzinfo=timezone.utc),
+)
+corpo = resposta.para_json()
+assert corpo["id"] == "6b9c1c2e-8f4a-4d1e-9a3b-1c2d3e4f5a6b"
+assert corpo["data_criacao"] == "2026-11-03T19:00:00Z"
+```
+
+## Fora desta etapa
+
+- Criar ou reescrever o contrato de uma entidade, inclusive o da tabela `configuracoes`.
+- Mudar o model, o repositório, o serviço, o esquema físico ou o frontend.
+- Publicar endpoint de negócio.
+- Escolher se cada atualização já existente passa a ser parcial.
+- Definir formato de e-mail e tamanho mínimo de senha. Isso continua com a autenticação.

@@ -1,15 +1,16 @@
 # Validação e erros da API
 
-Os contratos de cadastro, viagem e roteiro ainda não existem. Esta página fixa o padrão que eles vão usar.
+Os papéis de cadastro, atualização e saída estão em [architecture/schemas.md](architecture/schemas.md). Esta página fixa a validação e o corpo de erro que esses contratos usam.
 
 ## Validação
 
-Todo corpo de requisição futuro herda `ModeloApi`, em `app/validacao.py`.
+Todo corpo de requisição herda `ModeloApi`, em `app/validacao.py`. `EsquemaCadastro`, `EsquemaAtualizacao` e `EsquemaSaida` também herdam essa classe.
 
 - Texto chega sem espaços nas pontas.
 - Campo que a API não conhece é recusado.
 - Tipo, obrigatoriedade, tamanho, limite numérico e lista de valores ficam no campo, com `Field` e `Literal`.
 - A mensagem de erro não devolve o valor recebido. Uma senha ou um e-mail inválido não volta no JSON.
+- Texto ilegível de UUID, data, hora, instante ou decimal responde `formato inválido`. Tipo incompatível responde `tipo inválido`. Instante sem fuso, ou hora com fuso, responde `valor inválido`. Escala ou quantidade de dígitos do decimal responde `valor fora do limite`. O catálogo desses códigos está em `app/erros.py`.
 
 Uma falha de validação responde `422` com o código `dados_invalidos`. Um erro interno responde `500`. Os dois não se misturam.
 
