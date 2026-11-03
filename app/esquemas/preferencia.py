@@ -1,11 +1,15 @@
-"""Contratos das preferências. O banco recebe o código, não o rótulo da tela."""
+"""Contratos das preferências.
 
-import uuid
-from datetime import datetime
+O banco grava o código do `CHECK`. O rótulo listado no dicionário entra
+neste contrato e sai como esse código. A posse da conta e a segunda linha
+ficam no serviço.
+"""
 
-from pydantic import field_validator
+from pydantic import Field, field_validator
+from pydantic_core import PydanticCustomError
 
-from app.validacao import ModeloApi
+from app.esquemas.base import EsquemaAtualizacao, EsquemaCadastro, EsquemaSaida
+from app.esquemas.tipos import Identificador, Instante, TextoOpcional
 
 _ESTILOS = {
     "relaxante": "relaxante",
@@ -36,50 +40,69 @@ _ACOMODACOES = {
 }
 
 
-def _codigo(valor: object, tabela: dict[str, str]) -> str | None:
-    if valor is None or valor == "":
+def _codigo(valor: object, tabela: dict[str, str]) -> object:
+    if valor is None:
         return None
     if not isinstance(valor, str):
-        raise ValueError("valor não permitido")
+        raise PydanticCustomError("literal_error", "valor não permitido")
+    texto = valor.strip()
+    if texto == "":
+        return None
     try:
-        return tabela[valor]
+        return tabela[texto]
     except KeyError:
-        raise ValueError("valor não permitido") from None
+        raise PydanticCustomError("literal_error", "valor não permitido") from None
 
 
-class _CamposDePreferencia(ModeloApi):
-    """Os quatro campos da seção. Ausência vira nulo, não um código inventado."""
+class _CamposDePreferencia:
+    """Os quatro textos da seção. Nenhum é obrigatório na coluna."""
 
-    estilo_de_viagem: str | None = None
-    tipo_de_acomodacao: str | None = None
-    interesses: str | None = None
-    destinos_que_quer_evitar: str | None = None
+    estilo_de_viagem: str | None = Field(
+        default=None,
+        description="Estilo gravado. Aceita o código do CHECK ou o rótulo do dicionário.",
+        examples=["economico"],
+    )
+    tipo_de_acomodacao: str | None = Field(
+        default=None,
+        description="Acomodação gravada. Aceita o código do CHECK ou o rótulo do dicionário.",
+        examples=["hotel"],
+    )
+    interesses: TextoOpcional = Field(
+        default=None,
+        description="Texto livre. Vazio fica nulo.",
+        examples=["museus"],
+    )
+    destinos_que_quer_evitar: TextoOpcional = Field(
+        default=None,
+        description="Texto livre. Vazio fica nulo.",
+        examples=["aeroportos lotados"],
+    )
 
     @field_validator("estilo_de_viagem", mode="before")
     @classmethod
-    def _estilo(cls, valor: object) -> str | None:
+    def _estilo(cls, valor: object) -> object:
         return _codigo(valor, _ESTILOS)
 
     @field_validator("tipo_de_acomodacao", mode="before")
     @classmethod
-    def _acomodacao(cls, valor: object) -> str | None:
+    def _acomodacao(cls, valor: object) -> object:
         return _codigo(valor, _ACOMODACOES)
 
 
-class CadastroDePreferencia(_CamposDePreferencia):
-    """Preferências que a pessoa salva pela primeira vez."""
+class CadastroDePreferencia(_CamposDePreferencia, EsquemaCadastro):
+    """Primeira linha da conta. A chave chega pelo serviço, não por este corpo."""
 
 
-class AtualizacaoDePreferencia(_CamposDePreferencia):
-    """Conjunto completo que substitui a linha. Campo omitido fica nulo."""
+class AtualizacaoDePreferencia(_CamposDePreferencia, EsquemaAtualizacao):
+    """Perfil editável. Campo ausente conserva; nulo ou vazio apaga."""
 
 
-class PreferenciaSaida(ModeloApi):
-    """Preferências devolvidas com os códigos do banco."""
+class PreferenciaSaida(EsquemaSaida):
+    """Preferências devolvidas com os códigos do banco. Sem a conta aninhada."""
 
-    id_do_usuario: uuid.UUID
+    id_do_usuario: Identificador = Field(description="Conta dona da linha.")
     estilo_de_viagem: str | None
     tipo_de_acomodacao: str | None
     interesses: str | None
     destinos_que_quer_evitar: str | None
-    data_atualizacao: datetime
+    data_atualizacao: Instante
