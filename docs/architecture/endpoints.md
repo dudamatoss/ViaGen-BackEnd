@@ -316,6 +316,22 @@ A listagem usa a página de 1 a 100, padrão 20, por `data_inicio` e, no empate,
 
 `atualizar` e `excluir` existem no serviço. Esta etapa não reserva rota para eles. A alteração copia resultado, contagens, custo, código de erro e `data_fim`, e o ausente chega como `None`. Geração, ordem, fornecedor, modelo, esforço, modo, motivo e `data_inicio` permanecem. A exclusão apaga a chamada. O aviso que apontava para ela fica com `id_chamada` vazio pelo `ON DELETE SET NULL`, e o aviso permanece.
 
+## Aviso de roteiro
+
+Nenhuma rota de aviso está publicada. `cadastrar`, `listar`, `buscar`, `atualizar` e `excluir` pedem `id_do_solicitante`, `id_da_viagem` e `id_da_proposta`. Não há dependência de autenticação, e o identificador de quem pede não entra no corpo, na query nem no caminho. Um caminho só com a proposta, ou só com o aviso, não tem método correspondente: a cadeia é aviso, proposta, viagem e conta.
+
+O serviço já define o que a rota fará quando a autenticação existir. O cadastro grava o aviso na proposta. Não gera o aviso, não confere o roteiro, não consulta o provedor e não muda `status_exibicao` da proposta. `id_chamada` e `id_parada` são opcionais e não ganham rota própria.
+
+| Operação no serviço | Quando a rota existir | Sucesso | Ausência |
+| --- | --- | --- | --- |
+| `cadastrar` | `POST /viagens/{id_da_viagem}/propostas/{id_da_proposta}/avisos` | `201` e `AvisoRoteiroSaida` | Proposta de outra conta ou de outra viagem: `404`. Chamada ou parada fora dessa viagem: `404` |
+| `listar` | `GET` no mesmo caminho, com `limite` e `deslocamento` | `200` e uma lista de `AvisoRoteiroSaida` | Proposta ausente: `404`. Proposta sem aviso: lista vazia |
+| `buscar` | `GET` no mesmo caminho com `/{id_do_aviso}` | `200` e `AvisoRoteiroSaida` | Aviso de outra proposta: `404` |
+
+A listagem usa a página de 1 a 100, padrão 20, por `data_criacao` e, no empate, `id`. `conferencia` aceita `formato`, `coerencia_com_o_pedido`, `lugar`, `horario` e `trajeto`. `decisao` aceita `nao_mostrar` e `mostrar_com_aviso`. `problema` é um nome curto de até 64 caracteres em minúsculas, dígitos e `_`. A data de criação fica com o banco. Falha inesperada responde `500`.
+
+`atualizar` e `excluir` existem no serviço. Esta etapa não reserva rota para eles. A alteração copia conferência, decisão, problema, mensagem e os dois vínculos, e o ausente chega como `None`, embora `AtualizacaoDeAvisoRoteiro` diga que o ausente conserva o valor. Proposta e `data_criacao` permanecem. A exclusão apaga só o aviso. A proposta, a chamada e a parada permanecem.
+
 ## Como acrescentar uma rota
 
 1. Confirmar que a operação está autorizada e que o serviço já devolve o schema de saída.
@@ -327,8 +343,8 @@ A listagem usa a página de 1 a 100, padrão 20, por `data_inicio` e, no empate,
 
 ## Fora desta etapa
 
-- Consulta, alteração e exclusão de usuário, e todas as rotas de preferência, viagem, destino, proposta, dia do roteiro, parada, trajeto, conversa, mensagem, geração e chamada à IA, até a autenticação entregar `id_do_solicitante`. A alteração desses recursos também espera o serviço gravar só `campos_informados`.
+- Consulta, alteração e exclusão de usuário, e todas as rotas de preferência, viagem, destino, proposta, dia do roteiro, parada, trajeto, conversa, mensagem, geração, chamada à IA e aviso de roteiro, até a autenticação entregar `id_do_solicitante`. A alteração desses recursos também espera o serviço gravar só `campos_informados`.
 - Alteração do lugar, até `LugarServico.atualizar` gravar só `campos_informados`.
-- Endpoints de notificação, configuração e aviso de roteiro.
+- Endpoints de notificação e configuração.
 - Autenticação, login e troca de senha.
 - Alterar model, repositório, esquema físico ou frontend.
