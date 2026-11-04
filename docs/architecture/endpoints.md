@@ -2,7 +2,7 @@
 
 A composição está em `app/rotas/`. `criar_aplicacao`, em `app/main.py`, chama `incluir_rotas`. Cada módulo registra as próprias rotas. O arquivo principal não declara operação.
 
-As operações publicadas são `GET /health`, `POST /usuarios`, `POST /auth/registrar`, `POST /auth/login`, `GET /auth/me` e o catálogo em `/lugares`. A saúde não abre sessão e não consulta o banco. O cadastro da conta está em `conta.py` e chama `UsuarioServico.cadastrar`. O login está no mesmo módulo e chama `UsuarioServico.autenticar`. A leitura da conta autenticada chama `obter_usuario_atual`. O catálogo está em `lugar.py` e chama `LugarServico`. Os outros módulos reservam o domínio e a tag do OpenAPI. A próxima rota de negócio entra no módulo do domínio, quando essa rota for autorizada.
+As operações publicadas são `GET /health`, `POST /usuarios`, `POST /auth/registrar`, `POST /auth/login`, `GET /auth/me`, a própria conta em `/usuarios/{identificador}` e o catálogo em `/lugares`. A saúde não abre sessão e não consulta o banco. O cadastro da conta está em `conta.py` e chama `UsuarioServico.cadastrar`. O login está no mesmo módulo e chama `UsuarioServico.autenticar`. A leitura da conta autenticada e os dados da própria conta chamam `obter_usuario_atual`. O catálogo está em `lugar.py` e chama `LugarServico`. Os outros módulos reservam o domínio e a tag do OpenAPI. A próxima rota de negócio entra no módulo do domínio, quando essa rota for autorizada.
 
 Não há prefixo `/v1`. As rotas existentes não usam versão.
 
@@ -13,7 +13,7 @@ Um módulo por domínio, não um arquivo vazio por entidade. Entidades do mesmo 
 | Módulo | Tag | O que reúne | Situação |
 | --- | --- | --- | --- |
 | `saude.py` | — | `GET /health` | publicada |
-| `conta.py` | Conta | usuário, preferência, notificação e configuração da conta | `POST /usuarios`, `POST /auth/registrar`, `POST /auth/login` e `GET /auth/me` |
+| `conta.py` | Conta | usuário, preferência, notificação e configuração da conta | cadastro, login, `GET /auth/me` e a própria conta em `/usuarios/{identificador}` |
 | `viagem.py` | Viagem | viagem, destino, proposta, dia, parada e trajeto | sem rota |
 | `lugar.py` | Lugar | catálogo de lugares | `GET` e `POST /lugares`, `GET` e `DELETE /lugares/{identificador}` |
 | `assistente.py` | Assistente | conversa, mensagem, geração, chamada à IA e aviso de roteiro | sem rota |
@@ -30,13 +30,13 @@ O prefixo de URL de cada recurso entra na primeira rota autorizada desse recurso
 | Serviço | `dependencia_do_servico`, em `app/servicos/base.py` | Monta o serviço com essa sessão |
 | Página | `paginacao`, em `app/rotas/dependencias.py` | Lê `limite` e `deslocamento` da query |
 | Solicitante | `obter_id_do_solicitante`, em `app/autenticacao.py` | Lê o Bearer e devolve o id assinado. Não consulta o banco |
-| Conta autenticada | `obter_usuario_atual`, o mesmo objeto que `get_usuario_atual` | Reutiliza o id assinado, lê a conta uma vez e devolve `UsuarioSaida`. `GET /auth/me` a declara |
+| Conta autenticada | `obter_usuario_atual`, o mesmo objeto que `get_usuario_atual` | Reutiliza o id assinado, lê a conta uma vez e devolve `UsuarioSaida`. `GET /auth/me` e os dados da própria conta a declaram |
 
 Duas dependências de serviço no mesmo pedido recebem a mesma sessão: o FastAPI reutiliza `obter_sessao`. O teste substitui essa dependência sem abrir o banco. O roteador não cria `sessionmaker`, não instancia repositório e não chama `commit`. Quem grava é o serviço, com `concluir`.
 
 `paginacao` devolve `Pagina`. O padrão da query é 20 linhas e deslocamento 0. O intervalo continua 1 a 100 e deslocamento a partir de 0, o mesmo de `LimiteDePagina` e `Deslocamento`. Fora dele, a resposta é `422`.
 
-`GET /auth/me` declara `obter_usuario_atual`. Essa dependência chama `obter_id_do_solicitante` e, só com o token aceito, `UsuarioServico.buscar_autenticado`. `id_do_solicitante` não entra no corpo, na query nem no caminho. As outras rotas que exigem esse identificador continuam sem publicação.
+`GET /auth/me` e as rotas da própria conta declaram `obter_usuario_atual`. Essa dependência chama `obter_id_do_solicitante` e, só com o token aceito, `UsuarioServico.buscar_autenticado`. `id_do_solicitante` não entra no corpo, na query nem no caminho. O UUID do caminho é o alvo. Quem pede é o id do token. Viagem, destino, proposta e roteiro continuam sem publicação.
 
 ## O que o roteador faz
 
@@ -94,9 +94,9 @@ E-mail já cadastrado sobe como `Conflito` no serviço e responde `409` com o c�
 
 O roteador recebe `UsuarioServico` por `obter_servico_de_usuario`, que é `dependencia_do_servico(UsuarioServico)`. A sessão é a de `obter_sessao`. O teste substitui `obter_servico_de_usuario` e não abre o PostgreSQL.
 
-Consulta, alteração e exclusão continuam sem rota. `buscar`, `buscar_por_email`, `atualizar`, `excluir` e `existe` pedem `id_do_solicitante`. Não há dependência de autenticação, e esse identificador não entra no corpo, na query nem no caminho. Usar o UUID da URL como se fosse quem pede anularia a conferência de posse.
+`GET /usuarios/{identificador}` consulta a conta e `PATCH` no mesmo caminho altera o perfil. Os dois declaram `obter_usuario_atual` antes do serviço. O id de quem pede é `usuario.id`. O UUID do caminho é só o alvo, passado em seguida a `buscar` ou `atualizar`. Se os dois diferem, o serviço responde `404` com `nao_encontrado` e não lê a outra conta. A exclusão da conta, `buscar_por_email` e a listagem continuam sem rota.
 
-Há um segundo limite na alteração. `AtualizacaoDeUsuario` é parcial: campo ausente fica de fora de `campos_informados`. `UsuarioServico.atualizar` ainda copia todos os atributos do objeto, e o ausente chega como `None`. Um `PATCH` publicado apagaria nome, e-mail ou perfil omitidos. O serviço permanece como está até essa leitura ser autorizada.
+`AtualizacaoDeUsuario` é parcial. `UsuarioServico.atualizar` grava só `campos_informados`. Campo ausente conserva o valor. Nulo continua recusado em nome e e-mail. Senha, hash e id não entram no corpo: campo desconhecido responde `422`. A resposta é `UsuarioSaida`, sem senha e sem hash.
 
 Não há listagem. `UsuarioServico` não oferece lista, e o repositório que lista devolve a linha com o hash.
 
@@ -110,62 +110,58 @@ E-mail desconhecido e senha que não confere sobem como `CredenciaisInvalidas`. 
 
 `GET /auth/me` devolve a conta do token. Não recebe identificador. O sucesso é `200` com `UsuarioSaida`. `senha` e `senha_protegida` ficam de fora. A dependência é `obter_usuario_atual`, também disponível como `get_usuario_atual`, em `app/autenticacao.py`. Qualquer roteador pode declará-la. A sessão continua a de `obter_sessao`, pela mesma `obter_servico_de_usuario` do cadastro e do login.
 
-O cabeçalho precisa ser `Authorization: Bearer`, com o JWT do login. Ausência, esquema diferente, token vazio, assinatura inválida, prazo vencido, `sub` ausente ou `sub` que não é UUID respondem `401` com `nao_autenticado` e o cabeçalho `WWW-Authenticate: Bearer`. A frase é `Autenticação necessária.` Ela não descreve qual verificação falhou. Conta apagada depois da emissão do token usa o mesmo `401`. A consulta da conta só ocorre depois que `ler_id_do_usuario` aceita o token. Falha de banco nessa leitura responde `503`.
+O cabeçalho precisa ser `Authorization: Bearer`, com o JWT do login. Ausência, esquema diferente, token vazio, assinatura inválida, prazo vencido, `sub` ausente ou `sub` que não é UUID respondem `401` com `nao_autenticado` e o cabeçalho `WWW-Authenticate: Bearer`. A frase é `Autenticação necessária.` Ela não descreve qual verificação falhou. Conta apagada depois da emissão do token usa o mesmo `401`. A consulta da conta só ocorre depois que `ler_id_do_usuario` aceita o token. Falha de banco nessa leitura responde `503`. As rotas de perfil, preferência, aviso e configuração usam a mesma dependência e o mesmo `401`.
 
 ## Preferências
 
-Nenhuma rota de preferência está publicada. `buscar`, `cadastrar`, `atualizar`, `excluir` e `existe` pedem `id_do_solicitante` e `id_do_usuario`. Não há dependência de autenticação, e esse primeiro identificador não entra no corpo, na query nem no caminho. O caminho `/usuarios/{id_do_usuario}/preferencias` entregaria o dono pelo cliente. Usá-lo também como quem pede anularia a conferência de posse.
+As rotas estão em `app/rotas/dados_da_conta.py`, incluídas pelo roteador da conta. O caminho é `/usuarios/{identificador}/preferencias`. Cada operação declara `obter_usuario_atual`. O id de quem pede sai do token. O UUID do caminho é o alvo. Outra conta responde `404` e a linha dela não é lida.
 
-O serviço já define o que a rota fará quando a autenticação existir. Cada conta tem zero ou uma linha, e `POST /usuarios` não cria essa linha. A chave é `id_do_usuario`; ela não entra em `CadastroDePreferencia` nem em `AtualizacaoDePreferencia`. Campo desconhecido, inclusive o dono no corpo, responde `422`.
+Cada conta tem zero ou uma linha, e `POST /usuarios` não cria essa linha. A chave é `id_do_usuario`; ela não entra em `CadastroDePreferencia` nem em `AtualizacaoDePreferencia`. Campo desconhecido, inclusive o dono no corpo, responde `422`.
 
-| Operação no serviço | Quando a rota existir | Sucesso | Ausência |
+| Operação no serviço | Rota | Sucesso | Ausência |
 | --- | --- | --- | --- |
-| `cadastrar` | `POST /usuarios/{id_do_usuario}/preferencias` | `201` e `PreferenciaSaida` | Conta ausente ou de outra pessoa: `404`. Segunda linha: `409` |
-| `buscar` | `GET` no mesmo caminho | `200` e `PreferenciaSaida` | Conta ausente ou de outra pessoa: `404`. Conta sem linha: o serviço devolve ausência, não `RecursoNaoEncontrado` |
-| `atualizar` | `PATCH` no mesmo caminho | `200` e `PreferenciaSaida` | Conta ou linha ausente: `404` |
+| `cadastrar` | `POST /usuarios/{identificador}/preferencias` | `201` e `PreferenciaSaida` | Conta ausente ou de outra pessoa: `404`. Segunda linha: `409` |
+| `buscar` | `GET` no mesmo caminho | `200` e `PreferenciaSaida`, ou nulo | Conta ausente ou de outra pessoa: `404`. Conta do token sem linha: `200` com nulo |
+| `atualizar` | `PATCH` no mesmo caminho | `200` e `PreferenciaSaida` | Conta ou linha ausente, ou outra conta: `404` |
 | `excluir` | `DELETE` no mesmo caminho | `204` sem corpo | Linha ausente ou outra conta: `404` |
 
 `estilo_de_viagem` e `tipo_de_acomodacao` aceitam o código do `CHECK` ou o rótulo do dicionário, como `economico` e `Econômico`. O valor gravado e devolvido é o código. Texto fora da lista responde `422` com `valor não permitido`. Integridade no `flush` responde `409`. Falha inesperada responde `500`.
 
-Há um limite na alteração. O texto de `AtualizacaoDePreferencia` diz que campo ausente conserva o valor. `PreferenciaServico.atualizar` copia os quatro atributos, e o ausente chega como `None`. A gravação atual substitui o conjunto. A rota fica de fora até essa leitura ser autorizada, junto com a autenticação.
+`AtualizacaoDePreferencia` é parcial. `PreferenciaServico.atualizar` grava só `campos_informados`. Campo ausente conserva o valor. Nulo ou vazio apaga o texto, como o contrato já dizia. Token ausente ou inválido responde `401`.
 
 ## Notificação
 
-Nenhuma rota de notificação está publicada. `cadastrar`, `buscar`, `listar`, `atualizar`, `excluir` e `existe` pedem `id_do_solicitante` e `id_do_usuario`. Não há dependência de autenticação, e esse primeiro identificador não entra no corpo, na query nem no caminho. O caminho `/usuarios/{id_do_usuario}/notificacoes` entregaria o dono pelo cliente. Usá-lo também como quem pede anularia a conferência de posse.
+As rotas estão em `app/rotas/dados_da_conta.py`. O caminho é `/usuarios/{identificador}/notificacoes`. Cada operação declara `obter_usuario_atual`. O id de quem pede sai do token. O UUID do caminho é o alvo. Outra conta responde `404` e a linha dela não é lida.
 
 Não há `notificacao_id`. A chave é `id_do_usuario`, a mesma da conta. `GET /notificacoes/{notificacao_id}` e `PATCH /notificacoes/{notificacao_id}` não têm método correspondente. Não há campo de leitura nem operação de marcar como lida. A linha guarda os interruptores `avisa_roteiro`, `avisa_viagem` e `avisa_novidades`.
 
-O serviço já define o que a rota fará quando a autenticação existir. Cada conta tem zero ou uma linha, e `POST /usuarios` não cria essa linha. A chave não entra em `CadastroDeNotificacao` nem em `AtualizacaoDeNotificacao`. Campo desconhecido, inclusive o dono no corpo, responde `422`.
+Cada conta tem zero ou uma linha, e `POST /usuarios` não cria essa linha. A chave não entra em `CadastroDeNotificacao` nem em `AtualizacaoDeNotificacao`. Campo desconhecido, inclusive o dono no corpo, responde `422`.
 
-| Operação no serviço | Quando a rota existir | Sucesso | Ausência |
+| Operação no serviço | Rota | Sucesso | Ausência |
 | --- | --- | --- | --- |
-| `cadastrar` | `POST /usuarios/{id_do_usuario}/notificacoes` | `201` e `NotificacaoSaida` | Conta ausente ou de outra pessoa: `404`. Segunda linha: `409` |
-| `listar` | `GET` no mesmo caminho | `200` e uma lista de `NotificacaoSaida` | Conta ausente ou de outra pessoa: `404`. Conta sem linha: lista vazia |
+| `cadastrar` | `POST /usuarios/{identificador}/notificacoes` | `201` e `NotificacaoSaida` | Conta ausente ou de outra pessoa: `404`. Segunda linha: `409` |
+| `listar` | `GET` no mesmo caminho | `200` e uma lista de `NotificacaoSaida` | Conta ausente ou de outra pessoa: `404`. Conta do token sem linha: lista vazia |
 | `atualizar` | `PATCH` no mesmo caminho | `200` e `NotificacaoSaida` | Conta ou linha ausente, ou outra conta: `404` |
 | `excluir` | `DELETE` no mesmo caminho | `204` sem corpo | Linha ausente ou outra conta: `404` |
 
-`buscar` lê a mesma linha e não ganha outro caminho. Conta sem linha devolve ausência, não `RecursoNaoEncontrado`. A listagem devolve essa linha dentro de uma lista, ou uma lista vazia. Ela não pagina e não filtra. No cadastro, o interruptor omitido fica com o padrão da coluna: roteiro e viagem ligados, novidades desligadas. Nulo é recusado. A camada não envia e-mail, não envia aviso para o aparelho e não cria a linha ao gravar viagem ou roteiro. Falha inesperada responde `500`.
-
-Há um limite na alteração. O texto de `AtualizacaoDeNotificacao` diz que campo ausente conserva o valor. `NotificacaoServico.atualizar` copia os três interruptores, e o ausente chega como `None`. A rota fica de fora até essa leitura ser autorizada, junto com a autenticação. A exclusão apaga só a linha. A conta permanece.
+`buscar` lê a mesma linha e não ganha outro caminho. Conta sem linha devolve ausência, não `RecursoNaoEncontrado`. A listagem devolve essa linha dentro de uma lista, ou uma lista vazia. Ela não pagina e não filtra. No cadastro, o interruptor omitido fica com o padrão da coluna: roteiro e viagem ligados, novidades desligadas. Nulo é recusado. A alteração grava só `campos_informados`: o interruptor ausente conserva o valor. A camada não envia e-mail, não envia aviso para o aparelho e não cria a linha ao gravar viagem ou roteiro. Falha inesperada responde `500`. A exclusão apaga só a linha. A conta permanece. Token ausente ou inválido responde `401`.
 
 ## Configuração da conta
 
-Nenhuma rota de configuração está publicada. `cadastrar`, `buscar`, `atualizar`, `excluir` e `existe` pedem `id_do_solicitante` e `id_do_usuario`. Não há dependência de autenticação, e esse primeiro identificador não entra no corpo, na query nem no caminho. O caminho `/usuarios/{id_do_usuario}/configuracao` entregaria o dono pelo cliente. Usá-lo também como quem pede anularia a conferência de posse.
+As rotas estão em `app/rotas/dados_da_conta.py`. O caminho é `/usuarios/{identificador}/configuracao`. Cada operação declara `obter_usuario_atual`. O id de quem pede sai do token. O UUID do caminho é o alvo. Outra conta responde `404` e a linha dela não é lida.
 
 A linha guarda só `idioma` e `aparencia_da_tela`. Preferência de viagem continua em outro serviço. A classe de ambiente em `app/configuracao.py` é outra coisa. `buscar_do_usuario` é a mesma leitura de `buscar` e não ganha outro caminho.
 
-O serviço já define o que a rota fará quando a autenticação existir. Cada conta tem zero ou uma linha, e `POST /usuarios` não cria essa linha. `atualizar` não cria a linha ausente: responde recurso inexistente. A criação fica em `cadastrar`, e a segunda linha responde conflito. O `PUT` pedido nesta etapa não cobre os dois comportamentos.
+Cada conta tem zero ou uma linha, e `POST /usuarios` não cria essa linha. `atualizar` não cria a linha ausente: responde recurso inexistente. A criação fica em `cadastrar`, e a segunda linha responde conflito.
 
-| Operação no serviço | Quando a rota existir | Sucesso | Ausência |
+| Operação no serviço | Rota | Sucesso | Ausência |
 | --- | --- | --- | --- |
-| `cadastrar` | `POST /usuarios/{id_do_usuario}/configuracao` | `201` e `ConfiguracaoSaida` | Conta ausente ou de outra pessoa: `404`. Segunda linha: `409` |
-| `buscar` | `GET` no mesmo caminho | `200` e `ConfiguracaoSaida` | Conta ausente ou de outra pessoa: `404`. Conta sem linha: o serviço devolve ausência, não `RecursoNaoEncontrado` |
-| `atualizar` | alteração no mesmo caminho, com os dois campos | `200` e `ConfiguracaoSaida` | Conta ou linha ausente, ou outra conta: `404` |
+| `cadastrar` | `POST /usuarios/{identificador}/configuracao` | `201` e `ConfiguracaoSaida` | Conta ausente ou de outra pessoa: `404`. Segunda linha: `409` |
+| `buscar` | `GET` no mesmo caminho | `200` e `ConfiguracaoSaida`, ou nulo | Conta ausente ou de outra pessoa: `404`. Conta do token sem linha: `200` com nulo |
+| `atualizar` | `PATCH` no mesmo caminho, com os dois campos | `200` e `ConfiguracaoSaida` | Conta ou linha ausente, ou outra conta: `404` |
 | `excluir` | `DELETE` no mesmo caminho | `204` sem corpo | Linha ausente ou outra conta: `404` |
 
-`idioma` só aceita `pt-BR`. `aparencia_da_tela` só aceita `claro`, `escuro` e `sistema`. O schema também aceita o rótulo `Claro`, `Escuro` e `Sistema` e devolve o código. O serviço não lê esse schema: recebe os dois textos e recusa o rótulo com `ValueError`. No cadastro, o omitido fica com o padrão da coluna, `pt-BR` e `sistema`. A alteração exige os dois e substitui o conjunto. Não há atualização parcial. Falha inesperada responde `500`.
-
-Há dois limites antes da rota. `ConfiguracaoServico` devolve o model, não `ConfiguracaoSaida`. O schema de saída não lê o ORM. E o texto de `AtualizacaoDeConfiguracao` diz que o campo ausente conserva o valor, mas `atualizar` não chama `campos_informados`. A rota fica de fora até o serviço devolver o schema e gravar só o que foi enviado, junto com a autenticação. A exclusão apaga só a linha. A conta permanece.
+`idioma` só aceita `pt-BR`. `aparencia_da_tela` só aceita `claro`, `escuro` e `sistema`. O schema também aceita o rótulo `Claro`, `Escuro` e `Sistema` e devolve o código antes de chamar o serviço. O serviço continua recebendo os dois textos e recusa código fora da lista com `ValueError`. No cadastro, o omitido fica com o padrão da coluna, `pt-BR` e `sistema`. A alteração exige os dois e substitui o conjunto. Corpo com um só campo responde `422` com `campo obrigatório`, para não chegar ao serviço como valor vazio. O texto de `AtualizacaoDeConfiguracao` ainda diz que o ausente conserva o valor; a rota publicada não faz essa leitura, porque o serviço substitui o par. A resposta do serviço é `ConfiguracaoSaida`. A exclusão apaga só a linha. A conta permanece. Token ausente ou inválido responde `401`. Falha inesperada responde `500`.
 
 ## Viagem
 
@@ -397,7 +393,8 @@ A listagem usa a página de 1 a 100, padrão 20, por `data_criacao` e, no empate
 
 ## Fora desta etapa
 
-- Consulta por caminho, alteração e exclusão de usuário, e todas as rotas de preferência, viagem, destino, proposta, dia do roteiro, parada, trajeto, conversa, mensagem, geração, chamada à IA, aviso de roteiro, notificação e configuração. `GET /auth/me` é a única rota que declara `obter_usuario_atual`. A alteração desses recursos também espera o serviço gravar só `campos_informados`.
+- Exclusão da conta e `buscar_por_email`. Consulta e alteração do próprio perfil, das preferências, dos avisos e da configuração já estão publicadas e declaram `obter_usuario_atual`.
+- Rotas de viagem, destino, proposta, dia do roteiro, parada, trajeto, conversa, mensagem, geração, chamada à IA e aviso de roteiro. A alteração desses recursos também espera o serviço gravar só `campos_informados`.
 - Alteração do lugar, até `LugarServico.atualizar` gravar só `campos_informados`.
 - Troca de senha, refresh token, logout, login social e papéis de acesso. `POST /auth/login` emite o token. `GET /auth/me` lê a conta desse token.
 - Alterar model, repositório, esquema físico ou frontend.

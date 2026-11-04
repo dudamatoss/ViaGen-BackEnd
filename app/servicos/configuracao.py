@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.erros import Conflito, RecursoNaoEncontrado
+from app.esquemas.configuracao import ConfiguracaoSaida
 from app.modelos.configuracao import Configuracao
 from app.repositorios.configuracao import ConfiguracaoRepository
 from app.repositorios.usuario import UsuarioRepository
@@ -36,7 +37,7 @@ class ConfiguracaoServico(Servico):
         *,
         idioma: str = _IDIOMA,
         aparencia_da_tela: str = "sistema",
-    ) -> Configuracao:
+    ) -> ConfiguracaoSaida:
         await self._exigir_a_propria_conta(id_do_solicitante, id_do_usuario)
         idioma_gravado = _idioma(idioma)
         aparencia_gravada = _aparencia(aparencia_da_tela)
@@ -49,21 +50,24 @@ class ConfiguracaoServico(Servico):
         )
         await self._configuracoes.adicionar(configuracao)
         await self.concluir()
-        return configuracao
+        return _saida(configuracao)
 
     async def buscar(
         self,
         id_do_solicitante: uuid.UUID,
         id_do_usuario: uuid.UUID,
-    ) -> Configuracao | None:
+    ) -> ConfiguracaoSaida | None:
         await self._exigir_a_propria_conta(id_do_solicitante, id_do_usuario)
-        return await self._configuracoes.buscar_por_usuario(id_do_usuario)
+        configuracao = await self._configuracoes.buscar_por_usuario(id_do_usuario)
+        if configuracao is None:
+            return None
+        return _saida(configuracao)
 
     async def buscar_do_usuario(
         self,
         id_do_solicitante: uuid.UUID,
         id_do_usuario: uuid.UUID,
-    ) -> Configuracao | None:
+    ) -> ConfiguracaoSaida | None:
         """A chave da linha é o id da conta. A busca é a mesma de `buscar`."""
         return await self.buscar(id_do_solicitante, id_do_usuario)
 
@@ -74,7 +78,7 @@ class ConfiguracaoServico(Servico):
         *,
         idioma: str,
         aparencia_da_tela: str,
-    ) -> Configuracao:
+    ) -> ConfiguracaoSaida:
         await self._exigir_a_propria_conta(id_do_solicitante, id_do_usuario)
         configuracao = await self._configuracoes.buscar_por_usuario(id_do_usuario)
         if configuracao is None:
@@ -84,7 +88,7 @@ class ConfiguracaoServico(Servico):
         configuracao.data_atualizacao = datetime.now(timezone.utc)
         await self._configuracoes.atualizar(configuracao)
         await self.concluir()
-        return configuracao
+        return _saida(configuracao)
 
     async def excluir(
         self,
@@ -114,6 +118,15 @@ class ConfiguracaoServico(Servico):
         _recusar_outra_conta(id_do_solicitante, id_do_usuario)
         if not await self._usuarios.existe(id_do_usuario):
             raise RecursoNaoEncontrado()
+
+
+def _saida(configuracao: Configuracao) -> ConfiguracaoSaida:
+    return ConfiguracaoSaida(
+        id_do_usuario=configuracao.id_do_usuario,
+        idioma=configuracao.idioma,
+        aparencia_da_tela=configuracao.aparencia_da_tela,
+        data_atualizacao=configuracao.data_atualizacao,
+    )
 
 
 def _recusar_outra_conta(id_do_solicitante: uuid.UUID, id_do_usuario: uuid.UUID) -> None:

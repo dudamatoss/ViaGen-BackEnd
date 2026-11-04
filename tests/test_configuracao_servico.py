@@ -117,9 +117,10 @@ def test_buscar_pelo_identificador_da_conta_e_a_ausencia():
 
         encontrada = await servico.buscar(pessoa, pessoa)
         do_usuario = await servico.buscar_do_usuario(pessoa, pessoa)
-        assert encontrada is atual
-        assert do_usuario is atual
         assert encontrada is not None
+        assert do_usuario is not None
+        assert encontrada.id_do_usuario == atual.id_do_usuario
+        assert do_usuario.id_do_usuario == atual.id_do_usuario
         assert encontrada.aparencia_da_tela == "claro"
         sessao.commit.assert_not_called()
 

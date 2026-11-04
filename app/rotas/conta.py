@@ -1,9 +1,9 @@
 """Rotas da conta.
 
 Agrupa usuário, preferência, notificação e configuração. O prefixo de cada
-recurso entra com a primeira rota autorizada. A conta publica o cadastro, o
-login e a leitura da conta autenticada. Preferências, notificações,
-configurações, alteração e exclusão continuam sem rota.
+recurso entra com a primeira rota autorizada. A conta publica o cadastro,
+o login, a leitura autenticada e os dados da própria conta: perfil,
+preferências, avisos e configuração.
 """
 
 from fastapi import APIRouter, Depends, Request
@@ -16,6 +16,7 @@ from app.esquemas.usuario import (
     CredenciaisDeAcesso,
     UsuarioSaida,
 )
+from app.rotas.dados_da_conta import roteador as roteador_dos_dados
 from app.servicos.usuario import UsuarioServico, obter_servico_de_usuario
 
 roteador = APIRouter(tags=["Conta"])
@@ -126,3 +127,6 @@ async def consultar_conta_autenticada(
     """Devolve a conta do token. O id não vem do cliente. Sem senha e sem hash."""
 
     return usuario
+
+
+roteador.include_router(roteador_dos_dados)

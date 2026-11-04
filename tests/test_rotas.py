@@ -31,6 +31,18 @@ def _configuracao() -> Configuracao:
     )
 
 
+def _operacoes(rotas) -> list[tuple[str, set[str]]]:
+    saida: list[tuple[str, set[str]]] = []
+    for rota in rotas:
+        if hasattr(rota, "path"):
+            saida.append((rota.path, rota.methods))
+            continue
+        incluido = getattr(rota, "original_router", None)
+        if incluido is not None:
+            saida.extend(_operacoes(incluido.routes))
+    return saida
+
+
 def test_registro_reune_saude_e_os_quatro_dominios():
     assert roteadores == (
         roteador_de_saude,
@@ -41,11 +53,25 @@ def test_registro_reune_saude_e_os_quatro_dominios():
     )
     assert saude is not None
     assert [rota.path for rota in roteador_de_saude.routes] == ["/health"]
-    assert [(rota.path, rota.methods) for rota in roteador_da_conta.routes] == [
+    assert _operacoes(roteador_da_conta.routes) == [
         ("/usuarios", {"POST"}),
         ("/auth/registrar", {"POST"}),
         ("/auth/login", {"POST"}),
         ("/auth/me", {"GET"}),
+        ("/usuarios/{identificador}", {"GET"}),
+        ("/usuarios/{identificador}", {"PATCH"}),
+        ("/usuarios/{identificador}/preferencias", {"POST"}),
+        ("/usuarios/{identificador}/preferencias", {"GET"}),
+        ("/usuarios/{identificador}/preferencias", {"PATCH"}),
+        ("/usuarios/{identificador}/preferencias", {"DELETE"}),
+        ("/usuarios/{identificador}/notificacoes", {"POST"}),
+        ("/usuarios/{identificador}/notificacoes", {"GET"}),
+        ("/usuarios/{identificador}/notificacoes", {"PATCH"}),
+        ("/usuarios/{identificador}/notificacoes", {"DELETE"}),
+        ("/usuarios/{identificador}/configuracao", {"POST"}),
+        ("/usuarios/{identificador}/configuracao", {"GET"}),
+        ("/usuarios/{identificador}/configuracao", {"PATCH"}),
+        ("/usuarios/{identificador}/configuracao", {"DELETE"}),
     ]
     assert [(rota.path, rota.methods) for rota in roteador_do_lugar.routes] == [
         ("/lugares", {"GET"}),
@@ -79,6 +105,10 @@ def test_aplicacao_publica_saude_cadastro_e_documentacao_local():
         "/auth/registrar",
         "/auth/login",
         "/auth/me",
+        "/usuarios/{identificador}",
+        "/usuarios/{identificador}/preferencias",
+        "/usuarios/{identificador}/notificacoes",
+        "/usuarios/{identificador}/configuracao",
         "/lugares",
         "/lugares/{identificador}",
     }

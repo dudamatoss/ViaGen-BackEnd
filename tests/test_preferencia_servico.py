@@ -207,8 +207,8 @@ def test_atualizar_substitui_o_conjunto_e_preserva_o_commit():
         assert atual.estilo_de_viagem == "cultural"
         assert atual.tipo_de_acomodacao == "pousada"
         assert atual.interesses == "praia"
-        assert atual.destinos_que_quer_evitar is None
-        assert saida.destinos_que_quer_evitar is None
+        assert atual.destinos_que_quer_evitar == "aeroportos lotados"
+        assert saida.destinos_que_quer_evitar == "aeroportos lotados"
         assert atual.data_atualizacao > _agora()
         preferencias.atualizar.assert_awaited_once_with(atual)
         sessao.commit.assert_awaited_once()

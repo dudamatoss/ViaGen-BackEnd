@@ -104,7 +104,7 @@ Conta ausente e senha que não confere levantam `CredenciaisInvalidas`. Na ausê
 
 `buscar_autenticado` recebe só o id já assinado no token. Faz uma leitura por `buscar_por_id`. A resposta é `UsuarioSaida`. Conta ausente levanta `NaoAutenticado`, a mesma falha de um token recusado. Não chama `concluir`. `GET /auth/me` chega a esse método por `obter_usuario_atual`.
 
-Busca, atualização, exclusão e existência recebem o id de quem pede e o id do registro. Se os dois diferem, a operação responde como recurso inexistente e não lê a outra conta. A atualização não aceita senha nem id no contrato. Não há listagem de contas: o modelo não tem administrador.
+Busca, atualização, exclusão e existência recebem o id de quem pede e o id do registro. Se os dois diferem, a operação responde como recurso inexistente e não lê a outra conta. A atualização não aceita senha nem id no contrato e grava só `campos_informados`: campo ausente conserva o valor. Não há listagem de contas: o modelo não tem administrador. `GET` e `PATCH /usuarios/{identificador}` passam o id do token como quem pede. A exclusão continua sem rota.
 
 A exclusão apaga a linha de `usuarios` pelo repositório. Filhos em cascata ficam com o `ON DELETE CASCADE` do banco. O serviço não percorre esses relacionamentos. O cadastro da conta não cria preferências.
 
@@ -114,7 +114,7 @@ A exclusão apaga a linha de `usuarios` pelo repositório. Filhos em cascata fic
 
 Cada conta tem zero ou uma linha. O cadastro exige a conta e recusa a segunda linha. Busca sem linha devolve ausência. Atualização e exclusão de linha ausente respondem como recurso inexistente.
 
-O contrato de entrada aceita o código do banco e o rótulo do dicionário, como `economico` e `Econômico`, `hotel` e `Hotel`. O valor gravado e devolvido é o código. Texto fora dessas duas formas falha na validação e não vira nulo nem outro código. Campo omitido na atualização fica nulo: o contrato substitui o conjunto inteiro e não guarda o valor anterior de um campo ausente.
+O contrato de entrada aceita o código do banco e o rótulo do dicionário, como `economico` e `Econômico`, `hotel` e `Hotel`. O valor gravado e devolvido é o código. Texto fora dessas duas formas falha na validação e não vira nulo nem outro código. Campo omitido na atualização fica de fora de `campos_informados` e conserva o valor já gravado. Nulo ou vazio apaga o texto.
 
 Quem pede informa o próprio id e o id da conta. Se diferem, a operação não lê a preferência da outra conta.
 
@@ -260,7 +260,7 @@ Esta camada não gera aviso, não confere o roteiro e não consulta provedor.
 
 Cada conta tem zero ou uma linha. A chave é `id_do_usuario`, a mesma da conta: não há outro identificador, nem página, nem filtro. O cadastro da conta não cria a linha. O cadastro desta linha exige a própria conta e recusa a segunda. Busca sem linha devolve ausência. A listagem devolve essa única linha, ou uma lista vazia. Atualização e exclusão de linha ausente respondem como recurso inexistente.
 
-Os três campos são `avisa_roteiro`, `avisa_viagem` e `avisa_novidades`. No cadastro, o omitido fica com o padrão da coluna: roteiro e viagem ligados, novidades desligadas. A alteração é parcial no contrato: campo ausente fica de fora de `campos_informados` e nulo é recusado. `NotificacaoServico.atualizar` ainda grava os três atributos do objeto. `data_atualizacao` avança na alteração. Não há campo de leitura, categoria, prioridade nem canal.
+Os três campos são `avisa_roteiro`, `avisa_viagem` e `avisa_novidades`. No cadastro, o omitido fica com o padrão da coluna: roteiro e viagem ligados, novidades desligadas. A alteração é parcial: campo ausente fica de fora de `campos_informados` e nulo é recusado. `NotificacaoServico.atualizar` grava só o que foi enviado. `data_atualizacao` avança na alteração. Não há campo de leitura, categoria, prioridade nem canal.
 
 Quem pede informa o próprio id e o id da conta. Se diferem, a operação não lê a linha da outra conta. A exclusão apaga só essa linha. A conta permanece. Apagar a conta apaga a linha pelo `ON DELETE CASCADE`.
 
@@ -268,7 +268,7 @@ Esta camada não envia e-mail, não envia aviso para o aparelho e não cria a li
 
 ## Serviço de configurações da conta
 
-`ConfiguracaoServico` está em `app/servicos/configuracao.py`. O contrato está em `app/esquemas/configuracao.py`. O repositório está em `app/repositorios/configuracao.py`. A classe de ambiente em `app/configuracao.py` continua sendo outra coisa. Preferência de viagem continua em `PreferenciaServico`. O serviço ainda recebe `idioma` e `aparencia_da_tela` como argumentos e não lê o schema.
+`ConfiguracaoServico` está em `app/servicos/configuracao.py`. O contrato está em `app/esquemas/configuracao.py`. O repositório está em `app/repositorios/configuracao.py`. A classe de ambiente em `app/configuracao.py` continua sendo outra coisa. Preferência de viagem continua em `PreferenciaServico`. O serviço recebe `idioma` e `aparencia_da_tela` como argumentos e devolve `ConfiguracaoSaida`. A rota converte o rótulo para o código antes dessa chamada.
 
 Cada conta tem zero ou uma linha. A chave é `id_do_usuario`, a mesma da conta: buscar pelo identificador e buscar pela conta são a mesma operação. Não há página nem filtro. O cadastro da conta não cria a linha. O cadastro desta linha exige a própria conta e recusa a segunda. Busca sem linha devolve ausência. Atualização e exclusão de linha ausente respondem como recurso inexistente.
 
@@ -287,7 +287,7 @@ Quem pede informa o próprio id e o id da conta. Se diferem, a operação não l
 
 ## O que ainda fica de fora
 
-- Proteção das demais rotas. `POST /usuarios` chama `UsuarioServico.cadastrar`, `POST /auth/login` chama `UsuarioServico.autenticar` e `GET /auth/me` chama `obter_usuario_atual`. O catálogo em `/lugares` chama `LugarServico` para cadastro, listagem, consulta e exclusão. A alteração do lugar continua sem rota. Consulta, alteração e exclusão da conta, e todas as operações de `PreferenciaServico`, `ViagemServico`, `DestinoServico`, `PropostaServico`, `DiaRoteiroServico`, `ParadaServico`, `TrajetoServico`, `ConversaServico`, `MensagemServico`, `GeracaoServico`, `ChamadaIAServico`, `AvisoRoteiroServico`, `NotificacaoServico` e `ConfiguracaoServico`, continuam sem rota. A dependência `obter_usuario_atual` já identifica a conta, e essas rotas ainda não a declaram. As outras entidades continuam sem rota. O desenho está em [endpoints.md](endpoints.md).
-- Troca de senha, refresh token, logout, login social e papéis de acesso. O hash e o token estão em `app/senhas.py`, `app/tokens.py` e `app/autenticacao.py`. `POST /auth/login` chama `UsuarioServico.autenticar`. `GET /auth/me` é a rota que pede o token.
+- Proteção das demais rotas. `POST /usuarios` chama `UsuarioServico.cadastrar`, `POST /auth/login` chama `UsuarioServico.autenticar` e `GET /auth/me` chama `obter_usuario_atual`. O perfil, as preferências, os avisos e a configuração da própria conta também declaram essa dependência. O catálogo em `/lugares` chama `LugarServico` para cadastro, listagem, consulta e exclusão. A alteração do lugar continua sem rota. A exclusão da conta continua sem rota. `ViagemServico`, `DestinoServico`, `PropostaServico`, `DiaRoteiroServico`, `ParadaServico`, `TrajetoServico`, `ConversaServico`, `MensagemServico`, `GeracaoServico`, `ChamadaIAServico` e `AvisoRoteiroServico` continuam sem rota. O desenho está em [endpoints.md](endpoints.md).
+- Troca de senha, refresh token, logout, login social e papéis de acesso. O hash e o token estão em `app/senhas.py`, `app/tokens.py` e `app/autenticacao.py`. `POST /auth/login` chama `UsuarioServico.autenticar`. `GET /auth/me` e os dados da própria conta pedem o token.
 - Chamada a um provedor de IA, geração de roteiro, geração automática de avisos e envio de notificação.
 - Alteração de modelo ou `db/esquema.sql` por causa da conta, das preferências, das viagens, dos destinos, das propostas, dos dias, das paradas, dos lugares, dos trajetos, das conversas, das mensagens, das gerações, das chamadas à IA, dos avisos do roteiro, das notificações ou das configurações da conta.

@@ -218,7 +218,7 @@ def test_openapi_do_cadastro_omite_senha_e_as_outras_operacoes(monkeypatch):
 
     operacao = documento["paths"]["/usuarios"]["post"]
     assert set(documento["paths"]["/usuarios"]) == {"post"}
-    assert "/usuarios/{identificador}" not in documento["paths"]
+    assert set(documento["paths"]["/usuarios/{identificador}"]) == {"get", "patch"}
     assert operacao["tags"] == ["Conta"]
     assert operacao["summary"] == "Cadastrar usuário"
     assert "201" in operacao["responses"]

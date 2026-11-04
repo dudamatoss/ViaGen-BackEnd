@@ -71,10 +71,11 @@ class PreferenciaServico(Servico):
         preferencia = await self._preferencias.buscar_por_usuario(id_do_usuario)
         if preferencia is None:
             raise RecursoNaoEncontrado()
-        preferencia.estilo_de_viagem = dados.estilo_de_viagem
-        preferencia.tipo_de_acomodacao = dados.tipo_de_acomodacao
-        preferencia.interesses = dados.interesses
-        preferencia.destinos_que_quer_evitar = dados.destinos_que_quer_evitar
+        alteracoes = dados.campos_informados()
+        if not alteracoes:
+            return _saida(preferencia)
+        for campo, valor in alteracoes.items():
+            setattr(preferencia, campo, valor)
         preferencia.data_atualizacao = datetime.now(timezone.utc)
         await self._preferencias.atualizar(preferencia)
         await self.concluir()

@@ -231,6 +231,16 @@ def test_atualizar_grava_os_dados_cadastrais_e_preserva_o_hash():
         repositorio.atualizar.assert_awaited_once_with(pessoa)
         sessao.commit.assert_awaited_once()
 
+        await servico.atualizar(
+            pessoa.id,
+            pessoa.id,
+            AtualizacaoDeUsuario(nome_completo="Só o nome"),
+        )
+        assert pessoa.nome_completo == "Só o nome"
+        assert pessoa.telefone == "81999990000"
+        assert pessoa.email == "pessoa@exemplo.com"
+        assert repositorio.buscar_id_por_email.await_count == 1
+
     asyncio.run(executar())
 
 

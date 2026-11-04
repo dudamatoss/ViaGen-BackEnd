@@ -1,8 +1,10 @@
 """Composição das rotas.
 
-As operações publicadas são `GET /health`, `POST /usuarios`,
-`POST /auth/registrar`, `POST /auth/login`, `GET /auth/me` e o catálogo em `/lugares`. Os outros roteadores reservam o domínio e a tag. Não há
-prefixo `/v1`.
+As operações publicadas são `GET /health`, o cadastro e o login da conta,
+`GET /auth/me`, a consulta e a alteração da própria conta em
+`/usuarios/{identificador}` e o catálogo em `/lugares`. Preferências,
+avisos e configuração seguem o mesmo caminho, sempre com o id do token.
+Os outros roteadores reservam o domínio e a tag. Não há prefixo `/v1`.
 """
 
 from fastapi import FastAPI

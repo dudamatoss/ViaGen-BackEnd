@@ -115,14 +115,15 @@ class UsuarioServico(Servico):
         usuario = await self._usuarios.buscar_por_id(identificador)
         if usuario is None:
             raise RecursoNaoEncontrado()
-        ocupante = await self._usuarios.buscar_id_por_email(dados.email)
-        if ocupante is not None and ocupante != usuario.id:
-            raise Conflito()
-        usuario.nome_completo = dados.nome_completo
-        usuario.email = dados.email
-        usuario.telefone = dados.telefone
-        usuario.pais_onde_mora = dados.pais_onde_mora
-        usuario.caminho_da_foto = dados.caminho_da_foto
+        if dados.foi_informado("email"):
+            ocupante = await self._usuarios.buscar_id_por_email(dados.email)
+            if ocupante is not None and ocupante != usuario.id:
+                raise Conflito()
+        alteracoes = dados.campos_informados()
+        if not alteracoes:
+            return _saida(usuario)
+        for campo, valor in alteracoes.items():
+            setattr(usuario, campo, valor)
         usuario.data_atualizacao = datetime.now(timezone.utc)
         await self._usuarios.atualizar(usuario)
         await self.concluir()

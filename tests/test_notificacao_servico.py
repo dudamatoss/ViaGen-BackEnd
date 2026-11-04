@@ -181,6 +181,15 @@ def test_atualizar_substitui_os_interruptores_e_recusa_a_linha_ausente():
         notificacoes.atualizar.assert_awaited_once_with(atual)
         sessao.commit.assert_awaited_once()
 
+        await servico.atualizar(
+            pessoa,
+            pessoa,
+            AtualizacaoDeNotificacao(avisa_novidades=True),
+        )
+        assert atual.avisa_roteiro is True
+        assert atual.avisa_viagem is False
+        assert atual.avisa_novidades is True
+
         notificacoes.buscar_por_usuario.return_value = None
         with pytest.raises(RecursoNaoEncontrado):
             await servico.atualizar(pessoa, pessoa, _atualizacao())
@@ -192,9 +201,9 @@ def test_atualizar_substitui_os_interruptores_e_recusa_a_linha_ausente():
         with pytest.raises(RecursoNaoEncontrado):
             await servico.atualizar(pessoa, pessoa, _atualizacao())
 
-        assert notificacoes.atualizar.await_count == 1
-        assert notificacoes.buscar_por_usuario.await_count == 2
-        assert sessao.commit.await_count == 1
+        assert notificacoes.atualizar.await_count == 2
+        assert notificacoes.buscar_por_usuario.await_count == 3
+        assert sessao.commit.await_count == 2
         sessao.rollback.assert_not_called()
 
     asyncio.run(executar())

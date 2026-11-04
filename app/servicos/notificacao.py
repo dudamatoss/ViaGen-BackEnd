@@ -82,9 +82,11 @@ class NotificacaoServico(Servico):
         notificacao = await self._notificacoes.buscar_por_usuario(id_do_usuario)
         if notificacao is None:
             raise RecursoNaoEncontrado()
-        notificacao.avisa_roteiro = dados.avisa_roteiro
-        notificacao.avisa_viagem = dados.avisa_viagem
-        notificacao.avisa_novidades = dados.avisa_novidades
+        alteracoes = dados.campos_informados()
+        if not alteracoes:
+            return _saida(notificacao)
+        for campo, valor in alteracoes.items():
+            setattr(notificacao, campo, valor)
         notificacao.data_atualizacao = datetime.now(timezone.utc)
         await self._notificacoes.atualizar(notificacao)
         await self.concluir()
