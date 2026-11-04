@@ -1,0 +1,230 @@
+# Arquitetura de integração com IA
+
+Data do plano: **4 de novembro de 2026**.
+
+Este documento descreve como a integração com a OpenAI deve se encaixar no backend que já existe. Ele não aprova decisão, não instala biblioteca e não cria endpoint, tabela nem cliente. As decisões D1 a D18 continuam **recomendadas**, **adiadas** ou **rejeitadas para a primeira versão** em [10-decisoes-arquiteturais.md](10-decisoes-arquiteturais.md). As pendências de [12-questoes-em-aberto.md](12-questoes-em-aberto.md) continuam abertas.
+
+Os estudos de geração, assistente, mapas, segurança e bibliotecas permanecem a fonte do desenho funcional: [05-geracao-e-validacao-de-roteiros.md](05-geracao-e-validacao-de-roteiros.md), [06-assistente-contexto-historico-ferramentas.md](06-assistente-contexto-historico-ferramentas.md), [07-integracao-fastapi-postgresql-google-maps.md](07-integracao-fastapi-postgresql-google-maps.md), [08-seguranca-privacidade-testes-observabilidade-custos.md](08-seguranca-privacidade-testes-observabilidade-custos.md) e [09-comparacao-de-bibliotecas.md](09-comparacao-de-bibliotecas.md).
+
+## 1. Arquitetura proposta
+
+A integração fica ao lado dos serviços de domínio. O roteador autentica e chama um orquestrador. O orquestrador lê o que a conta pode ver, monta um contexto mínimo, pede um candidato ao cliente da OpenAI e só então grava o resultado pelos serviços que já conferem a posse.
+
+```mermaid
+flowchart LR
+    subgraph api [API]
+        Rota[Roteador autenticado]
+    end
+    subgraph dominio [Serviços já existentes]
+        Viagem[Viagem Destino Proposta Dia Parada Trajeto]
+        Chat[Conversa Mensagem]
+        Trabalho[Geracao ChamadaIA AvisoRoteiro]
+        Perfil[Preferencia]
+    end
+    subgraph ia [Integração futura]
+        Orquestra[Orquestrador]
+        Contexto[Montagem de contexto]
+        Valida[Validação do candidato]
+        Cliente[Cliente OpenAI]
+    end
+    Rota --> Orquestra
+    Orquestra --> Viagem
+    Orquestra --> Chat
+    Orquestra --> Perfil
+    Orquestra --> Contexto
+    Contexto --> Cliente
+    Cliente --> Valida
+    Valida --> Trabalho
+    Valida --> Viagem
+    Valida --> Chat
+```
+
+O modelo não recebe sessão de banco, repositório nem permissão de escrita. Ferramenta, se um dia existir, é função de leitura chamada pelo orquestrador, com o mesmo limite de posse da conta. A publicação do roteiro continua sendo escrita da aplicação, depois da validação de [05-geracao-e-validacao-de-roteiros.md](05-geracao-e-validacao-de-roteiros.md).
+
+## 2. Responsabilidade de cada componente
+
+### Cliente da OpenAI
+
+Um módulo fino, ainda não criado, concentra a chamada assíncrona, o identificador do modelo, o esforço, o schema estrito e a leitura de uso de tokens. Ele devolve o candidato ou uma falha classificada: indisponibilidade, recusa, schema inválido, prazo estourado. Não escolhe o que gravar e não conhece viagem.
+
+A chave entra por `Configuracao`, no mesmo padrão de `viagen_jwt_segredo`: variável de ambiente, `repr=False`, ausente no ambiente local de teste e obrigatória fora dele quando a integração for autorizada. O nome previsto segue o estudo: a chave não aparece em documento, teste nem exemplo. `app/configuracao.py` hoje não tem campo de provedor.
+
+Identificadores, esforço e preços do recorte de 19 de outubro de 2026, em [04-selecao-dinamica-de-modelos.md](04-selecao-dinamica-de-modelos.md), precisam ser relidos na documentação oficial antes de virarem constante. Esta etapa não os fixa.
+
+### Orquestrador
+
+Uma função por fluxo: gerar roteiro, responder no assistente, aplicar alteração. Ela usa os serviços atuais com o id do token. Não duplica `pertence_ao_usuario` nem abre SQL próprio.
+
+A ordem segura é: autorizar e carregar o recorte, registrar a `Geracao` como `pendente` e depois `em_andamento`, chamar o cliente, registrar cada `ChamadaIA`, validar, e só então gravar proposta, dias, paradas, trajetos e avisos. Falha no meio deixa a geração em `falhou` ou `bloqueada` e não marca proposta como atual.
+
+### Montagem de contexto
+
+Seleciona campos já carregados pelos serviços. O recorte da geração inicial é o da viagem e do perfil: `local_de_partida`, destinos, `data_de_inicio`, `quantidade_de_dias`, `quantidade_de_viajantes`, `faixa_de_orcamento`, `atracoes`, `observacoes`, `estilo_de_viagem`, `tipo_de_acomodacao`, `interesses` e `destinos_que_quer_evitar`.
+
+Ficam de fora e-mail, telefone, senha, hash, foto, identificador interno e chave. O assistente acrescenta a proposta vigente, os dias, as paradas, os trajetos, os avisos e uma janela do histórico da conversa daquela viagem. O tamanho dessa janela continua na questão 26.
+
+### Validação
+
+A primeira camada é código determinístico, descrita em [05-geracao-e-validacao-de-roteiros.md](05-geracao-e-validacao-de-roteiros.md): forma, duração, datas, destinos, viajantes, orçamento e sobreposição de horários. Lugar, horário e deslocamento dependem de Google Maps, decisão D4 ainda recomendada, e das questões 12 a 17. Enquanto isso não for aprovado, o candidato não pode chegar ao estado `aprovado` nem `aprovado_com_ressalvas`.
+
+O resultado da validação vira `AvisoRoteiro` na proposta: `conferencia` em `formato`, `coerencia_com_o_pedido`, `lugar`, `horario` ou `trajeto`; `decisao` em `nao_mostrar` ou `mostrar_com_aviso`. Aviso bloqueante impede a proposta de ficar `atual`.
+
+### API
+
+Os roteadores atuais de conta, planejamento, catálogo e assistente autenticam com `obter_usuario_atual` e delegam a posse ao serviço. Eles já permitem gravar conversa, mensagem, geração, chamada e aviso à mão. Nenhum deles chama modelo.
+
+Os endpoints de geração e de turno do assistente só devem nascer numa etapa posterior, com o mesmo contrato: o id de quem pede sai do token, o UUID do caminho é o alvo, e o corpo não escolhe o dono. Esta etapa não os cria.
+
+## 3. Fluxo de geração de roteiros
+
+```mermaid
+sequenceDiagram
+    participant Rota
+    participant Orquestra
+    participant Servicos
+    participant Cliente
+    participant Valida
+    Rota->>Orquestra: id do token e id da viagem
+    Orquestra->>Servicos: viagem, destinos e preferências da conta
+    Orquestra->>Servicos: Geracao pendente, origem planejamento_inicial
+    Orquestra->>Cliente: contexto mínimo e schema do candidato
+    Cliente-->>Orquestra: candidato ou falha
+    Orquestra->>Servicos: ChamadaIA com motivo gerar_roteiro
+    Orquestra->>Valida: candidato
+    alt candidato aceito depois das camadas
+        Valida->>Servicos: proposta, dias, paradas, trajetos e avisos
+        Orquestra->>Servicos: Geracao concluida e id_proposta_gerada
+    else bloqueio ou falha
+        Orquestra->>Servicos: Geracao bloqueada ou falhou, sem proposta atual
+    end
+```
+
+O candidato é um objeto Pydantic da integração, não uma tabela. A forma recomendada está em [05-geracao-e-validacao-de-roteiros.md](05-geracao-e-validacao-de-roteiros.md): dias, paradas com nome, cidade, país e janela local, e deslocamento declarado como estimativa. O Place ID só entra depois que a aplicação resolver o lugar.
+
+A proposta publicada usa os status que o banco já aceita: `rascunho`, `aprovado`, `aprovado_com_ressalvas` e `bloqueado`. Só `aprovado` e `aprovado_com_ressalvas` podem ser `atual`. Cada proposta entra em no máximo uma geração, pelo índice `indice_unica_proposta_gerada`.
+
+Reparo é outra `ChamadaIA` com motivo `corrigir_roteiro`, limitada pelo teto ainda não aprovado em D8. Esgotado o teto, a geração fica `bloqueada` e a interface não recebe o candidato bruto, conforme D18.
+
+## 4. Fluxo de conversação
+
+Cada viagem tem no máximo uma conversa. As falas ficam em `mensagens`, com `quem_escreveu` em `usuario` ou `assistente`. A ordem é calculada pelo serviço. O histórico enviado ao modelo é uma janela montada pela aplicação, com `store` falso, como recomenda D5. A memória do produto não usa Conversations API, Assistants API nem `previous_response_id`.
+
+```mermaid
+sequenceDiagram
+    participant Rota
+    participant Orquestra
+    participant Servicos
+    participant Cliente
+    Rota->>Orquestra: id do token, viagem e texto
+    Orquestra->>Servicos: conversa da viagem e janela de mensagens
+    Orquestra->>Servicos: mensagem do usuário
+    Orquestra->>Servicos: Geracao em_andamento, origem ajuste_do_assistente
+    Orquestra->>Cliente: viagem, proposta vigente, janela e pedido
+    Cliente-->>Orquestra: texto alinhado ao resultado, ou falha
+    Orquestra->>Servicos: ChamadaIA e mensagem do assistente
+```
+
+A mensagem do assistente só é gravada depois que o orquestrador sabe o desfecho. Se a alteração do roteiro não passar na validação, o texto diz que a mudança não foi aplicada. A frase mockada que confirma a alteração sem checagem não entra nesse fluxo.
+
+O contexto do turno pode incluir a proposta `atual`, os dias, as paradas, os trajetos, os avisos e as preferências que mudam o roteiro. Outra viagem da mesma conta não entra. Conversa de outra conta não entra: a leitura continua em `ConversaServico` e `MensagemServico`.
+
+## 5. Fluxo de alteração de roteiros
+
+O assistente devolve um candidato completo do roteiro alterado, não um diff em texto solto. O orquestrador compara esse candidato com a proposta vigente e traduz a diferença em operações que os serviços já conhecem:
+
+| Pedido | Efeito, só depois da validação |
+| --- | --- |
+| Incluir atividade | Nova parada no dia, com lugar já resolvido pela aplicação |
+| Remover parada | Exclusão da parada; trajetos ligados saem pelo banco |
+| Reordenar | Nova `ordem_no_dia` dentro do mesmo dia |
+| Trocar local | Atualização de nome, cidade, país e `id_lugar` da parada |
+| Redistribuir dias | Paradas movidas entre dias da mesma proposta, com trajetos refeitos |
+| Adaptar preferências | Novo candidato gerado com o perfil já gravado, mesma validação |
+
+Nenhuma dessas escritas ocorre na primeira resposta do modelo. A validação roda antes. Uma falha bloqueante grava aviso com `nao_mostrar` e deixa a proposta vigente intocada. Uma ressalva compatível com `mostrar_com_aviso` só publica se o status `aprovado_com_ressalvas` estiver aceito. A questão 5 ainda não responde se a ressalva pode ser mostrada.
+
+A ordem entre dias e a otimização automática de rotas continuam fora: D14 está adiada e a questão 16 está aberta. O modelo não chama `reordenar` nem apaga parada por conta própria.
+
+## 6. Estratégia de persistência
+
+As tabelas atuais bastam. Não há coluna nova neste plano.
+
+| Registro | Uso na integração |
+| --- | --- |
+| `conversas` | Uma conversa por viagem. Nasce pela aplicação, não pelo provedor |
+| `mensagens` | Falas exibidas. `id_da_geracao` no cadastro liga a fala a uma tentativa da mesma viagem |
+| `geracoes` | Uma tentativa. `origem` é `planejamento_inicial` ou `ajuste_do_assistente`. `status_geracao` percorre `pendente`, `em_andamento`, `concluida`, `bloqueada` e `falhou`. `id_proposta_gerada` só aponta para a proposta publicada |
+| `chamadas_ia` | Uma linha por chamada ao modelo. `motivo` é `extrair_dados`, `gerar_roteiro` ou `corrigir_roteiro`. `resultado` é `concluida`, `falhou` ou `recusada` |
+| `avisos_roteiro` | Achados da validação, ligados à proposta e, quando couber, à chamada e à parada |
+| `propostas`, `dias_roteiro`, `paradas`, `trajetos`, `lugares` | Roteiro que o usuário pode ver, escrito pelos serviços atuais |
+
+`texto_enviado_para_ia`, `texto_reusado` e `texto_resposta` são contagens, não o texto enviado nem a resposta. `custo_dolar` guarda a estimativa em `numeric(12, 6)`. O corpo do prompt e o corpo integral do roteiro candidato não têm coluna e não devem ser inventados em log. `modelo`, `fornecedor`, `esforco` e `modo_de_raciocinio` já existem em `chamadas_ia`.
+
+A geração que falha permanece, com `codigo_erro` curto, para rastrear a tentativa sem publicar proposta. Apagar a viagem apaga conversa, mensagens, gerações e chamadas pela cascata já definida. Apagar a chamada esvazia `avisos_roteiro.id_chamada`. Apagar a parada apaga o aviso ligado a ela.
+
+Os serviços de mensagem, geração e chamada ainda copiam o objeto inteiro na atualização, e por isso o `PATCH` dessas três entidades não está publicado. O orquestrador futuro deve chamar métodos de domínio que gravem só o campo necessário, ou esperar essa leitura parcial. Não deve contornar o serviço com SQL.
+
+## 7. Estratégia de validação das respostas
+
+1. O cliente pede saída estruturada. JSON que não obedece ao schema do candidato encerra a chamada como `recusada` ou entra em reparo, dentro do teto.
+2. A camada de forma confere duração, datas, destinos, viajantes, orçamento e horários do mesmo dia, sem modelo e sem mapa.
+3. A camada de lugar e a camada de deslocamento só rodam com a integração de mapas aprovada. Até lá, a proposta permanece `rascunho` ou `bloqueado`.
+4. Cada falha vira aviso. Bloqueio usa `nao_mostrar`. Ressalva usa `mostrar_com_aviso` somente se o produto aceitar `aprovado_com_ressalvas`.
+5. A proposta só vira `atual` pelos serviços que já exigem status aprovado. O modelo não envia esse status.
+
+Recusa do provedor, prazo estourado e resposta truncada seguem o mesmo fim: nenhuma parada nova é gravada e a mensagem do assistente, quando houver, descreve a falha sem repetir o candidato.
+
+## 8. Tratamento de erros
+
+| Situação | Efeito |
+| --- | --- |
+| Token ausente ou inválido na rota futura | `401`, antes de carregar a viagem |
+| Viagem ou conversa de outra conta | `404`, pelo serviço já existente |
+| Provedor indisponível ou prazo estourado | `ChamadaIA.resultado = falhou`, `Geracao.status_geracao = falhou`, sem proposta atual |
+| Recusa ou schema inválido | `ChamadaIA.resultado = recusada`; reparo se ainda houver cota; senão geração `bloqueada` |
+| Validação bloqueante | Geração `bloqueada`, avisos gravados, proposta vigente preservada |
+| Conflito de proposta já ligada a outra geração | `409`, a segunda publicação não ocorre |
+| Texto de erro | `codigo_erro` curto, no formato que o schema já aceita. Sem chave, sem prompt e sem corpo da resposta |
+
+A sessão do pedido hoje dura a requisição inteira, com `NullPool`. Uma chamada longa ao provedor seguraria a conexão do banco se for feita dentro dessa sessão. O desenho da implementação deve separar a leitura autorizada, a espera externa e a gravação curta. Fila durável continua adiada em D12 e na questão 23. `BackgroundTasks` não substitui essa fila.
+
+## 9. Segurança e controle de custos
+
+- A chave fica só no ambiente do backend. O navegador não a recebe.
+- O contexto é montado depois da autorização e contém só o recorte da viagem da conta.
+- O cliente não oferece consulta livre ao banco nem ferramenta de escrita.
+- Observações e mensagens são texto do usuário. Entram no contexto daquela viagem, com tamanho limitado pela aplicação. As colunas de texto hoje não têm teto; o número do limite ainda não está decidido.
+- Contagens e `custo_dolar` são gravados em `chamadas_ia` a cada chamada. O teto diário e a escalada de modelo continuam em D8 e nas questões 8 a 11, sem número aprovado.
+- `store: false` é a recomendação de D5 e de [08-seguranca-privacidade-testes-observabilidade-custos.md](08-seguranca-privacidade-testes-observabilidade-custos.md). Zero Data Retention continua na questão 18.
+- Log operacional não leva prompt, roteiro integral nem chave.
+- Teste da integração usa cliente falso. Nenhum teste desta etapa chama a rede do provedor.
+
+## 10. Estrutura de diretórios sugerida
+
+Os arquivos abaixo são a organização proposta para a etapa que for autorizada a implementar. Eles não existem agora.
+
+```text
+app/ia/cliente.py              chamada assíncrona, sem regra de viagem
+app/ia/contexto.py             recorte mínimo a partir dos objetos já autorizados
+app/ia/candidato.py            schema Pydantic do roteiro candidato, sem tabela
+app/ia/validacao.py            camadas determinísticas e, depois, o encaixe de mapas
+app/ia/orquestrador.py         gerar, conversar e alterar, chamando os serviços atuais
+app/servicos/                  posse, integridade e gravação, como já estão
+app/rotas/                     borda HTTP, quando o endpoint for autorizado
+docs/ai/                       estudos, decisões e este plano
+```
+
+Instruções ao modelo ficam em módulo próprio dentro de `app/ia/` somente quando o texto for aprovado. Esta etapa não grava prompt.
+
+Fora desse conjunto, até decisão nova: LangChain, LangGraph, Agents SDK, banco vetorial e cliente de mapas além do que D4 e [09-comparacao-de-bibliotecas.md](09-comparacao-de-bibliotecas.md) deixarem entrar. O conjunto mínimo recomendado, ainda não instalado, é o SDK `openai` e, para mapas, `httpx`.
+
+## Decisões que dependem de aprovação
+
+Continua sem aceite explícito, e portanto sem código:
+
+- D1 a D8, inclusive Responses API, seleção por regras, candidato separado, mapas, histórico na aplicação, pipeline Python, dados mínimos e teto de custo.
+- D9 a D14, adiadas: LangGraph, Agents SDK, RAG, fila durável, tracing externo e otimização de ordem.
+- D15 a D18, rejeitadas para a primeira versão.
+- As questões 1 a 23 e 26, 28 e 29 de [12-questoes-em-aberto.md](12-questoes-em-aberto.md). Em especial: o contrato que o frontend exibe, se a geração termina na requisição, o teto de custo, a chave e o modo do Google, a retenção na OpenAI e o tamanho do histórico.
+
+E1, E2 e E3 já estão aceitas e não mudam com este plano: Python 3.12, psycopg 3 e SQLAlchemy assíncrono sem `create_all()`.

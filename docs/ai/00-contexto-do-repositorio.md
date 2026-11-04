@@ -2,6 +2,8 @@
 
 Data da inspeção: 19 de outubro de 2026.
 
+Atualização de 4 de novembro de 2026: o backend descrito na seção seguinte já existe. A inspeção de 19 de outubro permanece como registro daquela data. O plano de integração, sem chamada a modelo, está em [13-arquitetura-de-integracao.md](13-arquitetura-de-integracao.md).
+
 ## Backend
 
 O repositório `ViaGen-BackEnd` foi inspecionado localmente.
