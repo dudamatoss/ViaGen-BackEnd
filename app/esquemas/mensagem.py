@@ -1,55 +1,89 @@
-"""Contratos da mensagem. O remetente gravado é o código do banco."""
+"""Contratos da mensagem.
 
-import uuid
-from datetime import datetime
+A conversa chega pelo serviço. A ordem também: o cadastro não escolhe a
+posição e a atualização não a troca. `quem_escreveu` é o código do CHECK.
+A geração, quando vem no cadastro, é só o identificador. O vínculo fica
+em `geracoes.id_mensagem`.
+"""
 
 from pydantic import Field, field_validator
+from pydantic_core import PydanticCustomError
 
-from app.validacao import ModeloApi
+from app.esquemas.base import EsquemaAtualizacao, EsquemaCadastro, EsquemaSaida
+from app.esquemas.tipos import Identificador, Instante
 
-_QUEM = {
-    "usuario": "usuario",
-    "assistente": "assistente",
-}
+_QUEM = frozenset({"usuario", "assistente"})
 
 
 def _quem(valor: object) -> str:
-    if not isinstance(valor, str):
-        raise ValueError("valor não permitido")
-    try:
-        return _QUEM[valor.strip()]
-    except KeyError:
-        raise ValueError("valor não permitido") from None
+    if isinstance(valor, str):
+        codigo = valor.strip()
+        if codigo in _QUEM:
+            return codigo
+    raise PydanticCustomError("literal_error", "valor não permitido")
 
 
-class _Texto(ModeloApi):
-    """Fala exibida no chat. A ordem fica com o serviço."""
+def _recusar_nulo(valor: object, codigo: str) -> object:
+    if valor is None:
+        raise PydanticCustomError(codigo, "tipo inválido")
+    return valor
 
-    quem_escreveu: str
-    texto_da_mensagem: str = Field(min_length=1)
+
+class CadastroDeMensagem(EsquemaCadastro):
+    """Fala nova. A ordem e o horário de envio ficam com o serviço."""
+
+    quem_escreveu: str = Field(
+        description="Quem escreveu. Código do CHECK: usuario ou assistente.",
+        examples=["usuario"],
+    )
+    texto_da_mensagem: str = Field(
+        min_length=1,
+        description="Texto exibido no chat. Não fica em branco. A coluna não tem teto.",
+        examples=["Olá"],
+    )
+    id_da_geracao: Identificador | None = Field(
+        default=None,
+        description="Tentativa já gravada na mesma viagem. Ausente não liga geração.",
+    )
 
     @field_validator("quem_escreveu", mode="before")
     @classmethod
-    def _normalizar_quem(cls, valor: object) -> str:
+    def _remetente(cls, valor: object) -> str:
         return _quem(valor)
 
 
-class CadastroDeMensagem(_Texto):
-    """Mensagem nova. A geração, se vier, é a tentativa já gravada na mesma viagem."""
+class AtualizacaoDeMensagem(EsquemaAtualizacao):
+    """Remetente e texto. A conversa, a ordem, o envio e a geração ficam de fora."""
 
-    id_da_geracao: uuid.UUID | None = None
+    quem_escreveu: str | None = Field(
+        default=None,
+        description="Quem escreveu. Ausente conserva; nulo é recusado.",
+        examples=["assistente"],
+    )
+    texto_da_mensagem: str | None = Field(
+        default=None,
+        min_length=1,
+        description="Texto exibido. Ausente conserva; nulo é recusado.",
+        examples=["Certo"],
+    )
+
+    @field_validator("quem_escreveu", mode="before")
+    @classmethod
+    def _remetente(cls, valor: object) -> str:
+        return _quem(valor)
+
+    @field_validator("texto_da_mensagem", mode="before")
+    @classmethod
+    def _texto_informado(cls, valor: object) -> object:
+        return _recusar_nulo(valor, "string_type")
 
 
-class AtualizacaoDeMensagem(_Texto):
-    """Substitui o remetente e o texto. A ordem e o horário de envio permanecem."""
-
-
-class MensagemSaida(ModeloApi):
+class MensagemSaida(EsquemaSaida):
     """Mensagem devolvida. Não inclui a conversa nem a geração."""
 
-    id: uuid.UUID
-    id_da_conversa: uuid.UUID
+    id: Identificador
+    id_da_conversa: Identificador = Field(description="Conversa a que a mensagem pertence.")
     ordem_da_mensagem: int
     quem_escreveu: str
     texto_da_mensagem: str
-    data_envio: datetime
+    data_envio: Instante = Field(description="Momento em que a mensagem foi gravada.")
