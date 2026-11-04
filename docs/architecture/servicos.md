@@ -252,7 +252,7 @@ Esta camada não gera aviso, não confere o roteiro e não consulta provedor.
 
 Cada conta tem zero ou uma linha. A chave é `id_do_usuario`, a mesma da conta: não há outro identificador, nem página, nem filtro. O cadastro da conta não cria a linha. O cadastro desta linha exige a própria conta e recusa a segunda. Busca sem linha devolve ausência. A listagem devolve essa única linha, ou uma lista vazia. Atualização e exclusão de linha ausente respondem como recurso inexistente.
 
-Os três campos são `avisa_roteiro`, `avisa_viagem` e `avisa_novidades`. No cadastro, o omitido fica com o padrão da coluna: roteiro e viagem ligados, novidades desligadas. A alteração exige os três e substitui o conjunto. `data_atualizacao` avança na alteração. Não há campo de leitura, categoria, prioridade nem canal.
+Os três campos são `avisa_roteiro`, `avisa_viagem` e `avisa_novidades`. No cadastro, o omitido fica com o padrão da coluna: roteiro e viagem ligados, novidades desligadas. A alteração é parcial no contrato: campo ausente fica de fora de `campos_informados` e nulo é recusado. `NotificacaoServico.atualizar` ainda grava os três atributos do objeto. `data_atualizacao` avança na alteração. Não há campo de leitura, categoria, prioridade nem canal.
 
 Quem pede informa o próprio id e o id da conta. Se diferem, a operação não lê a linha da outra conta. A exclusão apaga só essa linha. A conta permanece. Apagar a conta apaga a linha pelo `ON DELETE CASCADE`.
 

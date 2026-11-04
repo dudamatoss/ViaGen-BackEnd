@@ -2,7 +2,7 @@
 
 Os contratos da API ficam em `app/esquemas/`. A configuração comum continua em `ModeloApi`, em `app/validacao.py`. O papel de cada operação está em `app/esquemas/base.py`. Os tipos reutilizáveis estão em `app/esquemas/tipos.py`.
 
-Esta página fixa o padrão. Conta, preferências, viagens, destinos, propostas, dias de roteiro, paradas, lugares, trajetos, mensagens, gerações, chamadas à IA e avisos de roteiro já seguem os três papéis. A conversa segue só a resposta: não há corpo de cadastro nem de atualização. Os outros contratos que os serviços já usam permanecem como estavam até a tarefa de cada um.
+Esta página fixa o padrão. Conta, preferências, viagens, destinos, propostas, dias de roteiro, paradas, lugares, trajetos, mensagens, gerações, chamadas à IA, avisos de roteiro e notificações já seguem os três papéis. A conversa segue só a resposta: não há corpo de cadastro nem de atualização. A tabela `configuracoes` ainda não tem contrato.
 
 ## Objetivo
 
@@ -25,7 +25,7 @@ Subpacotes por domínio separariam arquivos que os serviços já importam como `
 | Lugares e trajetos | `lugar.py`, `trajeto.py` | `CadastroDeLugar`, `AtualizacaoDeLugar`, `LugarSaida`, `CadastroDeTrajeto`, `AtualizacaoDeTrajeto` e `TrajetoSaida` |
 | Conversas e mensagens | `conversa.py`, `mensagem.py` | `ConversaSaida`, `CadastroDeMensagem`, `AtualizacaoDeMensagem` e `MensagemSaida` |
 | Gerações e chamadas de IA | `geracao.py`, `chamada_ia.py` | `CadastroDeGeracao`, `AtualizacaoDeGeracao`, `GeracaoSaida`, `CadastroDeChamadaIA`, `AtualizacaoDeChamadaIA` e `ChamadaIASaida` |
-| Notificações e avisos | `notificacao.py`, `aviso_roteiro.py` | `CadastroDeAvisoRoteiro`, `AtualizacaoDeAvisoRoteiro` e `AvisoRoteiroSaida`. Notificações ainda no contrato já usado pelo serviço |
+| Notificações e avisos | `notificacao.py`, `aviso_roteiro.py` | `CadastroDeNotificacao`, `AtualizacaoDeNotificacao`, `NotificacaoSaida`, `CadastroDeAvisoRoteiro`, `AtualizacaoDeAvisoRoteiro` e `AvisoRoteiroSaida` |
 
 A base compartilhada, nova nesta etapa:
 
@@ -52,7 +52,7 @@ A classe diz a operação e a entidade:
 | Atualização | `EsquemaAtualizacao` | `AtualizacaoDeUsuario` |
 | Resposta | `EsquemaSaida` | `UsuarioSaida` |
 
-Conta, preferências, viagens, destinos, propostas, dias de roteiro, paradas, lugares, trajetos, mensagens, gerações, chamadas à IA e avisos de roteiro herdam a classe do papel. A conversa herda `EsquemaSaida`. Os outros contratos já gravados herdam `ModeloApi` direto. Nas duas formas, campo desconhecido é recusado e o texto perde os espaços das pontas.
+Conta, preferências, viagens, destinos, propostas, dias de roteiro, paradas, lugares, trajetos, mensagens, gerações, chamadas à IA, avisos de roteiro e notificações herdam a classe do papel. A conversa herda `EsquemaSaida`. A tabela `configuracoes` ainda não tem contrato. Nas duas formas já gravadas, campo desconhecido é recusado e o texto perde os espaços das pontas.
 
 ## Cadastro, atualização e saída
 
@@ -77,7 +77,7 @@ O mesmo conjunto de campos não serve às três operações. Cada uma publica s�
 - `foi_informado` responde se aquele nome veio no pedido.
 - `campos_informados` devolve os tipos Python do contrato, como `UUID` e `Decimal`. A resposta HTTP usa `para_json`.
 
-`AtualizacaoDeUsuario`, `AtualizacaoDePreferencia`, `AtualizacaoDeViagem`, `AtualizacaoDeDestino`, `AtualizacaoDeProposta`, `AtualizacaoDeDiaRoteiro`, `AtualizacaoDeParada`, `AtualizacaoDeLugar`, `AtualizacaoDeTrajeto`, `AtualizacaoDeMensagem`, `AtualizacaoDeGeracao`, `AtualizacaoDeChamadaIA` e `AtualizacaoDeAvisoRoteiro` seguem este corpo parcial. `UsuarioServico.atualizar`, `PreferenciaServico.atualizar`, `ViagemServico.atualizar`, `DestinoServico.atualizar`, `PropostaServico.atualizar`, `DiaRoteiroServico.atualizar`, `ParadaServico.atualizar`, `LugarServico.atualizar`, `TrajetoServico.atualizar`, `MensagemServico.atualizar`, `GeracaoServico.atualizar`, `ChamadaIAServico.atualizar` e `AvisoRoteiroServico.atualizar` ainda copiam todos os atributos do objeto, então um campo ausente chega ao serviço como `None` e a gravação atual substitui o valor. A moeda omitida da viagem é a exceção: o atributo permanece `BRL`, o padrão da coluna. A leitura correta da omissão é `campos_informados`, quando o serviço for autorizado a usá-la.
+`AtualizacaoDeUsuario`, `AtualizacaoDePreferencia`, `AtualizacaoDeViagem`, `AtualizacaoDeDestino`, `AtualizacaoDeProposta`, `AtualizacaoDeDiaRoteiro`, `AtualizacaoDeParada`, `AtualizacaoDeLugar`, `AtualizacaoDeTrajeto`, `AtualizacaoDeMensagem`, `AtualizacaoDeGeracao`, `AtualizacaoDeChamadaIA`, `AtualizacaoDeAvisoRoteiro` e `AtualizacaoDeNotificacao` seguem este corpo parcial. `UsuarioServico.atualizar`, `PreferenciaServico.atualizar`, `ViagemServico.atualizar`, `DestinoServico.atualizar`, `PropostaServico.atualizar`, `DiaRoteiroServico.atualizar`, `ParadaServico.atualizar`, `LugarServico.atualizar`, `TrajetoServico.atualizar`, `MensagemServico.atualizar`, `GeracaoServico.atualizar`, `ChamadaIAServico.atualizar`, `AvisoRoteiroServico.atualizar` e `NotificacaoServico.atualizar` ainda copiam todos os atributos do objeto, então um campo ausente chega ao serviço como `None` e a gravação atual substitui o valor. A moeda omitida da viagem é a exceção: o atributo permanece `BRL`, o padrão da coluna. A leitura correta da omissão é `campos_informados`, quando o serviço for autorizado a usá-la.
 
 Os outros contratos de atualização já usados pelos serviços substituem o conjunto que o próprio módulo declara. O opcional omitido vira nulo, e o serviço grava esse nulo. Alinhar cada um ao corpo parcial fica para a tarefa daquele módulo.
 
@@ -746,11 +746,43 @@ A resposta devolve `id`, `id_proposta`, `id_chamada`, `id_parada`, `conferencia`
 }
 ```
 
+## Notificações
+
+O módulo é `app/esquemas/notificacao.py`. A linha é opcional e a chave é `id_do_usuario`, a mesma da conta. Há no máximo uma por usuário. O serviço recebe essa chave e confere se quem pede é o dono. O corpo não a aceita, nem aceita `data_atualizacao`. O banco preenche a data na criação e o serviço avança na alteração. Excluir a conta apaga a linha pelo `ON DELETE CASCADE`.
+
+| Papel | Classe |
+| --- | --- |
+| Criação | `CadastroDeNotificacao` |
+| Atualização | `AtualizacaoDeNotificacao` |
+| Resposta | `NotificacaoSaida` |
+
+Não há título, texto, categoria, prioridade, canal nem marca de leitura. A tabela guarda três interruptores.
+
+| Campo | No cadastro | Na atualização |
+| --- | --- | --- |
+| `avisa_roteiro` | Opcional. Ausente fica `true` | Ausente conserva; nulo é recusado |
+| `avisa_viagem` | Opcional. Ausente fica `true` | Ausente conserva; nulo é recusado |
+| `avisa_novidades` | Opcional. Ausente fica `false` | Ausente conserva; nulo é recusado |
+
+O valor é `true` ou `false`. Texto e número não viram interruptor. A existência da conta, a segunda linha e a conta alheia ficam em `NotificacaoServico`. O schema não consulta o usuário.
+
+A resposta devolve `id_do_usuario`, os três interruptores e `data_atualizacao`. Não embute a conta. `para_json` escreve o UUID como texto e o instante em ISO-8601 com fuso.
+
+`NotificacaoServico.atualizar` ainda grava os três atributos do objeto. A omissão que o schema separa em `campos_informados` ainda não chega ao banco como conservação.
+
+```json
+{
+  "avisa_roteiro": true,
+  "avisa_viagem": true,
+  "avisa_novidades": false
+}
+```
+
 ## Fora desta etapa
 
-- Reescrever o contrato das outras entidades, inclusive notificações e a tabela `configuracoes`.
+- Reescrever o contrato da tabela `configuracoes`.
 - Mudar o model, o repositório, o serviço, o esquema físico ou o frontend.
 - Publicar endpoint de negócio.
-- Fazer `UsuarioServico.atualizar`, `PreferenciaServico.atualizar`, `ViagemServico.atualizar`, `DestinoServico.atualizar`, `PropostaServico.atualizar`, `DiaRoteiroServico.atualizar`, `ParadaServico.atualizar`, `LugarServico.atualizar`, `TrajetoServico.atualizar`, `MensagemServico.atualizar`, `GeracaoServico.atualizar`, `ChamadaIAServico.atualizar` e `AvisoRoteiroServico.atualizar` gravarem só `campos_informados`.
+- Fazer `UsuarioServico.atualizar`, `PreferenciaServico.atualizar`, `ViagemServico.atualizar`, `DestinoServico.atualizar`, `PropostaServico.atualizar`, `DiaRoteiroServico.atualizar`, `ParadaServico.atualizar`, `LugarServico.atualizar`, `TrajetoServico.atualizar`, `MensagemServico.atualizar`, `GeracaoServico.atualizar`, `ChamadaIAServico.atualizar`, `AvisoRoteiroServico.atualizar` e `NotificacaoServico.atualizar` gravarem só `campos_informados`.
 - Login, sessão e troca de senha. O mínimo de oito caracteres de RF-U07 continua nessa troca.
 - Escolher se cada atualização das outras entidades passa a ser parcial.

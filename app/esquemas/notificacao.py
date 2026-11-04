@@ -1,32 +1,73 @@
-"""Contratos dos interruptores de aviso. O banco guarda sim ou não."""
+"""Contratos dos interruptores de aviso.
 
-import uuid
-from datetime import datetime
+A conta chega pelo serviço. Cada campo é sim ou não, com o padrão da
+coluna. Não há título, texto, categoria nem canal. A segunda linha e a
+posse ficam no serviço.
+"""
 
-from app.validacao import ModeloApi
+from pydantic import Field, field_validator
+from pydantic_core import PydanticCustomError
+
+from app.esquemas.base import EsquemaAtualizacao, EsquemaCadastro, EsquemaSaida
+from app.esquemas.tipos import Booleano, Identificador, Instante
 
 
-class CadastroDeNotificacao(ModeloApi):
+def _recusar_nulo(valor: object) -> object:
+    if valor is None:
+        raise PydanticCustomError("bool_type", "tipo inválido")
+    return valor
+
+
+class CadastroDeNotificacao(EsquemaCadastro):
     """Primeira linha da conta. Campo omitido fica com o padrão do banco."""
 
-    avisa_roteiro: bool = True
-    avisa_viagem: bool = True
-    avisa_novidades: bool = False
+    avisa_roteiro: Booleano = Field(
+        default=True,
+        description="Aviso de roteiro. Ausente fica ligado.",
+        examples=[True],
+    )
+    avisa_viagem: Booleano = Field(
+        default=True,
+        description="Aviso de viagem. Ausente fica ligado.",
+        examples=[True],
+    )
+    avisa_novidades: Booleano = Field(
+        default=False,
+        description="Aviso de novidades. Ausente fica desligado.",
+        examples=[False],
+    )
 
 
-class AtualizacaoDeNotificacao(ModeloApi):
-    """Substitui os três interruptores. Cada um precisa ser enviado."""
+class AtualizacaoDeNotificacao(EsquemaAtualizacao):
+    """Interruptores editáveis. A conta e a data ficam de fora."""
 
+    avisa_roteiro: Booleano | None = Field(
+        default=None,
+        description="Aviso de roteiro. Ausente conserva; nulo é recusado.",
+        examples=[True],
+    )
+    avisa_viagem: Booleano | None = Field(
+        default=None,
+        description="Aviso de viagem. Ausente conserva; nulo é recusado.",
+        examples=[False],
+    )
+    avisa_novidades: Booleano | None = Field(
+        default=None,
+        description="Aviso de novidades. Ausente conserva; nulo é recusado.",
+        examples=[False],
+    )
+
+    @field_validator("avisa_roteiro", "avisa_viagem", "avisa_novidades", mode="before")
+    @classmethod
+    def _interruptor_informado(cls, valor: object) -> object:
+        return _recusar_nulo(valor)
+
+
+class NotificacaoSaida(EsquemaSaida):
+    """Interruptores devolvidos. A chave é a da conta. Não inclui o usuário."""
+
+    id_do_usuario: Identificador = Field(description="Conta dona da linha.")
     avisa_roteiro: bool
     avisa_viagem: bool
     avisa_novidades: bool
-
-
-class NotificacaoSaida(ModeloApi):
-    """Interruptores devolvidos. A chave é a da conta."""
-
-    id_do_usuario: uuid.UUID
-    avisa_roteiro: bool
-    avisa_viagem: bool
-    avisa_novidades: bool
-    data_atualizacao: datetime
+    data_atualizacao: Instante = Field(description="Momento da última alteração dos interruptores.")

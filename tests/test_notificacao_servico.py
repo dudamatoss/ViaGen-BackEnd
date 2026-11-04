@@ -84,8 +84,9 @@ def test_contrato_guarda_os_tres_interruptores_e_recusa_campo_inventado():
         CadastroDeNotificacao(lida=True)
     with pytest.raises(ValidationError):
         CadastroDeNotificacao(tipo="push", prioridade="alta")
-    with pytest.raises(ValidationError):
-        AtualizacaoDeNotificacao(avisa_roteiro=True, avisa_viagem=True)
+    parcial = AtualizacaoDeNotificacao(avisa_roteiro=True, avisa_viagem=True)
+    assert parcial.campos_informados() == {"avisa_roteiro": True, "avisa_viagem": True}
+    assert parcial.foi_informado("avisa_novidades") is False
 
 
 def test_cadastrar_grava_a_linha_e_recusa_conta_inexistente_ou_duplicada():
