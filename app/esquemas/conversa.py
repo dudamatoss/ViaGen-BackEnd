@@ -1,15 +1,26 @@
-"""Contrato da conversa. A viagem chega pelo serviço, não por um corpo de cadastro."""
+"""Contrato da conversa.
 
-import uuid
-from datetime import datetime
+A viagem chega pelo serviço, não por um corpo de cadastro. Não há coluna
+que o cliente altere: `data_atualizacao` avança quando uma mensagem muda.
+A resposta não inclui as mensagens.
+"""
 
-from app.validacao import ModeloApi
+from pydantic import Field
+
+from app.esquemas.base import EsquemaSaida
+from app.esquemas.tipos import Identificador, Instante
 
 
-class ConversaSaida(ModeloApi):
-    """Conversa devolvida. Não inclui as mensagens."""
+class ConversaSaida(EsquemaSaida):
+    """Conversa devolvida. Não inclui as mensagens nem a viagem."""
 
-    id: uuid.UUID
-    id_da_viagem: uuid.UUID
-    data_criacao: datetime
-    data_atualizacao: datetime
+    id: Identificador
+    id_da_viagem: Identificador = Field(
+        description="Viagem a que a conversa pertence. No máximo uma por viagem.",
+    )
+    data_criacao: Instante = Field(
+        description="Momento em que a conversa foi aberta.",
+    )
+    data_atualizacao: Instante = Field(
+        description="Momento da última mensagem.",
+    )

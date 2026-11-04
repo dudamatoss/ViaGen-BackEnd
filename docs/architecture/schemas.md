@@ -2,7 +2,7 @@
 
 Os contratos da API ficam em `app/esquemas/`. A configuração comum continua em `ModeloApi`, em `app/validacao.py`. O papel de cada operação está em `app/esquemas/base.py`. Os tipos reutilizáveis estão em `app/esquemas/tipos.py`.
 
-Esta página fixa o padrão. Conta, preferências, viagens, destinos, propostas, dias de roteiro, paradas, lugares e trajetos já seguem os três papéis. Os outros contratos que os serviços já usam permanecem como estavam até a tarefa de cada um.
+Esta página fixa o padrão. Conta, preferências, viagens, destinos, propostas, dias de roteiro, paradas, lugares e trajetos já seguem os três papéis. A conversa segue só a resposta: não há corpo de cadastro nem de atualização. Os outros contratos que os serviços já usam permanecem como estavam até a tarefa de cada um.
 
 ## Objetivo
 
@@ -23,7 +23,7 @@ Subpacotes por domínio separariam arquivos que os serviços já importam como `
 | Viagens e destinos | `viagem.py`, `destino.py` | `CadastroDeViagem`, `AtualizacaoDeViagem`, `ViagemSaida`, `CadastroDeDestino`, `AtualizacaoDeDestino`, `DestinoSaida` e `ReordenacaoDeDestinos` |
 | Propostas e roteiros | `proposta.py`, `dia_roteiro.py`, `parada.py` | `CadastroDeProposta`, `AtualizacaoDeProposta`, `PropostaSaida`, `PropostaDetalhe`, `CadastroDeDiaRoteiro`, `AtualizacaoDeDiaRoteiro`, `DiaRoteiroSaida`, `CadastroDeParada`, `AtualizacaoDeParada` e `ParadaSaida` |
 | Lugares e trajetos | `lugar.py`, `trajeto.py` | `CadastroDeLugar`, `AtualizacaoDeLugar`, `LugarSaida`, `CadastroDeTrajeto`, `AtualizacaoDeTrajeto` e `TrajetoSaida` |
-| Conversas e mensagens | `conversa.py`, `mensagem.py` | Contratos já usados pelos serviços |
+| Conversas e mensagens | `conversa.py`, `mensagem.py` | `ConversaSaida`. Mensagens ainda no contrato já usado pelo serviço |
 | Gerações e chamadas de IA | `geracao.py`, `chamada_ia.py` | Contratos já usados pelos serviços |
 | Notificações e avisos | `notificacao.py`, `aviso_roteiro.py` | Contratos já usados pelos serviços |
 
@@ -52,7 +52,7 @@ A classe diz a operação e a entidade:
 | Atualização | `EsquemaAtualizacao` | `AtualizacaoDeUsuario` |
 | Resposta | `EsquemaSaida` | `UsuarioSaida` |
 
-Conta, preferências, viagens, destinos, propostas, dias de roteiro, paradas, lugares e trajetos herdam a classe do papel. Os outros contratos já gravados herdam `ModeloApi` direto. Nas duas formas, campo desconhecido é recusado e o texto perde os espaços das pontas.
+Conta, preferências, viagens, destinos, propostas, dias de roteiro, paradas, lugares e trajetos herdam a classe do papel. A conversa herda `EsquemaSaida`. Os outros contratos já gravados herdam `ModeloApi` direto. Nas duas formas, campo desconhecido é recusado e o texto perde os espaços das pontas.
 
 ## Cadastro, atualização e saída
 
@@ -553,9 +553,30 @@ O schema recusa a mesma parada nas duas pontas, o mesmo `CHECK` `trajetos_pontas
 }
 ```
 
+## Conversas
+
+O módulo é `app/esquemas/conversa.py`. Cada conversa pertence a uma viagem e `id_da_viagem` é único. O serviço recebe a viagem e a conta. O banco gera a chave e preenche as duas datas com `now()`.
+
+| Papel | Classe |
+| --- | --- |
+| Resposta | `ConversaSaida` |
+
+Não há `CadastroDeConversa`. O cadastro não recebe corpo: a viagem chega pelo serviço e as datas ficam com o padrão da coluna. Não há `AtualizacaoDeConversa`. Nenhuma coluna é editada pelo cliente. `data_atualizacao` é o momento da última mensagem e avança no serviço das mensagens, quando uma fala é gravada, alterada ou excluída.
+
+A resposta devolve `id`, `id_da_viagem`, `data_criacao` e `data_atualizacao`. Não embute as mensagens nem a viagem. O schema não consulta o índice único nem a exclusão em cascata. `para_json` escreve os UUID como texto e os instantes em ISO-8601 com fuso.
+
+```json
+{
+  "id": "6b9c1c2e-8f4a-4d1e-9a3b-1c2d3e4f5a6b",
+  "id_da_viagem": "7c0d2d3f-9a5b-4e2f-8b4c-2d3e4f5a6b7c",
+  "data_criacao": "2026-11-03T19:00:00Z",
+  "data_atualizacao": "2026-11-03T19:00:00Z"
+}
+```
+
 ## Fora desta etapa
 
-- Reescrever o contrato das outras entidades, inclusive o da tabela `configuracoes`.
+- Reescrever o contrato das outras entidades, inclusive mensagens, gerações, chamadas, avisos, notificações e a tabela `configuracoes`.
 - Mudar o model, o repositório, o serviço, o esquema físico ou o frontend.
 - Publicar endpoint de negócio.
 - Fazer `UsuarioServico.atualizar`, `PreferenciaServico.atualizar`, `ViagemServico.atualizar`, `DestinoServico.atualizar`, `PropostaServico.atualizar`, `DiaRoteiroServico.atualizar`, `ParadaServico.atualizar`, `LugarServico.atualizar` e `TrajetoServico.atualizar` gravarem só `campos_informados`.
