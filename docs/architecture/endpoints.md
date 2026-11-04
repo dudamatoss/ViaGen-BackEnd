@@ -2,7 +2,7 @@
 
 A composição está em `app/rotas/`. `criar_aplicacao`, em `app/main.py`, chama `incluir_rotas`. Cada módulo registra as próprias rotas. O arquivo principal não declara operação.
 
-As operações publicadas são `GET /health` e `POST /usuarios`. A saúde não abre sessão e não consulta o banco. O cadastro da conta está em `conta.py` e chama `UsuarioServico.cadastrar`. Os outros módulos reservam o domínio e a tag do OpenAPI. A próxima rota de negócio entra no módulo do domínio, quando essa rota for autorizada.
+As operações publicadas são `GET /health`, `POST /usuarios` e o catálogo em `/lugares`. A saúde não abre sessão e não consulta o banco. O cadastro da conta está em `conta.py` e chama `UsuarioServico.cadastrar`. O catálogo está em `lugar.py` e chama `LugarServico`. Os outros módulos reservam o domínio e a tag do OpenAPI. A próxima rota de negócio entra no módulo do domínio, quando essa rota for autorizada.
 
 Não há prefixo `/v1`. As rotas existentes não usam versão.
 
@@ -15,7 +15,7 @@ Um módulo por domínio, não um arquivo vazio por entidade. Entidades do mesmo 
 | `saude.py` | — | `GET /health` | publicada |
 | `conta.py` | Conta | usuário, preferência, notificação e configuração da conta | `POST /usuarios` |
 | `viagem.py` | Viagem | viagem, destino, proposta, dia, parada e trajeto | sem rota |
-| `lugar.py` | Lugar | catálogo de lugares | sem rota |
+| `lugar.py` | Lugar | catálogo de lugares | `GET` e `POST /lugares`, `GET` e `DELETE /lugares/{identificador}` |
 | `assistente.py` | Assistente | conversa, mensagem, geração, chamada à IA e aviso de roteiro | sem rota |
 
 O trajeto liga paradas, então fica com a viagem. O lugar é o catálogo compartilhado e não tem dono. O aviso é resultado da validação do assistente, então fica com o assistente, mesmo apontando para proposta e parada.
@@ -40,7 +40,7 @@ Ainda não há dependência de autenticação. `id_do_solicitante` não entra no
 
 O roteador é a borda HTTP. Ele declara o schema de entrada, o schema de saída, o método e o código de sucesso. Em seguida chama um método do serviço e devolve o objeto. Não valida de novo o que o schema já validou, não consulta tabela e não decide posse, conflito nem publicação de roteiro.
 
-Formato de uma listagem, ainda não publicada:
+Formato da listagem publicada em `app/rotas/lugar.py`:
 
 ```python
 @roteador.get("/lugares", response_model=list[LugarSaida])
@@ -51,7 +51,7 @@ async def listar(
     return await servico.listar(limite=pagina.limite, deslocamento=pagina.deslocamento)
 ```
 
-O caminho `/lugares` deste exemplo não está registrado.
+O caminho `/lugares` está registrado. A query traz só `limite` e `deslocamento`.
 
 Identificador no caminho usa `Identificador`. Corpo de criação usa a classe `CadastroDe*`. Corpo de alteração usa `AtualizacaoDe*` e só os campos enviados: a leitura da omissão é `campos_informados`. Resposta usa `*Saida` em `response_model`. O serviço monta esse objeto. O roteador não lê o model.
 
@@ -213,6 +213,25 @@ A listagem usa a página de 1 a 100, padrão 20, por `ordem_no_dia`. A ordem é 
 
 Há um limite na alteração. O texto de `AtualizacaoDeParada` diz que campo ausente conserva o valor. `ParadaServico.atualizar` copia todos os atributos, e o ausente chega como `None`. A rota fica de fora até essa leitura ser autorizada, junto com a autenticação.
 
+## Lugar
+
+O catálogo não tem dono. `LugarServico` não recebe `id_do_solicitante`. As rotas publicadas ficam em `lugar.py` e usam `obter_servico_de_lugar`.
+
+| Operação | Método e caminho | Sucesso | Corpo |
+| --- | --- | --- | --- |
+| `cadastrar` | `POST /lugares` | `201` | `CadastroDeLugar` entra, `LugarSaida` sai |
+| `listar` | `GET /lugares` | `200` | lista de `LugarSaida` |
+| `buscar` | `GET /lugares/{identificador}` | `200` | `LugarSaida` |
+| `excluir` | `DELETE /lugares/{identificador}` | `204` | vazio |
+
+A listagem usa a página de 1 a 100, padrão 20, por `data_consulta`. A query não filtra nome, cidade, país nem tipo: `listar` só recebe `limite` e `deslocamento`. Fora do intervalo, `422`. Lista vazia responde `200` com `[]`.
+
+O cadastro não consulta mapa e não liga o lugar a uma viagem, a um destino nem a uma parada. `id` e `data_consulta` não entram no corpo. Campo desconhecido responde `422`. `id_google` e `nome_do_lugar` são obrigatórios. `tipo_busca` aceita `busca_de_texto_no_google` e `geocodificacao`. Latitude e longitude vêm as duas ou ficam vazias. Código do Google já gravado responde `409`. Lugar ausente na consulta ou na exclusão responde `404`.
+
+A exclusão de um lugar ainda apontado por viagem, destino ou parada segue o `RESTRICT` do banco. `IntegrityError` responde `409` e a transação não é confirmada. O roteador não percorre esses relacionamentos.
+
+Não há `PATCH` nem `PUT`. O texto de `AtualizacaoDeLugar` diz que campo ausente conserva o valor. `LugarServico.atualizar` copia todos os atributos, e o ausente chega como `None`. A alteração também não avança `data_consulta`. `buscar_por_id_google` existe no serviço e não virou filtro da listagem.
+
 ## Como acrescentar uma rota
 
 1. Confirmar que a operação está autorizada e que o serviço já devolve o schema de saída.
@@ -225,6 +244,7 @@ Há um limite na alteração. O texto de `AtualizacaoDeParada` diz que campo aus
 ## Fora desta etapa
 
 - Consulta, alteração e exclusão de usuário, e todas as rotas de preferência, viagem, destino, proposta, dia do roteiro e parada, até a autenticação entregar `id_do_solicitante`. A alteração desses recursos também espera o serviço gravar só `campos_informados`.
-- Endpoints de notificação, configuração, lugar e assistente.
+- Alteração do lugar, até `LugarServico.atualizar` gravar só `campos_informados`.
+- Endpoints de notificação, configuração e assistente.
 - Autenticação, login e troca de senha.
 - Alterar model, repositório, esquema físico ou frontend.

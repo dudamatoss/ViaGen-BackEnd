@@ -44,7 +44,13 @@ def test_registro_reune_saude_e_os_quatro_dominios():
     assert [(rota.path, rota.methods) for rota in roteador_da_conta.routes] == [
         ("/usuarios", {"POST"}),
     ]
-    for roteador in (roteador_da_viagem, roteador_do_lugar, roteador_do_assistente):
+    assert [(rota.path, rota.methods) for rota in roteador_do_lugar.routes] == [
+        ("/lugares", {"GET"}),
+        ("/lugares", {"POST"}),
+        ("/lugares/{identificador}", {"GET"}),
+        ("/lugares/{identificador}", {"DELETE"}),
+    ]
+    for roteador in (roteador_da_viagem, roteador_do_assistente):
         assert roteador.routes == []
 
 
@@ -64,7 +70,12 @@ def test_aplicacao_publica_saude_cadastro_e_documentacao_local():
     assert esquema.status_code == 200
     documento = esquema.json()
     assert documento["info"]["title"] == "ViaGen"
-    assert set(documento["paths"]) == {"/health", "/usuarios"}
+    assert set(documento["paths"]) == {
+        "/health",
+        "/usuarios",
+        "/lugares",
+        "/lugares/{identificador}",
+    }
     assert documento["paths"]["/health"]["get"]["responses"]["200"]
     assert documento["paths"]["/usuarios"]["post"]["responses"]["201"]
 

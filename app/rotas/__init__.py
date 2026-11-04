@@ -1,7 +1,8 @@
 """Composição das rotas.
 
-As operações publicadas são `GET /health` e `POST /usuarios`. Os outros
-roteadores reservam o domínio e a tag. Não há prefixo `/v1`.
+As operações publicadas são `GET /health`, `POST /usuarios` e o catálogo
+em `/lugares`. Os outros roteadores reservam o domínio e a tag. Não há
+prefixo `/v1`.
 """
 
 from fastapi import FastAPI
