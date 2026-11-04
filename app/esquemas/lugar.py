@@ -1,100 +1,198 @@
-"""Contratos do lugar. O código do Google é obrigatório e único."""
+"""Contratos do lugar.
 
-import uuid
-from datetime import datetime
-from decimal import Decimal
+O catálogo é compartilhado. O código do Google é único no banco; esta
+camada só confere o texto. As duas coordenadas vêm juntas ou ficam vazias.
+Destino, parada e viagem não entram na resposta. Não há consulta ao mapa.
+"""
+
+from typing import Annotated, Any
 
 from pydantic import Field, field_validator, model_validator
+from pydantic_core import PydanticCustomError
 
-from app.validacao import ModeloApi
+from app.esquemas.base import EsquemaAtualizacao, EsquemaCadastro, EsquemaSaida
+from app.esquemas.tipos import Identificador, Instante, TextoOpcional, ValorDecimal
 
-_TIPOS = {
-    "busca_de_texto_no_google": "busca_de_texto_no_google",
-    "geocodificacao": "geocodificacao",
-}
+_TIPOS = frozenset({"busca_de_texto_no_google", "geocodificacao"})
+
+Latitude = Annotated[
+    ValorDecimal,
+    Field(
+        ge=-90,
+        le=90,
+        max_digits=9,
+        decimal_places=6,
+        description="Latitude entre -90 e 90, em numeric(9, 6).",
+    ),
+]
+Longitude = Annotated[
+    ValorDecimal,
+    Field(
+        ge=-180,
+        le=180,
+        max_digits=9,
+        decimal_places=6,
+        description="Longitude entre -180 e 180, em numeric(9, 6).",
+    ),
+]
+
+
+def _recusar_nulo(valor: object, codigo: str) -> object:
+    if valor is None:
+        raise PydanticCustomError(codigo, "tipo inválido")
+    return valor
 
 
 def _tipo(valor: object) -> str:
-    if not isinstance(valor, str):
-        raise ValueError("valor não permitido")
-    try:
-        return _TIPOS[valor.strip()]
-    except KeyError:
-        raise ValueError("valor não permitido") from None
-
-
-def _texto_opcional(valor: object) -> object:
-    if valor is None:
-        return None
-    if not isinstance(valor, str):
-        return valor
-    texto = valor.strip()
-    return texto or None
+    if isinstance(valor, str):
+        codigo = valor.strip()
+        if codigo in _TIPOS:
+            return codigo
+    raise PydanticCustomError("literal_error", "valor não permitido")
 
 
 def _sigla(valor: object) -> str | None:
-    texto = _texto_opcional(valor)
-    if texto is None:
+    if valor is None:
         return None
-    if not isinstance(texto, str) or len(texto) != 2:
-        raise ValueError("valor não permitido")
+    if not isinstance(valor, str):
+        raise PydanticCustomError("string_type", "tipo inválido")
+    texto = valor.strip()
+    if not texto:
+        return None
+    if len(texto) < 2:
+        raise PydanticCustomError("string_too_short", "tamanho inválido")
+    if len(texto) > 2:
+        raise PydanticCustomError("string_too_long", "tamanho inválido")
     return texto
 
 
-class _CamposDeLugar(ModeloApi):
-    """Catálogo compartilhado. As duas coordenadas vêm juntas ou ficam vazias."""
+def _coordenadas_juntas(modelo: Any) -> Any:
+    veio_latitude = "latitude" in modelo.model_fields_set
+    veio_longitude = "longitude" in modelo.model_fields_set
+    incompletas = veio_latitude != veio_longitude
+    diferentes = (modelo.latitude is None) != (modelo.longitude is None)
+    if incompletas or diferentes:
+        raise PydanticCustomError("value_error", "valor inválido")
+    return modelo
 
-    id_google: str = Field(min_length=1)
-    nome_do_lugar: str = Field(min_length=1)
-    endereco_completo: str | None = None
-    cidade: str | None = None
-    pais: str | None = None
-    sigla_do_pais: str | None = None
-    latitude: Decimal | None = Field(default=None, ge=-90, le=90)
-    longitude: Decimal | None = Field(default=None, ge=-180, le=180)
-    tipo_busca: str
+
+class CadastroDeLugar(EsquemaCadastro):
+    """Lugar já reconhecido. Esta camada não consulta o Google."""
+
+    id_google: str = Field(
+        min_length=1,
+        description="Código externo do lugar. A unicidade fica no serviço e no banco.",
+        examples=["google-paris"],
+    )
+    nome_do_lugar: str = Field(
+        min_length=1,
+        description="Nome do lugar. Não fica em branco.",
+        examples=["Paris"],
+    )
+    endereco_completo: TextoOpcional = Field(
+        default=None,
+        description="Endereço. Vazio fica nulo.",
+    )
+    cidade: TextoOpcional = Field(default=None, description="Cidade. Vazio fica nulo.")
+    pais: TextoOpcional = Field(default=None, description="País. Vazio fica nulo.")
+    sigla_do_pais: str | None = Field(
+        default=None,
+        description="Duas letras, quando conhecidas. Vazio fica nulo.",
+        examples=["FR"],
+    )
+    latitude: Latitude | None = None
+    longitude: Longitude | None = None
+    tipo_busca: str = Field(
+        description="Código do CHECK: busca de texto ou geocodificação.",
+        examples=["busca_de_texto_no_google"],
+    )
 
     @field_validator("tipo_busca", mode="before")
     @classmethod
-    def _normalizar_tipo(cls, valor: object) -> str:
+    def _tipo_informado(cls, valor: object) -> str:
         return _tipo(valor)
-
-    @field_validator("endereco_completo", "cidade", "pais", mode="before")
-    @classmethod
-    def _vazio_fica_nulo(cls, valor: object) -> object:
-        return _texto_opcional(valor)
 
     @field_validator("sigla_do_pais", mode="before")
     @classmethod
-    def _normalizar_sigla(cls, valor: object) -> str | None:
+    def _sigla_informada(cls, valor: object) -> str | None:
         return _sigla(valor)
 
     @model_validator(mode="after")
-    def _coordenadas_juntas(self) -> "_CamposDeLugar":
-        if (self.latitude is None) != (self.longitude is None):
-            raise ValueError("coordenadas incompletas")
-        return self
+    def _par_de_coordenadas(self) -> "CadastroDeLugar":
+        return _coordenadas_juntas(self)
 
 
-class CadastroDeLugar(_CamposDeLugar):
-    """Lugar já reconhecido. Esta camada não consulta o Google."""
+class AtualizacaoDeLugar(EsquemaAtualizacao):
+    """Dados do catálogo. A data da consulta permanece a gravada."""
+
+    id_google: str | None = Field(
+        default=None,
+        min_length=1,
+        description="Código externo. Nulo não substitui o gravado.",
+        examples=["google-paris"],
+    )
+    nome_do_lugar: str | None = Field(
+        default=None,
+        min_length=1,
+        description="Nome. Nulo não substitui o gravado.",
+        examples=["Paris"],
+    )
+    endereco_completo: TextoOpcional = Field(
+        default=None,
+        description="Endereço. Ausente conserva; vazio ou nulo apaga.",
+    )
+    cidade: TextoOpcional = Field(
+        default=None,
+        description="Cidade. Ausente conserva; vazio ou nulo apaga.",
+    )
+    pais: TextoOpcional = Field(
+        default=None,
+        description="País. Ausente conserva; vazio ou nulo apaga.",
+    )
+    sigla_do_pais: str | None = Field(
+        default=None,
+        description="Duas letras. Ausente conserva; vazio ou nulo apaga.",
+        examples=["FR"],
+    )
+    latitude: Latitude | None = None
+    longitude: Longitude | None = None
+    tipo_busca: str | None = Field(
+        default=None,
+        description="Código do CHECK. Ausente conserva; nulo é recusado.",
+        examples=["geocodificacao"],
+    )
+
+    @field_validator("id_google", "nome_do_lugar", mode="before")
+    @classmethod
+    def _texto_informado(cls, valor: object) -> object:
+        return _recusar_nulo(valor, "string_type")
+
+    @field_validator("tipo_busca", mode="before")
+    @classmethod
+    def _tipo_informado(cls, valor: object) -> str:
+        return _tipo(valor)
+
+    @field_validator("sigla_do_pais", mode="before")
+    @classmethod
+    def _sigla_informada(cls, valor: object) -> str | None:
+        return _sigla(valor)
+
+    @model_validator(mode="after")
+    def _par_de_coordenadas(self) -> "AtualizacaoDeLugar":
+        return _coordenadas_juntas(self)
 
 
-class AtualizacaoDeLugar(_CamposDeLugar):
-    """Substitui os dados do catálogo. A data da consulta permanece a gravada."""
-
-
-class LugarSaida(ModeloApi):
+class LugarSaida(EsquemaSaida):
     """Lugar devolvido. Não inclui viagens, destinos nem paradas."""
 
-    id: uuid.UUID
+    id: Identificador
     id_google: str
     nome_do_lugar: str
     endereco_completo: str | None
     cidade: str | None
     pais: str | None
     sigla_do_pais: str | None
-    latitude: Decimal | None
-    longitude: Decimal | None
+    latitude: Latitude | None
+    longitude: Longitude | None
     tipo_busca: str
-    data_consulta: datetime
+    data_consulta: Instante
