@@ -109,7 +109,11 @@ def test_contrato_rejeita_medida_negativa_e_usa_o_servico_padrao():
     with pytest.raises(ValidationError):
         _cadastro(servico="  ")
     with pytest.raises(ValidationError):
-        AtualizacaoDeTrajeto(id_saida=uuid.uuid4(), id_chegada=uuid.uuid4())
+        AtualizacaoDeTrajeto(
+            id_saida=uuid.uuid4(),
+            id_chegada=uuid.uuid4(),
+            servico="  ",
+        )
 
 
 def test_cadastrar_liga_a_ordem_seguinte():
@@ -159,15 +163,8 @@ def test_recusa_ponta_ausente_igual_ou_fora_de_sequencia():
                 _cadastro(id_saida=primeira.id, id_chegada=uuid.uuid4()),
             )
 
-        paradas.buscar_do_dia.side_effect = [primeira, primeira]
-        with pytest.raises(Conflito):
-            await servico.cadastrar(
-                uuid.uuid4(),
-                uuid.uuid4(),
-                uuid.uuid4(),
-                uuid.uuid4(),
-                _cadastro(id_saida=primeira.id, id_chegada=primeira.id),
-            )
+        with pytest.raises(ValidationError):
+            _cadastro(id_saida=primeira.id, id_chegada=primeira.id)
 
         paradas.buscar_do_dia.side_effect = [primeira, terceira]
         with pytest.raises(Conflito):

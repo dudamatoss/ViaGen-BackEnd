@@ -7,6 +7,8 @@ from datetime import date, datetime, timezone
 
 import pytest
 
+from pydantic import ValidationError
+
 from app.configuracao import Configuracao
 from app.erros import Conflito, RecursoNaoEncontrado
 from app.esquemas.dia_roteiro import CadastroDeDiaRoteiro
@@ -126,14 +128,8 @@ def test_sequencia_e_isolamento_no_banco_isolado():
                         dia.id,
                         CadastroDeTrajeto(id_saida=primeira.id, id_chegada=uuid.uuid4()),
                     )
-                with pytest.raises(Conflito):
-                    await servico.cadastrar(
-                        dona.id,
-                        viagem.id,
-                        proposta.id,
-                        dia.id,
-                        CadastroDeTrajeto(id_saida=primeira.id, id_chegada=primeira.id),
-                    )
+                with pytest.raises(ValidationError):
+                    CadastroDeTrajeto(id_saida=primeira.id, id_chegada=primeira.id)
                 with pytest.raises(Conflito):
                     await servico.cadastrar(
                         dona.id,

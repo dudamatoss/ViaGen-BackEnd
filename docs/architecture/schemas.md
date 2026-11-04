@@ -2,7 +2,7 @@
 
 Os contratos da API ficam em `app/esquemas/`. A configuração comum continua em `ModeloApi`, em `app/validacao.py`. O papel de cada operação está em `app/esquemas/base.py`. Os tipos reutilizáveis estão em `app/esquemas/tipos.py`.
 
-Esta página fixa o padrão. Conta, preferências, viagens, destinos, propostas, dias de roteiro, paradas e lugares já seguem os três papéis. Os outros contratos que os serviços já usam permanecem como estavam até a tarefa de cada um.
+Esta página fixa o padrão. Conta, preferências, viagens, destinos, propostas, dias de roteiro, paradas, lugares e trajetos já seguem os três papéis. Os outros contratos que os serviços já usam permanecem como estavam até a tarefa de cada um.
 
 ## Objetivo
 
@@ -22,7 +22,7 @@ Subpacotes por domínio separariam arquivos que os serviços já importam como `
 | Preferências e configurações | `preferencia.py` | `CadastroDePreferencia`, `AtualizacaoDePreferencia` e `PreferenciaSaida`. Configuração da conta ainda não |
 | Viagens e destinos | `viagem.py`, `destino.py` | `CadastroDeViagem`, `AtualizacaoDeViagem`, `ViagemSaida`, `CadastroDeDestino`, `AtualizacaoDeDestino`, `DestinoSaida` e `ReordenacaoDeDestinos` |
 | Propostas e roteiros | `proposta.py`, `dia_roteiro.py`, `parada.py` | `CadastroDeProposta`, `AtualizacaoDeProposta`, `PropostaSaida`, `PropostaDetalhe`, `CadastroDeDiaRoteiro`, `AtualizacaoDeDiaRoteiro`, `DiaRoteiroSaida`, `CadastroDeParada`, `AtualizacaoDeParada` e `ParadaSaida` |
-| Lugares e trajetos | `lugar.py`, `trajeto.py` | `CadastroDeLugar`, `AtualizacaoDeLugar` e `LugarSaida`. Trajeto ainda no contrato anterior |
+| Lugares e trajetos | `lugar.py`, `trajeto.py` | `CadastroDeLugar`, `AtualizacaoDeLugar`, `LugarSaida`, `CadastroDeTrajeto`, `AtualizacaoDeTrajeto` e `TrajetoSaida` |
 | Conversas e mensagens | `conversa.py`, `mensagem.py` | Contratos já usados pelos serviços |
 | Gerações e chamadas de IA | `geracao.py`, `chamada_ia.py` | Contratos já usados pelos serviços |
 | Notificações e avisos | `notificacao.py`, `aviso_roteiro.py` | Contratos já usados pelos serviços |
@@ -52,7 +52,7 @@ A classe diz a operação e a entidade:
 | Atualização | `EsquemaAtualizacao` | `AtualizacaoDeUsuario` |
 | Resposta | `EsquemaSaida` | `UsuarioSaida` |
 
-Conta, preferências, viagens, destinos, propostas, dias de roteiro, paradas e lugares herdam a classe do papel. Os outros contratos já gravados herdam `ModeloApi` direto. Nas duas formas, campo desconhecido é recusado e o texto perde os espaços das pontas.
+Conta, preferências, viagens, destinos, propostas, dias de roteiro, paradas, lugares e trajetos herdam a classe do papel. Os outros contratos já gravados herdam `ModeloApi` direto. Nas duas formas, campo desconhecido é recusado e o texto perde os espaços das pontas.
 
 ## Cadastro, atualização e saída
 
@@ -77,7 +77,7 @@ O mesmo conjunto de campos não serve às três operações. Cada uma publica s�
 - `foi_informado` responde se aquele nome veio no pedido.
 - `campos_informados` devolve os tipos Python do contrato, como `UUID` e `Decimal`. A resposta HTTP usa `para_json`.
 
-`AtualizacaoDeUsuario`, `AtualizacaoDePreferencia`, `AtualizacaoDeViagem`, `AtualizacaoDeDestino`, `AtualizacaoDeProposta`, `AtualizacaoDeDiaRoteiro`, `AtualizacaoDeParada` e `AtualizacaoDeLugar` seguem este corpo parcial. `UsuarioServico.atualizar`, `PreferenciaServico.atualizar`, `ViagemServico.atualizar`, `DestinoServico.atualizar`, `PropostaServico.atualizar`, `DiaRoteiroServico.atualizar`, `ParadaServico.atualizar` e `LugarServico.atualizar` ainda copiam todos os atributos do objeto, então um campo ausente chega ao serviço como `None` e a gravação atual substitui o valor. A moeda omitida da viagem é a exceção: o atributo permanece `BRL`, o padrão da coluna. A leitura correta da omissão é `campos_informados`, quando o serviço for autorizado a usá-la.
+`AtualizacaoDeUsuario`, `AtualizacaoDePreferencia`, `AtualizacaoDeViagem`, `AtualizacaoDeDestino`, `AtualizacaoDeProposta`, `AtualizacaoDeDiaRoteiro`, `AtualizacaoDeParada`, `AtualizacaoDeLugar` e `AtualizacaoDeTrajeto` seguem este corpo parcial. `UsuarioServico.atualizar`, `PreferenciaServico.atualizar`, `ViagemServico.atualizar`, `DestinoServico.atualizar`, `PropostaServico.atualizar`, `DiaRoteiroServico.atualizar`, `ParadaServico.atualizar`, `LugarServico.atualizar` e `TrajetoServico.atualizar` ainda copiam todos os atributos do objeto, então um campo ausente chega ao serviço como `None` e a gravação atual substitui o valor. A moeda omitida da viagem é a exceção: o atributo permanece `BRL`, o padrão da coluna. A leitura correta da omissão é `campos_informados`, quando o serviço for autorizado a usá-la.
 
 Os outros contratos de atualização já usados pelos serviços substituem o conjunto que o próprio módulo declara. O opcional omitido vira nulo, e o serviço grava esse nulo. Alinhar cada um ao corpo parcial fica para a tarefa daquele módulo.
 
@@ -516,11 +516,48 @@ Os códigos de `tipo_busca` são os do `CHECK`: `busca_de_texto_no_google` e `ge
 }
 ```
 
+## Trajetos
+
+O módulo é `app/esquemas/trajeto.py`. Cada trajeto liga duas paradas: `id_saida` é a de onde sai e `id_chegada` é a onde chega.
+
+| Papel | Classe |
+| --- | --- |
+| Criação | `CadastroDeTrajeto` |
+| Atualização | `AtualizacaoDeTrajeto` |
+| Resposta | `TrajetoSaida` |
+
+`id` não entra no cadastro nem na atualização. As duas pontas são campos distintos.
+
+| Campo | No cadastro | Na atualização |
+| --- | --- | --- |
+| `id_saida`, `id_chegada` | Obrigatórios e diferentes | Ausente conserva; nulo é recusado. As duas, quando vêm, continuam diferentes |
+| `transporte` | Opcional. Vazio fica nulo | Ausente conserva; vazio ou nulo apaga |
+| `distancia_em_metros`, `tempo_em_segundos` | Opcionais, inteiros maiores ou iguais a zero | Ausente conserva; nulo apaga |
+| `servico` | Opcional. Ausente fica `rotas_do_google` | Ausente conserva; nulo é recusado |
+| `data_calculo` | Opcional, instante com fuso | Ausente conserva; nulo apaga |
+
+`transporte` é texto livre. O dicionário registra que a lista de meios ainda não está fechada, e o banco não tem `CHECK` para ela. Não há coluna de custo nem de desenho da rota.
+
+O schema recusa a mesma parada nas duas pontas, o mesmo `CHECK` `trajetos_pontas_diferentes`. Não consulta se as paradas existem, se estão no mesmo dia nem se a chegada é a parada seguinte. Isso continua em `TrajetoServico`. Cada ponta é única no banco: `indice_unico_saida_do_trajeto` e `indice_unico_chegada_do_trajeto`. Excluir a parada apaga o trajeto. A resposta não embute as paradas.
+
+`TrajetoServico.atualizar` ainda grava todos os atributos do objeto. A omissão que o schema separa em `campos_informados` ainda não chega ao banco como conservação.
+
+```json
+{
+  "id_saida": "7c0d2d3f-9a5b-4e2f-8b4c-2d3e4f5a6b7c",
+  "id_chegada": "8d1e3e40-0b6c-4f30-9c5d-3e4f5a6b7c8d",
+  "transporte": "a pé",
+  "distancia_em_metros": 400,
+  "tempo_em_segundos": 300,
+  "servico": "rotas_do_google"
+}
+```
+
 ## Fora desta etapa
 
 - Reescrever o contrato das outras entidades, inclusive o da tabela `configuracoes`.
 - Mudar o model, o repositório, o serviço, o esquema físico ou o frontend.
 - Publicar endpoint de negócio.
-- Fazer `UsuarioServico.atualizar`, `PreferenciaServico.atualizar`, `ViagemServico.atualizar`, `DestinoServico.atualizar`, `PropostaServico.atualizar`, `DiaRoteiroServico.atualizar`, `ParadaServico.atualizar` e `LugarServico.atualizar` gravarem só `campos_informados`.
+- Fazer `UsuarioServico.atualizar`, `PreferenciaServico.atualizar`, `ViagemServico.atualizar`, `DestinoServico.atualizar`, `PropostaServico.atualizar`, `DiaRoteiroServico.atualizar`, `ParadaServico.atualizar`, `LugarServico.atualizar` e `TrajetoServico.atualizar` gravarem só `campos_informados`.
 - Login, sessão e troca de senha. O mínimo de oito caracteres de RF-U07 continua nessa troca.
 - Escolher se cada atualização das outras entidades passa a ser parcial.
