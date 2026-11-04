@@ -3,9 +3,10 @@
 As operações publicadas são `GET /health`, o cadastro e o login da conta,
 `GET /auth/me`, a consulta e a alteração da própria conta em
 `/usuarios/{identificador}`, o planejamento em `/viagens` e o catálogo em
-`/lugares`. Preferências, avisos, configuração, viagem, destino, proposta,
-dia, parada e trajeto usam o id do token. O catálogo exige o token e não
-tem dono. O assistente reserva o domínio e a tag. Não há prefixo `/v1`.
+`/lugares` e o assistente em `/viagens`. Preferências, avisos, configuração,
+viagem, destino, proposta, dia, parada, trajeto, conversa, mensagem,
+geração e chamada à IA usam o id do token. O catálogo exige o token e não
+tem dono. O aviso de roteiro reserva o domínio e a tag. Não há prefixo `/v1`.
 """
 
 from fastapi import FastAPI

@@ -149,7 +149,27 @@ def test_registro_reune_saude_e_os_quatro_dominios():
             {"DELETE"},
         ),
     ]
-    assert roteador_do_assistente.routes == []
+    assert [(rota.path, rota.methods) for rota in roteador_do_assistente.routes] == [
+        ("/viagens/{id_da_viagem}/conversa", {"POST"}),
+        ("/viagens/{id_da_viagem}/conversa", {"GET"}),
+        ("/viagens/{id_da_viagem}/conversa/{id_da_conversa}", {"GET"}),
+        ("/viagens/{id_da_viagem}/conversa/{id_da_conversa}", {"DELETE"}),
+        ("/viagens/{id_da_viagem}/conversa/{id_da_conversa}/mensagens", {"POST"}),
+        ("/viagens/{id_da_viagem}/conversa/{id_da_conversa}/mensagens", {"GET"}),
+        (
+            "/viagens/{id_da_viagem}/conversa/{id_da_conversa}/mensagens/{id_da_mensagem}",
+            {"GET"},
+        ),
+        ("/viagens/{id_da_viagem}/geracoes", {"POST"}),
+        ("/viagens/{id_da_viagem}/geracoes", {"GET"}),
+        ("/viagens/{id_da_viagem}/geracoes/{id_da_geracao}", {"GET"}),
+        ("/viagens/{id_da_viagem}/geracoes/{id_da_geracao}/chamadas-ia", {"POST"}),
+        ("/viagens/{id_da_viagem}/geracoes/{id_da_geracao}/chamadas-ia", {"GET"}),
+        (
+            "/viagens/{id_da_viagem}/geracoes/{id_da_geracao}/chamadas-ia/{id_da_chamada}",
+            {"GET"},
+        ),
+    ]
 
 
 def test_aplicacao_publica_saude_cadastro_e_documentacao_local():
@@ -198,6 +218,14 @@ def test_aplicacao_publica_saude_cadastro_e_documentacao_local():
         "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/paradas/{id_chegada}/trajeto-de-chegada",
         "/lugares",
         "/lugares/{identificador}",
+        "/viagens/{id_da_viagem}/conversa",
+        "/viagens/{id_da_viagem}/conversa/{id_da_conversa}",
+        "/viagens/{id_da_viagem}/conversa/{id_da_conversa}/mensagens",
+        "/viagens/{id_da_viagem}/conversa/{id_da_conversa}/mensagens/{id_da_mensagem}",
+        "/viagens/{id_da_viagem}/geracoes",
+        "/viagens/{id_da_viagem}/geracoes/{id_da_geracao}",
+        "/viagens/{id_da_viagem}/geracoes/{id_da_geracao}/chamadas-ia",
+        "/viagens/{id_da_viagem}/geracoes/{id_da_geracao}/chamadas-ia/{id_da_chamada}",
     }
     assert documento["paths"]["/health"]["get"]["responses"]["200"]
     assert documento["paths"]["/usuarios"]["post"]["responses"]["201"]

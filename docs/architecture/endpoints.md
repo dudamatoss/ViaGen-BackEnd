@@ -2,7 +2,7 @@
 
 A composição está em `app/rotas/`. `criar_aplicacao`, em `app/main.py`, chama `incluir_rotas`. Cada módulo registra as próprias rotas. O arquivo principal não declara operação.
 
-As operações publicadas são `GET /health`, `POST /usuarios`, `POST /auth/registrar`, `POST /auth/login`, `GET /auth/me`, a própria conta em `/usuarios/{identificador}`, o planejamento em `/viagens` (viagem, destino, proposta, dia, parada e trajeto) e o catálogo em `/lugares`. A saúde não abre sessão e não consulta o banco. O cadastro da conta está em `conta.py` e chama `UsuarioServico.cadastrar`. O login está no mesmo módulo e chama `UsuarioServico.autenticar`. A leitura da conta autenticada, os dados da própria conta, o planejamento e o catálogo chamam `obter_usuario_atual`. O assistente reserva o domínio e a tag do OpenAPI.
+As operações publicadas são `GET /health`, `POST /usuarios`, `POST /auth/registrar`, `POST /auth/login`, `GET /auth/me`, a própria conta em `/usuarios/{identificador}`, o planejamento em `/viagens` (viagem, destino, proposta, dia, parada e trajeto), o catálogo em `/lugares` e o assistente em `/viagens` (conversa, mensagem, geração e chamada à IA). A saúde não abre sessão e não consulta o banco. O cadastro da conta está em `conta.py` e chama `UsuarioServico.cadastrar`. O login está no mesmo módulo e chama `UsuarioServico.autenticar`. A leitura da conta autenticada, os dados da própria conta, o planejamento, o catálogo e o assistente chamam `obter_usuario_atual`. O aviso de roteiro reserva o lugar no módulo do assistente e continua sem rota.
 
 Não há prefixo `/v1`. As rotas existentes não usam versão.
 
@@ -16,7 +16,7 @@ Um módulo por domínio, não um arquivo vazio por entidade. Entidades do mesmo 
 | `conta.py` | Conta | usuário, preferência, notificação e configuração da conta | cadastro, login, `GET /auth/me` e a própria conta em `/usuarios/{identificador}` |
 | `viagem.py` | Viagem | viagem, destino, proposta, dia, parada e trajeto | publicadas; o trajeto fica no dia da proposta |
 | `lugar.py` | Lugar | catálogo de lugares | `GET` e `POST /lugares`, `GET` e `DELETE /lugares/{identificador}`; exigem token |
-| `assistente.py` | Assistente | conversa, mensagem, geração, chamada à IA e aviso de roteiro | sem rota |
+| `assistente.py` | Assistente | conversa, mensagem, geração, chamada à IA e aviso de roteiro | conversa, mensagem, geração e chamada publicadas; aviso sem rota |
 
 O trajeto liga paradas, então fica com a viagem. O lugar é o catálogo compartilhado e não tem dono. O aviso é resultado da validação do assistente, então fica com o assistente, mesmo apontando para proposta e parada.
 
@@ -36,7 +36,7 @@ Duas dependências de serviço no mesmo pedido recebem a mesma sessão: o FastAP
 
 `paginacao` devolve `Pagina`. O padrão da query é 20 linhas e deslocamento 0. O intervalo continua 1 a 100 e deslocamento a partir de 0, o mesmo de `LimiteDePagina` e `Deslocamento`. Fora dele, a resposta é `422`.
 
-`GET /auth/me`, as rotas da própria conta, as rotas de planejamento e o catálogo de lugares declaram `obter_usuario_atual`. Essa dependência chama `obter_id_do_solicitante` e, só com o token aceito, `UsuarioServico.buscar_autenticado`. `id_do_solicitante` não entra no corpo, na query nem no caminho. O UUID do caminho é o alvo. Quem pede é o id do token. O catálogo não recebe esse id: o lugar não tem dono. Conversa e o restante do assistente continuam sem publicação.
+`GET /auth/me`, as rotas da própria conta, as rotas de planejamento, o catálogo de lugares e as rotas de conversa, mensagem, geração e chamada à IA declaram `obter_usuario_atual`. Essa dependência chama `obter_id_do_solicitante` e, só com o token aceito, `UsuarioServico.buscar_autenticado`. `id_do_solicitante` não entra no corpo, na query nem no caminho. O UUID do caminho é o alvo. Quem pede é o id do token. O catálogo não recebe esse id: o lugar não tem dono. O aviso de roteiro continua sem publicação.
 
 ## O que o roteador faz
 
@@ -307,66 +307,66 @@ Não há `PATCH` nem `PUT`. O texto de `AtualizacaoDeLugar` diz que campo ausent
 
 ## Conversa
 
-Nenhuma rota de conversa está publicada. `cadastrar`, `buscar`, `buscar_da_viagem`, `existe` e `excluir` pedem `id_do_solicitante` e `id_da_viagem`. Não há dependência de autenticação, e o identificador de quem pede não entra no corpo, na query nem no caminho. Um caminho só com o id da conversa não tem método correspondente: a busca lê a conversa daquela viagem e confere o id.
+As rotas ficam em `assistente.py` e declaram `obter_usuario_atual`. `cadastrar`, `buscar`, `buscar_da_viagem` e `excluir` recebem o id do token e a viagem do caminho. O identificador de quem pede não entra no corpo, na query nem no caminho. Um caminho só com o id da conversa não existe: a busca lê a conversa daquela viagem e confere o id. `existe` continua sem rota.
 
-O serviço já define o que a rota fará quando a autenticação existir. Cada viagem tem zero ou uma conversa, pelo índice `indice_unica_conversa_da_viagem`. O cadastro da viagem não abre a conversa. Não há corpo de cadastro nem de atualização: a linha nasce só com a viagem, e não há coluna que o cliente altere. Não há listagem das conversas de uma conta.
+Cada viagem tem zero ou uma conversa, pelo índice `indice_unica_conversa_da_viagem`. O cadastro da viagem não abre a conversa. Não há corpo de cadastro nem de atualização: a linha nasce só com a viagem, e não há coluna que o cliente altere. Não há listagem das conversas de uma conta.
 
-| Operação no serviço | Quando a rota existir | Sucesso | Ausência |
+| Operação no serviço | Rota | Sucesso | Ausência |
 | --- | --- | --- | --- |
 | `cadastrar` | `POST /viagens/{id_da_viagem}/conversa` | `201` e `ConversaSaida` | Viagem ausente ou de outra conta: `404`. Segunda conversa: `409` |
-| `buscar_da_viagem` | `GET` no mesmo caminho | `200` e `ConversaSaida` | Viagem de outra conta: `404`. Viagem sem conversa: o serviço devolve ausência |
+| `buscar_da_viagem` | `GET` no mesmo caminho | `200` e `ConversaSaida`, ou `null` | Viagem de outra conta: `404`. Viagem sem conversa: `200` e `null` |
 | `buscar` | `GET /viagens/{id_da_viagem}/conversa/{id_da_conversa}` | `200` e `ConversaSaida` | Conversa de outra viagem ou outro id: `404` |
 | `excluir` | `DELETE` no caminho da conversa | `204` sem corpo | Conversa ausente ou de outra conta: `404` |
 
-O cadastro não cria mensagem e não chama o assistente. A resposta é `ConversaSaida`, sem as mensagens. A exclusão apaga a linha de `conversas`; as mensagens saem pelo `ON DELETE CASCADE`. A pergunta de existência devolve `False` quando a viagem é de outra conta, sem ler a conversa. Integridade no `flush` responde `409`. Falha inesperada responde `500`.
+O cadastro não cria mensagem e não chama o assistente. A resposta é `ConversaSaida`, sem as mensagens. A exclusão apaga a linha de `conversas`; as mensagens saem pelo `ON DELETE CASCADE`. A pergunta de existência devolve `False` quando a viagem é de outra conta, sem ler a conversa, e não tem rota. Integridade no `flush` responde `409`. Falha inesperada responde `500`. Token ausente ou inválido responde `401`. Não há `PATCH` nem `PUT`.
 
 ## Mensagem
 
-Nenhuma rota de mensagem está publicada. `cadastrar`, `listar`, `buscar`, `atualizar` e `excluir` pedem `id_do_solicitante`, `id_da_viagem` e `id_da_conversa`. Não há dependência de autenticação, e o identificador de quem pede não entra no corpo, na query nem no caminho. Um caminho só com a conversa, ou só com a mensagem, não tem método correspondente: a cadeia é mensagem, conversa, viagem e conta.
+As rotas ficam em `assistente.py` e declaram `obter_usuario_atual`. `cadastrar`, `listar` e `buscar` recebem o id do token, a viagem e a conversa do caminho. O identificador de quem pede não entra no corpo, na query nem no caminho. Um caminho só com a conversa, ou só com a mensagem, não existe: a cadeia é mensagem, conversa, viagem e conta.
 
-O serviço já define o que a rota fará quando a autenticação existir. A conversa não cria mensagem. O cliente não envia a conversa, a ordem nem o horário. `quem_escreveu` aceita `usuario` e `assistente`. O texto é obrigatório.
+A conversa não cria mensagem. O cliente não envia a conversa, a ordem nem o horário. `quem_escreveu` aceita `usuario` e `assistente`. O texto é obrigatório.
 
-| Operação no serviço | Quando a rota existir | Sucesso | Ausência |
+| Operação no serviço | Rota | Sucesso | Ausência |
 | --- | --- | --- | --- |
 | `cadastrar` | `POST /viagens/{id_da_viagem}/conversa/{id_da_conversa}/mensagens` | `201` e `MensagemSaida` | Conversa de outra conta: `404`. Geração já ligada a uma fala: `409` |
 | `listar` | `GET` no mesmo caminho, com `limite` e `deslocamento` | `200` e uma lista de `MensagemSaida` | Conversa ausente: `404`. Conversa sem fala: lista vazia |
 | `buscar` | `GET` no mesmo caminho com `/{id_da_mensagem}` | `200` e `MensagemSaida` | Mensagem de outra conversa: `404` |
 
-A listagem usa a página de 1 a 100, padrão 20, por `data_envio` e depois `ordem_da_mensagem`. A ordem nova é a maior já gravada mais um, a partir de 1. O horário de envio fica com o padrão do banco. `id_da_geracao` é opcional. Quando vem, a tentativa precisa existir na mesma viagem e ainda não apontar para uma fala. O serviço grava `geracoes.id_mensagem` e não cria tentativa. Sem esse id, nenhuma geração nasce. A resposta não inclui a conversa nem a geração. Cadastro, alteração e exclusão avançam `data_atualizacao` da conversa na mesma transação. Falha inesperada responde `500`.
+A listagem usa a página de 1 a 100, padrão 20, por `data_envio` e depois `ordem_da_mensagem`. A ordem nova é a maior já gravada mais um, a partir de 1. O horário de envio fica com o padrão do banco. `id_da_geracao` é opcional. Quando vem, a tentativa precisa existir na mesma viagem e ainda não apontar para uma fala. O serviço grava `geracoes.id_mensagem` e não cria tentativa. Sem esse id, nenhuma geração nasce. A resposta não inclui a conversa nem a geração. O cadastro avança `data_atualizacao` da conversa na mesma transação. Falha inesperada responde `500`. Token ausente ou inválido responde `401`.
 
-`atualizar` e `excluir` existem no serviço. Esta etapa não reserva rota para eles. A alteração copia remetente e texto, e o ausente chega como `None`, embora `AtualizacaoDeMensagem` diga que o ausente conserva o valor. A exclusão apaga a fala e o banco esvazia `geracoes.id_mensagem` com `ON DELETE SET NULL`, sem apagar a tentativa.
+`atualizar` e `excluir` existem no serviço e continuam sem rota. A alteração copia remetente e texto, e o ausente chega como `None`, embora `AtualizacaoDeMensagem` diga que o ausente conserva o valor. A exclusão apagaria a fala e o banco esvaziaria `geracoes.id_mensagem` com `ON DELETE SET NULL`, sem apagar a tentativa.
 
 ## Geração
 
-Nenhuma rota de geração está publicada. `cadastrar`, `listar`, `buscar`, `atualizar` e `excluir` pedem `id_do_solicitante` e `id_da_viagem`. Não há dependência de autenticação, e o identificador de quem pede não entra no corpo, na query nem no caminho. Um caminho só com o id da geração não tem método correspondente: a busca exige a viagem.
+As rotas ficam em `assistente.py` e declaram `obter_usuario_atual`. `cadastrar`, `listar` e `buscar` recebem o id do token e a viagem do caminho. O identificador de quem pede não entra no corpo, na query nem no caminho. Um caminho só com o id da geração não existe: a busca exige a viagem.
 
-O serviço já define o que a rota fará quando a autenticação existir. O cadastro não chama modelo, não cria mensagem e não cria proposta. O status nasce `pendente`. A data do pedido fica com o banco. `id` e `id_da_viagem` não entram em `CadastroDeGeracao`.
+O cadastro não chama modelo, não cria mensagem e não cria proposta. O status nasce `pendente`. A data do pedido fica com o banco. `id` e `id_da_viagem` não entram em `CadastroDeGeracao`.
 
-| Operação no serviço | Quando a rota existir | Sucesso | Ausência |
+| Operação no serviço | Rota | Sucesso | Ausência |
 | --- | --- | --- | --- |
 | `cadastrar` | `POST /viagens/{id_da_viagem}/geracoes` | `201` e `GeracaoSaida` | Viagem de outra conta: `404`. Mensagem ou proposta de outra viagem: `404`. Proposta já ligada a outra tentativa: `409` |
 | `listar` | `GET` no mesmo caminho, com `limite` e `deslocamento` | `200` e uma lista de `GeracaoSaida` | Viagem de outra conta: `404`. Viagem sem tentativa: lista vazia |
 | `buscar` | `GET /viagens/{id_da_viagem}/geracoes/{id_da_geracao}` | `200` e `GeracaoSaida` | Geração de outra viagem: `404`, sem ler o conteúdo |
 
-A listagem usa a página de 1 a 100, padrão 20, por `data_pedido` decrescente. Não há outro filtro. `origem` aceita `planejamento_inicial` e `ajuste_do_assistente`. `id_mensagem` e `id_proposta_gerada` são opcionais e, quando vêm, precisam existir nessa viagem. A mensagem é conferida pela conversa da viagem. Cada proposta entra em no máximo uma tentativa. O status `concluida` pode ficar sem proposta. Falha inesperada responde `500`.
+A listagem usa a página de 1 a 100, padrão 20, por `data_pedido` decrescente. Não há outro filtro. `origem` aceita `planejamento_inicial` e `ajuste_do_assistente`. `id_mensagem` e `id_proposta_gerada` são opcionais e, quando vêm, precisam existir nessa viagem. A mensagem é conferida pela conversa da viagem. Cada proposta entra em no máximo uma tentativa. O status `concluida` pode ficar sem proposta. Falha inesperada responde `500`. Token ausente ou inválido responde `401`.
 
-`atualizar` e `excluir` existem no serviço. Esta etapa não reserva rota para eles. A alteração copia status, vínculos, código de erro e as datas de trabalho, e o ausente chega como `None`, embora `AtualizacaoDeGeracao` diga que o ausente conserva o valor. Origem, viagem e data do pedido permanecem. A exclusão apaga a tentativa. As chamadas saem pelo `ON DELETE CASCADE`. A mensagem e a proposta permanecem.
+`atualizar` e `excluir` existem no serviço e continuam sem rota. A alteração copia status, vínculos, código de erro e as datas de trabalho, e o ausente chega como `None`, embora `AtualizacaoDeGeracao` diga que o ausente conserva o valor. Origem, viagem e data do pedido permanecem. A exclusão apagaria a tentativa. As chamadas sairiam pelo `ON DELETE CASCADE`. A mensagem e a proposta permaneceriam.
 
 ## Chamada à IA
 
-Nenhuma rota de chamada está publicada. `cadastrar`, `listar`, `buscar`, `atualizar` e `excluir` pedem `id_do_solicitante`, `id_da_viagem` e `id_da_geracao`. Não há dependência de autenticação, e o identificador de quem pede não entra no corpo, na query nem no caminho. Um caminho só com a geração, ou só com a chamada, não tem método correspondente: a cadeia é chamada, geração, viagem e conta.
+As rotas ficam em `assistente.py` e declaram `obter_usuario_atual`. `cadastrar`, `listar` e `buscar` recebem o id do token, a viagem e a geração do caminho. O identificador de quem pede não entra no corpo, na query nem no caminho. Um caminho só com a geração, ou só com a chamada, não existe: a cadeia é chamada, geração, viagem e conta.
 
-O serviço já define o que a rota fará quando a autenticação existir. O cadastro não escolhe modelo, não calcula custo e não consulta o provedor. Contagens e custo, quando vêm, já estão calculados. Não há campo de prompt nem de resposta. O aviso que aponta para a chamada fica em `avisos_roteiro` e não ganha rota própria.
+O cadastro não escolhe modelo, não calcula custo e não consulta o provedor. Contagens e custo, quando vêm, já estão calculados. Não há campo de prompt, de resposta nem de aviso. O aviso que aponta para a chamada fica em `avisos_roteiro` e não ganha rota.
 
-| Operação no serviço | Quando a rota existir | Sucesso | Ausência |
+| Operação no serviço | Rota | Sucesso | Ausência |
 | --- | --- | --- | --- |
 | `cadastrar` | `POST /viagens/{id_da_viagem}/geracoes/{id_da_geracao}/chamadas-ia` | `201` e `ChamadaIASaida` | Geração de outra conta ou de outra viagem: `404`. Ordem repetida: `409` |
 | `listar` | `GET` no mesmo caminho, com `limite` e `deslocamento` | `200` e uma lista de `ChamadaIASaida` | Geração ausente: `404`. Geração sem chamada: lista vazia |
 | `buscar` | `GET` no mesmo caminho com `/{id_da_chamada}` | `200` e `ChamadaIASaida` | Chamada de outra geração: `404` |
 
-A listagem usa a página de 1 a 100, padrão 20, por `data_inicio` e, no empate, `ordem_da_chamada`. A ordem vem no pedido, é maior que zero e é única nessa geração. O serviço não calcula a próxima. `motivo` aceita `extrair_dados`, `gerar_roteiro` e `corrigir_roteiro`. `resultado` aceita `concluida`, `falhou` e `recusada` e entra no cadastro, junto com `data_inicio`. Falha inesperada responde `500`.
+A listagem usa a página de 1 a 100, padrão 20, por `data_inicio` e, no empate, `ordem_da_chamada`. A ordem vem no pedido, é maior que zero e é única nessa geração. O serviço não calcula a próxima. `motivo` aceita `extrair_dados`, `gerar_roteiro` e `corrigir_roteiro`. `resultado` aceita `concluida`, `falhou` e `recusada` e entra no cadastro, junto com `data_inicio`. Falha inesperada responde `500`. Token ausente ou inválido responde `401`.
 
-`atualizar` e `excluir` existem no serviço. Esta etapa não reserva rota para eles. A alteração copia resultado, contagens, custo, código de erro e `data_fim`, e o ausente chega como `None`. Geração, ordem, fornecedor, modelo, esforço, modo, motivo e `data_inicio` permanecem. A exclusão apaga a chamada. O aviso que apontava para ela fica com `id_chamada` vazio pelo `ON DELETE SET NULL`, e o aviso permanece.
+`atualizar` e `excluir` existem no serviço e continuam sem rota. A alteração copia resultado, contagens, custo, código de erro e `data_fim`, e o ausente chega como `None`. Geração, ordem, fornecedor, modelo, esforço, modo, motivo e `data_inicio` permanecem. A exclusão apagaria a chamada. O aviso que apontava para ela ficaria com `id_chamada` vazio pelo `ON DELETE SET NULL`, e o aviso permaneceria. O vínculo com o aviso não entra no corpo da chamada: `id_chamada` fica em `avisos_roteiro`, e essa rota continua fechada.
 
 ## Aviso de roteiro
 
@@ -396,7 +396,8 @@ A listagem usa a página de 1 a 100, padrão 20, por `data_criacao` e, no empate
 ## Fora desta etapa
 
 - Exclusão da conta e `buscar_por_email`. Consulta e alteração do próprio perfil, das preferências, dos avisos e da configuração já estão publicadas e declaram `obter_usuario_atual`.
-- Rotas de conversa, mensagem, geração, chamada à IA e aviso de roteiro. A alteração desses recursos também espera o serviço gravar só `campos_informados`. Viagem, destino, proposta, dia, parada e trajeto já estão publicados e declaram `obter_usuario_atual`.
+- Alteração e exclusão de mensagem, geração e chamada à IA, até esses serviços gravarem só `campos_informados`. Consulta, cadastro e a exclusão da conversa já estão publicados e declaram `obter_usuario_atual`.
+- Rotas de aviso de roteiro. Viagem, destino, proposta, dia, parada e trajeto já estão publicados e declaram `obter_usuario_atual`.
 - Alteração do lugar, até `LugarServico.atualizar` gravar só `campos_informados`. O catálogo autenticado já publica cadastro, listagem, consulta e exclusão.
 - Troca de senha, refresh token, logout, login social e papéis de acesso. `POST /auth/login` emite o token. `GET /auth/me` lê a conta desse token.
 - Alterar model, repositório, esquema físico ou frontend.

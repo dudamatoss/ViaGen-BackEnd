@@ -1,11 +1,303 @@
-"""Rotas do assistente.
+"""Rotas do assistente da viagem autenticada.
 
-Agrupa conversa, mensagem, geração, chamada à IA e aviso de roteiro.
-O prefixo de cada recurso entra com a primeira rota autorizada. Conversa,
-mensagem, geração, chamada à IA e aviso de roteiro continuam sem rota:
-o serviço exige o id de quem pede, e esse id só pode vir da autenticação.
+Conversa, mensagem, geração e chamada à IA exigem o token. O id de quem
+pede sai de `obter_usuario_atual`. Os UUIDs do caminho são alvos. A posse
+percorre a viagem no serviço. O aviso de roteiro continua sem rota.
 """
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
+
+from app.autenticacao import obter_usuario_atual
+from app.erros import MENSAGEM_CONFLITO, MENSAGEM_NAO_AUTENTICADO, MENSAGEM_NAO_ENCONTRADO
+from app.esquemas.chamada_ia import CadastroDeChamadaIA, ChamadaIASaida
+from app.esquemas.conversa import ConversaSaida
+from app.esquemas.geracao import CadastroDeGeracao, GeracaoSaida
+from app.esquemas.mensagem import CadastroDeMensagem, MensagemSaida
+from app.esquemas.tipos import Identificador
+from app.esquemas.usuario import UsuarioSaida
+from app.rotas.dependencias import Pagina, paginacao
+from app.servicos.base import dependencia_do_servico
+from app.servicos.chamada_ia import ChamadaIAServico
+from app.servicos.conversa import ConversaServico
+from app.servicos.geracao import GeracaoServico
+from app.servicos.mensagem import MensagemServico
 
 roteador = APIRouter(tags=["Assistente"])
+obter_servico_de_conversa = dependencia_do_servico(ConversaServico)
+obter_servico_de_mensagem = dependencia_do_servico(MensagemServico)
+obter_servico_de_geracao = dependencia_do_servico(GeracaoServico)
+obter_servico_de_chamada = dependencia_do_servico(ChamadaIAServico)
+
+_EXEMPLO_AUSENTE = {"codigo": "nao_encontrado", "mensagem": MENSAGEM_NAO_ENCONTRADO}
+_EXEMPLO_CONFLITO = {"codigo": "conflito", "mensagem": MENSAGEM_CONFLITO}
+_EXEMPLO_TOKEN = {"codigo": "nao_autenticado", "mensagem": MENSAGEM_NAO_AUTENTICADO}
+
+_RESPOSTAS_DE_AUSENCIA = {
+    401: {
+        "description": "Token ausente, inválido, expirado ou conta inexistente.",
+        "headers": {
+            "WWW-Authenticate": {
+                "description": "Esquema exigido no cabeçalho Authorization.",
+                "schema": {"type": "string", "example": "Bearer"},
+            }
+        },
+        "content": {"application/json": {"example": _EXEMPLO_TOKEN}},
+    },
+    404: {
+        "description": "O alvo não pertence à conta do token, ou o registro não existe.",
+        "content": {"application/json": {"example": _EXEMPLO_AUSENTE}},
+    },
+}
+_RESPOSTAS_DE_CONFLITO = {
+    **_RESPOSTAS_DE_AUSENCIA,
+    409: {
+        "description": "A gravação viola uma regra já existente do assistente.",
+        "content": {"application/json": {"example": _EXEMPLO_CONFLITO}},
+    },
+}
+
+
+@roteador.post(
+    "/viagens/{id_da_viagem}/conversa",
+    status_code=201,
+    response_model=ConversaSaida,
+    summary="Abrir a conversa da própria viagem",
+    responses=_RESPOSTAS_DE_CONFLITO,
+)
+async def cadastrar_conversa(
+    id_da_viagem: Identificador,
+    usuario: UsuarioSaida = Depends(obter_usuario_atual),
+    servico: ConversaServico = Depends(obter_servico_de_conversa),
+) -> ConversaSaida:
+    """Abre a única conversa da viagem do token. Não cria mensagem."""
+
+    return await servico.cadastrar(usuario.id, id_da_viagem)
+
+
+@roteador.get(
+    "/viagens/{id_da_viagem}/conversa",
+    response_model=ConversaSaida | None,
+    summary="Consultar a conversa da própria viagem",
+    responses=_RESPOSTAS_DE_AUSENCIA,
+)
+async def consultar_conversa_da_viagem(
+    id_da_viagem: Identificador,
+    usuario: UsuarioSaida = Depends(obter_usuario_atual),
+    servico: ConversaServico = Depends(obter_servico_de_conversa),
+) -> ConversaSaida | None:
+    """Devolve a conversa da viagem do token. Sem conversa, responde nulo."""
+
+    return await servico.buscar_da_viagem(usuario.id, id_da_viagem)
+
+
+@roteador.get(
+    "/viagens/{id_da_viagem}/conversa/{id_da_conversa}",
+    response_model=ConversaSaida,
+    summary="Consultar a conversa pelo identificador",
+    responses=_RESPOSTAS_DE_AUSENCIA,
+)
+async def consultar_conversa(
+    id_da_viagem: Identificador,
+    id_da_conversa: Identificador,
+    usuario: UsuarioSaida = Depends(obter_usuario_atual),
+    servico: ConversaServico = Depends(obter_servico_de_conversa),
+) -> ConversaSaida:
+    """Lê a conversa quando ela é a da viagem do token."""
+
+    return await servico.buscar(usuario.id, id_da_viagem, id_da_conversa)
+
+
+@roteador.delete(
+    "/viagens/{id_da_viagem}/conversa/{id_da_conversa}",
+    status_code=204,
+    summary="Excluir a conversa da própria viagem",
+    responses=_RESPOSTAS_DE_AUSENCIA,
+)
+async def excluir_conversa(
+    id_da_viagem: Identificador,
+    id_da_conversa: Identificador,
+    usuario: UsuarioSaida = Depends(obter_usuario_atual),
+    servico: ConversaServico = Depends(obter_servico_de_conversa),
+) -> None:
+    """Apaga a conversa da viagem do token. As mensagens saem pelo banco."""
+
+    await servico.excluir(usuario.id, id_da_viagem, id_da_conversa)
+
+
+@roteador.post(
+    "/viagens/{id_da_viagem}/conversa/{id_da_conversa}/mensagens",
+    status_code=201,
+    response_model=MensagemSaida,
+    summary="Cadastrar mensagem da própria conversa",
+    responses=_RESPOSTAS_DE_CONFLITO,
+)
+async def cadastrar_mensagem(
+    id_da_viagem: Identificador,
+    id_da_conversa: Identificador,
+    dados: CadastroDeMensagem,
+    usuario: UsuarioSaida = Depends(obter_usuario_atual),
+    servico: MensagemServico = Depends(obter_servico_de_mensagem),
+) -> MensagemSaida:
+    """Grava a fala quando a conversa é da viagem do token."""
+
+    return await servico.cadastrar(usuario.id, id_da_viagem, id_da_conversa, dados)
+
+
+@roteador.get(
+    "/viagens/{id_da_viagem}/conversa/{id_da_conversa}/mensagens",
+    response_model=list[MensagemSaida],
+    summary="Listar mensagens da própria conversa",
+    responses=_RESPOSTAS_DE_AUSENCIA,
+)
+async def listar_mensagens(
+    id_da_viagem: Identificador,
+    id_da_conversa: Identificador,
+    usuario: UsuarioSaida = Depends(obter_usuario_atual),
+    pagina: Pagina = Depends(paginacao),
+    servico: MensagemServico = Depends(obter_servico_de_mensagem),
+) -> list[MensagemSaida]:
+    """Devolve a página de falas da conversa da viagem do token."""
+
+    return await servico.listar(
+        usuario.id,
+        id_da_viagem,
+        id_da_conversa,
+        limite=pagina.limite,
+        deslocamento=pagina.deslocamento,
+    )
+
+
+@roteador.get(
+    "/viagens/{id_da_viagem}/conversa/{id_da_conversa}/mensagens/{id_da_mensagem}",
+    response_model=MensagemSaida,
+    summary="Consultar mensagem da própria conversa",
+    responses=_RESPOSTAS_DE_AUSENCIA,
+)
+async def consultar_mensagem(
+    id_da_viagem: Identificador,
+    id_da_conversa: Identificador,
+    id_da_mensagem: Identificador,
+    usuario: UsuarioSaida = Depends(obter_usuario_atual),
+    servico: MensagemServico = Depends(obter_servico_de_mensagem),
+) -> MensagemSaida:
+    """Lê a fala quando a conversa é da viagem do token."""
+
+    return await servico.buscar(usuario.id, id_da_viagem, id_da_conversa, id_da_mensagem)
+
+
+@roteador.post(
+    "/viagens/{id_da_viagem}/geracoes",
+    status_code=201,
+    response_model=GeracaoSaida,
+    summary="Cadastrar geração da própria viagem",
+    responses=_RESPOSTAS_DE_CONFLITO,
+)
+async def cadastrar_geracao(
+    id_da_viagem: Identificador,
+    dados: CadastroDeGeracao,
+    usuario: UsuarioSaida = Depends(obter_usuario_atual),
+    servico: GeracaoServico = Depends(obter_servico_de_geracao),
+) -> GeracaoSaida:
+    """Abre a tentativa na viagem do token. Não chama modelo."""
+
+    return await servico.cadastrar(usuario.id, id_da_viagem, dados)
+
+
+@roteador.get(
+    "/viagens/{id_da_viagem}/geracoes",
+    response_model=list[GeracaoSaida],
+    summary="Listar gerações da própria viagem",
+    responses=_RESPOSTAS_DE_AUSENCIA,
+)
+async def listar_geracoes(
+    id_da_viagem: Identificador,
+    usuario: UsuarioSaida = Depends(obter_usuario_atual),
+    pagina: Pagina = Depends(paginacao),
+    servico: GeracaoServico = Depends(obter_servico_de_geracao),
+) -> list[GeracaoSaida]:
+    """Devolve a página de tentativas da viagem do token."""
+
+    return await servico.listar(
+        usuario.id,
+        id_da_viagem,
+        limite=pagina.limite,
+        deslocamento=pagina.deslocamento,
+    )
+
+
+@roteador.get(
+    "/viagens/{id_da_viagem}/geracoes/{id_da_geracao}",
+    response_model=GeracaoSaida,
+    summary="Consultar geração da própria viagem",
+    responses=_RESPOSTAS_DE_AUSENCIA,
+)
+async def consultar_geracao(
+    id_da_viagem: Identificador,
+    id_da_geracao: Identificador,
+    usuario: UsuarioSaida = Depends(obter_usuario_atual),
+    servico: GeracaoServico = Depends(obter_servico_de_geracao),
+) -> GeracaoSaida:
+    """Lê a tentativa quando ela pertence à viagem do token."""
+
+    return await servico.buscar(usuario.id, id_da_viagem, id_da_geracao)
+
+
+@roteador.post(
+    "/viagens/{id_da_viagem}/geracoes/{id_da_geracao}/chamadas-ia",
+    status_code=201,
+    response_model=ChamadaIASaida,
+    summary="Cadastrar chamada da própria geração",
+    responses=_RESPOSTAS_DE_CONFLITO,
+)
+async def cadastrar_chamada(
+    id_da_viagem: Identificador,
+    id_da_geracao: Identificador,
+    dados: CadastroDeChamadaIA,
+    usuario: UsuarioSaida = Depends(obter_usuario_atual),
+    servico: ChamadaIAServico = Depends(obter_servico_de_chamada),
+) -> ChamadaIASaida:
+    """Grava os metadados quando a geração é da viagem do token."""
+
+    return await servico.cadastrar(usuario.id, id_da_viagem, id_da_geracao, dados)
+
+
+@roteador.get(
+    "/viagens/{id_da_viagem}/geracoes/{id_da_geracao}/chamadas-ia",
+    response_model=list[ChamadaIASaida],
+    summary="Listar chamadas da própria geração",
+    responses=_RESPOSTAS_DE_AUSENCIA,
+)
+async def listar_chamadas(
+    id_da_viagem: Identificador,
+    id_da_geracao: Identificador,
+    usuario: UsuarioSaida = Depends(obter_usuario_atual),
+    pagina: Pagina = Depends(paginacao),
+    servico: ChamadaIAServico = Depends(obter_servico_de_chamada),
+) -> list[ChamadaIASaida]:
+    """Devolve a página de chamadas da geração da viagem do token."""
+
+    return await servico.listar(
+        usuario.id,
+        id_da_viagem,
+        id_da_geracao,
+        limite=pagina.limite,
+        deslocamento=pagina.deslocamento,
+    )
+
+
+@roteador.get(
+    "/viagens/{id_da_viagem}/geracoes/{id_da_geracao}/chamadas-ia/{id_da_chamada}",
+    response_model=ChamadaIASaida,
+    summary="Consultar chamada da própria geração",
+    responses=_RESPOSTAS_DE_AUSENCIA,
+)
+async def consultar_chamada(
+    id_da_viagem: Identificador,
+    id_da_geracao: Identificador,
+    id_da_chamada: Identificador,
+    usuario: UsuarioSaida = Depends(obter_usuario_atual),
+    servico: ChamadaIAServico = Depends(obter_servico_de_chamada),
+) -> ChamadaIASaida:
+    """Lê a chamada quando a geração é da viagem do token."""
+
+    return await servico.buscar(usuario.id, id_da_viagem, id_da_geracao, id_da_chamada)
