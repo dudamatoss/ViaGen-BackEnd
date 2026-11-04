@@ -268,6 +268,22 @@ O serviço já define o que a rota fará quando a autenticação existir. Cada v
 
 O cadastro não cria mensagem e não chama o assistente. A resposta é `ConversaSaida`, sem as mensagens. A exclusão apaga a linha de `conversas`; as mensagens saem pelo `ON DELETE CASCADE`. A pergunta de existência devolve `False` quando a viagem é de outra conta, sem ler a conversa. Integridade no `flush` responde `409`. Falha inesperada responde `500`.
 
+## Mensagem
+
+Nenhuma rota de mensagem está publicada. `cadastrar`, `listar`, `buscar`, `atualizar` e `excluir` pedem `id_do_solicitante`, `id_da_viagem` e `id_da_conversa`. Não há dependência de autenticação, e o identificador de quem pede não entra no corpo, na query nem no caminho. Um caminho só com a conversa, ou só com a mensagem, não tem método correspondente: a cadeia é mensagem, conversa, viagem e conta.
+
+O serviço já define o que a rota fará quando a autenticação existir. A conversa não cria mensagem. O cliente não envia a conversa, a ordem nem o horário. `quem_escreveu` aceita `usuario` e `assistente`. O texto é obrigatório.
+
+| Operação no serviço | Quando a rota existir | Sucesso | Ausência |
+| --- | --- | --- | --- |
+| `cadastrar` | `POST /viagens/{id_da_viagem}/conversa/{id_da_conversa}/mensagens` | `201` e `MensagemSaida` | Conversa de outra conta: `404`. Geração já ligada a uma fala: `409` |
+| `listar` | `GET` no mesmo caminho, com `limite` e `deslocamento` | `200` e uma lista de `MensagemSaida` | Conversa ausente: `404`. Conversa sem fala: lista vazia |
+| `buscar` | `GET` no mesmo caminho com `/{id_da_mensagem}` | `200` e `MensagemSaida` | Mensagem de outra conversa: `404` |
+
+A listagem usa a página de 1 a 100, padrão 20, por `data_envio` e depois `ordem_da_mensagem`. A ordem nova é a maior já gravada mais um, a partir de 1. O horário de envio fica com o padrão do banco. `id_da_geracao` é opcional. Quando vem, a tentativa precisa existir na mesma viagem e ainda não apontar para uma fala. O serviço grava `geracoes.id_mensagem` e não cria tentativa. Sem esse id, nenhuma geração nasce. A resposta não inclui a conversa nem a geração. Cadastro, alteração e exclusão avançam `data_atualizacao` da conversa na mesma transação. Falha inesperada responde `500`.
+
+`atualizar` e `excluir` existem no serviço. Esta etapa não reserva rota para eles. A alteração copia remetente e texto, e o ausente chega como `None`, embora `AtualizacaoDeMensagem` diga que o ausente conserva o valor. A exclusão apaga a fala e o banco esvazia `geracoes.id_mensagem` com `ON DELETE SET NULL`, sem apagar a tentativa.
+
 ## Como acrescentar uma rota
 
 1. Confirmar que a operação está autorizada e que o serviço já devolve o schema de saída.
@@ -279,8 +295,8 @@ O cadastro não cria mensagem e não chama o assistente. A resposta é `Conversa
 
 ## Fora desta etapa
 
-- Consulta, alteração e exclusão de usuário, e todas as rotas de preferência, viagem, destino, proposta, dia do roteiro, parada, trajeto e conversa, até a autenticação entregar `id_do_solicitante`. A alteração desses recursos também espera o serviço gravar só `campos_informados`.
+- Consulta, alteração e exclusão de usuário, e todas as rotas de preferência, viagem, destino, proposta, dia do roteiro, parada, trajeto, conversa e mensagem, até a autenticação entregar `id_do_solicitante`. A alteração desses recursos também espera o serviço gravar só `campos_informados`.
 - Alteração do lugar, até `LugarServico.atualizar` gravar só `campos_informados`.
-- Endpoints de notificação, configuração, mensagem e o restante do assistente.
+- Endpoints de notificação, configuração, geração e o restante do assistente.
 - Autenticação, login e troca de senha.
 - Alterar model, repositório, esquema físico ou frontend.
