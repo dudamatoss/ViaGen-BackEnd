@@ -16,27 +16,36 @@ from app.servicos.usuario import UsuarioServico
 roteador = APIRouter(tags=["Conta"])
 obter_servico_de_usuario = dependencia_do_servico(UsuarioServico)
 
+_RESPOSTAS_DO_CADASTRO = {
+    409: {
+        "description": (
+            "O e-mail já está cadastrado ou a gravação viola uma regra já existente."
+        ),
+        "content": {
+            "application/json": {
+                "example": {
+                    "codigo": "conflito",
+                    "mensagem": "Os dados conflitam com uma regra já gravada.",
+                }
+            }
+        },
+    },
+}
 
+
+@roteador.post(
+    "/auth/registrar",
+    status_code=201,
+    response_model=UsuarioSaida,
+    summary="Cadastrar usuário",
+    responses=_RESPOSTAS_DO_CADASTRO,
+)
 @roteador.post(
     "/usuarios",
     status_code=201,
     response_model=UsuarioSaida,
     summary="Cadastrar usuário",
-    responses={
-        409: {
-            "description": (
-                "O e-mail já está cadastrado ou a gravação viola uma regra já existente."
-            ),
-            "content": {
-                "application/json": {
-                    "example": {
-                        "codigo": "conflito",
-                        "mensagem": "Os dados conflitam com uma regra já gravada.",
-                    }
-                }
-            },
-        },
-    },
+    responses=_RESPOSTAS_DO_CADASTRO,
 )
 async def cadastrar_usuario(
     dados: CadastroDeUsuario,

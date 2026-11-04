@@ -2,7 +2,7 @@
 
 A composição está em `app/rotas/`. `criar_aplicacao`, em `app/main.py`, chama `incluir_rotas`. Cada módulo registra as próprias rotas. O arquivo principal não declara operação.
 
-As operações publicadas são `GET /health`, `POST /usuarios` e o catálogo em `/lugares`. A saúde não abre sessão e não consulta o banco. O cadastro da conta está em `conta.py` e chama `UsuarioServico.cadastrar`. O catálogo está em `lugar.py` e chama `LugarServico`. Os outros módulos reservam o domínio e a tag do OpenAPI. A próxima rota de negócio entra no módulo do domínio, quando essa rota for autorizada.
+As operações publicadas são `GET /health`, `POST /usuarios`, `POST /auth/registrar` e o catálogo em `/lugares`. A saúde não abre sessão e não consulta o banco. O cadastro da conta está em `conta.py` e chama `UsuarioServico.cadastrar`. O catálogo está em `lugar.py` e chama `LugarServico`. Os outros módulos reservam o domínio e a tag do OpenAPI. A próxima rota de negócio entra no módulo do domínio, quando essa rota for autorizada.
 
 Não há prefixo `/v1`. As rotas existentes não usam versão.
 
@@ -13,7 +13,7 @@ Um módulo por domínio, não um arquivo vazio por entidade. Entidades do mesmo 
 | Módulo | Tag | O que reúne | Situação |
 | --- | --- | --- | --- |
 | `saude.py` | — | `GET /health` | publicada |
-| `conta.py` | Conta | usuário, preferência, notificação e configuração da conta | `POST /usuarios` |
+| `conta.py` | Conta | usuário, preferência, notificação e configuração da conta | `POST /usuarios` e `POST /auth/registrar` |
 | `viagem.py` | Viagem | viagem, destino, proposta, dia, parada e trajeto | sem rota |
 | `lugar.py` | Lugar | catálogo de lugares | `GET` e `POST /lugares`, `GET` e `DELETE /lugares/{identificador}` |
 | `assistente.py` | Assistente | conversa, mensagem, geração, chamada à IA e aviso de roteiro | sem rota |
@@ -84,9 +84,9 @@ O corpo e os códigos continuam em [validacao-e-erros.md](../validacao-e-erros.m
 
 ## Conta
 
-`POST /usuarios` abre a conta. O corpo é `CadastroDeUsuario`. O sucesso é `201` com `UsuarioSaida`. A senha entra só no pedido. A resposta traz `id`, nome, e-mail, telefone, país, caminho da foto, aceite dos termos e as duas datas do banco. `senha` e `senha_protegida` ficam de fora do JSON.
+`POST /usuarios` e `POST /auth/registrar` abrem a conta. Os dois chamam `UsuarioServico.cadastrar`. O corpo é `CadastroDeUsuario`. O sucesso é `201` com `UsuarioSaida`. A senha entra só no pedido e precisa ter ao menos 8 caracteres. A resposta não traz token. Ela traz `id`, nome, e-mail, telefone, país, caminho da foto, aceite dos termos e as duas datas do banco. `senha` e `senha_protegida` ficam de fora do JSON.
 
-`id`, `senha_protegida`, `data_criacao` e `data_atualizacao` também ficam de fora do corpo. Campo desconhecido responde `422` com o código `dados_invalidos`. O mesmo código cobre nome vazio, e-mail fora do formato, senha vazia, instante sem fuso e tipo incompatível. A mensagem não devolve o valor recebido.
+`id`, `senha_protegida`, `data_criacao` e `data_atualizacao` também ficam de fora do corpo. Campo desconhecido responde `422` com o código `dados_invalidos`. O mesmo código cobre nome vazio, e-mail fora do formato, senha com menos de 8 caracteres, instante sem fuso e tipo incompatível. A mensagem não devolve o valor recebido.
 
 E-mail já cadastrado sobe como `Conflito` no serviço e responde `409` com o código `conflito`. Se o `flush` ou o `concluir` esbarrar na unicidade, `IntegrityError` usa o mesmo `409`. Falha inesperada responde `500` com o código `erro_interno`. O roteador não monta esses corpos: a exceção segue para `registrar_tratadores`.
 

@@ -202,7 +202,7 @@ O módulo é `app/esquemas/usuario.py`. Estes são os contratos do cadastro, da 
 | --- | --- | --- |
 | `nome_completo` | sim | Texto com ao menos um caractere |
 | `email` | sim | Texto com nome, `@` e domínio com ponto. A unicidade fica no serviço |
-| `senha` | sim | Texto digitado, com ao menos um caractere. Não é coluna |
+| `senha` | sim | Texto digitado, com ao menos 8 caracteres. Não é coluna |
 | `telefone` | não | Texto. Vazio vira nulo |
 | `pais_onde_mora` | não | Texto. Vazio vira nulo |
 | `caminho_da_foto` | não | Caminho do arquivo. Vazio vira nulo |
@@ -210,7 +210,7 @@ O módulo é `app/esquemas/usuario.py`. Estes são os contratos do cadastro, da 
 
 `id`, `senha_protegida`, `data_criacao` e `data_atualizacao` não entram. O banco gera a chave e as duas datas. O serviço calcula o hash.
 
-As colunas de texto não têm tamanho máximo no PostgreSQL nem no dicionário. O contrato não inventa teto. O mínimo do nome e da senha é não ficar em branco.
+As colunas de texto não têm tamanho máximo no PostgreSQL nem no dicionário. O contrato não inventa teto. O mínimo do nome é não ficar em branco. O da senha é 8 caracteres. Não há confirmação de senha: esse texto não é coluna.
 
 ### Atualização
 

@@ -119,7 +119,7 @@ def test_cadastro_recusa_corpo_invalido_sem_chamar_o_servico(monkeypatch):
     with _cliente(servico, monkeypatch) as cliente:
         sem_nome = cliente.post("/usuarios", json=_pedido(nome_completo="  "))
         email = cliente.post("/usuarios", json=_pedido(email="sem-arroba"))
-        senha = cliente.post("/usuarios", json=_pedido(senha=""))
+        senha = cliente.post("/usuarios", json=_pedido(senha="1234567"))
         instante = cliente.post(
             "/usuarios",
             json=_pedido(data_aceite_termos="2026-11-03T19:00:00"),
@@ -225,6 +225,10 @@ def test_openapi_do_cadastro_omite_senha_e_as_outras_operacoes(monkeypatch):
     assert "409" in operacao["responses"]
     assert "422" in operacao["responses"]
     esquemas = documento["components"]["schemas"]
+    registro = documento["paths"]["/auth/registrar"]["post"]
+    assert set(documento["paths"]["/auth/registrar"]) == {"post"}
+    assert registro["summary"] == "Cadastrar usuário"
+    assert "201" in registro["responses"]
     assert "senha" not in esquemas["UsuarioSaida"]["properties"]
     assert "senha_protegida" not in esquemas["UsuarioSaida"]["properties"]
     pedido = esquemas["CadastroDeUsuario"]["properties"]
@@ -239,3 +243,48 @@ def test_openapi_do_cadastro_omite_senha_e_as_outras_operacoes(monkeypatch):
     }
     assert "id" not in pedido
     assert "senha_protegida" not in pedido
+    assert pedido["senha"]["minLength"] == 8
+
+
+def test_registro_grava_pelo_mesmo_servico_e_esconde_o_hash(monkeypatch):
+    servico = _servico()
+
+    with _cliente(servico, monkeypatch) as cliente:
+        resposta = cliente.post("/auth/registrar", json=_pedido())
+        curto = cliente.post("/auth/registrar", json=_pedido(senha="1234567"))
+        email = cliente.post("/auth/registrar", json=_pedido(email="sem-arroba"))
+
+    assert resposta.status_code == 201
+    assert "senha" not in resposta.json()
+    assert "senha_protegida" not in resposta.json()
+    assert "uma-frase-de-exemplo" not in resposta.text
+    assert isinstance(servico.cadastrar.await_args.args[0], CadastroDeUsuario)
+    assert curto.status_code == 422
+    assert curto.json()["campos"][0]["campo"] == "senha"
+    assert "1234567" not in curto.text
+    assert email.status_code == 422
+    assert email.json()["campos"] == [{"campo": "email", "mensagem": "valor inválido"}]
+    servico.cadastrar.assert_awaited_once()
+
+
+def test_registro_com_email_duplicado_ou_corrida_responde_conflito(monkeypatch):
+    servico = _servico()
+    servico.cadastrar.side_effect = Conflito()
+
+    with _cliente(servico, monkeypatch) as cliente:
+        repetido = cliente.post("/auth/registrar", json=_pedido())
+
+    servico.cadastrar.side_effect = IntegrityError(
+        "INSERT INTO usuarios (email) VALUES (%(email)s)",
+        {"email": "pessoa@exemplo.com"},
+        Exception("duplicate key"),
+    )
+    with _cliente(servico, monkeypatch) as cliente:
+        corrida = cliente.post("/auth/registrar", json=_pedido())
+
+    assert repetido.status_code == 409
+    assert corrida.status_code == 409
+    assert repetido.json()["codigo"] == "conflito"
+    assert "INSERT" not in corrida.text
+    assert "duplicate key" not in corrida.text
+    assert "pessoa@exemplo.com" not in repetido.text

@@ -44,8 +44,8 @@ class CadastroDeUsuario(EsquemaCadastro):
         examples=["pessoa@exemplo.com"],
     )
     senha: str = Field(
-        min_length=1,
-        description="Senha digitada. O serviço grava só o hash.",
+        min_length=8,
+        description="Senha digitada, com ao menos 8 caracteres. O serviço grava só o hash.",
         examples=["uma-frase-de-exemplo"],
     )
     telefone: TextoOpcional = Field(

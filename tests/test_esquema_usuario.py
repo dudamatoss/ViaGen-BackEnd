@@ -81,6 +81,9 @@ def test_nome_vazio_fica_abaixo_do_minimo_e_text_nao_tem_teto():
     with pytest.raises(ValidationError) as senha:
         CadastroDeUsuario.model_validate(_cadastro(senha="  "))
     assert _tipo(senha.value) == "string_too_short"
+    with pytest.raises(ValidationError) as curta:
+        CadastroDeUsuario.model_validate(_cadastro(senha="1234567"))
+    assert _tipo(curta.value) == "string_too_short"
 
     nome_longo = "a" * 10000
     pedido = CadastroDeUsuario.model_validate(_cadastro(nome_completo=nome_longo))

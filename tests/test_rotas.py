@@ -43,6 +43,7 @@ def test_registro_reune_saude_e_os_quatro_dominios():
     assert [rota.path for rota in roteador_de_saude.routes] == ["/health"]
     assert [(rota.path, rota.methods) for rota in roteador_da_conta.routes] == [
         ("/usuarios", {"POST"}),
+        ("/auth/registrar", {"POST"}),
     ]
     assert [(rota.path, rota.methods) for rota in roteador_do_lugar.routes] == [
         ("/lugares", {"GET"}),
@@ -73,6 +74,7 @@ def test_aplicacao_publica_saude_cadastro_e_documentacao_local():
     assert set(documento["paths"]) == {
         "/health",
         "/usuarios",
+        "/auth/registrar",
         "/lugares",
         "/lugares/{identificador}",
     }
