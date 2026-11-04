@@ -253,6 +253,21 @@ A exclusão de um lugar ainda apontado por viagem, destino ou parada segue o `RE
 
 Não há `PATCH` nem `PUT`. O texto de `AtualizacaoDeLugar` diz que campo ausente conserva o valor. `LugarServico.atualizar` copia todos os atributos, e o ausente chega como `None`. A alteração também não avança `data_consulta`. `buscar_por_id_google` existe no serviço e não virou filtro da listagem.
 
+## Conversa
+
+Nenhuma rota de conversa está publicada. `cadastrar`, `buscar`, `buscar_da_viagem`, `existe` e `excluir` pedem `id_do_solicitante` e `id_da_viagem`. Não há dependência de autenticação, e o identificador de quem pede não entra no corpo, na query nem no caminho. Um caminho só com o id da conversa não tem método correspondente: a busca lê a conversa daquela viagem e confere o id.
+
+O serviço já define o que a rota fará quando a autenticação existir. Cada viagem tem zero ou uma conversa, pelo índice `indice_unica_conversa_da_viagem`. O cadastro da viagem não abre a conversa. Não há corpo de cadastro nem de atualização: a linha nasce só com a viagem, e não há coluna que o cliente altere. Não há listagem das conversas de uma conta.
+
+| Operação no serviço | Quando a rota existir | Sucesso | Ausência |
+| --- | --- | --- | --- |
+| `cadastrar` | `POST /viagens/{id_da_viagem}/conversa` | `201` e `ConversaSaida` | Viagem ausente ou de outra conta: `404`. Segunda conversa: `409` |
+| `buscar_da_viagem` | `GET` no mesmo caminho | `200` e `ConversaSaida` | Viagem de outra conta: `404`. Viagem sem conversa: o serviço devolve ausência |
+| `buscar` | `GET /viagens/{id_da_viagem}/conversa/{id_da_conversa}` | `200` e `ConversaSaida` | Conversa de outra viagem ou outro id: `404` |
+| `excluir` | `DELETE` no caminho da conversa | `204` sem corpo | Conversa ausente ou de outra conta: `404` |
+
+O cadastro não cria mensagem e não chama o assistente. A resposta é `ConversaSaida`, sem as mensagens. A exclusão apaga a linha de `conversas`; as mensagens saem pelo `ON DELETE CASCADE`. A pergunta de existência devolve `False` quando a viagem é de outra conta, sem ler a conversa. Integridade no `flush` responde `409`. Falha inesperada responde `500`.
+
 ## Como acrescentar uma rota
 
 1. Confirmar que a operação está autorizada e que o serviço já devolve o schema de saída.
@@ -264,8 +279,8 @@ Não há `PATCH` nem `PUT`. O texto de `AtualizacaoDeLugar` diz que campo ausent
 
 ## Fora desta etapa
 
-- Consulta, alteração e exclusão de usuário, e todas as rotas de preferência, viagem, destino, proposta, dia do roteiro, parada e trajeto, até a autenticação entregar `id_do_solicitante`. A alteração desses recursos também espera o serviço gravar só `campos_informados`.
+- Consulta, alteração e exclusão de usuário, e todas as rotas de preferência, viagem, destino, proposta, dia do roteiro, parada, trajeto e conversa, até a autenticação entregar `id_do_solicitante`. A alteração desses recursos também espera o serviço gravar só `campos_informados`.
 - Alteração do lugar, até `LugarServico.atualizar` gravar só `campos_informados`.
-- Endpoints de notificação, configuração e assistente.
+- Endpoints de notificação, configuração, mensagem e o restante do assistente.
 - Autenticação, login e troca de senha.
 - Alterar model, repositório, esquema físico ou frontend.
