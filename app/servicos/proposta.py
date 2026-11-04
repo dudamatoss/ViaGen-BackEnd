@@ -116,11 +116,18 @@ class PropostaServico(Servico):
         dados: AtualizacaoDeProposta,
     ) -> PropostaSaida:
         proposta = await self._da_conta(id_do_solicitante, id_da_viagem, id_da_proposta)
-        if proposta.atual and dados.status_exibicao not in _STATUS_VISIVEL:
+        status = (
+            dados.status_exibicao
+            if dados.foi_informado("status_exibicao")
+            else proposta.status_exibicao
+        )
+        if proposta.atual and status not in _STATUS_VISIVEL:
             raise Conflito()
-        proposta.data_inicio = dados.data_inicio
-        proposta.quantidade_de_dias = dados.quantidade_de_dias
-        proposta.status_exibicao = dados.status_exibicao
+        alteracoes = dados.campos_informados()
+        if not alteracoes:
+            return _saida(proposta)
+        for campo, valor in alteracoes.items():
+            setattr(proposta, campo, valor)
         await self._propostas.atualizar(proposta)
         await self.concluir()
         return _saida(proposta)

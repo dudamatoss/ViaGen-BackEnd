@@ -2,7 +2,7 @@
 
 A composição está em `app/rotas/`. `criar_aplicacao`, em `app/main.py`, chama `incluir_rotas`. Cada módulo registra as próprias rotas. O arquivo principal não declara operação.
 
-As operações publicadas são `GET /health`, `POST /usuarios`, `POST /auth/registrar`, `POST /auth/login`, `GET /auth/me`, a própria conta em `/usuarios/{identificador}` e o catálogo em `/lugares`. A saúde não abre sessão e não consulta o banco. O cadastro da conta está em `conta.py` e chama `UsuarioServico.cadastrar`. O login está no mesmo módulo e chama `UsuarioServico.autenticar`. A leitura da conta autenticada e os dados da própria conta chamam `obter_usuario_atual`. O catálogo está em `lugar.py` e chama `LugarServico`. Os outros módulos reservam o domínio e a tag do OpenAPI. A próxima rota de negócio entra no módulo do domínio, quando essa rota for autorizada.
+As operações publicadas são `GET /health`, `POST /usuarios`, `POST /auth/registrar`, `POST /auth/login`, `GET /auth/me`, a própria conta em `/usuarios/{identificador}`, o planejamento em `/viagens` e o catálogo em `/lugares`. A saúde não abre sessão e não consulta o banco. O cadastro da conta está em `conta.py` e chama `UsuarioServico.cadastrar`. O login está no mesmo módulo e chama `UsuarioServico.autenticar`. A leitura da conta autenticada, os dados da própria conta e o planejamento chamam `obter_usuario_atual`. O catálogo está em `lugar.py` e chama `LugarServico`. Trajeto e o assistente reservam o domínio e a tag do OpenAPI.
 
 Não há prefixo `/v1`. As rotas existentes não usam versão.
 
@@ -14,7 +14,7 @@ Um módulo por domínio, não um arquivo vazio por entidade. Entidades do mesmo 
 | --- | --- | --- | --- |
 | `saude.py` | — | `GET /health` | publicada |
 | `conta.py` | Conta | usuário, preferência, notificação e configuração da conta | cadastro, login, `GET /auth/me` e a própria conta em `/usuarios/{identificador}` |
-| `viagem.py` | Viagem | viagem, destino, proposta, dia, parada e trajeto | sem rota |
+| `viagem.py` | Viagem | viagem, destino, proposta, dia, parada e trajeto | viagem, destino, proposta, dia e parada; trajeto sem rota |
 | `lugar.py` | Lugar | catálogo de lugares | `GET` e `POST /lugares`, `GET` e `DELETE /lugares/{identificador}` |
 | `assistente.py` | Assistente | conversa, mensagem, geração, chamada à IA e aviso de roteiro | sem rota |
 
@@ -36,7 +36,7 @@ Duas dependências de serviço no mesmo pedido recebem a mesma sessão: o FastAP
 
 `paginacao` devolve `Pagina`. O padrão da query é 20 linhas e deslocamento 0. O intervalo continua 1 a 100 e deslocamento a partir de 0, o mesmo de `LimiteDePagina` e `Deslocamento`. Fora dele, a resposta é `422`.
 
-`GET /auth/me` e as rotas da própria conta declaram `obter_usuario_atual`. Essa dependência chama `obter_id_do_solicitante` e, só com o token aceito, `UsuarioServico.buscar_autenticado`. `id_do_solicitante` não entra no corpo, na query nem no caminho. O UUID do caminho é o alvo. Quem pede é o id do token. Viagem, destino, proposta e roteiro continuam sem publicação.
+`GET /auth/me`, as rotas da própria conta e as rotas de planejamento declaram `obter_usuario_atual`. Essa dependência chama `obter_id_do_solicitante` e, só com o token aceito, `UsuarioServico.buscar_autenticado`. `id_do_solicitante` não entra no corpo, na query nem no caminho. O UUID do caminho é o alvo. Quem pede é o id do token. Trajeto, conversa e o restante do assistente continuam sem publicação.
 
 ## O que o roteador faz
 
@@ -165,13 +165,13 @@ Cada conta tem zero ou uma linha, e `POST /usuarios` não cria essa linha. `atua
 
 ## Viagem
 
-Nenhuma rota de viagem está publicada. `cadastrar`, `listar`, `buscar`, `atualizar`, `excluir` e `pertence` pedem `id_do_solicitante`. Não há dependência de autenticação, e esse identificador não entra no corpo, na query nem no caminho. Os caminhos abaixo entregariam o dono ou a viagem pelo cliente. Usar esse UUID também como quem pede anularia a conferência de posse.
+As rotas estão em `app/rotas/planejamento.py`, incluídas pelo roteador da viagem. Cada operação declara `obter_usuario_atual`. O id de quem pede sai do token. O UUID do caminho é o alvo. `pertence` continua sem rota.
 
-O serviço já define o que a rota fará quando a autenticação existir. Cada conta tem zero ou mais viagens. O cadastro não cria destino, proposta, geração nem conversa. `id` e `id_do_usuario` não entram em `CadastroDeViagem` nem em `AtualizacaoDeViagem`. A atualização não troca o dono. Campo desconhecido, inclusive o dono no corpo, responde `422`.
+Cada conta tem zero ou mais viagens. O cadastro não cria destino, proposta, geração nem conversa. `id` e `id_do_usuario` não entram em `CadastroDeViagem` nem em `AtualizacaoDeViagem`. A atualização não troca o dono. Campo desconhecido, inclusive o dono no corpo, responde `422`.
 
-| Operação no serviço | Quando a rota existir | Sucesso | Ausência |
+| Operação no serviço | Rota | Sucesso | Ausência |
 | --- | --- | --- | --- |
-| `cadastrar` | `POST /usuarios/{id_do_usuario}/viagens` | `201` e `ViagemSaida` | Conta ausente ou de outra pessoa: `404`. Lugar de partida ausente: `404` |
+| `cadastrar` | `POST /usuarios/{identificador}/viagens` | `201` e `ViagemSaida` | Conta ausente ou de outra pessoa: `404`. Lugar de partida ausente: `404` |
 | `listar` | `GET` no mesmo caminho, com `limite` e `deslocamento` | `200` e uma lista de `ViagemSaida` | Conta ausente ou de outra pessoa: `404`. Conta sem viagem: lista vazia |
 | `buscar` | `GET /viagens/{id_da_viagem}` | `200` e `ViagemSaida` | Viagem ausente ou de outra conta: `404`, sem ler o conteúdo |
 | `atualizar` | `PATCH /viagens/{id_da_viagem}` | `200` e `ViagemSaida` | Viagem ausente, de outra conta ou lugar de partida ausente: `404` |
@@ -181,15 +181,15 @@ A listagem usa a página já definida: padrão de 20 linhas, de 1 a 100, desloca
 
 `faixa_de_orcamento` aceita o código do `CHECK` ou o rótulo do dicionário, como `ate_3000` e `até 3.000`. O valor gravado e devolvido é o código. A moeda deste contrato é `BRL`. Data, quantidade e faixa fora do contrato respondem `422`. Integridade no `flush` responde `409`. Falha inesperada responde `500`.
 
-Há um limite na alteração. O texto de `AtualizacaoDeViagem` diz que campo ausente conserva o valor. `ViagemServico.atualizar` copia os atributos do objeto, e o texto omitido chega como `None`. A moeda omitida permanece `BRL`, o padrão do campo. A rota fica de fora até essa leitura ser autorizada, junto com a autenticação.
+`AtualizacaoDeViagem` é parcial. `ViagemServico.atualizar` grava só `campos_informados`. Campo ausente conserva o valor. A moeda omitida permanece a já gravada, que neste contrato é `BRL`. Lugar de partida informado e inexistente responde `404`. Token ausente ou inválido responde `401`.
 
 ## Destino
 
-Nenhuma rota de destino está publicada. `cadastrar`, `listar`, `buscar`, `atualizar`, `excluir`, `reordenar` e `pertence` pedem `id_do_solicitante` e `id_da_viagem`. Não há dependência de autenticação, e o identificador de quem pede não entra no corpo, na query nem no caminho. Um caminho só com o id do destino não tem método correspondente: a busca exige a viagem.
+As rotas estão em `app/rotas/planejamento.py`. O caminho começa em `/viagens/{id_da_viagem}/destinos`. Cada operação declara `obter_usuario_atual`. A viagem precisa ser da conta do token. Um caminho só com o id do destino não existe: a busca exige a viagem. `pertence` continua sem rota.
 
-O serviço já define o que a rota fará quando a autenticação existir. Cada viagem tem zero ou mais destinos. O cadastro da viagem não cria destino. A posição nova é a maior `ordem_do_destino` mais um. O cliente não envia a posição nem a viagem: esses campos ficam fora de `CadastroDeDestino` e de `AtualizacaoDeDestino`. Campo desconhecido responde `422`.
+Cada viagem tem zero ou mais destinos. O cadastro da viagem não cria destino. A posição nova é a maior `ordem_do_destino` mais um. O cliente não envia a posição nem a viagem: esses campos ficam fora de `CadastroDeDestino` e de `AtualizacaoDeDestino`. Campo desconhecido responde `422`. `PUT .../destinos/ordem` fica declarado antes do destino com UUID.
 
-| Operação no serviço | Quando a rota existir | Sucesso | Ausência |
+| Operação no serviço | Rota | Sucesso | Ausência |
 | --- | --- | --- | --- |
 | `cadastrar` | `POST /viagens/{id_da_viagem}/destinos` | `201` e `DestinoSaida` | Viagem ausente ou de outra conta: `404`. Lugar ausente: `404` |
 | `listar` | `GET` no mesmo caminho, com `limite` e `deslocamento` | `200` e uma lista de `DestinoSaida` | Viagem ausente ou de outra conta: `404`. Viagem sem destino: lista vazia |
@@ -200,17 +200,17 @@ O serviço já define o que a rota fará quando a autenticação existir. Cada v
 
 A listagem usa a página de 1 a 100, padrão 20, na ordem de `ordem_do_destino`. `id_lugar` é opcional. Quando vem preenchido, o lugar precisa já existir. O serviço não cria lugar e não consulta mapa. O nome é gravado inteiro. Integridade no `flush` responde `409`. Falha inesperada responde `500`.
 
-Há um limite na alteração. O texto de `AtualizacaoDeDestino` diz que nome nulo não substitui o gravado e que lugar ausente conserva o valor. `DestinoServico.atualizar` copia os dois atributos, e o ausente chega como `None`. A rota fica de fora até essa leitura ser autorizada, junto com a autenticação.
+`AtualizacaoDeDestino` é parcial. `DestinoServico.atualizar` grava só `campos_informados`. Nome ou lugar ausente conserva o valor. Nulo no lugar apaga o vínculo. Token ausente ou inválido responde `401`.
 
 ## Proposta
 
-Nenhuma rota de proposta está publicada. `cadastrar`, `listar`, `buscar`, `detalhar`, `buscar_atual`, `atualizar`, `excluir`, `definir_atual` e `pertence` pedem `id_do_solicitante` e `id_da_viagem`. Não há dependência de autenticação, e o identificador de quem pede não entra no corpo, na query nem no caminho. Um caminho só com o id da proposta não tem método correspondente: a busca exige a viagem.
+As rotas estão em `app/rotas/planejamento.py`. O caminho começa em `/viagens/{id_da_viagem}/propostas`. Cada operação declara `obter_usuario_atual`. A viagem precisa ser da conta do token. Um caminho só com o id da proposta não existe: a busca exige a viagem. `pertence` continua sem rota.
 
-O serviço já define o que a rota fará quando a autenticação existir. Cada viagem tem zero ou mais versões. O cadastro numera a partir de 1, grava `atual` falso e não apaga as anteriores. O status omitido fica `rascunho`. O cliente não envia a viagem, o número nem a marca de atual: esses campos ficam fora de `CadastroDeProposta` e de `AtualizacaoDeProposta`. Campo desconhecido responde `422`.
+Cada viagem tem zero ou mais versões. O cadastro numera a partir de 1, grava `atual` falso e não apaga as anteriores. O status omitido fica `rascunho`. O cliente não envia a viagem, o número nem a marca de atual: esses campos ficam fora de `CadastroDeProposta` e de `AtualizacaoDeProposta`. Campo desconhecido responde `422`. `definir_atual` não mudou: continua desmarcando a anterior e marcando a nova na mesma transação.
 
 `GET .../propostas/atual` é um trecho fixo. Ele precisa ser declarado antes de `.../propostas/{id_da_proposta}`, para a palavra `atual` não cair no conversor de UUID.
 
-| Operação no serviço | Quando a rota existir | Sucesso | Ausência |
+| Operação no serviço | Rota | Sucesso | Ausência |
 | --- | --- | --- | --- |
 | `cadastrar` | `POST /viagens/{id_da_viagem}/propostas` | `201` e `PropostaSaida` | Viagem ausente ou de outra conta: `404` |
 | `listar` | `GET` no mesmo caminho, com `limite` e `deslocamento` | `200` e uma lista de `PropostaSaida` | Viagem ausente ou de outra conta: `404`. Viagem sem versão: lista vazia |
@@ -223,17 +223,17 @@ O serviço já define o que a rota fará quando a autenticação existir. Cada v
 
 A listagem usa a página de 1 a 100, padrão 20, por `numero_da_proposta`. O status aceita `rascunho`, `aprovado`, `aprovado_com_ressalvas` e `bloqueado`. Há no máximo uma versão atual por viagem: `definir_atual` desmarca a anterior na mesma transação, antes de marcar a nova, para o índice `indice_uma_proposta_atual_por_viagem` continuar com uma linha. O cadastro não marca a nova como atual e não muda o status para torná-la visível. Integridade no `flush` responde `409`. Falha inesperada responde `500`.
 
-Há um limite na alteração. O texto de `AtualizacaoDeProposta` diz que campo ausente conserva o valor. `PropostaServico.atualizar` copia data, duração e status, e o ausente chega como `None`. A rota fica de fora até essa leitura ser autorizada, junto com a autenticação.
+`AtualizacaoDeProposta` é parcial. `PropostaServico.atualizar` grava só `campos_informados`. Campo ausente conserva o valor. A regra da versão atual permanece: levá-la a `rascunho` ou `bloqueado` responde `409`. Status omitido não esconde a versão atual. Token ausente ou inválido responde `401`.
 
 ## Dia do roteiro
 
-Nenhuma rota de dia está publicada. `cadastrar`, `listar`, `buscar`, `atualizar`, `excluir` e `pertence` pedem `id_do_solicitante`, `id_da_viagem` e `id_da_proposta`. Não há dependência de autenticação, e o identificador de quem pede não entra no corpo, na query nem no caminho. Um caminho só com o id do dia não tem método correspondente: a busca exige a viagem e a proposta.
+As rotas estão em `app/rotas/planejamento.py`. O caminho começa em `/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias`. Cada operação declara `obter_usuario_atual`. A autorização exige a viagem do token e a proposta dessa viagem antes de ler o dia. Um caminho só com o id do dia não existe. `pertence` continua sem rota.
 
-O serviço já define o que a rota fará quando a autenticação existir. Cada proposta tem zero ou mais dias. O cadastro não cria parada e não completa a sequência que falta. A exclusão não renumera os demais. O cliente não envia a proposta: `id_proposta` fica fora de `CadastroDeDiaRoteiro` e de `AtualizacaoDeDiaRoteiro`. Campo desconhecido responde `422`.
+Cada proposta tem zero ou mais dias. O cadastro não cria parada e não completa a sequência que falta. A exclusão não renumera os demais. O cliente não envia a proposta: `id_proposta` fica fora de `CadastroDeDiaRoteiro` e de `AtualizacaoDeDiaRoteiro`. Campo desconhecido responde `422`.
 
 `/detalhe` da proposta e `/dias` do roteiro são caminhos diferentes. A lista de dias não ocupa o detalhe da versão.
 
-| Operação no serviço | Quando a rota existir | Sucesso | Ausência |
+| Operação no serviço | Rota | Sucesso | Ausência |
 | --- | --- | --- | --- |
 | `cadastrar` | `POST /viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias` | `201` e `DiaRoteiroSaida` | Viagem ou proposta de outra conta: `404`. Data diferente de `data_inicio + numero_do_dia - 1`: `409` |
 | `listar` | `GET` no mesmo caminho, com `limite` e `deslocamento` | `200` e uma lista de `DiaRoteiroSaida` | Proposta ausente: `404`. Proposta sem dia: lista vazia |
@@ -243,15 +243,15 @@ O serviço já define o que a rota fará quando a autenticação existir. Cada p
 
 A listagem usa a página de 1 a 100, padrão 20, por `numero_do_dia`. O número é maior que zero. Número ou data repetidos na mesma proposta esbarram em `indice_unico_numero_do_dia` e `indice_unico_data_do_dia` e respondem `409`. A sequência pode ter lacuna. Falha inesperada responde `500`.
 
-Há um limite na alteração. O texto de `AtualizacaoDeDiaRoteiro` diz que número e data ausentes conservam o valor. `DiaRoteiroServico.atualizar` copia os três atributos, e o ausente chega como `None`. A conferência da data faz `numero_do_dia - 1` antes de gravar. A rota fica de fora até essa leitura ser autorizada, junto com a autenticação.
+`AtualizacaoDeDiaRoteiro` é parcial. `DiaRoteiroServico.atualizar` grava só `campos_informados`. Número ou data ausente conserva o valor e entra na conferência `data_inicio + numero_do_dia - 1`. Data divergente responde `409` e não grava. Token ausente ou inválido responde `401`.
 
 ## Parada
 
-Nenhuma rota de parada está publicada. `cadastrar`, `listar`, `buscar`, `atualizar`, `excluir` e `pertence` pedem `id_do_solicitante`, a viagem, a proposta e o dia. Não há dependência de autenticação, e o identificador de quem pede não entra no corpo, na query nem no caminho. Um caminho só com o id da parada não tem método correspondente: a busca exige essa cadeia. Não há `reordenar`: a ordem chega em `ordem_no_dia`, e a exclusão não renumera as demais.
+As rotas estão em `app/rotas/planejamento.py`. O caminho começa em `/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/paradas`. Cada operação declara `obter_usuario_atual`. A autorização percorre viagem, proposta e dia antes de ler a parada. Um caminho só com o id da parada não existe. `pertence` continua sem rota. Não há `reordenar`: a ordem chega em `ordem_no_dia`, e a exclusão não renumera as demais.
 
-O serviço já define o que a rota fará quando a autenticação existir. Cada dia tem zero ou mais paradas. O cadastro do dia não cria parada. O cliente não envia o dia: `id_do_dia` fica fora de `CadastroDeParada` e de `AtualizacaoDeParada`. Campo desconhecido responde `422`.
+Cada dia tem zero ou mais paradas. O cadastro do dia não cria parada. O cliente não envia o dia: `id_do_dia` fica fora de `CadastroDeParada` e de `AtualizacaoDeParada`. Campo desconhecido responde `422`.
 
-| Operação no serviço | Quando a rota existir | Sucesso | Ausência |
+| Operação no serviço | Rota | Sucesso | Ausência |
 | --- | --- | --- | --- |
 | `cadastrar` | `POST /viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/paradas` | `201` e `ParadaSaida` | Elo quebrado na cadeia: `404`. Lugar ausente: `404` |
 | `listar` | `GET` no mesmo caminho, com `limite` e `deslocamento` | `200` e uma lista de `ParadaSaida` | Dia ausente: `404`. Dia sem parada: lista vazia |
@@ -261,7 +261,7 @@ O serviço já define o que a rota fará quando a autenticação existir. Cada d
 
 A listagem usa a página de 1 a 100, padrão 20, por `ordem_no_dia`. A ordem é maior que zero. Ordem repetida no mesmo dia esbarra em `indice_unico_ordem_no_dia` e responde `409`. `id_lugar` é opcional. Quando vem preenchido, o lugar precisa já existir. O serviço não cria lugar, não consulta mapa e não grava trajeto. O horário de visita aceita `ainda_nao_verificado`, `horario_desconhecido`, `dentro_do_horario` e `fora_do_horario`. No cadastro, o omitido fica `ainda_nao_verificado`. Início posterior ao fim permanece aceito. A exclusão apaga a parada; trajetos ligados a ela saem pelo banco. Falha inesperada responde `500`.
 
-Há um limite na alteração. O texto de `AtualizacaoDeParada` diz que campo ausente conserva o valor. `ParadaServico.atualizar` copia todos os atributos, e o ausente chega como `None`. A rota fica de fora até essa leitura ser autorizada, junto com a autenticação.
+`AtualizacaoDeParada` é parcial. `ParadaServico.atualizar` grava só `campos_informados`. Campo ausente conserva o valor. Lugar informado e inexistente responde `404`. O dia não muda. Token ausente ou inválido responde `401`.
 
 ## Trajeto
 
@@ -394,7 +394,7 @@ A listagem usa a página de 1 a 100, padrão 20, por `data_criacao` e, no empate
 ## Fora desta etapa
 
 - Exclusão da conta e `buscar_por_email`. Consulta e alteração do próprio perfil, das preferências, dos avisos e da configuração já estão publicadas e declaram `obter_usuario_atual`.
-- Rotas de viagem, destino, proposta, dia do roteiro, parada, trajeto, conversa, mensagem, geração, chamada à IA e aviso de roteiro. A alteração desses recursos também espera o serviço gravar só `campos_informados`.
+- Rotas de trajeto, conversa, mensagem, geração, chamada à IA e aviso de roteiro. A alteração desses recursos também espera o serviço gravar só `campos_informados`. Viagem, destino, proposta, dia e parada já estão publicados e declaram `obter_usuario_atual`.
 - Alteração do lugar, até `LugarServico.atualizar` gravar só `campos_informados`.
 - Troca de senha, refresh token, logout, login social e papéis de acesso. `POST /auth/login` emite o token. `GET /auth/me` lê a conta desse token.
 - Alterar model, repositório, esquema físico ou frontend.

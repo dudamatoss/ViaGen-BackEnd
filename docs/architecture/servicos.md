@@ -126,7 +126,7 @@ Cada conta tem zero ou mais viagens. O cadastro exige a própria conta. Busca, l
 
 A listagem repassa `limite` e `deslocamento` ao repositório, que aceita de 1 a 100 linhas e ordena por `data_criacao` decrescente. O contrato da faixa aceita o código do banco e o rótulo do dicionário, como `ate_3000` e `até 3.000`. O valor gravado e devolvido é o código. Texto fora dessas duas formas falha na validação. A moeda aceita neste contrato é `BRL`, o padrão já gravado na coluna; outra moeda não é convertida para esse padrão. A questão da moeda em `docs/ai/12-questoes-em-aberto.md` continua em aberto.
 
-A atualização substitui os campos do pedido e não muda o dono. Campo de texto omitido fica nulo. `id_lugar_partida`, quando vem preenchido, precisa ser um lugar já gravado. Lugar ausente responde como recurso inexistente, antes do `flush`, e o serviço não cria esse lugar. O serviço não cria destino, proposta, geração nem conversa, e não percorre esses relacionamentos. A exclusão apaga a linha de `viagens`; filhos em cascata ficam com o banco.
+A atualização grava só `campos_informados` e não muda o dono. Campo ausente conserva o valor. `id_lugar_partida`, quando vem preenchido, precisa ser um lugar já gravado. Lugar ausente responde como recurso inexistente, antes do `flush`, e o serviço não cria esse lugar. O serviço não cria destino, proposta, geração nem conversa, e não percorre esses relacionamentos. A exclusão apaga a linha de `viagens`; filhos em cascata ficam com o banco.
 
 ## Serviço de destinos
 
@@ -134,7 +134,7 @@ A atualização substitui os campos do pedido e não muda o dono. Campo de texto
 
 Cada viagem tem zero ou mais destinos. O cadastro exige a viagem da própria conta e grava o nome inteiro, sem dividir o texto. A posição nova é a maior `ordem_do_destino` já gravada, mais um. A listagem devolve uma página, de 1 a 100 linhas, na ordem dessa coluna.
 
-A atualização troca o nome e o lugar e mantém a posição. Campo de lugar omitido fica nulo. `reordenar` recebe todos os identificadores da viagem e reescreve a sequência a partir de 1. A reescrita passa por posições temporárias para não esbarrar na unicidade `(id_da_viagem, ordem_do_destino)`. Lista incompleta, repetida ou com identificador de outra viagem não grava. A exclusão renumera os destinos restantes a partir de 1, na ordem em que estavam.
+A atualização grava só `campos_informados` e mantém a posição. Lugar ausente conserva o vínculo. `reordenar` recebe todos os identificadores da viagem e reescreve a sequência a partir de 1. A reescrita passa por posições temporárias para não esbarrar na unicidade `(id_da_viagem, ordem_do_destino)`. Lista incompleta, repetida ou com identificador de outra viagem não grava. A exclusão renumera os destinos restantes a partir de 1, na ordem em que estavam.
 
 `id_lugar` é opcional. Quando vem preenchido, o lugar precisa já existir. O serviço não cria lugar e não consulta mapa. A separação de um texto em vários destinos continua pendente, como a regra RN-09.
 
@@ -148,7 +148,7 @@ Cada viagem tem zero ou mais versões. O cadastro exige a viagem da própria con
 
 A listagem devolve o histórico, em páginas de 1 a 100, por `numero_da_proposta`. `buscar_atual` devolve a versão com `atual` verdadeiro, ou ausência quando não há. `detalhar` acrescenta os dias já gravados, lidos por `DiaRoteiroRepository`. O serviço não cria dia, aviso nem geração e não percorre esses relacionamentos.
 
-`definir_atual` só aceita `aprovado` ou `aprovado_com_ressalvas`. Não muda o status para tornar a versão visível. Na mesma transação, desmarca a atual anterior e só então marca a nova, para o índice `indice_uma_proposta_atual_por_viagem` continuar com uma linha. Se a marcação falha, o serviço não confirma a transação. Atualizar uma versão que já é a atual para `rascunho` ou `bloqueado` responde conflito e mantém o status.
+`definir_atual` só aceita `aprovado` ou `aprovado_com_ressalvas`. Não muda o status para tornar a versão visível. Na mesma transação, desmarca a atual anterior e só então marca a nova, para o índice `indice_uma_proposta_atual_por_viagem` continuar com uma linha. Se a marcação falha, o serviço não confirma a transação. Atualizar uma versão que já é a atual para `rascunho` ou `bloqueado` responde conflito e mantém o status. A alteração grava só `campos_informados`. Status omitido conserva o gravado e não esconde a versão atual.
 
 Quem pede informa o próprio id e o id da viagem. Versão de outra viagem ou de outra conta responde como recurso inexistente.
 
@@ -158,7 +158,7 @@ Quem pede informa o próprio id e o id da viagem. Versão de outra viagem ou de 
 
 Cada proposta tem zero ou mais dias. O cadastro exige a proposta da viagem da própria conta. O número é maior que zero. A data gravada é a que veio no pedido, e ela precisa ser `data_inicio + numero_do_dia - 1`. Data diferente responde conflito e não é reescrita.
 
-A listagem devolve uma página, de 1 a 100 linhas, por `numero_do_dia`. A atualização substitui número, data e título. Título omitido fica nulo. A exclusão apaga o dia e não renumera os demais. O serviço não cria parada e não exige que os dias já formem a sequência completa da proposta aprovada.
+A listagem devolve uma página, de 1 a 100 linhas, por `numero_do_dia`. A atualização grava só `campos_informados`. Número ou data ausente conserva o valor e continua na conferência da data. A exclusão apaga o dia e não renumera os demais. O serviço não cria parada e não exige que os dias já formem a sequência completa da proposta aprovada.
 
 Quem pede informa o próprio id, a viagem e a proposta. Viagem de outra conta, proposta de outra viagem ou dia de outra proposta responde como recurso inexistente. A pergunta de posse devolve `False` sem ler o dia da outra conta.
 
@@ -166,7 +166,7 @@ Quem pede informa o próprio id, a viagem e a proposta. Viagem de outra conta, p
 
 `ParadaServico` está em `app/servicos/parada.py`. Os contratos estão em `app/esquemas/parada.py`.
 
-Cada dia tem zero ou mais paradas. O cadastro exige o dia da proposta da viagem da própria conta. A ordem chega no pedido e é maior que zero. Nome, cidade e país são obrigatórios. O horário de visita omitido no cadastro fica `ainda_nao_verificado`. Na atualização, esse horário precisa ser enviado.
+Cada dia tem zero ou mais paradas. O cadastro exige o dia da proposta da viagem da própria conta. A ordem chega no pedido e é maior que zero. Nome, cidade e país são obrigatórios. O horário de visita omitido no cadastro fica `ainda_nao_verificado`. Na atualização, o campo ausente conserva o valor gravado.
 
 `id_lugar` é opcional. Quando vem preenchido, o lugar precisa já existir. O serviço não cria lugar, não consulta mapa e não grava trajeto. Horário de início posterior ao fim permanece aceito: a travessia da meia-noite continua pendente, e o serviço não reescreve os relógios. A sobreposição entre paradas do mesmo dia também não é decidida aqui.
 
@@ -287,7 +287,7 @@ Quem pede informa o próprio id e o id da conta. Se diferem, a operação não l
 
 ## O que ainda fica de fora
 
-- Proteção das demais rotas. `POST /usuarios` chama `UsuarioServico.cadastrar`, `POST /auth/login` chama `UsuarioServico.autenticar` e `GET /auth/me` chama `obter_usuario_atual`. O perfil, as preferências, os avisos e a configuração da própria conta também declaram essa dependência. O catálogo em `/lugares` chama `LugarServico` para cadastro, listagem, consulta e exclusão. A alteração do lugar continua sem rota. A exclusão da conta continua sem rota. `ViagemServico`, `DestinoServico`, `PropostaServico`, `DiaRoteiroServico`, `ParadaServico`, `TrajetoServico`, `ConversaServico`, `MensagemServico`, `GeracaoServico`, `ChamadaIAServico` e `AvisoRoteiroServico` continuam sem rota. O desenho está em [endpoints.md](endpoints.md).
+- Proteção das demais rotas. `POST /usuarios` chama `UsuarioServico.cadastrar`, `POST /auth/login` chama `UsuarioServico.autenticar` e `GET /auth/me` chama `obter_usuario_atual`. O perfil, as preferências, os avisos e a configuração da própria conta também declaram essa dependência. Viagem, destino, proposta, dia e parada declaram a mesma dependência e passam o id do token ao serviço. O catálogo em `/lugares` chama `LugarServico` para cadastro, listagem, consulta e exclusão. A alteração do lugar continua sem rota. A exclusão da conta continua sem rota. `TrajetoServico`, `ConversaServico`, `MensagemServico`, `GeracaoServico`, `ChamadaIAServico` e `AvisoRoteiroServico` continuam sem rota. O desenho está em [endpoints.md](endpoints.md).
 - Troca de senha, refresh token, logout, login social e papéis de acesso. O hash e o token estão em `app/senhas.py`, `app/tokens.py` e `app/autenticacao.py`. `POST /auth/login` chama `UsuarioServico.autenticar`. `GET /auth/me` e os dados da própria conta pedem o token.
 - Chamada a um provedor de IA, geração de roteiro, geração automática de avisos e envio de notificação.
 - Alteração de modelo ou `db/esquema.sql` por causa da conta, das preferências, das viagens, dos destinos, das propostas, dos dias, das paradas, dos lugares, dos trajetos, das conversas, das mensagens, das gerações, das chamadas à IA, dos avisos do roteiro, das notificações ou das configurações da conta.

@@ -79,8 +79,53 @@ def test_registro_reune_saude_e_os_quatro_dominios():
         ("/lugares/{identificador}", {"GET"}),
         ("/lugares/{identificador}", {"DELETE"}),
     ]
-    for roteador in (roteador_da_viagem, roteador_do_assistente):
-        assert roteador.routes == []
+    assert _operacoes(roteador_da_viagem.routes) == [
+        ("/usuarios/{identificador}/viagens", {"POST"}),
+        ("/usuarios/{identificador}/viagens", {"GET"}),
+        ("/viagens/{id_da_viagem}", {"GET"}),
+        ("/viagens/{id_da_viagem}", {"PATCH"}),
+        ("/viagens/{id_da_viagem}", {"DELETE"}),
+        ("/viagens/{id_da_viagem}/destinos", {"POST"}),
+        ("/viagens/{id_da_viagem}/destinos", {"GET"}),
+        ("/viagens/{id_da_viagem}/destinos/ordem", {"PUT"}),
+        ("/viagens/{id_da_viagem}/destinos/{id_do_destino}", {"GET"}),
+        ("/viagens/{id_da_viagem}/destinos/{id_do_destino}", {"PATCH"}),
+        ("/viagens/{id_da_viagem}/destinos/{id_do_destino}", {"DELETE"}),
+        ("/viagens/{id_da_viagem}/propostas", {"POST"}),
+        ("/viagens/{id_da_viagem}/propostas", {"GET"}),
+        ("/viagens/{id_da_viagem}/propostas/atual", {"GET"}),
+        ("/viagens/{id_da_viagem}/propostas/{id_da_proposta}", {"GET"}),
+        ("/viagens/{id_da_viagem}/propostas/{id_da_proposta}/detalhe", {"GET"}),
+        ("/viagens/{id_da_viagem}/propostas/{id_da_proposta}", {"PATCH"}),
+        ("/viagens/{id_da_viagem}/propostas/{id_da_proposta}/atual", {"PUT"}),
+        ("/viagens/{id_da_viagem}/propostas/{id_da_proposta}", {"DELETE"}),
+        ("/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias", {"POST"}),
+        ("/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias", {"GET"}),
+        ("/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}", {"GET"}),
+        ("/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}", {"PATCH"}),
+        ("/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}", {"DELETE"}),
+        (
+            "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/paradas",
+            {"POST"},
+        ),
+        (
+            "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/paradas",
+            {"GET"},
+        ),
+        (
+            "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/paradas/{id_da_parada}",
+            {"GET"},
+        ),
+        (
+            "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/paradas/{id_da_parada}",
+            {"PATCH"},
+        ),
+        (
+            "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/paradas/{id_da_parada}",
+            {"DELETE"},
+        ),
+    ]
+    assert roteador_do_assistente.routes == []
 
 
 def test_aplicacao_publica_saude_cadastro_e_documentacao_local():
@@ -109,6 +154,20 @@ def test_aplicacao_publica_saude_cadastro_e_documentacao_local():
         "/usuarios/{identificador}/preferencias",
         "/usuarios/{identificador}/notificacoes",
         "/usuarios/{identificador}/configuracao",
+        "/usuarios/{identificador}/viagens",
+        "/viagens/{id_da_viagem}",
+        "/viagens/{id_da_viagem}/destinos",
+        "/viagens/{id_da_viagem}/destinos/ordem",
+        "/viagens/{id_da_viagem}/destinos/{id_do_destino}",
+        "/viagens/{id_da_viagem}/propostas",
+        "/viagens/{id_da_viagem}/propostas/atual",
+        "/viagens/{id_da_viagem}/propostas/{id_da_proposta}",
+        "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/detalhe",
+        "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/atual",
+        "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias",
+        "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}",
+        "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/paradas",
+        "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/paradas/{id_da_parada}",
         "/lugares",
         "/lugares/{identificador}",
     }

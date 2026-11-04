@@ -280,7 +280,7 @@ def test_atualizar_substitui_o_pedido_e_preserva_o_dono():
 
         assert atual.local_de_partida == "Curitiba"
         assert atual.faixa_de_orcamento == "nao_definido"
-        assert atual.observacoes is None
+        assert atual.observacoes == "sem escada"
         assert atual.id_do_usuario == saida.id_do_usuario
         assert atual.data_atualizacao > _agora()
         viagens.atualizar.assert_awaited_once_with(atual)

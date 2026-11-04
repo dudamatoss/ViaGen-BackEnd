@@ -89,12 +89,16 @@ class DestinoServico(Servico):
         dados: AtualizacaoDeDestino,
     ) -> DestinoSaida:
         await self._exigir_viagem_da_conta(id_do_solicitante, id_da_viagem)
-        await self._exigir_lugar(dados.id_lugar)
+        if dados.foi_informado("id_lugar"):
+            await self._exigir_lugar(dados.id_lugar)
         destino = await self._destinos.buscar_da_viagem(id_do_destino, id_da_viagem)
         if destino is None:
             raise RecursoNaoEncontrado()
-        destino.nome_destino = dados.nome_destino
-        destino.id_lugar = dados.id_lugar
+        alteracoes = dados.campos_informados()
+        if not alteracoes:
+            return _saida(destino)
+        for campo, valor in alteracoes.items():
+            setattr(destino, campo, valor)
         await self._destinos.atualizar(destino)
         await self.concluir()
         return _saida(destino)

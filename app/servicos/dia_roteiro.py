@@ -46,7 +46,7 @@ class DiaRoteiroServico(Servico):
             id_da_viagem,
             id_da_proposta,
         )
-        _exigir_data_coerente(proposta, dados)
+        _exigir_data_coerente(proposta, dados.numero_do_dia, dados.data_dia)
         dia = DiaRoteiro(
             id_proposta=proposta.id,
             numero_do_dia=dados.numero_do_dia,
@@ -100,13 +100,17 @@ class DiaRoteiroServico(Servico):
             id_da_viagem,
             id_da_proposta,
         )
-        _exigir_data_coerente(proposta, dados)
         dia = await self._dias.buscar_da_proposta(id_do_dia, id_da_proposta)
         if dia is None:
             raise RecursoNaoEncontrado()
-        dia.numero_do_dia = dados.numero_do_dia
-        dia.data_dia = dados.data_dia
-        dia.titulo_do_dia = dados.titulo_do_dia
+        numero = dados.numero_do_dia if dados.foi_informado("numero_do_dia") else dia.numero_do_dia
+        data = dados.data_dia if dados.foi_informado("data_dia") else dia.data_dia
+        _exigir_data_coerente(proposta, numero, data)
+        alteracoes = dados.campos_informados()
+        if not alteracoes:
+            return _saida(dia)
+        for campo, valor in alteracoes.items():
+            setattr(dia, campo, valor)
         await self._dias.atualizar(dia)
         await self.concluir()
         return _saida(dia)
@@ -153,12 +157,9 @@ class DiaRoteiroServico(Servico):
         return proposta
 
 
-def _exigir_data_coerente(
-    proposta: Proposta,
-    dados: CadastroDeDiaRoteiro | AtualizacaoDeDiaRoteiro,
-) -> None:
-    esperada = proposta.data_inicio + timedelta(days=dados.numero_do_dia - 1)
-    if dados.data_dia != esperada:
+def _exigir_data_coerente(proposta: Proposta, numero_do_dia: int, data_dia: object) -> None:
+    esperada = proposta.data_inicio + timedelta(days=numero_do_dia - 1)
+    if data_dia != esperada:
         raise Conflito()
 
 

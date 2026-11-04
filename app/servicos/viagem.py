@@ -77,8 +77,13 @@ class ViagemServico(Servico):
         viagem = await self._viagens.buscar_do_usuario(id_da_viagem, id_do_solicitante)
         if viagem is None:
             raise RecursoNaoEncontrado()
-        await self._exigir_lugar(dados.id_lugar_partida)
-        _aplicar(viagem, dados)
+        if dados.foi_informado("id_lugar_partida"):
+            await self._exigir_lugar(dados.id_lugar_partida)
+        alteracoes = dados.campos_informados()
+        if not alteracoes:
+            return _saida(viagem)
+        for campo, valor in alteracoes.items():
+            setattr(viagem, campo, valor)
         viagem.data_atualizacao = datetime.now(timezone.utc)
         await self._viagens.atualizar(viagem)
         await self.concluir()

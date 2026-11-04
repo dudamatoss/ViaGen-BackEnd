@@ -231,7 +231,7 @@ def test_atualizar_substitui_o_dia_e_recusa_data_fora_da_formula():
         )
         assert saida.numero_do_dia == 2
         assert saida.data_dia == date(2026, 12, 2)
-        assert atual.titulo_do_dia is None
+        assert atual.titulo_do_dia == "Chegada"
         assert atual.id_proposta == proposta.id
         sessao.commit.assert_awaited_once()
 

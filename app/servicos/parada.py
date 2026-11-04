@@ -90,11 +90,16 @@ class ParadaServico(Servico):
         dados: AtualizacaoDeParada,
     ) -> ParadaSaida:
         await self._dia_da_conta(id_do_solicitante, id_da_viagem, id_da_proposta, id_do_dia)
-        await self._exigir_lugar(dados.id_lugar)
+        if dados.foi_informado("id_lugar"):
+            await self._exigir_lugar(dados.id_lugar)
         parada = await self._paradas.buscar_do_dia(id_da_parada, id_do_dia)
         if parada is None:
             raise RecursoNaoEncontrado()
-        _aplicar(parada, dados)
+        alteracoes = dados.campos_informados()
+        if not alteracoes:
+            return _saida(parada)
+        for campo, valor in alteracoes.items():
+            setattr(parada, campo, valor)
         await self._paradas.atualizar(parada)
         await self.concluir()
         return _saida(parada)
@@ -153,7 +158,7 @@ class ParadaServico(Servico):
             raise RecursoNaoEncontrado()
 
 
-def _aplicar(parada: Parada, dados: CadastroDeParada | AtualizacaoDeParada) -> None:
+def _aplicar(parada: Parada, dados: CadastroDeParada) -> None:
     parada.ordem_no_dia = dados.ordem_no_dia
     parada.nome_da_parada = dados.nome_da_parada
     parada.cidade = dados.cidade

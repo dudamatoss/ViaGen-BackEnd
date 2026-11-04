@@ -270,7 +270,7 @@ def test_atualizar_substitui_os_dados_e_mantem_o_dia():
         assert atual.nome_da_parada == "Louvre"
         assert atual.ordem_no_dia == 1
         assert atual.id_lugar == lugar
-        assert atual.comentario is None
+        assert atual.comentario == "fila curta"
         assert atual.id_do_dia == saida.id_do_dia
         assert saida.horario_visita == "dentro_do_horario"
         paradas.atualizar.assert_awaited_once_with(atual)
