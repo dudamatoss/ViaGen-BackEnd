@@ -300,6 +300,22 @@ A listagem usa a página de 1 a 100, padrão 20, por `data_pedido` decrescente. 
 
 `atualizar` e `excluir` existem no serviço. Esta etapa não reserva rota para eles. A alteração copia status, vínculos, código de erro e as datas de trabalho, e o ausente chega como `None`, embora `AtualizacaoDeGeracao` diga que o ausente conserva o valor. Origem, viagem e data do pedido permanecem. A exclusão apaga a tentativa. As chamadas saem pelo `ON DELETE CASCADE`. A mensagem e a proposta permanecem.
 
+## Chamada à IA
+
+Nenhuma rota de chamada está publicada. `cadastrar`, `listar`, `buscar`, `atualizar` e `excluir` pedem `id_do_solicitante`, `id_da_viagem` e `id_da_geracao`. Não há dependência de autenticação, e o identificador de quem pede não entra no corpo, na query nem no caminho. Um caminho só com a geração, ou só com a chamada, não tem método correspondente: a cadeia é chamada, geração, viagem e conta.
+
+O serviço já define o que a rota fará quando a autenticação existir. O cadastro não escolhe modelo, não calcula custo e não consulta o provedor. Contagens e custo, quando vêm, já estão calculados. Não há campo de prompt nem de resposta. O aviso que aponta para a chamada fica em `avisos_roteiro` e não ganha rota própria.
+
+| Operação no serviço | Quando a rota existir | Sucesso | Ausência |
+| --- | --- | --- | --- |
+| `cadastrar` | `POST /viagens/{id_da_viagem}/geracoes/{id_da_geracao}/chamadas-ia` | `201` e `ChamadaIASaida` | Geração de outra conta ou de outra viagem: `404`. Ordem repetida: `409` |
+| `listar` | `GET` no mesmo caminho, com `limite` e `deslocamento` | `200` e uma lista de `ChamadaIASaida` | Geração ausente: `404`. Geração sem chamada: lista vazia |
+| `buscar` | `GET` no mesmo caminho com `/{id_da_chamada}` | `200` e `ChamadaIASaida` | Chamada de outra geração: `404` |
+
+A listagem usa a página de 1 a 100, padrão 20, por `data_inicio` e, no empate, `ordem_da_chamada`. A ordem vem no pedido, é maior que zero e é única nessa geração. O serviço não calcula a próxima. `motivo` aceita `extrair_dados`, `gerar_roteiro` e `corrigir_roteiro`. `resultado` aceita `concluida`, `falhou` e `recusada` e entra no cadastro, junto com `data_inicio`. Falha inesperada responde `500`.
+
+`atualizar` e `excluir` existem no serviço. Esta etapa não reserva rota para eles. A alteração copia resultado, contagens, custo, código de erro e `data_fim`, e o ausente chega como `None`. Geração, ordem, fornecedor, modelo, esforço, modo, motivo e `data_inicio` permanecem. A exclusão apaga a chamada. O aviso que apontava para ela fica com `id_chamada` vazio pelo `ON DELETE SET NULL`, e o aviso permanece.
+
 ## Como acrescentar uma rota
 
 1. Confirmar que a operação está autorizada e que o serviço já devolve o schema de saída.
@@ -311,8 +327,8 @@ A listagem usa a página de 1 a 100, padrão 20, por `data_pedido` decrescente. 
 
 ## Fora desta etapa
 
-- Consulta, alteração e exclusão de usuário, e todas as rotas de preferência, viagem, destino, proposta, dia do roteiro, parada, trajeto, conversa, mensagem e geração, até a autenticação entregar `id_do_solicitante`. A alteração desses recursos também espera o serviço gravar só `campos_informados`.
+- Consulta, alteração e exclusão de usuário, e todas as rotas de preferência, viagem, destino, proposta, dia do roteiro, parada, trajeto, conversa, mensagem, geração e chamada à IA, até a autenticação entregar `id_do_solicitante`. A alteração desses recursos também espera o serviço gravar só `campos_informados`.
 - Alteração do lugar, até `LugarServico.atualizar` gravar só `campos_informados`.
-- Endpoints de notificação, configuração, chamada à IA e aviso de roteiro.
+- Endpoints de notificação, configuração e aviso de roteiro.
 - Autenticação, login e troca de senha.
 - Alterar model, repositório, esquema físico ou frontend.
