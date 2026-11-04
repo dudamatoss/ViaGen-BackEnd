@@ -213,6 +213,27 @@ A listagem usa a página de 1 a 100, padrão 20, por `ordem_no_dia`. A ordem é 
 
 Há um limite na alteração. O texto de `AtualizacaoDeParada` diz que campo ausente conserva o valor. `ParadaServico.atualizar` copia todos os atributos, e o ausente chega como `None`. A rota fica de fora até essa leitura ser autorizada, junto com a autenticação.
 
+## Trajeto
+
+Nenhuma rota de trajeto está publicada. `cadastrar`, `buscar`, `listar_por_saida`, `listar_por_chegada`, `atualizar` e `excluir` pedem `id_do_solicitante`, a viagem, a proposta e o dia. Não há dependência de autenticação, e o identificador de quem pede não entra no corpo, na query nem no caminho. Um caminho só com o id do trajeto não tem método correspondente: a busca percorre as paradas daquele dia.
+
+O serviço já define o que a rota fará quando a autenticação existir. O cadastro da parada não cria trajeto. O serviço não mede distância, não mede tempo e não consulta mapa. `id` não entra no corpo.
+
+Não há uma lista única da parada. Há duas consultas, cada uma com no máximo uma linha, por `indice_unico_saida_do_trajeto` e `indice_unico_chegada_do_trajeto`.
+
+| Operação no serviço | Quando a rota existir | Sucesso | Ausência |
+| --- | --- | --- | --- |
+| `cadastrar` | `POST /viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/trajetos` | `201` e `TrajetoSaida` | Parada ausente nesse dia: `404`. Pontas iguais ou fora da ordem seguinte: `409`. Ponta já ligada: `409` |
+| `buscar` | `GET` no mesmo caminho com `/{id_do_trajeto}` | `200` e `TrajetoSaida` | Trajeto de outro dia: `404` |
+| `listar_por_saida` | `GET .../paradas/{id_saida}/trajeto-de-saida` | `200` e uma lista de até um `TrajetoSaida` | Parada ausente: `404`. Parada sem saída: lista vazia |
+| `listar_por_chegada` | `GET .../paradas/{id_chegada}/trajeto-de-chegada` | `200` e uma lista de até um `TrajetoSaida` | Parada ausente: `404`. Parada sem chegada: lista vazia |
+| `atualizar` | `PATCH` no caminho do trajeto | `200` e `TrajetoSaida` | Trajeto ou parada ausente: `404`. Ordem ou ponta ocupada: `409` |
+| `excluir` | `DELETE` no caminho do trajeto | `204` sem corpo | Trajeto de outro dia: `404` |
+
+`id_saida` e `id_chegada` são colunas distintas. As duas paradas precisam existir no mesmo dia, ser diferentes e a chegada precisa ter `ordem_no_dia` igual à saída mais um. O serviço não troca as pontas. O `CHECK` `trajetos_pontas_diferentes` recusa a mesma parada nas duas pontas. Distância e tempo, quando vêm, são não negativos e já calculados. `servico` omitido no cadastro fica `rotas_do_google`. `data_calculo` só entra se vier no pedido. Elo quebrado na cadeia da conta responde `404`. Integridade no `flush` responde `409`. Falha inesperada responde `500`.
+
+Há um limite na alteração. O texto de `AtualizacaoDeTrajeto` diz que campo ausente conserva o valor. `TrajetoServico.atualizar` copia as pontas e as medidas, e o ausente chega como `None`. A rota fica de fora até essa leitura ser autorizada, junto com a autenticação.
+
 ## Lugar
 
 O catálogo não tem dono. `LugarServico` não recebe `id_do_solicitante`. As rotas publicadas ficam em `lugar.py` e usam `obter_servico_de_lugar`.
@@ -243,7 +264,7 @@ Não há `PATCH` nem `PUT`. O texto de `AtualizacaoDeLugar` diz que campo ausent
 
 ## Fora desta etapa
 
-- Consulta, alteração e exclusão de usuário, e todas as rotas de preferência, viagem, destino, proposta, dia do roteiro e parada, até a autenticação entregar `id_do_solicitante`. A alteração desses recursos também espera o serviço gravar só `campos_informados`.
+- Consulta, alteração e exclusão de usuário, e todas as rotas de preferência, viagem, destino, proposta, dia do roteiro, parada e trajeto, até a autenticação entregar `id_do_solicitante`. A alteração desses recursos também espera o serviço gravar só `campos_informados`.
 - Alteração do lugar, até `LugarServico.atualizar` gravar só `campos_informados`.
 - Endpoints de notificação, configuração e assistente.
 - Autenticação, login e troca de senha.
