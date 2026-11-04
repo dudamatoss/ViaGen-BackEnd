@@ -152,6 +152,29 @@ A listagem usa a página de 1 a 100, padrão 20, na ordem de `ordem_do_destino`.
 
 Há um limite na alteração. O texto de `AtualizacaoDeDestino` diz que nome nulo não substitui o gravado e que lugar ausente conserva o valor. `DestinoServico.atualizar` copia os dois atributos, e o ausente chega como `None`. A rota fica de fora até essa leitura ser autorizada, junto com a autenticação.
 
+## Proposta
+
+Nenhuma rota de proposta está publicada. `cadastrar`, `listar`, `buscar`, `detalhar`, `buscar_atual`, `atualizar`, `excluir`, `definir_atual` e `pertence` pedem `id_do_solicitante` e `id_da_viagem`. Não há dependência de autenticação, e o identificador de quem pede não entra no corpo, na query nem no caminho. Um caminho só com o id da proposta não tem método correspondente: a busca exige a viagem.
+
+O serviço já define o que a rota fará quando a autenticação existir. Cada viagem tem zero ou mais versões. O cadastro numera a partir de 1, grava `atual` falso e não apaga as anteriores. O status omitido fica `rascunho`. O cliente não envia a viagem, o número nem a marca de atual: esses campos ficam fora de `CadastroDeProposta` e de `AtualizacaoDeProposta`. Campo desconhecido responde `422`.
+
+`GET .../propostas/atual` é um trecho fixo. Ele precisa ser declarado antes de `.../propostas/{id_da_proposta}`, para a palavra `atual` não cair no conversor de UUID.
+
+| Operação no serviço | Quando a rota existir | Sucesso | Ausência |
+| --- | --- | --- | --- |
+| `cadastrar` | `POST /viagens/{id_da_viagem}/propostas` | `201` e `PropostaSaida` | Viagem ausente ou de outra conta: `404` |
+| `listar` | `GET` no mesmo caminho, com `limite` e `deslocamento` | `200` e uma lista de `PropostaSaida` | Viagem ausente ou de outra conta: `404`. Viagem sem versão: lista vazia |
+| `buscar_atual` | `GET /viagens/{id_da_viagem}/propostas/atual` | `200` e `PropostaSaida` | Viagem de outra conta: `404`. Nenhuma versão marcada: o serviço devolve ausência |
+| `buscar` | `GET /viagens/{id_da_viagem}/propostas/{id_da_proposta}` | `200` e `PropostaSaida` | Viagem de outra conta, ou versão de outra viagem: `404` |
+| `detalhar` | `GET` no mesmo caminho com `/dias` | `200` e `PropostaDetalhe` | O mesmo `404`. Os dias são os já gravados |
+| `atualizar` | `PATCH /viagens/{id_da_viagem}/propostas/{id_da_proposta}` | `200` e `PropostaSaida` | Versão ausente: `404`. Versão atual indo para `rascunho` ou `bloqueado`: `409` |
+| `definir_atual` | `PUT` no mesmo caminho com `/atual` | `200` e `PropostaSaida` | Status fora de `aprovado` e `aprovado_com_ressalvas`: `409` |
+| `excluir` | `DELETE` no mesmo caminho da versão | `204` sem corpo | Versão ausente ou de outra viagem: `404` |
+
+A listagem usa a página de 1 a 100, padrão 20, por `numero_da_proposta`. O status aceita `rascunho`, `aprovado`, `aprovado_com_ressalvas` e `bloqueado`. Há no máximo uma versão atual por viagem: `definir_atual` desmarca a anterior na mesma transação, antes de marcar a nova, para o índice `indice_uma_proposta_atual_por_viagem` continuar com uma linha. O cadastro não marca a nova como atual e não muda o status para torná-la visível. Integridade no `flush` responde `409`. Falha inesperada responde `500`.
+
+Há um limite na alteração. O texto de `AtualizacaoDeProposta` diz que campo ausente conserva o valor. `PropostaServico.atualizar` copia data, duração e status, e o ausente chega como `None`. A rota fica de fora até essa leitura ser autorizada, junto com a autenticação.
+
 ## Como acrescentar uma rota
 
 1. Confirmar que a operação está autorizada e que o serviço já devolve o schema de saída.
@@ -163,7 +186,7 @@ Há um limite na alteração. O texto de `AtualizacaoDeDestino` diz que nome nul
 
 ## Fora desta etapa
 
-- Consulta, alteração e exclusão de usuário, e todas as rotas de preferência, viagem e destino, até a autenticação entregar `id_do_solicitante`. A alteração da conta, das preferências, da viagem e do destino também espera o serviço gravar só `campos_informados`.
-- Endpoints de notificação, configuração, proposta, lugar, roteiro e assistente.
+- Consulta, alteração e exclusão de usuário, e todas as rotas de preferência, viagem, destino e proposta, até a autenticação entregar `id_do_solicitante`. A alteração da conta, das preferências, da viagem, do destino e da proposta também espera o serviço gravar só `campos_informados`.
+- Endpoints de notificação, configuração, dia de roteiro, lugar e assistente.
 - Autenticação, login e troca de senha.
 - Alterar model, repositório, esquema físico ou frontend.
