@@ -96,6 +96,23 @@ Há um segundo limite na alteração. `AtualizacaoDeUsuario` é parcial: campo a
 
 Não há listagem. `UsuarioServico` não oferece lista, e o repositório que lista devolve a linha com o hash.
 
+## Preferências
+
+Nenhuma rota de preferência está publicada. `buscar`, `cadastrar`, `atualizar`, `excluir` e `existe` pedem `id_do_solicitante` e `id_do_usuario`. Não há dependência de autenticação, e esse primeiro identificador não entra no corpo, na query nem no caminho. O caminho `/usuarios/{id_do_usuario}/preferencias` entregaria o dono pelo cliente. Usá-lo também como quem pede anularia a conferência de posse.
+
+O serviço já define o que a rota fará quando a autenticação existir. Cada conta tem zero ou uma linha, e `POST /usuarios` não cria essa linha. A chave é `id_do_usuario`; ela não entra em `CadastroDePreferencia` nem em `AtualizacaoDePreferencia`. Campo desconhecido, inclusive o dono no corpo, responde `422`.
+
+| Operação no serviço | Quando a rota existir | Sucesso | Ausência |
+| --- | --- | --- | --- |
+| `cadastrar` | `POST /usuarios/{id_do_usuario}/preferencias` | `201` e `PreferenciaSaida` | Conta ausente ou de outra pessoa: `404`. Segunda linha: `409` |
+| `buscar` | `GET` no mesmo caminho | `200` e `PreferenciaSaida` | Conta ausente ou de outra pessoa: `404`. Conta sem linha: o serviço devolve ausência, não `RecursoNaoEncontrado` |
+| `atualizar` | `PATCH` no mesmo caminho | `200` e `PreferenciaSaida` | Conta ou linha ausente: `404` |
+| `excluir` | `DELETE` no mesmo caminho | `204` sem corpo | Linha ausente ou outra conta: `404` |
+
+`estilo_de_viagem` e `tipo_de_acomodacao` aceitam o código do `CHECK` ou o rótulo do dicionário, como `economico` e `Econômico`. O valor gravado e devolvido é o código. Texto fora da lista responde `422` com `valor não permitido`. Integridade no `flush` responde `409`. Falha inesperada responde `500`.
+
+Há um limite na alteração. O texto de `AtualizacaoDePreferencia` diz que campo ausente conserva o valor. `PreferenciaServico.atualizar` copia os quatro atributos, e o ausente chega como `None`. A gravação atual substitui o conjunto. A rota fica de fora até essa leitura ser autorizada, junto com a autenticação.
+
 ## Como acrescentar uma rota
 
 1. Confirmar que a operação está autorizada e que o serviço já devolve o schema de saída.
@@ -107,7 +124,7 @@ Não há listagem. `UsuarioServico` não oferece lista, e o repositório que lis
 
 ## Fora desta etapa
 
-- Consulta, alteração e exclusão de usuário, até a autenticação entregar `id_do_solicitante` e até `UsuarioServico.atualizar` gravar só `campos_informados`.
-- Endpoints de preferência, notificação, configuração, viagem, lugar, roteiro e assistente.
+- Consulta, alteração e exclusão de usuário, e todas as rotas de preferência, até a autenticação entregar `id_do_solicitante`. A alteração da conta e a das preferências também esperam o serviço gravar só `campos_informados`.
+- Endpoints de notificação, configuração, viagem, lugar, roteiro e assistente.
 - Autenticação, login e troca de senha.
 - Alterar model, repositório, esquema físico ou frontend.
