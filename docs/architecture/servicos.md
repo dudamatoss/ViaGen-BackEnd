@@ -260,7 +260,7 @@ Esta camada não envia e-mail, não envia aviso para o aparelho e não cria a li
 
 ## Serviço de configurações da conta
 
-`ConfiguracaoServico` está em `app/servicos/configuracao.py`. O repositório está em `app/repositorios/configuracao.py`. Esta etapa não criou contrato Pydantic. A classe de ambiente em `app/configuracao.py` continua sendo outra coisa. Preferência de viagem continua em `PreferenciaServico`.
+`ConfiguracaoServico` está em `app/servicos/configuracao.py`. O contrato está em `app/esquemas/configuracao.py`. O repositório está em `app/repositorios/configuracao.py`. A classe de ambiente em `app/configuracao.py` continua sendo outra coisa. Preferência de viagem continua em `PreferenciaServico`. O serviço ainda recebe `idioma` e `aparencia_da_tela` como argumentos e não lê o schema.
 
 Cada conta tem zero ou uma linha. A chave é `id_do_usuario`, a mesma da conta: buscar pelo identificador e buscar pela conta são a mesma operação. Não há página nem filtro. O cadastro da conta não cria a linha. O cadastro desta linha exige a própria conta e recusa a segunda. Busca sem linha devolve ausência. Atualização e exclusão de linha ausente respondem como recurso inexistente.
 
