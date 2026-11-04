@@ -1,7 +1,5 @@
 """Regras da conta. Não autentica e não abre outra sessão."""
 
-import hashlib
-import secrets
 import uuid
 from datetime import datetime, timezone
 
@@ -11,9 +9,8 @@ from app.erros import Conflito, RecursoNaoEncontrado
 from app.esquemas.usuario import AtualizacaoDeUsuario, CadastroDeUsuario, UsuarioSaida
 from app.modelos.usuario import Usuario
 from app.repositorios.usuario import UsuarioRepository
+from app.senhas import proteger_senha
 from app.servicos.base import Servico
-
-_CUSTO_SCRYPT = 2**14
 
 
 class UsuarioServico(Servico):
@@ -37,7 +34,7 @@ class UsuarioServico(Servico):
             telefone=dados.telefone,
             pais_onde_mora=dados.pais_onde_mora,
             caminho_da_foto=dados.caminho_da_foto,
-            senha_protegida=_proteger_senha(dados.senha),
+            senha_protegida=proteger_senha(dados.senha),
             data_aceite_termos=dados.data_aceite_termos,
         )
         await self._usuarios.adicionar(usuario)
@@ -115,19 +112,6 @@ class UsuarioServico(Servico):
 def _exigir_a_propria_conta(id_do_solicitante: uuid.UUID, identificador: uuid.UUID) -> None:
     if id_do_solicitante != identificador:
         raise RecursoNaoEncontrado()
-
-
-def _proteger_senha(senha: str) -> str:
-    sal = secrets.token_bytes(16)
-    derivado = hashlib.scrypt(
-        senha.encode(),
-        salt=sal,
-        n=_CUSTO_SCRYPT,
-        r=8,
-        p=1,
-        dklen=32,
-    )
-    return f"scrypt${sal.hex()}${derivado.hex()}"
 
 
 def _saida(usuario: Usuario) -> UsuarioSaida:

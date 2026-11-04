@@ -47,3 +47,35 @@ def test_variavel_de_ambiente_preenche_a_configuracao(monkeypatch):
     assert configuracao.viagen_banco_host == "banco.exemplo"
     assert configuracao.viagen_banco_porta == 5433
     assert configuracao.viagen_banco_senha == ""
+
+
+def test_segredo_jwt_ausente_so_passa_no_local():
+    local = Configuracao(_env_file=None, **_dados())
+
+    assert local.viagen_jwt_segredo == ""
+    assert local.viagen_jwt_algoritmo == "HS256"
+    assert local.viagen_jwt_minutos == 30
+    with pytest.raises(ValidationError) as producao:
+        Configuracao(_env_file=None, **_dados(viagen_ambiente="producao"))
+
+    assert "segredo jwt ausente ou curto" in str(producao.value)
+
+
+def test_segredo_jwt_curto_ou_algoritmo_estranho_sao_recusados():
+    with pytest.raises(ValidationError) as curto:
+        Configuracao(_env_file=None, **_dados(viagen_jwt_segredo="segredo-curto"))
+    with pytest.raises(ValidationError):
+        Configuracao(_env_file=None, **_dados(viagen_jwt_algoritmo="none"))
+    with pytest.raises(ValidationError):
+        Configuracao(_env_file=None, **_dados(viagen_jwt_minutos=0))
+
+    assert "segredo-curto" not in str(curto.value)
+
+
+def test_repr_omite_o_segredo_jwt():
+    configuracao = Configuracao(
+        _env_file=None,
+        **_dados(viagen_jwt_segredo="a" * 32),
+    )
+
+    assert "a" * 32 not in repr(configuracao)

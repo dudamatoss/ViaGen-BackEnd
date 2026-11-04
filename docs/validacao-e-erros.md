@@ -35,6 +35,7 @@ Uma falha de validação responde `422` com o código `dados_invalidos`. Um erro
 | Regra do banco, como valor duplicado | 409 | `conflito` |
 | Banco indisponível | 503 | `dependencia_indisponivel` |
 | Falha inesperada | 500 | `erro_interno` |
+| Token ausente ou inválido | 401 | `nao_autenticado` |
 
 O `409` e o `500` não incluem o SQL nem o texto da exceção. O `503` da conexão usa a mensagem de `ConexaoIndisponivel`, que não leva usuário nem senha. As outras falhas de banco usam a mensagem fixa `Um serviço necessário está indisponível.`
 

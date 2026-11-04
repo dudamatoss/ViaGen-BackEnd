@@ -1,16 +1,21 @@
 """Configuração lida do ambiente. Não há credencial neste arquivo."""
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+ALGORITMO_JWT = "HS256"
+MINUTOS_JWT = 30
+TAMANHO_MINIMO_DO_SEGREDO_JWT = 32
 
 
 class Configuracao(BaseSettings):
-    """Parâmetros da conexão. Cada ambiente define os seus por variável."""
+    """Parâmetros da conexão e do token. Cada ambiente define os seus por variável."""
 
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
         extra="ignore",
+        hide_input_in_errors=True,
     )
 
     viagen_ambiente: str = "local"
@@ -19,6 +24,9 @@ class Configuracao(BaseSettings):
     viagen_banco_nome: str
     viagen_banco_usuario: str
     viagen_banco_senha: str = Field(default="", repr=False)
+    viagen_jwt_segredo: str = Field(default="", repr=False)
+    viagen_jwt_algoritmo: str = ALGORITMO_JWT
+    viagen_jwt_minutos: int = MINUTOS_JWT
 
     @field_validator("viagen_banco_host", "viagen_banco_nome", "viagen_banco_usuario")
     @classmethod
@@ -34,6 +42,29 @@ class Configuracao(BaseSettings):
         if not 1 <= valor <= 65535:
             raise ValueError("precisa estar entre 1 e 65535")
         return valor
+
+    @field_validator("viagen_jwt_algoritmo")
+    @classmethod
+    def algoritmo_permitido(cls, valor: str) -> str:
+        if valor != ALGORITMO_JWT:
+            raise ValueError("algoritmo jwt não permitido")
+        return valor
+
+    @field_validator("viagen_jwt_minutos")
+    @classmethod
+    def minutos_validos(cls, valor: int) -> int:
+        if not 1 <= valor <= 1440:
+            raise ValueError("expiração jwt fora do limite")
+        return valor
+
+    @model_validator(mode="after")
+    def segredo_jwt_aceitavel(self) -> "Configuracao":
+        segredo = self.viagen_jwt_segredo
+        fora_do_local = self.viagen_ambiente != "local"
+        if fora_do_local or segredo:
+            if segredo != segredo.strip() or len(segredo) < TAMANHO_MINIMO_DO_SEGREDO_JWT:
+                raise ValueError("segredo jwt ausente ou curto")
+        return self
 
 
 def carregar_configuracao() -> Configuracao:

@@ -13,6 +13,8 @@ Preparado em 21 de outubro de 2026. A aplicação está em `app/main.py`. A infr
 | psycopg | 3.3.6, extra `binary` | Driver do PostgreSQL |
 | SQLAlchemy | 2.1.6, extra `asyncio` | ORM assíncrono. O extra instalou o greenlet 3.5.6 |
 | pydantic-settings | 2.16.1 | Leitura e validação das variáveis de ambiente |
+| PyJWT | 2.15.1 | Assinatura e leitura do token de acesso |
+| pwdlib | 0.3.1, extra `argon2` | Hash Argon2 da senha. O extra instalou o argon2-cffi 25.1.0 |
 
 A justificativa está em E1, E2 e E3 de [ai/10-decisoes-arquiteturais.md](ai/10-decisoes-arquiteturais.md).
 
@@ -34,6 +36,8 @@ O diretório `.venv` não entra no Git. Para recriar, é preciso um Python 3.12.
 Os nomes das variáveis estão em `.env.example`, com valores fictícios. Copie para `.env` na máquina local. O `.env` está no `.gitignore`.
 
 Não há senha do banco neste repositório. A conexão local atual do PostgreSQL não foi alterada.
+
+O token de acesso usa `VIAGEN_JWT_SEGREDO`, `VIAGEN_JWT_ALGORITMO` e `VIAGEN_JWT_MINUTOS`. O algoritmo aceito é `HS256`. O prazo padrão é 30 minutos, no máximo 1440. Em `local`, o segredo pode ficar vazio e a aplicação sobe, mas nenhum token é assinado. Fora de `local`, o segredo é obrigatório e precisa ter pelo menos 32 caracteres. O arquivo de exemplo deixa esse valor vazio.
 
 ## Conexão
 

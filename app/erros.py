@@ -18,6 +18,7 @@ MENSAGEM_DADOS_INVALIDOS = "Os dados enviados não são válidos."
 MENSAGEM_NAO_ENCONTRADO = "Recurso não encontrado."
 MENSAGEM_CONFLITO = "Os dados conflitam com uma regra já gravada."
 MENSAGEM_DEPENDENCIA = "Um serviço necessário está indisponível."
+MENSAGEM_NAO_AUTENTICADO = "Autenticação necessária."
 
 _registro = logging.getLogger("viagen.erros")
 
@@ -76,6 +77,13 @@ class Conflito(Exception):
     """A operação esbarra numa regra já gravada. A mensagem não leva o valor recebido."""
 
     def __init__(self, mensagem: str = MENSAGEM_CONFLITO) -> None:
+        super().__init__(mensagem)
+
+
+class NaoAutenticado(Exception):
+    """O token não identifica a conta. A resposta não leva o token nem a senha."""
+
+    def __init__(self, mensagem: str = MENSAGEM_NAO_AUTENTICADO) -> None:
         super().__init__(mensagem)
 
 
@@ -145,6 +153,10 @@ async def tratar_conflito(_pedido: Request, _erro: Exception) -> JSONResponse:
     return resposta_erro(409, "conflito", MENSAGEM_CONFLITO)
 
 
+async def tratar_nao_autenticado(_pedido: Request, _erro: Exception) -> JSONResponse:
+    return resposta_erro(401, "nao_autenticado", MENSAGEM_NAO_AUTENTICADO)
+
+
 async def tratar_integridade(_pedido: Request, erro: Exception) -> JSONResponse:
     _registro.error("falha de integridade: %s", type(erro).__name__)
     return resposta_erro(409, "conflito", MENSAGEM_CONFLITO)
@@ -161,6 +173,7 @@ def registrar_tratadores(aplicacao: FastAPI) -> None:
     aplicacao.add_exception_handler(HTTPExceptionDaApi, tratar_http)
     aplicacao.add_exception_handler(RecursoNaoEncontrado, tratar_nao_encontrado)
     aplicacao.add_exception_handler(Conflito, tratar_conflito)
+    aplicacao.add_exception_handler(NaoAutenticado, tratar_nao_autenticado)
     aplicacao.add_exception_handler(ConexaoIndisponivel, tratar_dependencia)
     aplicacao.add_exception_handler(psycopg.OperationalError, tratar_dependencia)
     aplicacao.add_exception_handler(OperationalError, tratar_dependencia)

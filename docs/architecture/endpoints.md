@@ -29,12 +29,13 @@ O prefixo de URL de cada recurso entra na primeira rota autorizada desse recurso
 | Sessão | `obter_sessao`, em `app/persistencia.py` | Abre uma `AsyncSession` por pedido e a fecha no fim, também quando o pedido falha. Não grava sozinha |
 | Serviço | `dependencia_do_servico`, em `app/servicos/base.py` | Monta o serviço com essa sessão |
 | Página | `paginacao`, em `app/rotas/dependencias.py` | Lê `limite` e `deslocamento` da query |
+| Solicitante | `obter_id_do_solicitante`, em `app/autenticacao.py` | Lê o Bearer e devolve o id assinado. Nenhuma rota publicada a usa |
 
 Duas dependências de serviço no mesmo pedido recebem a mesma sessão: o FastAPI reutiliza `obter_sessao`. O teste substitui essa dependência sem abrir o banco. O roteador não cria `sessionmaker`, não instancia repositório e não chama `commit`. Quem grava é o serviço, com `concluir`.
 
 `paginacao` devolve `Pagina`. O padrão da query é 20 linhas e deslocamento 0. O intervalo continua 1 a 100 e deslocamento a partir de 0, o mesmo de `LimiteDePagina` e `Deslocamento`. Fora dele, a resposta é `422`.
 
-Ainda não há dependência de autenticação. `id_do_solicitante` não entra no corpo, na query nem no caminho. Os serviços que exigem esse identificador esperam a autenticação, que continua fora desta etapa.
+`obter_id_do_solicitante` existe e nenhuma rota publicada a declara. `id_do_solicitante` não entra no corpo, na query nem no caminho. Os serviços que exigem esse identificador continuam sem rota.
 
 ## O que o roteador faz
 
@@ -77,6 +78,7 @@ O corpo e os códigos continuam em [validacao-e-erros.md](../validacao-e-erros.m
 | Regra já gravada, como duplicidade | 409 | `conflito` |
 | Banco indisponível | 503 | `dependencia_indisponivel` |
 | Falha inesperada | 500 | `erro_interno` |
+| Token ausente ou inválido | 401 | `nao_autenticado` |
 
 `GET /health` responde `200` com `{"status": "ok"}`. Com `VIAGEN_AMBIENTE=local`, `/docs` e `/openapi.json` ficam publicados. Fora desse ambiente, os dois respondem `404`.
 
@@ -383,5 +385,5 @@ A listagem usa a página de 1 a 100, padrão 20, por `data_criacao` e, no empate
 
 - Consulta, alteração e exclusão de usuário, e todas as rotas de preferência, viagem, destino, proposta, dia do roteiro, parada, trajeto, conversa, mensagem, geração, chamada à IA, aviso de roteiro, notificação e configuração, até a autenticação entregar `id_do_solicitante`. A alteração desses recursos também espera o serviço gravar só `campos_informados`.
 - Alteração do lugar, até `LugarServico.atualizar` gravar só `campos_informados`.
-- Autenticação, login e troca de senha.
+- Login e troca de senha. A dependência do token existe e nenhuma rota publicada a usa.
 - Alterar model, repositório, esquema físico ou frontend.

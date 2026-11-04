@@ -15,6 +15,7 @@ def _configuracao(ambiente: str = "local") -> Configuracao:
         viagen_banco_nome="viagen",
         viagen_banco_usuario="usuario_de_teste",
         viagen_banco_senha="segredo-de-teste",
+        viagen_jwt_segredo="" if ambiente == "local" else "a" * 32,
     )
 
 

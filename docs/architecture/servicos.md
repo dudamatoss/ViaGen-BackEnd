@@ -94,7 +94,7 @@ Integração com PostgreSQL, quando a tarefa do serviço pedir, usa o banco `via
 
 `UsuarioServico` cadastra, busca, atualiza, exclui e verifica a existência da própria conta. Os contratos estão em `app/esquemas/usuario.py`.
 
-O cadastro recusa e-mail já usado. A comparação passa por `existe_email` e `buscar_id_por_email`, que usam `lower`, o mesmo critério do índice `indice_unico_email_do_usuario`. Essas duas consultas selecionam só o id. A busca pelo próprio e-mail lê a linha inteira só depois de confirmar que o id é o de quem pede. E-mail de outra conta não carrega o cadastro. A senha digitada vira hash `scrypt` com sal aleatório em `senha_protegida`. A resposta é `UsuarioSaida`, sem senha e sem hash.
+O cadastro recusa e-mail já usado. A comparação passa por `existe_email` e `buscar_id_por_email`, que usam `lower`, o mesmo critério do índice `indice_unico_email_do_usuario`. Essas duas consultas selecionam só o id. A busca pelo próprio e-mail lê a linha inteira só depois de confirmar que o id é o de quem pede. E-mail de outra conta não carrega o cadastro. A senha digitada vira hash Argon2, com sal próprio, em `senha_protegida`. A conferência também aceita o hash `scrypt` já gravado. O serviço não compara senha no login: isso fica na infraestrutura de token. A resposta é `UsuarioSaida`, sem senha e sem hash.
 
 Busca, atualização, exclusão e existência recebem o id de quem pede e o id do registro. Se os dois diferem, a operação responde como recurso inexistente e não lê a outra conta. A atualização não aceita senha nem id no contrato. Não há listagem de contas: o modelo não tem administrador.
 
@@ -280,6 +280,6 @@ Quem pede informa o próprio id e o id da conta. Se diferem, a operação não l
 ## O que ainda fica de fora
 
 - Autenticação. `POST /usuarios` chama `UsuarioServico.cadastrar`. O catálogo em `/lugares` chama `LugarServico` para cadastro, listagem, consulta e exclusão. A alteração do lugar continua sem rota. Consulta, alteração e exclusão da conta, e todas as operações de `PreferenciaServico`, `ViagemServico`, `DestinoServico`, `PropostaServico`, `DiaRoteiroServico`, `ParadaServico`, `TrajetoServico`, `ConversaServico`, `MensagemServico`, `GeracaoServico`, `ChamadaIAServico`, `AvisoRoteiroServico`, `NotificacaoServico` e `ConfiguracaoServico`, continuam sem rota enquanto `id_do_solicitante` depender da autenticação. As outras entidades continuam sem rota. O desenho está em [endpoints.md](endpoints.md).
-- Login, token e troca de senha.
+- Rota de login e troca de senha. O hash e o token estão em `app/senhas.py`, `app/tokens.py` e `app/autenticacao.py`. Nenhuma rota publicada pede o token.
 - Chamada a um provedor de IA, geração de roteiro, geração automática de avisos e envio de notificação.
 - Alteração de modelo ou `db/esquema.sql` por causa da conta, das preferências, das viagens, dos destinos, das propostas, dos dias, das paradas, dos lugares, dos trajetos, das conversas, das mensagens, das gerações, das chamadas à IA, dos avisos do roteiro, das notificações ou das configurações da conta.

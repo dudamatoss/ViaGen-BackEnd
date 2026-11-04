@@ -98,7 +98,7 @@ def test_cadastrar_grava_hash_e_nao_devolve_a_senha():
 
         assert gravado.senha_protegida != "segredo-de-teste"
         assert "segredo-de-teste" not in gravado.senha_protegida
-        assert gravado.senha_protegida.startswith("scrypt$")
+        assert gravado.senha_protegida.startswith("$argon2")
         assert saida.email == "pessoa@exemplo.com"
         assert "senha" not in saida.model_dump()
         assert "segredo-de-teste" not in str(saida.model_dump())
