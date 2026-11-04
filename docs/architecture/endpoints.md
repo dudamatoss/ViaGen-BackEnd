@@ -113,6 +113,25 @@ O serviço já define o que a rota fará quando a autenticação existir. Cada c
 
 Há um limite na alteração. O texto de `AtualizacaoDePreferencia` diz que campo ausente conserva o valor. `PreferenciaServico.atualizar` copia os quatro atributos, e o ausente chega como `None`. A gravação atual substitui o conjunto. A rota fica de fora até essa leitura ser autorizada, junto com a autenticação.
 
+## Notificação
+
+Nenhuma rota de notificação está publicada. `cadastrar`, `buscar`, `listar`, `atualizar`, `excluir` e `existe` pedem `id_do_solicitante` e `id_do_usuario`. Não há dependência de autenticação, e esse primeiro identificador não entra no corpo, na query nem no caminho. O caminho `/usuarios/{id_do_usuario}/notificacoes` entregaria o dono pelo cliente. Usá-lo também como quem pede anularia a conferência de posse.
+
+Não há `notificacao_id`. A chave é `id_do_usuario`, a mesma da conta. `GET /notificacoes/{notificacao_id}` e `PATCH /notificacoes/{notificacao_id}` não têm método correspondente. Não há campo de leitura nem operação de marcar como lida. A linha guarda os interruptores `avisa_roteiro`, `avisa_viagem` e `avisa_novidades`.
+
+O serviço já define o que a rota fará quando a autenticação existir. Cada conta tem zero ou uma linha, e `POST /usuarios` não cria essa linha. A chave não entra em `CadastroDeNotificacao` nem em `AtualizacaoDeNotificacao`. Campo desconhecido, inclusive o dono no corpo, responde `422`.
+
+| Operação no serviço | Quando a rota existir | Sucesso | Ausência |
+| --- | --- | --- | --- |
+| `cadastrar` | `POST /usuarios/{id_do_usuario}/notificacoes` | `201` e `NotificacaoSaida` | Conta ausente ou de outra pessoa: `404`. Segunda linha: `409` |
+| `listar` | `GET` no mesmo caminho | `200` e uma lista de `NotificacaoSaida` | Conta ausente ou de outra pessoa: `404`. Conta sem linha: lista vazia |
+| `atualizar` | `PATCH` no mesmo caminho | `200` e `NotificacaoSaida` | Conta ou linha ausente, ou outra conta: `404` |
+| `excluir` | `DELETE` no mesmo caminho | `204` sem corpo | Linha ausente ou outra conta: `404` |
+
+`buscar` lê a mesma linha e não ganha outro caminho. Conta sem linha devolve ausência, não `RecursoNaoEncontrado`. A listagem devolve essa linha dentro de uma lista, ou uma lista vazia. Ela não pagina e não filtra. No cadastro, o interruptor omitido fica com o padrão da coluna: roteiro e viagem ligados, novidades desligadas. Nulo é recusado. A camada não envia e-mail, não envia aviso para o aparelho e não cria a linha ao gravar viagem ou roteiro. Falha inesperada responde `500`.
+
+Há um limite na alteração. O texto de `AtualizacaoDeNotificacao` diz que campo ausente conserva o valor. `NotificacaoServico.atualizar` copia os três interruptores, e o ausente chega como `None`. A rota fica de fora até essa leitura ser autorizada, junto com a autenticação. A exclusão apaga só a linha. A conta permanece.
+
 ## Viagem
 
 Nenhuma rota de viagem está publicada. `cadastrar`, `listar`, `buscar`, `atualizar`, `excluir` e `pertence` pedem `id_do_solicitante`. Não há dependência de autenticação, e esse identificador não entra no corpo, na query nem no caminho. Os caminhos abaixo entregariam o dono ou a viagem pelo cliente. Usar esse UUID também como quem pede anularia a conferência de posse.
@@ -343,8 +362,8 @@ A listagem usa a página de 1 a 100, padrão 20, por `data_criacao` e, no empate
 
 ## Fora desta etapa
 
-- Consulta, alteração e exclusão de usuário, e todas as rotas de preferência, viagem, destino, proposta, dia do roteiro, parada, trajeto, conversa, mensagem, geração, chamada à IA e aviso de roteiro, até a autenticação entregar `id_do_solicitante`. A alteração desses recursos também espera o serviço gravar só `campos_informados`.
+- Consulta, alteração e exclusão de usuário, e todas as rotas de preferência, viagem, destino, proposta, dia do roteiro, parada, trajeto, conversa, mensagem, geração, chamada à IA aviso de roteiro e notificação, até a autenticação entregar `id_do_solicitante`. A alteração desses recursos também espera o serviço gravar só `campos_informados`.
 - Alteração do lugar, até `LugarServico.atualizar` gravar só `campos_informados`.
-- Endpoints de notificação e configuração.
+- Endpoints de configuração.
 - Autenticação, login e troca de senha.
 - Alterar model, repositório, esquema físico ou frontend.
