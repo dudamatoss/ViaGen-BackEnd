@@ -1,7 +1,7 @@
 """Composição das rotas.
 
 As operações publicadas são `GET /health`, `POST /usuarios`,
-`POST /auth/registrar` e o catálogo em `/lugares`. Os outros roteadores reservam o domínio e a tag. Não há
+`POST /auth/registrar`, `POST /auth/login` e o catálogo em `/lugares`. Os outros roteadores reservam o domínio e a tag. Não há
 prefixo `/v1`.
 """
 

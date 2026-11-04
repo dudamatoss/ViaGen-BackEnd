@@ -18,7 +18,7 @@ Subpacotes por domínio separariam arquivos que os serviços já importam como `
 
 | Domínio | Módulos | Situação nesta etapa |
 | --- | --- | --- |
-| Conta e usuários | `usuario.py` | `CadastroDeUsuario`, `AtualizacaoDeUsuario` e `UsuarioSaida` |
+| Conta e usuários | `usuario.py` | `CadastroDeUsuario`, `AtualizacaoDeUsuario`, `UsuarioSaida`, `CredenciaisDeAcesso` e `AcessoSaida` |
 | Preferências e configurações | `preferencia.py`, `configuracao.py` | `CadastroDePreferencia`, `AtualizacaoDePreferencia`, `PreferenciaSaida`, `CadastroDeConfiguracao`, `AtualizacaoDeConfiguracao` e `ConfiguracaoSaida` |
 | Viagens e destinos | `viagem.py`, `destino.py` | `CadastroDeViagem`, `AtualizacaoDeViagem`, `ViagemSaida`, `CadastroDeDestino`, `AtualizacaoDeDestino`, `DestinoSaida` e `ReordenacaoDeDestinos` |
 | Propostas e roteiros | `proposta.py`, `dia_roteiro.py`, `parada.py` | `CadastroDeProposta`, `AtualizacaoDeProposta`, `PropostaSaida`, `PropostaDetalhe`, `CadastroDeDiaRoteiro`, `AtualizacaoDeDiaRoteiro`, `DiaRoteiroSaida`, `CadastroDeParada`, `AtualizacaoDeParada` e `ParadaSaida` |
@@ -127,7 +127,7 @@ A mensagem pública não repete o valor recebido. O validador levanta o erro do 
 | Repositório | Lê e grava uma tabela |
 | Model | Mapeia a tabela e o relacionamento |
 
-`GET /health`, `POST /usuarios` e o catálogo `/lugares` estão publicados. O cadastro da conta declara `CadastroDeUsuario` e `UsuarioSaida`. O lugar declara `CadastroDeLugar` e `LugarSaida`. A composição está em `app/rotas/` e o comportamento das rotas está em [endpoints.md](endpoints.md). Quando outro endpoint for autorizado, ele declara as classes do módulo da entidade. O teste do padrão sobe uma rota só dentro do teste, no mesmo jeito de `tests/test_validacao_e_erros.py`.
+`GET /health`, `POST /usuarios`, `POST /auth/registrar`, `POST /auth/login` e o catálogo `/lugares` estão publicados. O cadastro da conta declara `CadastroDeUsuario` e `UsuarioSaida`. O login declara `CredenciaisDeAcesso` e `AcessoSaida`. O lugar declara `CadastroDeLugar` e `LugarSaida`. A composição está em `app/rotas/` e o comportamento das rotas está em [endpoints.md](endpoints.md). Quando outro endpoint for autorizado, ele declara as classes do módulo da entidade. O teste do padrão sobe uma rota só dentro do teste, no mesmo jeito de `tests/test_validacao_e_erros.py`.
 
 O serviço continua montando a saída campo a campo, como `_saida` já faz. Ele não pede ao schema para ler o model.
 
@@ -188,13 +188,15 @@ assert corpo["data_criacao"] == "2026-11-03T19:00:00Z"
 
 ## Conta
 
-O módulo é `app/esquemas/usuario.py`. Estes são os contratos do cadastro, da atualização do perfil e da resposta. Não há contrato de login, de sessão nem de troca de senha.
+O módulo é `app/esquemas/usuario.py`. Estes são os contratos do cadastro, da atualização do perfil, do login e da resposta. Não há contrato de refresh token, de logout nem de troca de senha.
 
-| Papel desta etapa | Classe |
+| Papel | Classe |
 | --- | --- |
 | Criação | `CadastroDeUsuario` |
 | Atualização | `AtualizacaoDeUsuario` |
-| Resposta | `UsuarioSaida` |
+| Login | `CredenciaisDeAcesso` |
+| Resposta da conta | `UsuarioSaida` |
+| Resposta do login | `AcessoSaida` |
 
 ### Cadastro
 
@@ -232,6 +234,21 @@ Só os campos do perfil em RF-U03:
 
 Não devolve `senha` nem `senha_protegida`. Não embute preferência, viagem, notificação nem configuração. `para_json` escreve o UUID como texto e os instantes em ISO-8601 com fuso.
 
+### Login
+
+`CredenciaisDeAcesso` pede `email` e `senha`. O e-mail usa o mesmo formato do cadastro. A senha tem ao menos 8 caracteres. Campo desconhecido, inclusive `senha_protegida`, é recusado.
+
+`AcessoSaida` devolve:
+
+| Campo | Regra |
+| --- | --- |
+| `token_de_acesso` | JWT assinado. Não é coluna e não é gravado |
+| `tipo_do_token` | Sempre `Bearer` |
+| `expira_em` | Segundos até o token expirar, a partir de `VIAGEN_JWT_MINUTOS` |
+| `usuario` | O mesmo `UsuarioSaida` da conta |
+
+O token em si leva o id da conta, o instante de emissão e a expiração. Não leva senha, hash nem e-mail. `AcessoSaida` também não leva `senha` nem `senha_protegida`.
+
 ### Exemplo
 
 Os valores são fictícios.
@@ -254,7 +271,37 @@ Atualização que só apaga o telefone:
 { "telefone": null }
 ```
 
-Resposta:
+Pedido de login:
+
+```json
+{
+  "email": "pessoa@exemplo.com",
+  "senha": "uma-frase-de-exemplo"
+}
+```
+
+A resposta do login repete `UsuarioSaida` em `usuario` e acrescenta o token. O valor abaixo é fictício e não é um JWT utilizável.
+
+```json
+{
+  "token_de_acesso": "token-de-exemplo",
+  "tipo_do_token": "Bearer",
+  "expira_em": 1800,
+  "usuario": {
+    "id": "6b9c1c2e-8f4a-4d1e-9a3b-1c2d3e4f5a6b",
+    "nome_completo": "Pessoa de exemplo",
+    "email": "pessoa@exemplo.com",
+    "telefone": "11900000000",
+    "pais_onde_mora": "Brasil",
+    "caminho_da_foto": "fotos/perfil",
+    "data_aceite_termos": "2026-11-03T19:00:00Z",
+    "data_criacao": "2026-11-03T19:00:00Z",
+    "data_atualizacao": "2026-11-03T19:00:00Z"
+  }
+}
+```
+
+Resposta do cadastro:
 
 ```json
 {
@@ -811,4 +858,4 @@ A existência da conta, a segunda linha e a conta alheia ficam em `ConfiguracaoS
 - Mudar o model, o repositório, o serviço, o esquema físico ou o frontend.
 - Publicar endpoint de negócio.
 - Fazer `UsuarioServico.atualizar`, `PreferenciaServico.atualizar`, `ViagemServico.atualizar`, `DestinoServico.atualizar`, `PropostaServico.atualizar`, `DiaRoteiroServico.atualizar`, `ParadaServico.atualizar`, `LugarServico.atualizar`, `TrajetoServico.atualizar`, `MensagemServico.atualizar`, `GeracaoServico.atualizar`, `ChamadaIAServico.atualizar`, `AvisoRoteiroServico.atualizar`, `NotificacaoServico.atualizar` e `ConfiguracaoServico.atualizar` gravarem só `campos_informados`.
-- Login, sessão e troca de senha. O mínimo de oito caracteres de RF-U07 continua nessa troca.
+- Refresh token, logout e troca de senha. O mínimo de oito caracteres de RF-U07 continua nessa troca. O login está em `CredenciaisDeAcesso` e `AcessoSaida`.

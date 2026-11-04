@@ -74,6 +74,8 @@ Validação de formato fica no schema e responde `422`. O serviço valida o que 
 
 Violação de unicidade ou de chave estrangeira não é traduzida no serviço. O `flush` ou o `concluir` deixa subir `sqlalchemy.exc.IntegrityError`. O tratador em `app/erros.py` responde `409` com o código `conflito`, sem o SQL. Falha de conexão sobe como `sqlalchemy.exc.OperationalError` e o mesmo tratador responde `503`.
 
+Credenciais de login que não conferem levantam `CredenciaisInvalidas`. O tratador responde `401` com a frase fixa `Credenciais inválidas.`, sem o e-mail e sem a senha. E-mail ausente e senha errada usam a mesma exceção.
+
 Outra exceção de domínio, quando uma tarefa precisar, entra em `app/erros.py` com um tratador. O corpo segue [validacao-e-erros.md](../validacao-e-erros.md).
 
 ## Relacionamentos
@@ -92,9 +94,13 @@ Integração com PostgreSQL, quando a tarefa do serviço pedir, usa o banco `via
 
 ## Serviço de conta
 
-`UsuarioServico` cadastra, busca, atualiza, exclui e verifica a existência da própria conta. Os contratos estão em `app/esquemas/usuario.py`.
+`UsuarioServico` cadastra, autentica, busca, atualiza, exclui e verifica a existência da própria conta. Os contratos estão em `app/esquemas/usuario.py`.
 
-O cadastro recusa e-mail já usado. A comparação passa por `existe_email` e `buscar_id_por_email`, que usam `lower`, o mesmo critério do índice `indice_unico_email_do_usuario`. Essas duas consultas selecionam só o id. A busca pelo próprio e-mail lê a linha inteira só depois de confirmar que o id é o de quem pede. E-mail de outra conta não carrega o cadastro. A senha digitada vira hash Argon2, com sal próprio, em `senha_protegida`. A conferência também aceita o hash `scrypt` já gravado. O serviço não compara senha no login: isso fica na infraestrutura de token. A resposta é `UsuarioSaida`, sem senha e sem hash.
+O cadastro recusa e-mail já usado. A comparação passa por `existe_email` e `buscar_id_por_email`, que usam `lower`, o mesmo critério do índice `indice_unico_email_do_usuario`. Essas duas consultas selecionam só o id. A busca pelo próprio e-mail lê a linha inteira só depois de confirmar que o id é o de quem pede. E-mail de outra conta não carrega o cadastro. A senha digitada vira hash Argon2, com sal próprio, em `senha_protegida`. A conferência também aceita o hash `scrypt` já gravado. A resposta do cadastro é `UsuarioSaida`, sem senha e sem hash.
+
+O login é `autenticar`. Ele recebe `CredenciaisDeAcesso` e a `Configuracao`. Antes de ler a conta, pede um token de prova a `criar_token_de_acesso` e o descarta. Se o segredo não puder assinar, `TokenInvalido` sobe e o banco não é consultado. A busca da conta usa `buscar_por_email`, que também compara com `lower` e devolve a linha, inclusive o hash. Essa leitura fica no login. `buscar_por_email` do serviço continua exigindo o id de quem pede e não serve para entrar.
+
+Conta ausente e senha que não confere levantam `CredenciaisInvalidas`. Na ausência, o serviço ainda chama `conferir_senha` contra um hash Argon2 descartável, para o tempo da resposta não denunciar que o e-mail não existe. O resultado dessa conferência não autentica. O token devolvido sai de uma segunda chamada a `criar_token_de_acesso`, com o id real. O conteúdo é `sub`, `iat` e `exp`. `expira_em` é `viagen_jwt_minutos` em segundos. `AcessoSaida` junta esse token, o tipo `Bearer` e o `UsuarioSaida`. O método não chama `concluir`, não grava o token e não registra senha nem token.
 
 Busca, atualização, exclusão e existência recebem o id de quem pede e o id do registro. Se os dois diferem, a operação responde como recurso inexistente e não lê a outra conta. A atualização não aceita senha nem id no contrato. Não há listagem de contas: o modelo não tem administrador.
 
@@ -279,7 +285,7 @@ Quem pede informa o próprio id e o id da conta. Se diferem, a operação não l
 
 ## O que ainda fica de fora
 
-- Autenticação. `POST /usuarios` chama `UsuarioServico.cadastrar`. O catálogo em `/lugares` chama `LugarServico` para cadastro, listagem, consulta e exclusão. A alteração do lugar continua sem rota. Consulta, alteração e exclusão da conta, e todas as operações de `PreferenciaServico`, `ViagemServico`, `DestinoServico`, `PropostaServico`, `DiaRoteiroServico`, `ParadaServico`, `TrajetoServico`, `ConversaServico`, `MensagemServico`, `GeracaoServico`, `ChamadaIAServico`, `AvisoRoteiroServico`, `NotificacaoServico` e `ConfiguracaoServico`, continuam sem rota enquanto `id_do_solicitante` depender da autenticação. As outras entidades continuam sem rota. O desenho está em [endpoints.md](endpoints.md).
-- Rota de login e troca de senha. O hash e o token estão em `app/senhas.py`, `app/tokens.py` e `app/autenticacao.py`. Nenhuma rota publicada pede o token.
+- Proteção das demais rotas. `POST /usuarios` chama `UsuarioServico.cadastrar` e `POST /auth/login` chama `UsuarioServico.autenticar`. O catálogo em `/lugares` chama `LugarServico` para cadastro, listagem, consulta e exclusão. A alteração do lugar continua sem rota. Consulta, alteração e exclusão da conta, e todas as operações de `PreferenciaServico`, `ViagemServico`, `DestinoServico`, `PropostaServico`, `DiaRoteiroServico`, `ParadaServico`, `TrajetoServico`, `ConversaServico`, `MensagemServico`, `GeracaoServico`, `ChamadaIAServico`, `AvisoRoteiroServico`, `NotificacaoServico` e `ConfiguracaoServico`, continuam sem rota enquanto `id_do_solicitante` depender da autenticação. As outras entidades continuam sem rota. O desenho está em [endpoints.md](endpoints.md).
+- Troca de senha, refresh token, logout e login social. O hash e o token estão em `app/senhas.py`, `app/tokens.py` e `app/autenticacao.py`. `POST /auth/login` chama `UsuarioServico.autenticar`. Nenhuma outra rota publicada pede o token.
 - Chamada a um provedor de IA, geração de roteiro, geração automática de avisos e envio de notificação.
 - Alteração de modelo ou `db/esquema.sql` por causa da conta, das preferências, das viagens, dos destinos, das propostas, dos dias, das paradas, dos lugares, dos trajetos, das conversas, das mensagens, das gerações, das chamadas à IA, dos avisos do roteiro, das notificações ou das configurações da conta.

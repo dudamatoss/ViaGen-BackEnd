@@ -1,20 +1,30 @@
-"""Regras da conta. Não autentica e não abre outra sessão."""
+"""Regras da conta. O login confere a senha e emite o token. Não abre outra sessão."""
 
 import uuid
 from datetime import datetime, timezone
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.erros import Conflito, RecursoNaoEncontrado
-from app.esquemas.usuario import AtualizacaoDeUsuario, CadastroDeUsuario, UsuarioSaida
+from app.configuracao import Configuracao
+from app.erros import Conflito, CredenciaisInvalidas, RecursoNaoEncontrado
+from app.esquemas.usuario import (
+    AcessoSaida,
+    AtualizacaoDeUsuario,
+    CadastroDeUsuario,
+    CredenciaisDeAcesso,
+    UsuarioSaida,
+)
 from app.modelos.usuario import Usuario
 from app.repositorios.usuario import UsuarioRepository
-from app.senhas import proteger_senha
+from app.senhas import conferir_senha, proteger_senha
 from app.servicos.base import Servico
+from app.tokens import criar_token_de_acesso
+
+_hash_de_ausencia: str | None = None
 
 
 class UsuarioServico(Servico):
-    """Cadastro, consulta, atualização e exclusão da própria conta.
+    """Cadastro, login, consulta, atualização e exclusão da própria conta.
 
     A sessão chega pronta. O repositório é o `UsuarioRepository` dessa sessão.
     Gravação chama `concluir` uma vez. Leitura não grava. Não há listagem:
@@ -40,6 +50,28 @@ class UsuarioServico(Servico):
         await self._usuarios.adicionar(usuario)
         await self.concluir()
         return _saida(usuario)
+
+    async def autenticar(
+        self,
+        dados: CredenciaisDeAcesso,
+        configuracao: Configuracao,
+    ) -> AcessoSaida:
+        """Confere e-mail e senha e devolve o token. Não grava o token nem a sessão."""
+
+        _exigir_emissao_de_token(configuracao)
+        usuario = await self._usuarios.buscar_por_email(dados.email)
+        if usuario is None:
+            _ocupar_conferencia(dados.senha)
+            raise CredenciaisInvalidas()
+        if not conferir_senha(dados.senha, usuario.senha_protegida):
+            raise CredenciaisInvalidas()
+        token = criar_token_de_acesso(usuario.id, configuracao)
+        return AcessoSaida(
+            token_de_acesso=token,
+            tipo_do_token="Bearer",
+            expira_em=configuracao.viagen_jwt_minutos * 60,
+            usuario=_saida(usuario),
+        )
 
     async def buscar(
         self,
@@ -107,6 +139,21 @@ class UsuarioServico(Servico):
         if id_do_solicitante != identificador:
             return False
         return await self._usuarios.existe(identificador)
+
+
+def _exigir_emissao_de_token(configuracao: Configuracao) -> None:
+    """Descarta um token de prova. Segredo inutilizável falha antes da consulta."""
+
+    criar_token_de_acesso(uuid.UUID(int=0), configuracao)
+
+
+def _ocupar_conferencia(senha: str) -> None:
+    """Confere um hash descartável quando a conta não existe. O resultado não autentica."""
+
+    global _hash_de_ausencia
+    if _hash_de_ausencia is None:
+        _hash_de_ausencia = proteger_senha("ausencia-de-conta")
+    conferir_senha(senha, _hash_de_ausencia)
 
 
 def _exigir_a_propria_conta(id_do_solicitante: uuid.UUID, identificador: uuid.UUID) -> None:

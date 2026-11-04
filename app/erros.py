@@ -19,6 +19,7 @@ MENSAGEM_NAO_ENCONTRADO = "Recurso não encontrado."
 MENSAGEM_CONFLITO = "Os dados conflitam com uma regra já gravada."
 MENSAGEM_DEPENDENCIA = "Um serviço necessário está indisponível."
 MENSAGEM_NAO_AUTENTICADO = "Autenticação necessária."
+MENSAGEM_CREDENCIAIS_INVALIDAS = "Credenciais inválidas."
 
 _registro = logging.getLogger("viagen.erros")
 
@@ -84,6 +85,13 @@ class NaoAutenticado(Exception):
     """O token não identifica a conta. A resposta não leva o token nem a senha."""
 
     def __init__(self, mensagem: str = MENSAGEM_NAO_AUTENTICADO) -> None:
+        super().__init__(mensagem)
+
+
+class CredenciaisInvalidas(Exception):
+    """E-mail ou senha não conferem. A resposta não diz qual dos dois falhou."""
+
+    def __init__(self, mensagem: str = MENSAGEM_CREDENCIAIS_INVALIDAS) -> None:
         super().__init__(mensagem)
 
 
@@ -157,6 +165,10 @@ async def tratar_nao_autenticado(_pedido: Request, _erro: Exception) -> JSONResp
     return resposta_erro(401, "nao_autenticado", MENSAGEM_NAO_AUTENTICADO)
 
 
+async def tratar_credenciais_invalidas(_pedido: Request, _erro: Exception) -> JSONResponse:
+    return resposta_erro(401, "credenciais_invalidas", MENSAGEM_CREDENCIAIS_INVALIDAS)
+
+
 async def tratar_integridade(_pedido: Request, erro: Exception) -> JSONResponse:
     _registro.error("falha de integridade: %s", type(erro).__name__)
     return resposta_erro(409, "conflito", MENSAGEM_CONFLITO)
@@ -174,6 +186,7 @@ def registrar_tratadores(aplicacao: FastAPI) -> None:
     aplicacao.add_exception_handler(RecursoNaoEncontrado, tratar_nao_encontrado)
     aplicacao.add_exception_handler(Conflito, tratar_conflito)
     aplicacao.add_exception_handler(NaoAutenticado, tratar_nao_autenticado)
+    aplicacao.add_exception_handler(CredenciaisInvalidas, tratar_credenciais_invalidas)
     aplicacao.add_exception_handler(ConexaoIndisponivel, tratar_dependencia)
     aplicacao.add_exception_handler(psycopg.OperationalError, tratar_dependencia)
     aplicacao.add_exception_handler(OperationalError, tratar_dependencia)

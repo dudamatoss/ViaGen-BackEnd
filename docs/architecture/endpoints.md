@@ -2,7 +2,7 @@
 
 A composição está em `app/rotas/`. `criar_aplicacao`, em `app/main.py`, chama `incluir_rotas`. Cada módulo registra as próprias rotas. O arquivo principal não declara operação.
 
-As operações publicadas são `GET /health`, `POST /usuarios`, `POST /auth/registrar` e o catálogo em `/lugares`. A saúde não abre sessão e não consulta o banco. O cadastro da conta está em `conta.py` e chama `UsuarioServico.cadastrar`. O catálogo está em `lugar.py` e chama `LugarServico`. Os outros módulos reservam o domínio e a tag do OpenAPI. A próxima rota de negócio entra no módulo do domínio, quando essa rota for autorizada.
+As operações publicadas são `GET /health`, `POST /usuarios`, `POST /auth/registrar`, `POST /auth/login` e o catálogo em `/lugares`. A saúde não abre sessão e não consulta o banco. O cadastro da conta está em `conta.py` e chama `UsuarioServico.cadastrar`. O login está no mesmo módulo e chama `UsuarioServico.autenticar`. O catálogo está em `lugar.py` e chama `LugarServico`. Os outros módulos reservam o domínio e a tag do OpenAPI. A próxima rota de negócio entra no módulo do domínio, quando essa rota for autorizada.
 
 Não há prefixo `/v1`. As rotas existentes não usam versão.
 
@@ -13,7 +13,7 @@ Um módulo por domínio, não um arquivo vazio por entidade. Entidades do mesmo 
 | Módulo | Tag | O que reúne | Situação |
 | --- | --- | --- | --- |
 | `saude.py` | — | `GET /health` | publicada |
-| `conta.py` | Conta | usuário, preferência, notificação e configuração da conta | `POST /usuarios` e `POST /auth/registrar` |
+| `conta.py` | Conta | usuário, preferência, notificação e configuração da conta | `POST /usuarios`, `POST /auth/registrar` e `POST /auth/login` |
 | `viagem.py` | Viagem | viagem, destino, proposta, dia, parada e trajeto | sem rota |
 | `lugar.py` | Lugar | catálogo de lugares | `GET` e `POST /lugares`, `GET` e `DELETE /lugares/{identificador}` |
 | `assistente.py` | Assistente | conversa, mensagem, geração, chamada à IA e aviso de roteiro | sem rota |
@@ -79,6 +79,7 @@ O corpo e os códigos continuam em [validacao-e-erros.md](../validacao-e-erros.m
 | Banco indisponível | 503 | `dependencia_indisponivel` |
 | Falha inesperada | 500 | `erro_interno` |
 | Token ausente ou inválido | 401 | `nao_autenticado` |
+| E-mail ou senha de login não conferem | 401 | `credenciais_invalidas` |
 
 `GET /health` responde `200` com `{"status": "ok"}`. Com `VIAGEN_AMBIENTE=local`, `/docs` e `/openapi.json` ficam publicados. Fora desse ambiente, os dois respondem `404`.
 
@@ -97,6 +98,14 @@ Consulta, alteração e exclusão continuam sem rota. `buscar`, `buscar_por_emai
 Há um segundo limite na alteração. `AtualizacaoDeUsuario` é parcial: campo ausente fica de fora de `campos_informados`. `UsuarioServico.atualizar` ainda copia todos os atributos do objeto, e o ausente chega como `None`. Um `PATCH` publicado apagaria nome, e-mail ou perfil omitidos. O serviço permanece como está até essa leitura ser autorizada.
 
 Não há listagem. `UsuarioServico` não oferece lista, e o repositório que lista devolve a linha com o hash.
+
+`POST /auth/login` autentica a conta. O corpo é `CredenciaisDeAcesso`, com `email` e `senha`. O sucesso é `200` com `AcessoSaida`. O roteador chama `UsuarioServico.autenticar` e entrega a `Configuracao` já carregada no estado da aplicação. O serviço busca a linha com `UsuarioRepository.buscar_por_email`, confere a senha com `conferir_senha` e assina o token com `criar_token_de_acesso`.
+
+A resposta traz `token_de_acesso`, `tipo_do_token` com o valor `Bearer`, `expira_em` em segundos e `usuario` no formato de `UsuarioSaida`. `senha` e `senha_protegida` ficam de fora. O token leva `sub` com o id da conta, `iat` e `exp`. Não leva e-mail nem senha. O prazo é `VIAGEN_JWT_MINUTOS`. O algoritmo é `HS256` e o segredo é `VIAGEN_JWT_SEGREDO`. O login não chama `concluir` e não grava o token.
+
+E-mail fora do formato, senha com menos de 8 caracteres, campo ausente ou campo desconhecido responde `422` com `dados_invalidos`. A mensagem não devolve o valor recebido.
+
+E-mail desconhecido e senha que não confere sobem como `CredenciaisInvalidas`. Os dois respondem `401` com o código `credenciais_invalidas` e a frase `Credenciais inválidas.` A frase não diz se o e-mail existe. Se o segredo não puder assinar, a falha ocorre antes da consulta e a resposta é `500`. Falha de banco na leitura responde `503`. Outra falha inesperada responde `500`. O roteador não monta esses corpos.
 
 ## Preferências
 
@@ -383,7 +392,7 @@ A listagem usa a página de 1 a 100, padrão 20, por `data_criacao` e, no empate
 
 ## Fora desta etapa
 
-- Consulta, alteração e exclusão de usuário, e todas as rotas de preferência, viagem, destino, proposta, dia do roteiro, parada, trajeto, conversa, mensagem, geração, chamada à IA, aviso de roteiro, notificação e configuração, até a autenticação entregar `id_do_solicitante`. A alteração desses recursos também espera o serviço gravar só `campos_informados`.
+- Consulta, alteração e exclusão de usuário, e todas as rotas de preferência, viagem, destino, proposta, dia do roteiro, parada, trajeto, conversa, mensagem, geração, chamada à IA, aviso de roteiro, notificação e configuração. `POST /auth/login` emite o token, e nenhuma dessas rotas declara `obter_id_do_solicitante`. A alteração desses recursos também espera o serviço gravar só `campos_informados`.
 - Alteração do lugar, até `LugarServico.atualizar` gravar só `campos_informados`.
-- Login e troca de senha. A dependência do token existe e nenhuma rota publicada a usa.
+- Troca de senha, refresh token, logout e login social. `POST /auth/login` emite o token de acesso. A dependência do token existe e nenhuma outra rota publicada a usa.
 - Alterar model, repositório, esquema físico ou frontend.

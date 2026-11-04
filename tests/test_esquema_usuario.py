@@ -4,7 +4,13 @@ from datetime import datetime, timezone
 import pytest
 from pydantic import ValidationError
 
-from app.esquemas.usuario import AtualizacaoDeUsuario, CadastroDeUsuario, UsuarioSaida
+from app.esquemas.usuario import (
+    AcessoSaida,
+    AtualizacaoDeUsuario,
+    CadastroDeUsuario,
+    CredenciaisDeAcesso,
+    UsuarioSaida,
+)
 
 _ID = uuid.UUID("6b9c1c2e-8f4a-4d1e-9a3b-1c2d3e4f5a6b")
 _INSTANTE = datetime(2026, 11, 3, 19, 0, tzinfo=timezone.utc)
@@ -194,6 +200,84 @@ def test_saida_serializa_os_instantes_e_omite_senha_e_hash():
     with pytest.raises(ValidationError) as extra:
         UsuarioSaida.model_validate({**corpo, "senha": "uma-frase-de-exemplo"})
     assert _tipo(extra.value) == "extra_forbidden"
+
+
+def test_credenciais_aceitam_email_e_senha_e_recusam_o_resto():
+    pedido = CredenciaisDeAcesso.model_validate(
+        {
+            "email": "  Pessoa@Exemplo.com  ",
+            "senha": "  uma-frase-de-exemplo  ",
+        }
+    )
+
+    assert pedido.email == "Pessoa@Exemplo.com"
+    assert pedido.senha == "uma-frase-de-exemplo"
+
+    with pytest.raises(ValidationError) as curta:
+        CredenciaisDeAcesso.model_validate(
+            {"email": "pessoa@exemplo.com", "senha": "1234567"}
+        )
+    assert _tipo(curta.value) == "string_too_short"
+    assert "1234567" not in curta.value.errors()[0]["msg"]
+
+    endereco = "pessoa-sem-arroba"
+    with pytest.raises(ValidationError) as email:
+        CredenciaisDeAcesso.model_validate(
+            {"email": endereco, "senha": "uma-frase-de-exemplo"}
+        )
+    assert _tipo(email.value) == "value_error"
+    assert endereco not in email.value.errors()[0]["msg"]
+
+    with pytest.raises(ValidationError) as extra:
+        CredenciaisDeAcesso.model_validate(
+            {
+                "email": "pessoa@exemplo.com",
+                "senha": "uma-frase-de-exemplo",
+                "senha_protegida": "scrypt$sal$derivado",
+            }
+        )
+    assert _tipo(extra.value) == "extra_forbidden"
+
+
+def test_acesso_devolve_o_token_e_omite_senha_e_hash():
+    assert "senha" not in AcessoSaida.model_fields
+    assert "senha_protegida" not in AcessoSaida.model_fields
+
+    usuario = UsuarioSaida(
+        id=_ID,
+        nome_completo="Pessoa de exemplo",
+        email="pessoa@exemplo.com",
+        telefone=None,
+        pais_onde_mora="Brasil",
+        caminho_da_foto=None,
+        data_aceite_termos=_INSTANTE,
+        data_criacao=_INSTANTE,
+        data_atualizacao=_INSTANTE,
+    )
+    acesso = AcessoSaida(
+        token_de_acesso="token-de-teste",
+        expira_em=1800,
+        usuario=usuario,
+    )
+    corpo = acesso.para_json()
+
+    assert acesso.tipo_do_token == "Bearer"
+    assert corpo["token_de_acesso"] == "token-de-teste"
+    assert corpo["tipo_do_token"] == "Bearer"
+    assert corpo["expira_em"] == 1800
+    assert corpo["usuario"]["id"] == "6b9c1c2e-8f4a-4d1e-9a3b-1c2d3e4f5a6b"
+    assert "senha" not in corpo
+    assert "senha_protegida" not in corpo
+    assert "senha" not in corpo["usuario"]
+    assert "senha_protegida" not in corpo["usuario"]
+
+    with pytest.raises(ValidationError) as extra:
+        AcessoSaida.model_validate({**corpo, "senha": "uma-frase-de-exemplo"})
+    assert _tipo(extra.value) == "extra_forbidden"
+
+    with pytest.raises(ValidationError) as prazo:
+        AcessoSaida.model_validate({**corpo, "expira_em": 0})
+    assert _tipo(prazo.value) == "greater_than"
 
 
 def test_instante_sem_fuso_e_rejeitado():

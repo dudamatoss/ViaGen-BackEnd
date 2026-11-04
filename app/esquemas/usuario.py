@@ -1,17 +1,19 @@
 """Contratos da conta.
 
-Cadastro, atualização e saída são classes distintas. A senha digitada só
-entra no cadastro. O hash não entra em contrato nenhum. Unicidade do e-mail
-e posse da conta ficam no serviço.
+Cadastro, atualização, login e saída são classes distintas. A senha digitada
+entra no cadastro e no login. O hash não entra em contrato nenhum. Unicidade
+do e-mail e posse da conta ficam no serviço.
 """
 
 import re
+from typing import Literal
 
 from pydantic import Field, field_validator
 from pydantic_core import PydanticCustomError
 
 from app.esquemas.base import EsquemaAtualizacao, EsquemaCadastro, EsquemaSaida
 from app.esquemas.tipos import Identificador, Instante, TextoOpcional
+from app.validacao import ModeloApi
 
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
@@ -127,3 +129,41 @@ class UsuarioSaida(EsquemaSaida):
     data_aceite_termos: Instante
     data_criacao: Instante
     data_atualizacao: Instante
+
+
+class CredenciaisDeAcesso(ModeloApi):
+    """E-mail e senha para entrar. O hash não entra neste corpo."""
+
+    email: str = Field(
+        description="E-mail da conta. A comparação sem maiúsculas fica no serviço.",
+        examples=["pessoa@exemplo.com"],
+    )
+    senha: str = Field(
+        min_length=8,
+        description="Senha digitada, com ao menos 8 caracteres. Não volta na resposta.",
+        examples=["uma-frase-de-exemplo"],
+    )
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def _formato_do_email(cls, valor: object) -> object:
+        return _email(valor)
+
+
+class AcessoSaida(EsquemaSaida):
+    """Token de acesso e os dados públicos da conta. Sem senha e sem hash."""
+
+    token_de_acesso: str = Field(
+        min_length=1,
+        description="JWT de acesso. O cliente o envia no esquema Bearer.",
+    )
+    tipo_do_token: Literal["Bearer"] = Field(
+        default="Bearer",
+        description="Esquema do cabeçalho Authorization.",
+    )
+    expira_em: int = Field(
+        gt=0,
+        description="Segundos até o token expirar.",
+        examples=[1800],
+    )
+    usuario: UsuarioSaida
