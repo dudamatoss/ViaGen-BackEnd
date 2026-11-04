@@ -169,6 +169,20 @@ def test_registro_reune_saude_e_os_quatro_dominios():
             "/viagens/{id_da_viagem}/geracoes/{id_da_geracao}/chamadas-ia/{id_da_chamada}",
             {"GET"},
         ),
+        ("/viagens/{id_da_viagem}/propostas/{id_da_proposta}/avisos", {"POST"}),
+        ("/viagens/{id_da_viagem}/propostas/{id_da_proposta}/avisos", {"GET"}),
+        (
+            "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/avisos/{id_do_aviso}",
+            {"GET"},
+        ),
+        (
+            "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/avisos/{id_do_aviso}",
+            {"PATCH"},
+        ),
+        (
+            "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/avisos/{id_do_aviso}",
+            {"DELETE"},
+        ),
     ]
 
 
@@ -226,6 +240,8 @@ def test_aplicacao_publica_saude_cadastro_e_documentacao_local():
         "/viagens/{id_da_viagem}/geracoes/{id_da_geracao}",
         "/viagens/{id_da_viagem}/geracoes/{id_da_geracao}/chamadas-ia",
         "/viagens/{id_da_viagem}/geracoes/{id_da_geracao}/chamadas-ia/{id_da_chamada}",
+        "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/avisos",
+        "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/avisos/{id_do_aviso}",
     }
     assert documento["paths"]["/health"]["get"]["responses"]["200"]
     assert documento["paths"]["/usuarios"]["post"]["responses"]["201"]

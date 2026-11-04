@@ -428,7 +428,8 @@ def test_chamada_propria_nao_escolhe_aviso_nem_geracao_alheia(monkeypatch):
     assert aviso.status_code == 422
     assert str(_AVISO) not in aviso.text
     assert solta.status_code == 404
-    assert aviso_solto.status_code == 404
+    assert aviso_solto.status_code == 422
+    assert str(_CHAMADA) not in aviso_solto.text
     assert isinstance(chamadas.cadastrar.await_args.args[3], CadastroDeChamadaIA)
     assert chamadas.cadastrar.await_args.args[:3] == (_CONTA, _VIAGEM, _GERACAO)
     assert chamadas.buscar.await_args.args == (_CONTA, _VIAGEM, _GERACAO, _CHAMADA)

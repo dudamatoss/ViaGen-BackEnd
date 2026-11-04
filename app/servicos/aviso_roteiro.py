@@ -107,14 +107,15 @@ class AvisoRoteiroServico(Servico):
         aviso = await self._avisos.buscar_da_proposta(id_do_aviso, id_da_proposta)
         if aviso is None:
             raise RecursoNaoEncontrado()
-        await self._exigir_chamada_da_viagem(id_da_viagem, dados.id_chamada)
-        await self._exigir_parada_da_proposta(id_da_proposta, dados.id_parada)
-        aviso.conferencia = dados.conferencia
-        aviso.decisao = dados.decisao
-        aviso.problema = dados.problema
-        aviso.mensagem = dados.mensagem
-        aviso.id_chamada = dados.id_chamada
-        aviso.id_parada = dados.id_parada
+        id_chamada = dados.id_chamada if dados.foi_informado("id_chamada") else aviso.id_chamada
+        id_parada = dados.id_parada if dados.foi_informado("id_parada") else aviso.id_parada
+        await self._exigir_chamada_da_viagem(id_da_viagem, id_chamada)
+        await self._exigir_parada_da_proposta(id_da_proposta, id_parada)
+        alteracoes = dados.campos_informados()
+        if not alteracoes:
+            return _saida(aviso)
+        for campo, valor in alteracoes.items():
+            setattr(aviso, campo, valor)
         await self._avisos.atualizar(aviso)
         await self.concluir()
         return _saida(aviso)

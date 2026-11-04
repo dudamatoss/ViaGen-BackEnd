@@ -1,14 +1,19 @@
 """Rotas do assistente da viagem autenticada.
 
-Conversa, mensagem, geração e chamada à IA exigem o token. O id de quem
-pede sai de `obter_usuario_atual`. Os UUIDs do caminho são alvos. A posse
-percorre a viagem no serviço. O aviso de roteiro continua sem rota.
+Conversa, mensagem, geração, chamada à IA e aviso de roteiro exigem o
+token. O id de quem pede sai de `obter_usuario_atual`. Os UUIDs do caminho
+são alvos. A posse percorre a viagem no serviço.
 """
 
 from fastapi import APIRouter, Depends
 
 from app.autenticacao import obter_usuario_atual
 from app.erros import MENSAGEM_CONFLITO, MENSAGEM_NAO_AUTENTICADO, MENSAGEM_NAO_ENCONTRADO
+from app.esquemas.aviso_roteiro import (
+    AtualizacaoDeAvisoRoteiro,
+    AvisoRoteiroSaida,
+    CadastroDeAvisoRoteiro,
+)
 from app.esquemas.chamada_ia import CadastroDeChamadaIA, ChamadaIASaida
 from app.esquemas.conversa import ConversaSaida
 from app.esquemas.geracao import CadastroDeGeracao, GeracaoSaida
@@ -16,6 +21,7 @@ from app.esquemas.mensagem import CadastroDeMensagem, MensagemSaida
 from app.esquemas.tipos import Identificador
 from app.esquemas.usuario import UsuarioSaida
 from app.rotas.dependencias import Pagina, paginacao
+from app.servicos.aviso_roteiro import AvisoRoteiroServico
 from app.servicos.base import dependencia_do_servico
 from app.servicos.chamada_ia import ChamadaIAServico
 from app.servicos.conversa import ConversaServico
@@ -27,6 +33,7 @@ obter_servico_de_conversa = dependencia_do_servico(ConversaServico)
 obter_servico_de_mensagem = dependencia_do_servico(MensagemServico)
 obter_servico_de_geracao = dependencia_do_servico(GeracaoServico)
 obter_servico_de_chamada = dependencia_do_servico(ChamadaIAServico)
+obter_servico_de_aviso = dependencia_do_servico(AvisoRoteiroServico)
 
 _EXEMPLO_AUSENTE = {"codigo": "nao_encontrado", "mensagem": MENSAGEM_NAO_ENCONTRADO}
 _EXEMPLO_CONFLITO = {"codigo": "conflito", "mensagem": MENSAGEM_CONFLITO}
@@ -301,3 +308,107 @@ async def consultar_chamada(
     """Lê a chamada quando a geração é da viagem do token."""
 
     return await servico.buscar(usuario.id, id_da_viagem, id_da_geracao, id_da_chamada)
+
+
+@roteador.post(
+    "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/avisos",
+    status_code=201,
+    response_model=AvisoRoteiroSaida,
+    summary="Cadastrar aviso da própria proposta",
+    responses=_RESPOSTAS_DE_AUSENCIA,
+)
+async def cadastrar_aviso(
+    id_da_viagem: Identificador,
+    id_da_proposta: Identificador,
+    dados: CadastroDeAvisoRoteiro,
+    usuario: UsuarioSaida = Depends(obter_usuario_atual),
+    servico: AvisoRoteiroServico = Depends(obter_servico_de_aviso),
+) -> AvisoRoteiroSaida:
+    """Grava o aviso quando a proposta é da viagem do token."""
+
+    return await servico.cadastrar(usuario.id, id_da_viagem, id_da_proposta, dados)
+
+
+@roteador.get(
+    "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/avisos",
+    response_model=list[AvisoRoteiroSaida],
+    summary="Listar avisos da própria proposta",
+    responses=_RESPOSTAS_DE_AUSENCIA,
+)
+async def listar_avisos(
+    id_da_viagem: Identificador,
+    id_da_proposta: Identificador,
+    usuario: UsuarioSaida = Depends(obter_usuario_atual),
+    pagina: Pagina = Depends(paginacao),
+    servico: AvisoRoteiroServico = Depends(obter_servico_de_aviso),
+) -> list[AvisoRoteiroSaida]:
+    """Devolve a página de avisos da proposta da viagem do token."""
+
+    return await servico.listar(
+        usuario.id,
+        id_da_viagem,
+        id_da_proposta,
+        limite=pagina.limite,
+        deslocamento=pagina.deslocamento,
+    )
+
+
+@roteador.get(
+    "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/avisos/{id_do_aviso}",
+    response_model=AvisoRoteiroSaida,
+    summary="Consultar aviso da própria proposta",
+    responses=_RESPOSTAS_DE_AUSENCIA,
+)
+async def consultar_aviso(
+    id_da_viagem: Identificador,
+    id_da_proposta: Identificador,
+    id_do_aviso: Identificador,
+    usuario: UsuarioSaida = Depends(obter_usuario_atual),
+    servico: AvisoRoteiroServico = Depends(obter_servico_de_aviso),
+) -> AvisoRoteiroSaida:
+    """Lê o aviso quando a proposta é da viagem do token."""
+
+    return await servico.buscar(usuario.id, id_da_viagem, id_da_proposta, id_do_aviso)
+
+
+@roteador.patch(
+    "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/avisos/{id_do_aviso}",
+    response_model=AvisoRoteiroSaida,
+    summary="Alterar aviso da própria proposta",
+    responses=_RESPOSTAS_DE_AUSENCIA,
+)
+async def atualizar_aviso(
+    id_da_viagem: Identificador,
+    id_da_proposta: Identificador,
+    id_do_aviso: Identificador,
+    dados: AtualizacaoDeAvisoRoteiro,
+    usuario: UsuarioSaida = Depends(obter_usuario_atual),
+    servico: AvisoRoteiroServico = Depends(obter_servico_de_aviso),
+) -> AvisoRoteiroSaida:
+    """Grava os campos enviados. Chamada e parada precisam continuar na viagem."""
+
+    return await servico.atualizar(
+        usuario.id,
+        id_da_viagem,
+        id_da_proposta,
+        id_do_aviso,
+        dados,
+    )
+
+
+@roteador.delete(
+    "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/avisos/{id_do_aviso}",
+    status_code=204,
+    summary="Excluir aviso da própria proposta",
+    responses=_RESPOSTAS_DE_AUSENCIA,
+)
+async def excluir_aviso(
+    id_da_viagem: Identificador,
+    id_da_proposta: Identificador,
+    id_do_aviso: Identificador,
+    usuario: UsuarioSaida = Depends(obter_usuario_atual),
+    servico: AvisoRoteiroServico = Depends(obter_servico_de_aviso),
+) -> None:
+    """Apaga o aviso da proposta da viagem do token."""
+
+    await servico.excluir(usuario.id, id_da_viagem, id_da_proposta, id_do_aviso)

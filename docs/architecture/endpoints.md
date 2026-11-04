@@ -2,7 +2,7 @@
 
 A composição está em `app/rotas/`. `criar_aplicacao`, em `app/main.py`, chama `incluir_rotas`. Cada módulo registra as próprias rotas. O arquivo principal não declara operação.
 
-As operações publicadas são `GET /health`, `POST /usuarios`, `POST /auth/registrar`, `POST /auth/login`, `GET /auth/me`, a própria conta em `/usuarios/{identificador}`, o planejamento em `/viagens` (viagem, destino, proposta, dia, parada e trajeto), o catálogo em `/lugares` e o assistente em `/viagens` (conversa, mensagem, geração e chamada à IA). A saúde não abre sessão e não consulta o banco. O cadastro da conta está em `conta.py` e chama `UsuarioServico.cadastrar`. O login está no mesmo módulo e chama `UsuarioServico.autenticar`. A leitura da conta autenticada, os dados da própria conta, o planejamento, o catálogo e o assistente chamam `obter_usuario_atual`. O aviso de roteiro reserva o lugar no módulo do assistente e continua sem rota.
+As operações publicadas são `GET /health`, `POST /usuarios`, `POST /auth/registrar`, `POST /auth/login`, `GET /auth/me`, a própria conta em `/usuarios/{identificador}`, o planejamento em `/viagens` (viagem, destino, proposta, dia, parada e trajeto), o catálogo em `/lugares` e o assistente em `/viagens` (conversa, mensagem, geração, chamada à IA e aviso de roteiro). A saúde não abre sessão e não consulta o banco. O cadastro da conta está em `conta.py` e chama `UsuarioServico.cadastrar`. O login está no mesmo módulo e chama `UsuarioServico.autenticar`. A leitura da conta autenticada, os dados da própria conta, o planejamento, o catálogo e o assistente chamam `obter_usuario_atual`.
 
 Não há prefixo `/v1`. As rotas existentes não usam versão.
 
@@ -16,7 +16,7 @@ Um módulo por domínio, não um arquivo vazio por entidade. Entidades do mesmo 
 | `conta.py` | Conta | usuário, preferência, notificação e configuração da conta | cadastro, login, `GET /auth/me` e a própria conta em `/usuarios/{identificador}` |
 | `viagem.py` | Viagem | viagem, destino, proposta, dia, parada e trajeto | publicadas; o trajeto fica no dia da proposta |
 | `lugar.py` | Lugar | catálogo de lugares | `GET` e `POST /lugares`, `GET` e `DELETE /lugares/{identificador}`; exigem token |
-| `assistente.py` | Assistente | conversa, mensagem, geração, chamada à IA e aviso de roteiro | conversa, mensagem, geração e chamada publicadas; aviso sem rota |
+| `assistente.py` | Assistente | conversa, mensagem, geração, chamada à IA e aviso de roteiro | publicadas; o aviso fica na proposta |
 
 O trajeto liga paradas, então fica com a viagem. O lugar é o catálogo compartilhado e não tem dono. O aviso é resultado da validação do assistente, então fica com o assistente, mesmo apontando para proposta e parada.
 
@@ -36,7 +36,9 @@ Duas dependências de serviço no mesmo pedido recebem a mesma sessão: o FastAP
 
 `paginacao` devolve `Pagina`. O padrão da query é 20 linhas e deslocamento 0. O intervalo continua 1 a 100 e deslocamento a partir de 0, o mesmo de `LimiteDePagina` e `Deslocamento`. Fora dele, a resposta é `422`.
 
-`GET /auth/me`, as rotas da própria conta, as rotas de planejamento, o catálogo de lugares e as rotas de conversa, mensagem, geração e chamada à IA declaram `obter_usuario_atual`. Essa dependência chama `obter_id_do_solicitante` e, só com o token aceito, `UsuarioServico.buscar_autenticado`. `id_do_solicitante` não entra no corpo, na query nem no caminho. O UUID do caminho é o alvo. Quem pede é o id do token. O catálogo não recebe esse id: o lugar não tem dono. O aviso de roteiro continua sem publicação.
+Fora `GET /health`, `POST /usuarios`, `POST /auth/registrar` e `POST /auth/login`, toda operação publicada declara `obter_usuario_atual`. Essa dependência chama `obter_id_do_solicitante` e, só com o token aceito, `UsuarioServico.buscar_autenticado`. `id_do_solicitante` não entra no corpo, na query nem no caminho. O UUID do caminho é o alvo. Quem pede é o id do token. O catálogo não recebe esse id: o lugar não tem dono. Conta alheia ou elo quebrado na cadeia responde `404` com `nao_encontrado`, o mesmo corpo de recurso inexistente. Token ausente, inválido ou expirado responde `401` com `WWW-Authenticate: Bearer`.
+
+A varredura das rotas publicadas está em `tests/test_auditoria_autorizacao.py`. O isolamento por dois usuários está em `tests/test_rotas_conta.py`, `tests/test_rotas_planejamento.py`, `tests/test_rotas_lugar.py`, `tests/test_rotas_trajeto.py`, `tests/test_rotas_assistente.py` e `tests/test_rotas_aviso.py`. Token ausente, inválido ou expirado também é coberto nessa varredura e em `tests/test_rotas_login.py` e `tests/test_rotas_me.py`.
 
 ## O que o roteador faz
 
@@ -370,19 +372,21 @@ A listagem usa a página de 1 a 100, padrão 20, por `data_inicio` e, no empate,
 
 ## Aviso de roteiro
 
-Nenhuma rota de aviso está publicada. `cadastrar`, `listar`, `buscar`, `atualizar` e `excluir` pedem `id_do_solicitante`, `id_da_viagem` e `id_da_proposta`. Não há dependência de autenticação, e o identificador de quem pede não entra no corpo, na query nem no caminho. Um caminho só com a proposta, ou só com o aviso, não tem método correspondente: a cadeia é aviso, proposta, viagem e conta.
+As rotas ficam em `assistente.py` e declaram `obter_usuario_atual`. `cadastrar`, `listar`, `buscar`, `atualizar` e `excluir` recebem o id do token, a viagem e a proposta do caminho. O identificador de quem pede não entra no corpo, na query nem no caminho. Um caminho só com o aviso não existe: a cadeia é aviso, proposta, viagem e conta.
 
-O serviço já define o que a rota fará quando a autenticação existir. O cadastro grava o aviso na proposta. Não gera o aviso, não confere o roteiro, não consulta o provedor e não muda `status_exibicao` da proposta. `id_chamada` e `id_parada` são opcionais e não ganham rota própria.
+O cadastro grava o aviso na proposta. Não gera o aviso, não confere o roteiro, não consulta o provedor e não muda `status_exibicao` da proposta. `id_chamada` e `id_parada` são opcionais.
 
-| Operação no serviço | Quando a rota existir | Sucesso | Ausência |
+| Operação no serviço | Rota | Sucesso | Ausência |
 | --- | --- | --- | --- |
 | `cadastrar` | `POST /viagens/{id_da_viagem}/propostas/{id_da_proposta}/avisos` | `201` e `AvisoRoteiroSaida` | Proposta de outra conta ou de outra viagem: `404`. Chamada ou parada fora dessa viagem: `404` |
 | `listar` | `GET` no mesmo caminho, com `limite` e `deslocamento` | `200` e uma lista de `AvisoRoteiroSaida` | Proposta ausente: `404`. Proposta sem aviso: lista vazia |
 | `buscar` | `GET` no mesmo caminho com `/{id_do_aviso}` | `200` e `AvisoRoteiroSaida` | Aviso de outra proposta: `404` |
+| `atualizar` | `PATCH` no caminho do aviso | `200` e `AvisoRoteiroSaida` | Aviso, chamada ou parada fora da cadeia: `404` |
+| `excluir` | `DELETE` no caminho do aviso | `204` sem corpo | Aviso de outra proposta ou de outra conta: `404` |
 
-A listagem usa a página de 1 a 100, padrão 20, por `data_criacao` e, no empate, `id`. `conferencia` aceita `formato`, `coerencia_com_o_pedido`, `lugar`, `horario` e `trajeto`. `decisao` aceita `nao_mostrar` e `mostrar_com_aviso`. `problema` é um nome curto de até 64 caracteres em minúsculas, dígitos e `_`. A data de criação fica com o banco. Falha inesperada responde `500`.
+A listagem usa a página de 1 a 100, padrão 20, por `data_criacao` e, no empate, `id`. `conferencia` aceita `formato`, `coerencia_com_o_pedido`, `lugar`, `horario` e `trajeto`. `decisao` aceita `nao_mostrar` e `mostrar_com_aviso`. `problema` é um nome curto de até 64 caracteres em minúsculas, dígitos e `_`. A data de criação fica com o banco. Falha inesperada responde `500`. Token ausente ou inválido responde `401`.
 
-`atualizar` e `excluir` existem no serviço. Esta etapa não reserva rota para eles. A alteração copia conferência, decisão, problema, mensagem e os dois vínculos, e o ausente chega como `None`, embora `AtualizacaoDeAvisoRoteiro` diga que o ausente conserva o valor. Proposta e `data_criacao` permanecem. A exclusão apaga só o aviso. A proposta, a chamada e a parada permanecem.
+`AtualizacaoDeAvisoRoteiro` é parcial. `AvisoRoteiroServico.atualizar` grava só `campos_informados`. Campo ausente conserva o valor. Chamada ou parada omitida permanece a já gravada e é conferida de novo na viagem. Nulo no vínculo apaga. Proposta e `data_criacao` não entram no corpo. A exclusão apaga só o aviso. A proposta, a chamada e a parada permanecem.
 
 ## Como acrescentar uma rota
 
@@ -397,7 +401,7 @@ A listagem usa a página de 1 a 100, padrão 20, por `data_criacao` e, no empate
 
 - Exclusão da conta e `buscar_por_email`. Consulta e alteração do próprio perfil, das preferências, dos avisos e da configuração já estão publicadas e declaram `obter_usuario_atual`.
 - Alteração e exclusão de mensagem, geração e chamada à IA, até esses serviços gravarem só `campos_informados`. Consulta, cadastro e a exclusão da conversa já estão publicados e declaram `obter_usuario_atual`.
-- Rotas de aviso de roteiro. Viagem, destino, proposta, dia, parada e trajeto já estão publicados e declaram `obter_usuario_atual`.
+- Viagem, destino, proposta, dia, parada, trajeto e aviso de roteiro já estão publicados e declaram `obter_usuario_atual`.
 - Alteração do lugar, até `LugarServico.atualizar` gravar só `campos_informados`. O catálogo autenticado já publica cadastro, listagem, consulta e exclusão.
 - Troca de senha, refresh token, logout, login social e papéis de acesso. `POST /auth/login` emite o token. `GET /auth/me` lê a conta desse token.
 - Alterar model, repositório, esquema físico ou frontend.

@@ -331,9 +331,12 @@ def test_atualizar_troca_os_campos_e_preserva_proposta_e_data():
         servico, sessao, viagens, _propostas, geracoes, chamadas, dias, paradas, avisos = _servico()
         chamada = uuid.uuid4()
         atual = _aviso(id_chamada=uuid.uuid4(), id_parada=uuid.uuid4())
+        parada = atual.id_parada
         avisos.buscar_da_proposta.return_value = atual
         geracoes.listar.return_value = [SimpleNamespace(id=uuid.uuid4())]
         chamadas.pertence_a_geracao.return_value = True
+        dias.listar.return_value = [SimpleNamespace(id=uuid.uuid4())]
+        paradas.pertence_ao_dia.return_value = True
 
         saida = await servico.atualizar(
             uuid.uuid4(),
@@ -348,10 +351,9 @@ def test_atualizar_troca_os_campos_e_preserva_proposta_e_data():
         assert atual.problema == "fora_do_horario"
         assert atual.mensagem == "A visita fica fora do horário."
         assert atual.id_chamada == chamada
-        assert atual.id_parada is None
+        assert atual.id_parada == parada
         assert atual.id_proposta == saida.id_proposta
         assert atual.data_criacao == _agora()
-        dias.listar.assert_not_called()
         sessao.commit.assert_awaited_once()
 
         await servico.atualizar(
@@ -361,7 +363,8 @@ def test_atualizar_troca_os_campos_e_preserva_proposta_e_data():
             atual.id,
             _atualizacao(),
         )
-        assert atual.id_chamada is None
+        assert atual.id_chamada == chamada
+        assert atual.id_parada == parada
         assert atual.id_proposta == saida.id_proposta
         assert atual.data_criacao == _agora()
         assert sessao.commit.await_count == 2
