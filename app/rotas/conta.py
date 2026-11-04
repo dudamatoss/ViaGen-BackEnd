@@ -1,10 +1,46 @@
 """Rotas da conta.
 
 Agrupa usuário, preferência, notificação e configuração. O prefixo de cada
-recurso entra com a primeira rota autorizada. Este módulo ainda não publica
-operação.
+recurso entra com a primeira rota autorizada. A conta publica o cadastro.
+Consulta, alteração e exclusão continuam sem rota: o serviço exige o id de
+quem pede, e esse id só pode vir da autenticação.
 """
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
+
+from app.esquemas.usuario import CadastroDeUsuario, UsuarioSaida
+from app.servicos.base import dependencia_do_servico
+from app.servicos.usuario import UsuarioServico
 
 roteador = APIRouter(tags=["Conta"])
+obter_servico_de_usuario = dependencia_do_servico(UsuarioServico)
+
+
+@roteador.post(
+    "/usuarios",
+    status_code=201,
+    response_model=UsuarioSaida,
+    summary="Cadastrar usuário",
+    responses={
+        409: {
+            "description": (
+                "O e-mail já está cadastrado ou a gravação viola uma regra já existente."
+            ),
+            "content": {
+                "application/json": {
+                    "example": {
+                        "codigo": "conflito",
+                        "mensagem": "Os dados conflitam com uma regra já gravada.",
+                    }
+                }
+            },
+        },
+    },
+)
+async def cadastrar_usuario(
+    dados: CadastroDeUsuario,
+    servico: UsuarioServico = Depends(obter_servico_de_usuario),
+) -> UsuarioSaida:
+    """Abre a conta. A resposta traz o cadastro criado, sem senha e sem hash."""
+
+    return await servico.cadastrar(dados)

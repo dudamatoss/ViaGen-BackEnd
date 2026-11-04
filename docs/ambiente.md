@@ -59,7 +59,7 @@ source .venv/bin/activate
 uvicorn app.main:criar_aplicacao --factory --reload
 ```
 
-Com `VIAGEN_AMBIENTE=local`, a documentação automática fica em <http://127.0.0.1:8000/docs>. Fora desse ambiente, `/docs` e `/openapi.json` não são publicados. A rota técnica é <http://127.0.0.1:8000/health> e responde `{"status": "ok"}`. A composição das rotas está em `app/rotas/`.
+Com `VIAGEN_AMBIENTE=local`, a documentação automática fica em <http://127.0.0.1:8000/docs>. Fora desse ambiente, `/docs` e `/openapi.json` não são publicados. A rota técnica é <http://127.0.0.1:8000/health> e responde `{"status": "ok"}`. O cadastro da conta é `POST /usuarios`. A composição das rotas está em `app/rotas/` e o comportamento está em [architecture/endpoints.md](architecture/endpoints.md).
 
 O ciclo de vida configura o log, cria o motor do ORM e o descarta no desligamento. Importar os módulos e subir a aplicação não abrem conexão. Cada uso abre e fecha a própria conexão.
 

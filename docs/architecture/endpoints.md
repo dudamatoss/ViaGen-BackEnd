@@ -2,9 +2,9 @@
 
 A composição está em `app/rotas/`. `criar_aplicacao`, em `app/main.py`, chama `incluir_rotas`. Cada módulo registra as próprias rotas. O arquivo principal não declara operação.
 
-A única operação publicada é `GET /health`. Ela não abre sessão e não consulta o banco. Os outros módulos reservam o domínio e a tag do OpenAPI. A primeira rota de negócio entra no módulo do domínio, quando essa rota for autorizada.
+As operações publicadas são `GET /health` e `POST /usuarios`. A saúde não abre sessão e não consulta o banco. O cadastro da conta está em `conta.py` e chama `UsuarioServico.cadastrar`. Os outros módulos reservam o domínio e a tag do OpenAPI. A próxima rota de negócio entra no módulo do domínio, quando essa rota for autorizada.
 
-Não há prefixo `/v1`. A rota existente não usa versão, e esta etapa não cria uma.
+Não há prefixo `/v1`. As rotas existentes não usam versão.
 
 ## Onde cada rota fica
 
@@ -13,7 +13,7 @@ Um módulo por domínio, não um arquivo vazio por entidade. Entidades do mesmo 
 | Módulo | Tag | O que reúne | Situação |
 | --- | --- | --- | --- |
 | `saude.py` | — | `GET /health` | publicada |
-| `conta.py` | Conta | usuário, preferência, notificação e configuração da conta | sem rota |
+| `conta.py` | Conta | usuário, preferência, notificação e configuração da conta | `POST /usuarios` |
 | `viagem.py` | Viagem | viagem, destino, proposta, dia, parada e trajeto | sem rota |
 | `lugar.py` | Lugar | catálogo de lugares | sem rota |
 | `assistente.py` | Assistente | conversa, mensagem, geração, chamada à IA e aviso de roteiro | sem rota |
@@ -80,6 +80,22 @@ O corpo e os códigos continuam em [validacao-e-erros.md](../validacao-e-erros.m
 
 `GET /health` responde `200` com `{"status": "ok"}`. Com `VIAGEN_AMBIENTE=local`, `/docs` e `/openapi.json` ficam publicados. Fora desse ambiente, os dois respondem `404`.
 
+## Conta
+
+`POST /usuarios` abre a conta. O corpo é `CadastroDeUsuario`. O sucesso é `201` com `UsuarioSaida`. A senha entra só no pedido. A resposta traz `id`, nome, e-mail, telefone, país, caminho da foto, aceite dos termos e as duas datas do banco. `senha` e `senha_protegida` ficam de fora do JSON.
+
+`id`, `senha_protegida`, `data_criacao` e `data_atualizacao` também ficam de fora do corpo. Campo desconhecido responde `422` com o código `dados_invalidos`. O mesmo código cobre nome vazio, e-mail fora do formato, senha vazia, instante sem fuso e tipo incompatível. A mensagem não devolve o valor recebido.
+
+E-mail já cadastrado sobe como `Conflito` no serviço e responde `409` com o código `conflito`. Se o `flush` ou o `concluir` esbarrar na unicidade, `IntegrityError` usa o mesmo `409`. Falha inesperada responde `500` com o código `erro_interno`. O roteador não monta esses corpos: a exceção segue para `registrar_tratadores`.
+
+O roteador recebe `UsuarioServico` por `obter_servico_de_usuario`, que é `dependencia_do_servico(UsuarioServico)`. A sessão é a de `obter_sessao`. O teste substitui `obter_servico_de_usuario` e não abre o PostgreSQL.
+
+Consulta, alteração e exclusão continuam sem rota. `buscar`, `buscar_por_email`, `atualizar`, `excluir` e `existe` pedem `id_do_solicitante`. Não há dependência de autenticação, e esse identificador não entra no corpo, na query nem no caminho. Usar o UUID da URL como se fosse quem pede anularia a conferência de posse.
+
+Há um segundo limite na alteração. `AtualizacaoDeUsuario` é parcial: campo ausente fica de fora de `campos_informados`. `UsuarioServico.atualizar` ainda copia todos os atributos do objeto, e o ausente chega como `None`. Um `PATCH` publicado apagaria nome, e-mail ou perfil omitidos. O serviço permanece como está até essa leitura ser autorizada.
+
+Não há listagem. `UsuarioServico` não oferece lista, e o repositório que lista devolve a linha com o hash.
+
 ## Como acrescentar uma rota
 
 1. Confirmar que a operação está autorizada e que o serviço já devolve o schema de saída.
@@ -91,7 +107,7 @@ O corpo e os códigos continuam em [validacao-e-erros.md](../validacao-e-erros.m
 
 ## Fora desta etapa
 
-- Publicar cadastro, viagem, lugar, roteiro ou assistente.
+- Consulta, alteração e exclusão de usuário, até a autenticação entregar `id_do_solicitante` e até `UsuarioServico.atualizar` gravar só `campos_informados`.
+- Endpoints de preferência, notificação, configuração, viagem, lugar, roteiro e assistente.
 - Autenticação, login e troca de senha.
-- Fazer o serviço gravar só `campos_informados`.
 - Alterar model, repositório, esquema físico ou frontend.

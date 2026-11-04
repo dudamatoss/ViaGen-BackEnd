@@ -41,11 +41,14 @@ def test_registro_reune_saude_e_os_quatro_dominios():
     )
     assert saude is not None
     assert [rota.path for rota in roteador_de_saude.routes] == ["/health"]
-    for roteador in roteadores[1:]:
+    assert [(rota.path, rota.methods) for rota in roteador_da_conta.routes] == [
+        ("/usuarios", {"POST"}),
+    ]
+    for roteador in (roteador_da_viagem, roteador_do_lugar, roteador_do_assistente):
         assert roteador.routes == []
 
 
-def test_aplicacao_publica_so_a_saude_e_a_documentacao_local():
+def test_aplicacao_publica_saude_cadastro_e_documentacao_local():
     aplicacao = criar_aplicacao(_configuracao())
     incluidos = [
         rota.original_router
@@ -61,8 +64,9 @@ def test_aplicacao_publica_so_a_saude_e_a_documentacao_local():
     assert esquema.status_code == 200
     documento = esquema.json()
     assert documento["info"]["title"] == "ViaGen"
-    assert set(documento["paths"]) == {"/health"}
+    assert set(documento["paths"]) == {"/health", "/usuarios"}
     assert documento["paths"]["/health"]["get"]["responses"]["200"]
+    assert documento["paths"]["/usuarios"]["post"]["responses"]["201"]
 
 
 def test_paginacao_usa_o_padrao_e_recusa_o_intervalo(monkeypatch):

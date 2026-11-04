@@ -279,7 +279,7 @@ Quem pede informa o próprio id e o id da conta. Se diferem, a operação não l
 
 ## O que ainda fica de fora
 
-- Endpoint de negócio e autenticação. A composição em `app/rotas/` publica só `GET /health`. O padrão da rota futura está em [endpoints.md](endpoints.md).
+- Autenticação. `POST /usuarios` chama `UsuarioServico.cadastrar`. Consulta, alteração e exclusão da conta continuam sem rota enquanto `id_do_solicitante` depender da autenticação. As outras entidades continuam sem rota. O desenho está em [endpoints.md](endpoints.md).
 - Login, token e troca de senha.
 - Chamada a um provedor de IA, geração de roteiro, geração automática de avisos e envio de notificação.
 - Alteração de modelo ou `db/esquema.sql` por causa da conta, das preferências, das viagens, dos destinos, das propostas, dos dias, das paradas, dos lugares, dos trajetos, das conversas, das mensagens, das gerações, das chamadas à IA, dos avisos do roteiro, das notificações ou das configurações da conta.
