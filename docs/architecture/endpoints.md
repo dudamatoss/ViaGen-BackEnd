@@ -195,6 +195,24 @@ A listagem usa a página de 1 a 100, padrão 20, por `numero_do_dia`. O número 
 
 Há um limite na alteração. O texto de `AtualizacaoDeDiaRoteiro` diz que número e data ausentes conservam o valor. `DiaRoteiroServico.atualizar` copia os três atributos, e o ausente chega como `None`. A conferência da data faz `numero_do_dia - 1` antes de gravar. A rota fica de fora até essa leitura ser autorizada, junto com a autenticação.
 
+## Parada
+
+Nenhuma rota de parada está publicada. `cadastrar`, `listar`, `buscar`, `atualizar`, `excluir` e `pertence` pedem `id_do_solicitante`, a viagem, a proposta e o dia. Não há dependência de autenticação, e o identificador de quem pede não entra no corpo, na query nem no caminho. Um caminho só com o id da parada não tem método correspondente: a busca exige essa cadeia. Não há `reordenar`: a ordem chega em `ordem_no_dia`, e a exclusão não renumera as demais.
+
+O serviço já define o que a rota fará quando a autenticação existir. Cada dia tem zero ou mais paradas. O cadastro do dia não cria parada. O cliente não envia o dia: `id_do_dia` fica fora de `CadastroDeParada` e de `AtualizacaoDeParada`. Campo desconhecido responde `422`.
+
+| Operação no serviço | Quando a rota existir | Sucesso | Ausência |
+| --- | --- | --- | --- |
+| `cadastrar` | `POST /viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/paradas` | `201` e `ParadaSaida` | Elo quebrado na cadeia: `404`. Lugar ausente: `404` |
+| `listar` | `GET` no mesmo caminho, com `limite` e `deslocamento` | `200` e uma lista de `ParadaSaida` | Dia ausente: `404`. Dia sem parada: lista vazia |
+| `buscar` | `GET` no mesmo caminho com `/{id_da_parada}` | `200` e `ParadaSaida` | Parada de outro dia: `404` |
+| `atualizar` | `PATCH` no caminho da parada | `200` e `ParadaSaida` | Parada ou lugar ausente: `404`. O dia não muda |
+| `excluir` | `DELETE` no caminho da parada | `204` sem corpo | Parada ausente ou de outro dia: `404`. As outras mantêm a ordem |
+
+A listagem usa a página de 1 a 100, padrão 20, por `ordem_no_dia`. A ordem é maior que zero. Ordem repetida no mesmo dia esbarra em `indice_unico_ordem_no_dia` e responde `409`. `id_lugar` é opcional. Quando vem preenchido, o lugar precisa já existir. O serviço não cria lugar, não consulta mapa e não grava trajeto. O horário de visita aceita `ainda_nao_verificado`, `horario_desconhecido`, `dentro_do_horario` e `fora_do_horario`. No cadastro, o omitido fica `ainda_nao_verificado`. Início posterior ao fim permanece aceito. A exclusão apaga a parada; trajetos ligados a ela saem pelo banco. Falha inesperada responde `500`.
+
+Há um limite na alteração. O texto de `AtualizacaoDeParada` diz que campo ausente conserva o valor. `ParadaServico.atualizar` copia todos os atributos, e o ausente chega como `None`. A rota fica de fora até essa leitura ser autorizada, junto com a autenticação.
+
 ## Como acrescentar uma rota
 
 1. Confirmar que a operação está autorizada e que o serviço já devolve o schema de saída.
@@ -206,7 +224,7 @@ Há um limite na alteração. O texto de `AtualizacaoDeDiaRoteiro` diz que núme
 
 ## Fora desta etapa
 
-- Consulta, alteração e exclusão de usuário, e todas as rotas de preferência, viagem, destino, proposta e dia do roteiro, até a autenticação entregar `id_do_solicitante`. A alteração desses recursos também espera o serviço gravar só `campos_informados`.
-- Endpoints de notificação, configuração, parada, lugar e assistente.
+- Consulta, alteração e exclusão de usuário, e todas as rotas de preferência, viagem, destino, proposta, dia do roteiro e parada, até a autenticação entregar `id_do_solicitante`. A alteração desses recursos também espera o serviço gravar só `campos_informados`.
+- Endpoints de notificação, configuração, lugar e assistente.
 - Autenticação, login e troca de senha.
 - Alterar model, repositório, esquema físico ou frontend.

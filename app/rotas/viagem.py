@@ -2,8 +2,8 @@
 
 Agrupa viagem, destino, proposta, dia, parada e trajeto. O lugar compartilhado
 fica em outro módulo. O prefixo de cada recurso entra com a primeira rota
-autorizada. Viagem, destino, proposta e dia do roteiro continuam sem
-rota: o serviço exige o id de quem pede, e esse id só pode vir da autenticação.
+autorizada. Viagem, destino, proposta, dia e parada continuam sem rota:
+o serviço exige o id de quem pede, e esse id só pode vir da autenticação.
 """
 
 from fastapi import APIRouter
