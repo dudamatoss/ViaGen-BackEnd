@@ -113,6 +113,26 @@ O serviço já define o que a rota fará quando a autenticação existir. Cada c
 
 Há um limite na alteração. O texto de `AtualizacaoDePreferencia` diz que campo ausente conserva o valor. `PreferenciaServico.atualizar` copia os quatro atributos, e o ausente chega como `None`. A gravação atual substitui o conjunto. A rota fica de fora até essa leitura ser autorizada, junto com a autenticação.
 
+## Viagem
+
+Nenhuma rota de viagem está publicada. `cadastrar`, `listar`, `buscar`, `atualizar`, `excluir` e `pertence` pedem `id_do_solicitante`. Não há dependência de autenticação, e esse identificador não entra no corpo, na query nem no caminho. Os caminhos abaixo entregariam o dono ou a viagem pelo cliente. Usar esse UUID também como quem pede anularia a conferência de posse.
+
+O serviço já define o que a rota fará quando a autenticação existir. Cada conta tem zero ou mais viagens. O cadastro não cria destino, proposta, geração nem conversa. `id` e `id_do_usuario` não entram em `CadastroDeViagem` nem em `AtualizacaoDeViagem`. A atualização não troca o dono. Campo desconhecido, inclusive o dono no corpo, responde `422`.
+
+| Operação no serviço | Quando a rota existir | Sucesso | Ausência |
+| --- | --- | --- | --- |
+| `cadastrar` | `POST /usuarios/{id_do_usuario}/viagens` | `201` e `ViagemSaida` | Conta ausente ou de outra pessoa: `404`. Lugar de partida ausente: `404` |
+| `listar` | `GET` no mesmo caminho, com `limite` e `deslocamento` | `200` e uma lista de `ViagemSaida` | Conta ausente ou de outra pessoa: `404`. Conta sem viagem: lista vazia |
+| `buscar` | `GET /viagens/{id_da_viagem}` | `200` e `ViagemSaida` | Viagem ausente ou de outra conta: `404`, sem ler o conteúdo |
+| `atualizar` | `PATCH /viagens/{id_da_viagem}` | `200` e `ViagemSaida` | Viagem ausente, de outra conta ou lugar de partida ausente: `404` |
+| `excluir` | `DELETE /viagens/{id_da_viagem}` | `204` sem corpo | Viagem ausente ou de outra conta: `404` |
+
+A listagem usa a página já definida: padrão de 20 linhas, de 1 a 100, deslocamento a partir de 0, ordem de `data_criacao` decrescente. Fora do intervalo, `422`.
+
+`faixa_de_orcamento` aceita o código do `CHECK` ou o rótulo do dicionário, como `ate_3000` e `até 3.000`. O valor gravado e devolvido é o código. A moeda deste contrato é `BRL`. Data, quantidade e faixa fora do contrato respondem `422`. Integridade no `flush` responde `409`. Falha inesperada responde `500`.
+
+Há um limite na alteração. O texto de `AtualizacaoDeViagem` diz que campo ausente conserva o valor. `ViagemServico.atualizar` copia os atributos do objeto, e o texto omitido chega como `None`. A moeda omitida permanece `BRL`, o padrão do campo. A rota fica de fora até essa leitura ser autorizada, junto com a autenticação.
+
 ## Como acrescentar uma rota
 
 1. Confirmar que a operação está autorizada e que o serviço já devolve o schema de saída.
@@ -124,7 +144,7 @@ Há um limite na alteração. O texto de `AtualizacaoDePreferencia` diz que camp
 
 ## Fora desta etapa
 
-- Consulta, alteração e exclusão de usuário, e todas as rotas de preferência, até a autenticação entregar `id_do_solicitante`. A alteração da conta e a das preferências também esperam o serviço gravar só `campos_informados`.
-- Endpoints de notificação, configuração, viagem, lugar, roteiro e assistente.
+- Consulta, alteração e exclusão de usuário, e todas as rotas de preferência e de viagem, até a autenticação entregar `id_do_solicitante`. A alteração da conta, das preferências e da viagem também espera o serviço gravar só `campos_informados`.
+- Endpoints de notificação, configuração, destino, lugar, roteiro e assistente.
 - Autenticação, login e troca de senha.
 - Alterar model, repositório, esquema físico ou frontend.
