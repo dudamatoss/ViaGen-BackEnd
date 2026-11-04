@@ -1,25 +1,24 @@
 """Rotas da conta.
 
 Agrupa usuário, preferência, notificação e configuração. O prefixo de cada
-recurso entra com a primeira rota autorizada. A conta publica o cadastro e o
-login. Preferências, notificações, configurações, consulta, alteração e
-exclusão continuam sem rota: o serviço exige o id de quem pede, e esse id
-só pode vir da autenticação.
+recurso entra com a primeira rota autorizada. A conta publica o cadastro, o
+login e a leitura da conta autenticada. Preferências, notificações,
+configurações, alteração e exclusão continuam sem rota.
 """
 
 from fastapi import APIRouter, Depends, Request
 
+from app.autenticacao import obter_usuario_atual
+from app.erros import MENSAGEM_NAO_AUTENTICADO
 from app.esquemas.usuario import (
     AcessoSaida,
     CadastroDeUsuario,
     CredenciaisDeAcesso,
     UsuarioSaida,
 )
-from app.servicos.base import dependencia_do_servico
-from app.servicos.usuario import UsuarioServico
+from app.servicos.usuario import UsuarioServico, obter_servico_de_usuario
 
 roteador = APIRouter(tags=["Conta"])
-obter_servico_de_usuario = dependencia_do_servico(UsuarioServico)
 
 _RESPOSTAS_DO_CADASTRO = {
     409: {
@@ -91,3 +90,39 @@ async def autenticar_usuario(
     """Confere as credenciais e devolve o token. Não grava o token."""
 
     return await servico.autenticar(dados, pedido.app.state.configuracao)
+
+
+_RESPOSTAS_DA_CONTA_AUTENTICADA = {
+    401: {
+        "description": "Token ausente, inválido, expirado ou conta inexistente.",
+        "headers": {
+            "WWW-Authenticate": {
+                "description": "Esquema exigido no cabeçalho Authorization.",
+                "schema": {"type": "string", "example": "Bearer"},
+            }
+        },
+        "content": {
+            "application/json": {
+                "example": {
+                    "codigo": "nao_autenticado",
+                    "mensagem": MENSAGEM_NAO_AUTENTICADO,
+                }
+            }
+        },
+    },
+}
+
+
+@roteador.get(
+    "/auth/me",
+    status_code=200,
+    response_model=UsuarioSaida,
+    summary="Consultar a conta autenticada",
+    responses=_RESPOSTAS_DA_CONTA_AUTENTICADA,
+)
+async def consultar_conta_autenticada(
+    usuario: UsuarioSaida = Depends(obter_usuario_atual),
+) -> UsuarioSaida:
+    """Devolve a conta do token. O id não vem do cliente. Sem senha e sem hash."""
+
+    return usuario

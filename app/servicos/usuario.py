@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.configuracao import Configuracao
-from app.erros import Conflito, CredenciaisInvalidas, RecursoNaoEncontrado
+from app.erros import Conflito, CredenciaisInvalidas, NaoAutenticado, RecursoNaoEncontrado
 from app.esquemas.usuario import (
     AcessoSaida,
     AtualizacaoDeUsuario,
@@ -17,7 +17,7 @@ from app.esquemas.usuario import (
 from app.modelos.usuario import Usuario
 from app.repositorios.usuario import UsuarioRepository
 from app.senhas import conferir_senha, proteger_senha
-from app.servicos.base import Servico
+from app.servicos.base import Servico, dependencia_do_servico
 from app.tokens import criar_token_de_acesso
 
 _hash_de_ausencia: str | None = None
@@ -72,6 +72,14 @@ class UsuarioServico(Servico):
             expira_em=configuracao.viagen_jwt_minutos * 60,
             usuario=_saida(usuario),
         )
+
+    async def buscar_autenticado(self, identificador: uuid.UUID) -> UsuarioSaida:
+        """Lê a conta do id assinado. Uma consulta. Ausência falha como autenticação."""
+
+        usuario = await self._usuarios.buscar_por_id(identificador)
+        if usuario is None:
+            raise NaoAutenticado()
+        return _saida(usuario)
 
     async def buscar(
         self,
@@ -173,3 +181,6 @@ def _saida(usuario: Usuario) -> UsuarioSaida:
         data_criacao=usuario.data_criacao,
         data_atualizacao=usuario.data_atualizacao,
     )
+
+
+obter_servico_de_usuario = dependencia_do_servico(UsuarioServico)

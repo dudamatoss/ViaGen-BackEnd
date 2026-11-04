@@ -127,7 +127,7 @@ A mensagem pública não repete o valor recebido. O validador levanta o erro do 
 | Repositório | Lê e grava uma tabela |
 | Model | Mapeia a tabela e o relacionamento |
 
-`GET /health`, `POST /usuarios`, `POST /auth/registrar`, `POST /auth/login` e o catálogo `/lugares` estão publicados. O cadastro da conta declara `CadastroDeUsuario` e `UsuarioSaida`. O login declara `CredenciaisDeAcesso` e `AcessoSaida`. O lugar declara `CadastroDeLugar` e `LugarSaida`. A composição está em `app/rotas/` e o comportamento das rotas está em [endpoints.md](endpoints.md). Quando outro endpoint for autorizado, ele declara as classes do módulo da entidade. O teste do padrão sobe uma rota só dentro do teste, no mesmo jeito de `tests/test_validacao_e_erros.py`.
+`GET /health`, `POST /usuarios`, `POST /auth/registrar`, `POST /auth/login`, `GET /auth/me` e o catálogo `/lugares` estão publicados. O cadastro da conta declara `CadastroDeUsuario` e `UsuarioSaida`. O login declara `CredenciaisDeAcesso` e `AcessoSaida`. `GET /auth/me` devolve o mesmo `UsuarioSaida`, sem corpo de entrada. O lugar declara `CadastroDeLugar` e `LugarSaida`. A composição está em `app/rotas/` e o comportamento das rotas está em [endpoints.md](endpoints.md). Quando outro endpoint for autorizado, ele declara as classes do módulo da entidade. O teste do padrão sobe uma rota só dentro do teste, no mesmo jeito de `tests/test_validacao_e_erros.py`.
 
 O serviço continua montando a saída campo a campo, como `_saida` já faz. Ele não pede ao schema para ler o model.
 
@@ -248,6 +248,8 @@ Não devolve `senha` nem `senha_protegida`. Não embute preferência, viagem, no
 | `usuario` | O mesmo `UsuarioSaida` da conta |
 
 O token em si leva o id da conta, o instante de emissão e a expiração. Não leva senha, hash nem e-mail. `AcessoSaida` também não leva `senha` nem `senha_protegida`.
+
+`GET /auth/me` não tem contrato de entrada. A resposta é `UsuarioSaida`. O identificador sai do token, pela dependência `obter_usuario_atual`.
 
 ### Exemplo
 

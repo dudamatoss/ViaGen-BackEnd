@@ -103,7 +103,9 @@ def test_dependencia_entrega_o_id_e_recusa_o_token_ruim():
     assert ausente.status_code == 401
     assert ausente.json()["codigo"] == "nao_autenticado"
     assert ausente.json()["mensagem"] == MENSAGEM_NAO_AUTENTICADO
+    assert ausente.headers["www-authenticate"] == "Bearer"
     assert "token-ruim" not in invalido.text
     assert invalido.status_code == 401
+    assert invalido.headers["www-authenticate"] == "Bearer"
     assert valido.status_code == 200
     assert valido.json() == {"id": str(identificador)}

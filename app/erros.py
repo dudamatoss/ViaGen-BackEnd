@@ -162,7 +162,9 @@ async def tratar_conflito(_pedido: Request, _erro: Exception) -> JSONResponse:
 
 
 async def tratar_nao_autenticado(_pedido: Request, _erro: Exception) -> JSONResponse:
-    return resposta_erro(401, "nao_autenticado", MENSAGEM_NAO_AUTENTICADO)
+    resposta = resposta_erro(401, "nao_autenticado", MENSAGEM_NAO_AUTENTICADO)
+    resposta.headers["WWW-Authenticate"] = "Bearer"
+    return resposta
 
 
 async def tratar_credenciais_invalidas(_pedido: Request, _erro: Exception) -> JSONResponse:

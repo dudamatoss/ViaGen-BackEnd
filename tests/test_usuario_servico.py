@@ -11,7 +11,14 @@ from pydantic import ValidationError
 from sqlalchemy.exc import IntegrityError, OperationalError
 
 from app.configuracao import Configuracao
-from app.erros import MENSAGEM_CREDENCIAIS_INVALIDAS, Conflito, CredenciaisInvalidas, RecursoNaoEncontrado
+from app.erros import (
+    MENSAGEM_CREDENCIAIS_INVALIDAS,
+    MENSAGEM_NAO_AUTENTICADO,
+    Conflito,
+    CredenciaisInvalidas,
+    NaoAutenticado,
+    RecursoNaoEncontrado,
+)
 from app.esquemas.usuario import (
     AtualizacaoDeUsuario,
     CadastroDeUsuario,
@@ -439,6 +446,52 @@ def test_falha_de_persistencia_no_login_nao_confirma_e_nao_emite_token():
 
         sessao.commit.assert_not_called()
         sessao.rollback.assert_not_called()
+
+    asyncio.run(executar())
+
+
+def test_buscar_autenticado_devolve_a_conta_sem_senha_e_a_ausente_falha():
+    async def executar() -> None:
+        servico, sessao, repositorio = _servico()
+        pessoa = _usuario(senha_protegida=_HASH_ARGON2)
+        repositorio.buscar_por_id.return_value = pessoa
+
+        saida = await servico.buscar_autenticado(pessoa.id)
+
+        assert saida.id == pessoa.id
+        assert saida.email == pessoa.email
+        assert "senha" not in saida.model_dump()
+        assert "senha_protegida" not in saida.model_dump()
+        assert _SENHA not in str(saida.para_json())
+        assert _HASH_ARGON2 not in str(saida.para_json())
+        repositorio.buscar_por_id.assert_awaited_once_with(pessoa.id)
+        repositorio.buscar_por_email.assert_not_called()
+        sessao.commit.assert_not_called()
+
+        repositorio.buscar_por_id.return_value = None
+        with pytest.raises(NaoAutenticado) as ausente:
+            await servico.buscar_autenticado(pessoa.id)
+
+        assert str(ausente.value) == MENSAGEM_NAO_AUTENTICADO
+        assert pessoa.email not in str(ausente.value)
+        assert sessao.commit.await_count == 0
+
+    asyncio.run(executar())
+
+
+def test_falha_de_persistencia_ao_carregar_a_conta_autenticada_nao_confirma():
+    async def executar() -> None:
+        servico, sessao, repositorio = _servico()
+        repositorio.buscar_por_id.side_effect = OperationalError(
+            "SELECT * FROM usuarios",
+            {},
+            Exception("connection refused"),
+        )
+
+        with pytest.raises(OperationalError):
+            await servico.buscar_autenticado(uuid.uuid4())
+
+        sessao.commit.assert_not_called()
 
     asyncio.run(executar())
 

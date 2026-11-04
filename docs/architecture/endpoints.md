@@ -2,7 +2,7 @@
 
 A composição está em `app/rotas/`. `criar_aplicacao`, em `app/main.py`, chama `incluir_rotas`. Cada módulo registra as próprias rotas. O arquivo principal não declara operação.
 
-As operações publicadas são `GET /health`, `POST /usuarios`, `POST /auth/registrar`, `POST /auth/login` e o catálogo em `/lugares`. A saúde não abre sessão e não consulta o banco. O cadastro da conta está em `conta.py` e chama `UsuarioServico.cadastrar`. O login está no mesmo módulo e chama `UsuarioServico.autenticar`. O catálogo está em `lugar.py` e chama `LugarServico`. Os outros módulos reservam o domínio e a tag do OpenAPI. A próxima rota de negócio entra no módulo do domínio, quando essa rota for autorizada.
+As operações publicadas são `GET /health`, `POST /usuarios`, `POST /auth/registrar`, `POST /auth/login`, `GET /auth/me` e o catálogo em `/lugares`. A saúde não abre sessão e não consulta o banco. O cadastro da conta está em `conta.py` e chama `UsuarioServico.cadastrar`. O login está no mesmo módulo e chama `UsuarioServico.autenticar`. A leitura da conta autenticada chama `obter_usuario_atual`. O catálogo está em `lugar.py` e chama `LugarServico`. Os outros módulos reservam o domínio e a tag do OpenAPI. A próxima rota de negócio entra no módulo do domínio, quando essa rota for autorizada.
 
 Não há prefixo `/v1`. As rotas existentes não usam versão.
 
@@ -13,7 +13,7 @@ Um módulo por domínio, não um arquivo vazio por entidade. Entidades do mesmo 
 | Módulo | Tag | O que reúne | Situação |
 | --- | --- | --- | --- |
 | `saude.py` | — | `GET /health` | publicada |
-| `conta.py` | Conta | usuário, preferência, notificação e configuração da conta | `POST /usuarios`, `POST /auth/registrar` e `POST /auth/login` |
+| `conta.py` | Conta | usuário, preferência, notificação e configuração da conta | `POST /usuarios`, `POST /auth/registrar`, `POST /auth/login` e `GET /auth/me` |
 | `viagem.py` | Viagem | viagem, destino, proposta, dia, parada e trajeto | sem rota |
 | `lugar.py` | Lugar | catálogo de lugares | `GET` e `POST /lugares`, `GET` e `DELETE /lugares/{identificador}` |
 | `assistente.py` | Assistente | conversa, mensagem, geração, chamada à IA e aviso de roteiro | sem rota |
@@ -29,13 +29,14 @@ O prefixo de URL de cada recurso entra na primeira rota autorizada desse recurso
 | Sessão | `obter_sessao`, em `app/persistencia.py` | Abre uma `AsyncSession` por pedido e a fecha no fim, também quando o pedido falha. Não grava sozinha |
 | Serviço | `dependencia_do_servico`, em `app/servicos/base.py` | Monta o serviço com essa sessão |
 | Página | `paginacao`, em `app/rotas/dependencias.py` | Lê `limite` e `deslocamento` da query |
-| Solicitante | `obter_id_do_solicitante`, em `app/autenticacao.py` | Lê o Bearer e devolve o id assinado. Nenhuma rota publicada a usa |
+| Solicitante | `obter_id_do_solicitante`, em `app/autenticacao.py` | Lê o Bearer e devolve o id assinado. Não consulta o banco |
+| Conta autenticada | `obter_usuario_atual`, o mesmo objeto que `get_usuario_atual` | Reutiliza o id assinado, lê a conta uma vez e devolve `UsuarioSaida`. `GET /auth/me` a declara |
 
 Duas dependências de serviço no mesmo pedido recebem a mesma sessão: o FastAPI reutiliza `obter_sessao`. O teste substitui essa dependência sem abrir o banco. O roteador não cria `sessionmaker`, não instancia repositório e não chama `commit`. Quem grava é o serviço, com `concluir`.
 
 `paginacao` devolve `Pagina`. O padrão da query é 20 linhas e deslocamento 0. O intervalo continua 1 a 100 e deslocamento a partir de 0, o mesmo de `LimiteDePagina` e `Deslocamento`. Fora dele, a resposta é `422`.
 
-`obter_id_do_solicitante` existe e nenhuma rota publicada a declara. `id_do_solicitante` não entra no corpo, na query nem no caminho. Os serviços que exigem esse identificador continuam sem rota.
+`GET /auth/me` declara `obter_usuario_atual`. Essa dependência chama `obter_id_do_solicitante` e, só com o token aceito, `UsuarioServico.buscar_autenticado`. `id_do_solicitante` não entra no corpo, na query nem no caminho. As outras rotas que exigem esse identificador continuam sem publicação.
 
 ## O que o roteador faz
 
@@ -106,6 +107,10 @@ A resposta traz `token_de_acesso`, `tipo_do_token` com o valor `Bearer`, `expira
 E-mail fora do formato, senha com menos de 8 caracteres, campo ausente ou campo desconhecido responde `422` com `dados_invalidos`. A mensagem não devolve o valor recebido.
 
 E-mail desconhecido e senha que não confere sobem como `CredenciaisInvalidas`. Os dois respondem `401` com o código `credenciais_invalidas` e a frase `Credenciais inválidas.` A frase não diz se o e-mail existe. Se o segredo não puder assinar, a falha ocorre antes da consulta e a resposta é `500`. Falha de banco na leitura responde `503`. Outra falha inesperada responde `500`. O roteador não monta esses corpos.
+
+`GET /auth/me` devolve a conta do token. Não recebe identificador. O sucesso é `200` com `UsuarioSaida`. `senha` e `senha_protegida` ficam de fora. A dependência é `obter_usuario_atual`, também disponível como `get_usuario_atual`, em `app/autenticacao.py`. Qualquer roteador pode declará-la. A sessão continua a de `obter_sessao`, pela mesma `obter_servico_de_usuario` do cadastro e do login.
+
+O cabeçalho precisa ser `Authorization: Bearer`, com o JWT do login. Ausência, esquema diferente, token vazio, assinatura inválida, prazo vencido, `sub` ausente ou `sub` que não é UUID respondem `401` com `nao_autenticado` e o cabeçalho `WWW-Authenticate: Bearer`. A frase é `Autenticação necessária.` Ela não descreve qual verificação falhou. Conta apagada depois da emissão do token usa o mesmo `401`. A consulta da conta só ocorre depois que `ler_id_do_usuario` aceita o token. Falha de banco nessa leitura responde `503`.
 
 ## Preferências
 
@@ -392,7 +397,7 @@ A listagem usa a página de 1 a 100, padrão 20, por `data_criacao` e, no empate
 
 ## Fora desta etapa
 
-- Consulta, alteração e exclusão de usuário, e todas as rotas de preferência, viagem, destino, proposta, dia do roteiro, parada, trajeto, conversa, mensagem, geração, chamada à IA, aviso de roteiro, notificação e configuração. `POST /auth/login` emite o token, e nenhuma dessas rotas declara `obter_id_do_solicitante`. A alteração desses recursos também espera o serviço gravar só `campos_informados`.
+- Consulta por caminho, alteração e exclusão de usuário, e todas as rotas de preferência, viagem, destino, proposta, dia do roteiro, parada, trajeto, conversa, mensagem, geração, chamada à IA, aviso de roteiro, notificação e configuração. `GET /auth/me` é a única rota que declara `obter_usuario_atual`. A alteração desses recursos também espera o serviço gravar só `campos_informados`.
 - Alteração do lugar, até `LugarServico.atualizar` gravar só `campos_informados`.
-- Troca de senha, refresh token, logout e login social. `POST /auth/login` emite o token de acesso. A dependência do token existe e nenhuma outra rota publicada a usa.
+- Troca de senha, refresh token, logout, login social e papéis de acesso. `POST /auth/login` emite o token. `GET /auth/me` lê a conta desse token.
 - Alterar model, repositório, esquema físico ou frontend.
