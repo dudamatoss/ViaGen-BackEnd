@@ -59,13 +59,13 @@ source .venv/bin/activate
 uvicorn app.main:criar_aplicacao --factory --reload
 ```
 
-Com `VIAGEN_AMBIENTE=local`, a documentação automática fica em <http://127.0.0.1:8000/docs>. Fora desse ambiente, `/docs` e `/openapi.json` não são publicados. A rota técnica é <http://127.0.0.1:8000/health> e responde `{"status": "ok"}`.
+Com `VIAGEN_AMBIENTE=local`, a documentação automática fica em <http://127.0.0.1:8000/docs>. Fora desse ambiente, `/docs` e `/openapi.json` não são publicados. A rota técnica é <http://127.0.0.1:8000/health> e responde `{"status": "ok"}`. A composição das rotas está em `app/rotas/`.
 
 O ciclo de vida configura o log, cria o motor do ORM e o descarta no desligamento. Importar os módulos e subir a aplicação não abrem conexão. Cada uso abre e fecha a própria conexão.
 
 A organização dos modelos, a sessão e o motivo de não criar tabelas pelo ORM estão em [persistencia.md](persistencia.md). A camada entre o endpoint e os repositórios está em [architecture/servicos.md](architecture/servicos.md). O serviço da conta está em `app/servicos/usuario.py`. O serviço das preferências está em `app/servicos/preferencia.py`. O serviço das viagens está em `app/servicos/viagem.py`. O serviço dos destinos está em `app/servicos/destino.py`. O serviço das propostas está em `app/servicos/proposta.py`. O serviço dos dias de roteiro está em `app/servicos/dia_roteiro.py`. O serviço das paradas está em `app/servicos/parada.py`. O serviço dos lugares está em `app/servicos/lugar.py`. O serviço dos trajetos está em `app/servicos/trajeto.py`. O serviço das conversas está em `app/servicos/conversa.py`. O serviço das mensagens está em `app/servicos/mensagem.py`. O serviço das gerações está em `app/servicos/geracao.py`. O serviço das chamadas à IA está em `app/servicos/chamada_ia.py`. O serviço dos avisos do roteiro está em `app/servicos/aviso_roteiro.py`. O serviço das notificações está em `app/servicos/notificacao.py`. O serviço das configurações da conta está em `app/servicos/configuracao.py`.
 
-Validação e erros da API estão em [validacao-e-erros.md](validacao-e-erros.md). `ModeloApi` é a base dos contratos futuros. Ainda não há schema de cadastro, viagem ou roteiro.
+Validação e erros da API estão em [validacao-e-erros.md](validacao-e-erros.md). Os contratos estão em [architecture/schemas.md](architecture/schemas.md). As rotas estão em [architecture/endpoints.md](architecture/endpoints.md).
 
 Os testes da aplicação e de `tests/test_persistencia.py` não usam o banco. Os testes de integração da conexão estão em `tests/test_verificacao_integracao.py` e `tests/test_persistencia_integracao.py`. Não há linter configurado no repositório.
 

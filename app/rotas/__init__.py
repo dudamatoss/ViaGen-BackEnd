@@ -1,0 +1,32 @@
+"""Composição das rotas.
+
+`GET /health` é a única operação publicada. Os outros roteadores reservam
+o domínio e a tag. Não há prefixo `/v1`: a rota existente não usa versão.
+"""
+
+from fastapi import FastAPI
+
+from app.rotas.assistente import roteador as roteador_do_assistente
+from app.rotas.conta import roteador as roteador_da_conta
+from app.rotas.lugar import roteador as roteador_do_lugar
+from app.rotas.saude import roteador as roteador_de_saude
+from app.rotas.saude import saude
+from app.rotas.viagem import roteador as roteador_da_viagem
+
+roteadores = (
+    roteador_de_saude,
+    roteador_da_conta,
+    roteador_da_viagem,
+    roteador_do_lugar,
+    roteador_do_assistente,
+)
+
+
+def incluir_rotas(aplicacao: FastAPI) -> None:
+    """Registra cada roteador na aplicação. A lógica de cada rota fica no módulo."""
+
+    for roteador in roteadores:
+        aplicacao.include_router(roteador)
+
+
+__all__ = ["incluir_rotas", "roteadores", "saude"]

@@ -1,4 +1,4 @@
-"""Composição das rotas. Nesta etapa só existe a verificação da aplicação."""
+"""Verificação da aplicação. Não abre sessão e não consulta o banco."""
 
 from fastapi import APIRouter
 

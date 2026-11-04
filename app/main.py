@@ -9,7 +9,7 @@ from app.configuracao import Configuracao, carregar_configuracao
 from app.erros import registrar_tratadores
 from app.persistencia import criar_fabrica_de_sessoes, criar_motor, registrar_modelos
 from app.registro import configurar_registro
-from app.rotas import roteador
+from app.rotas import incluir_rotas
 
 
 @asynccontextmanager
@@ -39,6 +39,6 @@ def criar_aplicacao(configuracao: Configuracao | None = None) -> FastAPI:
         openapi_url="/openapi.json" if documentacao_ligada else None,
     )
     aplicacao.state.configuracao = configuracao
-    aplicacao.include_router(roteador)
+    incluir_rotas(aplicacao)
     registrar_tratadores(aplicacao)
     return aplicacao

@@ -6,7 +6,7 @@ A coordenação está em `app/servicos/base.py`. O primeiro serviço de domínio
 
 | Peça | Onde | O que faz |
 | --- | --- | --- |
-| Endpoint | `app/rotas.py` e os módulos que ele incluir | Recebe o HTTP, declara o schema de entrada e de saída, chama um serviço e devolve a resposta |
+| Endpoint | `app/rotas/` | Recebe o HTTP, declara o schema de entrada e de saída, chama um serviço e devolve a resposta |
 | Schema | subclasse de `ModeloApi`, em `app/validacao.py`; cadastro, atualização e saída em `app/esquemas/base.py` | Tipo, limite e valor permitido do contrato. Campo desconhecido é recusado |
 | Serviço | subclasse de `Servico` | Regra de negócio, ordem dos passos e a transação |
 | Repositório | `app/repositorios/` | Consulta e gravação pendente de uma tabela. Não decide regra de negócio |
@@ -279,7 +279,7 @@ Quem pede informa o próprio id e o id da conta. Se diferem, a operação não l
 
 ## O que ainda fica de fora
 
-- Endpoint de negócio e autenticação.
+- Endpoint de negócio e autenticação. A composição em `app/rotas/` publica só `GET /health`. O padrão da rota futura está em [endpoints.md](endpoints.md).
 - Login, token e troca de senha.
 - Chamada a um provedor de IA, geração de roteiro, geração automática de avisos e envio de notificação.
 - Alteração de modelo ou `db/esquema.sql` por causa da conta, das preferências, das viagens, dos destinos, das propostas, dos dias, das paradas, dos lugares, dos trajetos, das conversas, das mensagens, das gerações, das chamadas à IA, dos avisos do roteiro, das notificações ou das configurações da conta.

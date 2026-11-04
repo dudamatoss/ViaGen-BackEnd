@@ -127,7 +127,7 @@ A mensagem pública não repete o valor recebido. O validador levanta o erro do 
 | Repositório | Lê e grava uma tabela |
 | Model | Mapeia a tabela e o relacionamento |
 
-O roteador de negócio ainda não existe. `GET /health` continua a única rota. Quando um endpoint for autorizado, ele declara as classes do módulo da entidade. O teste do padrão sobe uma rota só dentro do teste, no mesmo jeito de `tests/test_validacao_e_erros.py`.
+`GET /health` continua a única rota publicada. A composição está em `app/rotas/` e o padrão da rota futura está em [endpoints.md](endpoints.md). Quando um endpoint for autorizado, ele declara as classes do módulo da entidade. O teste do padrão sobe uma rota só dentro do teste, no mesmo jeito de `tests/test_validacao_e_erros.py`.
 
 O serviço continua montando a saída campo a campo, como `_saida` já faz. Ele não pede ao schema para ler o model.
 
