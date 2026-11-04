@@ -133,6 +133,25 @@ A listagem usa a página já definida: padrão de 20 linhas, de 1 a 100, desloca
 
 Há um limite na alteração. O texto de `AtualizacaoDeViagem` diz que campo ausente conserva o valor. `ViagemServico.atualizar` copia os atributos do objeto, e o texto omitido chega como `None`. A moeda omitida permanece `BRL`, o padrão do campo. A rota fica de fora até essa leitura ser autorizada, junto com a autenticação.
 
+## Destino
+
+Nenhuma rota de destino está publicada. `cadastrar`, `listar`, `buscar`, `atualizar`, `excluir`, `reordenar` e `pertence` pedem `id_do_solicitante` e `id_da_viagem`. Não há dependência de autenticação, e o identificador de quem pede não entra no corpo, na query nem no caminho. Um caminho só com o id do destino não tem método correspondente: a busca exige a viagem.
+
+O serviço já define o que a rota fará quando a autenticação existir. Cada viagem tem zero ou mais destinos. O cadastro da viagem não cria destino. A posição nova é a maior `ordem_do_destino` mais um. O cliente não envia a posição nem a viagem: esses campos ficam fora de `CadastroDeDestino` e de `AtualizacaoDeDestino`. Campo desconhecido responde `422`.
+
+| Operação no serviço | Quando a rota existir | Sucesso | Ausência |
+| --- | --- | --- | --- |
+| `cadastrar` | `POST /viagens/{id_da_viagem}/destinos` | `201` e `DestinoSaida` | Viagem ausente ou de outra conta: `404`. Lugar ausente: `404` |
+| `listar` | `GET` no mesmo caminho, com `limite` e `deslocamento` | `200` e uma lista de `DestinoSaida` | Viagem ausente ou de outra conta: `404`. Viagem sem destino: lista vazia |
+| `buscar` | `GET /viagens/{id_da_viagem}/destinos/{id_do_destino}` | `200` e `DestinoSaida` | Viagem de outra conta, ou destino de outra viagem: `404` |
+| `atualizar` | `PATCH` no mesmo caminho | `200` e `DestinoSaida` | Viagem, destino ou lugar ausente: `404`. A posição e a viagem não mudam |
+| `excluir` | `DELETE` no mesmo caminho | `204` sem corpo | Destino ausente ou de outra viagem: `404`. Os restantes são renumerados a partir de 1 |
+| `reordenar` | `PUT /viagens/{id_da_viagem}/destinos/ordem` | `200` e a lista na nova ordem | Identificador de outra viagem: `404`. Lista incompleta ou repetida: `409` |
+
+A listagem usa a página de 1 a 100, padrão 20, na ordem de `ordem_do_destino`. `id_lugar` é opcional. Quando vem preenchido, o lugar precisa já existir. O serviço não cria lugar e não consulta mapa. O nome é gravado inteiro. Integridade no `flush` responde `409`. Falha inesperada responde `500`.
+
+Há um limite na alteração. O texto de `AtualizacaoDeDestino` diz que nome nulo não substitui o gravado e que lugar ausente conserva o valor. `DestinoServico.atualizar` copia os dois atributos, e o ausente chega como `None`. A rota fica de fora até essa leitura ser autorizada, junto com a autenticação.
+
 ## Como acrescentar uma rota
 
 1. Confirmar que a operação está autorizada e que o serviço já devolve o schema de saída.
@@ -144,7 +163,7 @@ Há um limite na alteração. O texto de `AtualizacaoDeViagem` diz que campo aus
 
 ## Fora desta etapa
 
-- Consulta, alteração e exclusão de usuário, e todas as rotas de preferência e de viagem, até a autenticação entregar `id_do_solicitante`. A alteração da conta, das preferências e da viagem também espera o serviço gravar só `campos_informados`.
-- Endpoints de notificação, configuração, destino, lugar, roteiro e assistente.
+- Consulta, alteração e exclusão de usuário, e todas as rotas de preferência, viagem e destino, até a autenticação entregar `id_do_solicitante`. A alteração da conta, das preferências, da viagem e do destino também espera o serviço gravar só `campos_informados`.
+- Endpoints de notificação, configuração, proposta, lugar, roteiro e assistente.
 - Autenticação, login e troca de senha.
 - Alterar model, repositório, esquema físico ou frontend.
