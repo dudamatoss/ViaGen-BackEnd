@@ -284,6 +284,22 @@ A listagem usa a página de 1 a 100, padrão 20, por `data_envio` e depois `orde
 
 `atualizar` e `excluir` existem no serviço. Esta etapa não reserva rota para eles. A alteração copia remetente e texto, e o ausente chega como `None`, embora `AtualizacaoDeMensagem` diga que o ausente conserva o valor. A exclusão apaga a fala e o banco esvazia `geracoes.id_mensagem` com `ON DELETE SET NULL`, sem apagar a tentativa.
 
+## Geração
+
+Nenhuma rota de geração está publicada. `cadastrar`, `listar`, `buscar`, `atualizar` e `excluir` pedem `id_do_solicitante` e `id_da_viagem`. Não há dependência de autenticação, e o identificador de quem pede não entra no corpo, na query nem no caminho. Um caminho só com o id da geração não tem método correspondente: a busca exige a viagem.
+
+O serviço já define o que a rota fará quando a autenticação existir. O cadastro não chama modelo, não cria mensagem e não cria proposta. O status nasce `pendente`. A data do pedido fica com o banco. `id` e `id_da_viagem` não entram em `CadastroDeGeracao`.
+
+| Operação no serviço | Quando a rota existir | Sucesso | Ausência |
+| --- | --- | --- | --- |
+| `cadastrar` | `POST /viagens/{id_da_viagem}/geracoes` | `201` e `GeracaoSaida` | Viagem de outra conta: `404`. Mensagem ou proposta de outra viagem: `404`. Proposta já ligada a outra tentativa: `409` |
+| `listar` | `GET` no mesmo caminho, com `limite` e `deslocamento` | `200` e uma lista de `GeracaoSaida` | Viagem de outra conta: `404`. Viagem sem tentativa: lista vazia |
+| `buscar` | `GET /viagens/{id_da_viagem}/geracoes/{id_da_geracao}` | `200` e `GeracaoSaida` | Geração de outra viagem: `404`, sem ler o conteúdo |
+
+A listagem usa a página de 1 a 100, padrão 20, por `data_pedido` decrescente. Não há outro filtro. `origem` aceita `planejamento_inicial` e `ajuste_do_assistente`. `id_mensagem` e `id_proposta_gerada` são opcionais e, quando vêm, precisam existir nessa viagem. A mensagem é conferida pela conversa da viagem. Cada proposta entra em no máximo uma tentativa. O status `concluida` pode ficar sem proposta. Falha inesperada responde `500`.
+
+`atualizar` e `excluir` existem no serviço. Esta etapa não reserva rota para eles. A alteração copia status, vínculos, código de erro e as datas de trabalho, e o ausente chega como `None`, embora `AtualizacaoDeGeracao` diga que o ausente conserva o valor. Origem, viagem e data do pedido permanecem. A exclusão apaga a tentativa. As chamadas saem pelo `ON DELETE CASCADE`. A mensagem e a proposta permanecem.
+
 ## Como acrescentar uma rota
 
 1. Confirmar que a operação está autorizada e que o serviço já devolve o schema de saída.
@@ -295,8 +311,8 @@ A listagem usa a página de 1 a 100, padrão 20, por `data_envio` e depois `orde
 
 ## Fora desta etapa
 
-- Consulta, alteração e exclusão de usuário, e todas as rotas de preferência, viagem, destino, proposta, dia do roteiro, parada, trajeto, conversa e mensagem, até a autenticação entregar `id_do_solicitante`. A alteração desses recursos também espera o serviço gravar só `campos_informados`.
+- Consulta, alteração e exclusão de usuário, e todas as rotas de preferência, viagem, destino, proposta, dia do roteiro, parada, trajeto, conversa, mensagem e geração, até a autenticação entregar `id_do_solicitante`. A alteração desses recursos também espera o serviço gravar só `campos_informados`.
 - Alteração do lugar, até `LugarServico.atualizar` gravar só `campos_informados`.
-- Endpoints de notificação, configuração, geração e o restante do assistente.
+- Endpoints de notificação, configuração, chamada à IA e aviso de roteiro.
 - Autenticação, login e troca de senha.
 - Alterar model, repositório, esquema físico ou frontend.
