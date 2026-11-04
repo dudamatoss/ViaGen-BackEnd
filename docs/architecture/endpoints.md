@@ -166,7 +166,7 @@ O serviço já define o que a rota fará quando a autenticação existir. Cada v
 | `listar` | `GET` no mesmo caminho, com `limite` e `deslocamento` | `200` e uma lista de `PropostaSaida` | Viagem ausente ou de outra conta: `404`. Viagem sem versão: lista vazia |
 | `buscar_atual` | `GET /viagens/{id_da_viagem}/propostas/atual` | `200` e `PropostaSaida` | Viagem de outra conta: `404`. Nenhuma versão marcada: o serviço devolve ausência |
 | `buscar` | `GET /viagens/{id_da_viagem}/propostas/{id_da_proposta}` | `200` e `PropostaSaida` | Viagem de outra conta, ou versão de outra viagem: `404` |
-| `detalhar` | `GET` no mesmo caminho com `/dias` | `200` e `PropostaDetalhe` | O mesmo `404`. Os dias são os já gravados |
+| `detalhar` | `GET` no mesmo caminho com `/detalhe` | `200` e `PropostaDetalhe` | O mesmo `404`. Os dias são os já gravados |
 | `atualizar` | `PATCH /viagens/{id_da_viagem}/propostas/{id_da_proposta}` | `200` e `PropostaSaida` | Versão ausente: `404`. Versão atual indo para `rascunho` ou `bloqueado`: `409` |
 | `definir_atual` | `PUT` no mesmo caminho com `/atual` | `200` e `PropostaSaida` | Status fora de `aprovado` e `aprovado_com_ressalvas`: `409` |
 | `excluir` | `DELETE` no mesmo caminho da versão | `204` sem corpo | Versão ausente ou de outra viagem: `404` |
@@ -174,6 +174,26 @@ O serviço já define o que a rota fará quando a autenticação existir. Cada v
 A listagem usa a página de 1 a 100, padrão 20, por `numero_da_proposta`. O status aceita `rascunho`, `aprovado`, `aprovado_com_ressalvas` e `bloqueado`. Há no máximo uma versão atual por viagem: `definir_atual` desmarca a anterior na mesma transação, antes de marcar a nova, para o índice `indice_uma_proposta_atual_por_viagem` continuar com uma linha. O cadastro não marca a nova como atual e não muda o status para torná-la visível. Integridade no `flush` responde `409`. Falha inesperada responde `500`.
 
 Há um limite na alteração. O texto de `AtualizacaoDeProposta` diz que campo ausente conserva o valor. `PropostaServico.atualizar` copia data, duração e status, e o ausente chega como `None`. A rota fica de fora até essa leitura ser autorizada, junto com a autenticação.
+
+## Dia do roteiro
+
+Nenhuma rota de dia está publicada. `cadastrar`, `listar`, `buscar`, `atualizar`, `excluir` e `pertence` pedem `id_do_solicitante`, `id_da_viagem` e `id_da_proposta`. Não há dependência de autenticação, e o identificador de quem pede não entra no corpo, na query nem no caminho. Um caminho só com o id do dia não tem método correspondente: a busca exige a viagem e a proposta.
+
+O serviço já define o que a rota fará quando a autenticação existir. Cada proposta tem zero ou mais dias. O cadastro não cria parada e não completa a sequência que falta. A exclusão não renumera os demais. O cliente não envia a proposta: `id_proposta` fica fora de `CadastroDeDiaRoteiro` e de `AtualizacaoDeDiaRoteiro`. Campo desconhecido responde `422`.
+
+`/detalhe` da proposta e `/dias` do roteiro são caminhos diferentes. A lista de dias não ocupa o detalhe da versão.
+
+| Operação no serviço | Quando a rota existir | Sucesso | Ausência |
+| --- | --- | --- | --- |
+| `cadastrar` | `POST /viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias` | `201` e `DiaRoteiroSaida` | Viagem ou proposta de outra conta: `404`. Data diferente de `data_inicio + numero_do_dia - 1`: `409` |
+| `listar` | `GET` no mesmo caminho, com `limite` e `deslocamento` | `200` e uma lista de `DiaRoteiroSaida` | Proposta ausente: `404`. Proposta sem dia: lista vazia |
+| `buscar` | `GET` no mesmo caminho com `/{id_do_dia}` | `200` e `DiaRoteiroSaida` | Dia de outra proposta: `404` |
+| `atualizar` | `PATCH` no caminho do dia | `200` e `DiaRoteiroSaida` | Dia ausente: `404`. Data divergente: `409`. A proposta não muda |
+| `excluir` | `DELETE` no caminho do dia | `204` sem corpo | Dia ausente ou de outra proposta: `404`. Os outros dias mantêm o número |
+
+A listagem usa a página de 1 a 100, padrão 20, por `numero_do_dia`. O número é maior que zero. Número ou data repetidos na mesma proposta esbarram em `indice_unico_numero_do_dia` e `indice_unico_data_do_dia` e respondem `409`. A sequência pode ter lacuna. Falha inesperada responde `500`.
+
+Há um limite na alteração. O texto de `AtualizacaoDeDiaRoteiro` diz que número e data ausentes conservam o valor. `DiaRoteiroServico.atualizar` copia os três atributos, e o ausente chega como `None`. A conferência da data faz `numero_do_dia - 1` antes de gravar. A rota fica de fora até essa leitura ser autorizada, junto com a autenticação.
 
 ## Como acrescentar uma rota
 
@@ -186,7 +206,7 @@ Há um limite na alteração. O texto de `AtualizacaoDeProposta` diz que campo a
 
 ## Fora desta etapa
 
-- Consulta, alteração e exclusão de usuário, e todas as rotas de preferência, viagem, destino e proposta, até a autenticação entregar `id_do_solicitante`. A alteração da conta, das preferências, da viagem, do destino e da proposta também espera o serviço gravar só `campos_informados`.
-- Endpoints de notificação, configuração, dia de roteiro, lugar e assistente.
+- Consulta, alteração e exclusão de usuário, e todas as rotas de preferência, viagem, destino, proposta e dia do roteiro, até a autenticação entregar `id_do_solicitante`. A alteração desses recursos também espera o serviço gravar só `campos_informados`.
+- Endpoints de notificação, configuração, parada, lugar e assistente.
 - Autenticação, login e troca de senha.
 - Alterar model, repositório, esquema físico ou frontend.
