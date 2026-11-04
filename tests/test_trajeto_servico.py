@@ -285,7 +285,7 @@ def test_buscar_no_dia_e_atualizar_sem_trocar_a_conta():
             ),
         )
         assert atualizado.transporte == "carro"
-        assert trajeto.distancia_em_metros is None
+        assert trajeto.distancia_em_metros == 400
         trajetos.atualizar.assert_awaited_once_with(trajeto)
         sessao.commit.assert_awaited_once()
 

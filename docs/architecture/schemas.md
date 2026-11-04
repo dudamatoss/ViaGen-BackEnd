@@ -77,7 +77,7 @@ O mesmo conjunto de campos não serve às três operações. Cada uma publica s�
 - `foi_informado` responde se aquele nome veio no pedido.
 - `campos_informados` devolve os tipos Python do contrato, como `UUID` e `Decimal`. A resposta HTTP usa `para_json`.
 
-`AtualizacaoDeUsuario`, `AtualizacaoDePreferencia`, `AtualizacaoDeViagem`, `AtualizacaoDeDestino`, `AtualizacaoDeProposta`, `AtualizacaoDeDiaRoteiro`, `AtualizacaoDeParada`, `AtualizacaoDeLugar`, `AtualizacaoDeTrajeto`, `AtualizacaoDeMensagem`, `AtualizacaoDeGeracao`, `AtualizacaoDeChamadaIA`, `AtualizacaoDeAvisoRoteiro`, `AtualizacaoDeNotificacao` e `AtualizacaoDeConfiguracao` seguem este corpo parcial. `UsuarioServico.atualizar`, `PreferenciaServico.atualizar`, `ViagemServico.atualizar`, `DestinoServico.atualizar`, `PropostaServico.atualizar`, `DiaRoteiroServico.atualizar`, `ParadaServico.atualizar`, `LugarServico.atualizar`, `TrajetoServico.atualizar`, `MensagemServico.atualizar`, `GeracaoServico.atualizar`, `ChamadaIAServico.atualizar`, `AvisoRoteiroServico.atualizar` e `NotificacaoServico.atualizar` ainda copiam todos os atributos do objeto, então um campo ausente chega ao serviço como `None` e a gravação atual substitui o valor. `ConfiguracaoServico.atualizar` ainda exige os dois argumentos e não lê este contrato. A moeda omitida da viagem é a exceção: o atributo permanece `BRL`, o padrão da coluna. A leitura correta da omissão é `campos_informados`, quando o serviço for autorizado a usá-la.
+`AtualizacaoDeUsuario`, `AtualizacaoDePreferencia`, `AtualizacaoDeViagem`, `AtualizacaoDeDestino`, `AtualizacaoDeProposta`, `AtualizacaoDeDiaRoteiro`, `AtualizacaoDeParada`, `AtualizacaoDeLugar`, `AtualizacaoDeTrajeto`, `AtualizacaoDeMensagem`, `AtualizacaoDeGeracao`, `AtualizacaoDeChamadaIA`, `AtualizacaoDeAvisoRoteiro`, `AtualizacaoDeNotificacao` e `AtualizacaoDeConfiguracao` seguem este corpo parcial. `UsuarioServico.atualizar`, `PreferenciaServico.atualizar`, `ViagemServico.atualizar`, `DestinoServico.atualizar`, `PropostaServico.atualizar`, `DiaRoteiroServico.atualizar`, `ParadaServico.atualizar`, `TrajetoServico.atualizar` e `NotificacaoServico.atualizar` gravam só `campos_informados`. `LugarServico.atualizar`, `MensagemServico.atualizar`, `GeracaoServico.atualizar`, `ChamadaIAServico.atualizar` e `AvisoRoteiroServico.atualizar` ainda copiam todos os atributos do objeto, então um campo ausente chega ao serviço como `None` e a gravação atual substitui o valor. A alteração do lugar continua sem rota por isso. `ConfiguracaoServico.atualizar` ainda exige os dois argumentos e não lê este contrato. A moeda omitida da viagem permanece `BRL`, o padrão da coluna, porque o serviço não a trata como campo apagável.
 
 ### Saída
 
@@ -127,7 +127,7 @@ A mensagem pública não repete o valor recebido. O validador levanta o erro do 
 | Repositório | Lê e grava uma tabela |
 | Model | Mapeia a tabela e o relacionamento |
 
-`GET /health`, `POST /usuarios`, `POST /auth/registrar`, `POST /auth/login`, `GET /auth/me`, a própria conta em `/usuarios/{identificador}`, o planejamento em `/viagens` e o catálogo `/lugares` estão publicados. O cadastro da conta declara `CadastroDeUsuario` e `UsuarioSaida`. O login declara `CredenciaisDeAcesso` e `AcessoSaida`. `GET /auth/me` e `GET /usuarios/{identificador}` devolvem o mesmo `UsuarioSaida`. A alteração do perfil declara `AtualizacaoDeUsuario`. Preferências, avisos e configuração declaram o cadastro, a atualização e a saída de cada módulo. O lugar declara `CadastroDeLugar` e `LugarSaida`. A composição está em `app/rotas/` e o comportamento das rotas está em [endpoints.md](endpoints.md). Quando outro endpoint for autorizado, ele declara as classes do módulo da entidade. O teste do padrão sobe uma rota só dentro do teste, no mesmo jeito de `tests/test_validacao_e_erros.py`.
+`GET /health`, `POST /usuarios`, `POST /auth/registrar`, `POST /auth/login`, `GET /auth/me`, a própria conta em `/usuarios/{identificador}`, o planejamento em `/viagens` e o catálogo `/lugares` estão publicados. O cadastro da conta declara `CadastroDeUsuario` e `UsuarioSaida`. O login declara `CredenciaisDeAcesso` e `AcessoSaida`. `GET /auth/me` e `GET /usuarios/{identificador}` devolvem o mesmo `UsuarioSaida`. A alteração do perfil declara `AtualizacaoDeUsuario`. Preferências, avisos e configuração declaram o cadastro, a atualização e a saída de cada módulo. O lugar declara `CadastroDeLugar` e `LugarSaida`. O trajeto declara `CadastroDeTrajeto`, `AtualizacaoDeTrajeto` e `TrajetoSaida`. A composição está em `app/rotas/` e o comportamento das rotas está em [endpoints.md](endpoints.md). Quando outro endpoint for autorizado, ele declara as classes do módulo da entidade. O teste do padrão sobe uma rota só dentro do teste, no mesmo jeito de `tests/test_validacao_e_erros.py`.
 
 O serviço continua montando a saída campo a campo, como `_saida` já faz. Ele não pede ao schema para ler o model.
 
@@ -340,7 +340,7 @@ Os quatro campos de entrada são opcionais. Texto vazio vira nulo. Não há teto
 
 Fora dessas duas formas, o valor falha e não vira outro código. A resposta devolve só o código, o texto livre, `id_do_usuario` e `data_atualizacao`. Não embute a conta.
 
-Na atualização, campo ausente fica de fora de `campos_informados`. `null` ou vazio entra como nulo. `PreferenciaServico.atualizar` ainda grava todos os atributos do objeto.
+Na atualização, campo ausente fica de fora de `campos_informados`. `null` ou vazio entra como nulo. `PreferenciaServico.atualizar` grava só esses campos.
 
 ```json
 {
@@ -376,7 +376,7 @@ O módulo é `app/esquemas/viagem.py`. O pedido é a linha de `viagens`. Destino
 
 Os códigos da faixa são `nao_definido`, `ate_3000`, `de_3000_a_5000`, `de_5000_a_8000`, `de_8000_a_12000` e `acima_12000`. Os rótulos do dicionário, como `até 3.000` e `Ainda não defini`, viram esses códigos. As colunas de texto não têm teto. `moeda` é `char(3)`; a questão de outra moeda continua em aberto, e este contrato só aceita `BRL`.
 
-`ViagemServico.atualizar` ainda grava todos os atributos do objeto. A omissão que o schema separa em `campos_informados` ainda não chega ao banco como conservação.
+`ViagemServico.atualizar` grava só `campos_informados`. Campo ausente conserva o valor. A moeda omitida permanece `BRL`.
 
 ```json
 {
@@ -414,7 +414,7 @@ O schema só confere o formato do identificador. A existência do lugar, a posse
 
 A resposta devolve `id`, `id_da_viagem`, `ordem_do_destino`, `nome_destino` e `id_lugar`. Não embute a viagem nem o lugar.
 
-`DestinoServico.atualizar` ainda grava os dois atributos do objeto. A omissão que o schema separa em `campos_informados` ainda não chega ao banco como conservação.
+`DestinoServico.atualizar` grava só `campos_informados`. Nome ou lugar ausente conserva o valor.
 
 ```json
 {
@@ -448,7 +448,7 @@ O schema não consulta as outras propostas da viagem. O índice `indice_uma_prop
 
 A resposta devolve `id`, `id_da_viagem`, `numero_da_proposta`, `status_exibicao`, `atual`, `data_inicio`, `quantidade_de_dias` e `data_criacao`. `PropostaDetalhe` acrescenta os dias já consultados, cada um com `id`, `numero_do_dia`, `data_dia` e `titulo_do_dia`. Não embute a viagem, os avisos nem a geração.
 
-`PropostaServico.atualizar` ainda grava data, duração e status do objeto. A omissão que o schema separa em `campos_informados` ainda não chega ao banco como conservação.
+`PropostaServico.atualizar` grava só `campos_informados`. Campo ausente conserva o valor.
 
 ```json
 {
@@ -478,7 +478,7 @@ O módulo é `app/esquemas/dia_roteiro.py`. Cada dia pertence a uma proposta. O 
 
 O `CHECK` é `numero_do_dia > 0`. O dicionário explica que 1 é o primeiro dia. O schema não completa a sequência, não procura lacuna e não consulta os outros dias da proposta. Os únicos `(id_proposta, numero_do_dia)` e `(id_proposta, data_dia)` continuam no banco. A fórmula `data_inicio + numero_do_dia - 1` continua em `DiaRoteiroServico`. A coluna de título não tem teto. A resposta não inclui paradas.
 
-`DiaRoteiroServico.atualizar` ainda grava os três atributos do objeto. A omissão que o schema separa em `campos_informados` ainda não chega ao banco como conservação.
+`DiaRoteiroServico.atualizar` grava só `campos_informados`. Campo ausente conserva o valor.
 
 ```json
 {
@@ -513,7 +513,7 @@ Os códigos de `horario_visita` são os do `CHECK`: `ainda_nao_verificado`, `hor
 
 O `CHECK` de `ordem_no_dia` é maior que zero. O dicionário explica que 1 é a primeira parada do dia. O schema não numera e não consulta as outras paradas. O único `(id_do_dia, ordem_no_dia)` continua no banco. As colunas de texto não têm teto. A resposta não embute o dia, o lugar nem o trajeto.
 
-`ParadaServico.atualizar` ainda grava todos os atributos do objeto. A omissão que o schema separa em `campos_informados` ainda não chega ao banco como conservação.
+`ParadaServico.atualizar` grava só `campos_informados`. Campo ausente conserva o valor.
 
 ```json
 {
@@ -550,7 +550,7 @@ Os códigos de `tipo_busca` são os do `CHECK`: `busca_de_texto_no_google` e `ge
 
 `id_google` é único. A comparação com o que já está gravado fica em `LugarServico` e no índice `indice_unico_id_google`. As colunas de texto não têm teto.
 
-`LugarServico.atualizar` ainda grava todos os atributos do objeto. A omissão que o schema separa em `campos_informados` ainda não chega ao banco como conservação. `data_consulta` não é reescrita por esse serviço.
+`LugarServico.atualizar` ainda grava todos os atributos do objeto. A omissão que o schema separa em `campos_informados` ainda não chega ao banco como conservação, e por isso não há rota de alteração. `data_consulta` não é reescrita por esse serviço.
 
 ```json
 {
@@ -587,7 +587,7 @@ O módulo é `app/esquemas/trajeto.py`. Cada trajeto liga duas paradas: `id_said
 
 O schema recusa a mesma parada nas duas pontas, o mesmo `CHECK` `trajetos_pontas_diferentes`. Não consulta se as paradas existem, se estão no mesmo dia nem se a chegada é a parada seguinte. Isso continua em `TrajetoServico`. Cada ponta é única no banco: `indice_unico_saida_do_trajeto` e `indice_unico_chegada_do_trajeto`. Excluir a parada apaga o trajeto. A resposta não embute as paradas.
 
-`TrajetoServico.atualizar` ainda grava todos os atributos do objeto. A omissão que o schema separa em `campos_informados` ainda não chega ao banco como conservação.
+`TrajetoServico.atualizar` grava só `campos_informados`. Campo ausente conserva o valor. Ponta omitida permanece a já gravada e as duas são conferidas de novo no mesmo dia.
 
 ```json
 {
@@ -815,7 +815,7 @@ O valor é `true` ou `false`. Texto e número não viram interruptor. A existên
 
 A resposta devolve `id_do_usuario`, os três interruptores e `data_atualizacao`. Não embute a conta. `para_json` escreve o UUID como texto e o instante em ISO-8601 com fuso.
 
-`NotificacaoServico.atualizar` ainda grava os três atributos do objeto. A omissão que o schema separa em `campos_informados` ainda não chega ao banco como conservação.
+`NotificacaoServico.atualizar` grava só `campos_informados`. Campo ausente conserva o valor.
 
 ```json
 {
@@ -859,5 +859,5 @@ A existência da conta, a segunda linha e a conta alheia ficam em `ConfiguracaoS
 
 - Mudar o model, o repositório, o serviço, o esquema físico ou o frontend.
 - Publicar endpoint de negócio.
-- Fazer `UsuarioServico.atualizar`, `PreferenciaServico.atualizar`, `ViagemServico.atualizar`, `DestinoServico.atualizar`, `PropostaServico.atualizar`, `DiaRoteiroServico.atualizar`, `ParadaServico.atualizar`, `LugarServico.atualizar`, `TrajetoServico.atualizar`, `MensagemServico.atualizar`, `GeracaoServico.atualizar`, `ChamadaIAServico.atualizar`, `AvisoRoteiroServico.atualizar`, `NotificacaoServico.atualizar` e `ConfiguracaoServico.atualizar` gravarem só `campos_informados`.
+- Fazer `LugarServico.atualizar`, `MensagemServico.atualizar`, `GeracaoServico.atualizar`, `ChamadaIAServico.atualizar`, `AvisoRoteiroServico.atualizar` e `ConfiguracaoServico.atualizar` gravarem só `campos_informados`. Conta, preferência, viagem, destino, proposta, dia, parada, trajeto e notificação já gravam só os campos enviados.
 - Refresh token, logout e troca de senha. O mínimo de oito caracteres de RF-U07 continua nessa troca. O login está em `CredenciaisDeAcesso` e `AcessoSaida`.

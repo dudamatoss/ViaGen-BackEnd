@@ -1,8 +1,7 @@
 """Rotas da viagem e do roteiro.
 
 Agrupa viagem, destino, proposta, dia, parada e trajeto. O lugar compartilhado
-fica em outro módulo. Viagem, destino, proposta, dia e parada exigem o token.
-Trajeto continua sem rota.
+fica em outro módulo. Viagem, destino, proposta, dia, parada e trajeto exigem o token.
 """
 
 from fastapi import APIRouter

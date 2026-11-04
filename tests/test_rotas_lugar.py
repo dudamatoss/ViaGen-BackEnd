@@ -11,6 +11,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.configuracao import Configuracao
 from app.erros import (
+    MENSAGEM_NAO_AUTENTICADO,
     MENSAGEM_CONFLITO,
     MENSAGEM_DADOS_INVALIDOS,
     MENSAGEM_ERRO_INTERNO,
@@ -19,12 +20,18 @@ from app.erros import (
     RecursoNaoEncontrado,
 )
 from app.esquemas.lugar import CadastroDeLugar, LugarSaida
+from app.esquemas.usuario import UsuarioSaida
 from app.main import criar_aplicacao
 from app.rotas.lugar import obter_servico_de_lugar
 from app.servicos.lugar import LugarServico
+from app.servicos.usuario import UsuarioServico, obter_servico_de_usuario
+from app.tokens import criar_token_de_acesso
 
 _IDENTIFICADOR = uuid.UUID("6b9c1c2e-8f4a-4d1e-9a3b-1c2d3e4f5a6b")
+_CONTA = uuid.UUID("11111111-2222-3333-4444-555555555555")
+_OUTRA = uuid.UUID("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
 _INSTANTE = datetime(2026, 11, 3, 19, 0, tzinfo=timezone.utc)
+_SEGREDO = "d" * 32
 
 
 def _configuracao() -> Configuracao:
@@ -36,6 +43,8 @@ def _configuracao() -> Configuracao:
         viagen_banco_nome="viagen",
         viagen_banco_usuario="usuario_de_teste",
         viagen_banco_senha="segredo-de-teste",
+        viagen_jwt_segredo=_SEGREDO,
+        viagen_jwt_minutos=30,
     )
 
 
@@ -69,11 +78,32 @@ def _saida() -> LugarSaida:
     )
 
 
+def _usuarios() -> AsyncMock:
+    servico = AsyncMock(spec=UsuarioServico)
+
+    async def conta_do_token(identificador: uuid.UUID) -> UsuarioSaida:
+        return UsuarioSaida(
+            id=identificador,
+            nome_completo="Pessoa de exemplo",
+            email="pessoa@exemplo.com",
+            telefone=None,
+            pais_onde_mora=None,
+            caminho_da_foto=None,
+            data_aceite_termos=_INSTANTE,
+            data_criacao=_INSTANTE,
+            data_atualizacao=_INSTANTE,
+        )
+
+    servico.buscar_autenticado.side_effect = conta_do_token
+    return servico
+
+
 def _cliente(
     servico: AsyncMock,
     monkeypatch,
     *,
     raise_server_exceptions: bool = True,
+    autenticar: bool = True,
 ) -> TestClient:
     async def conexao_proibida(**_parametros):
         raise AssertionError("o teste do endpoint não deve conectar ao banco")
@@ -81,7 +111,12 @@ def _cliente(
     monkeypatch.setattr(psycopg.AsyncConnection, "connect", conexao_proibida)
     aplicacao = criar_aplicacao(_configuracao())
     aplicacao.dependency_overrides[obter_servico_de_lugar] = lambda: servico
-    return TestClient(aplicacao, raise_server_exceptions=raise_server_exceptions)
+    aplicacao.dependency_overrides[obter_servico_de_usuario] = lambda: _usuarios()
+    cliente = TestClient(aplicacao, raise_server_exceptions=raise_server_exceptions)
+    if autenticar:
+        token = criar_token_de_acesso(_CONTA, _configuracao())
+        cliente.headers["Authorization"] = f"Bearer {token}"
+    return cliente
 
 
 def _servico() -> AsyncMock:
@@ -293,3 +328,57 @@ def test_openapi_do_catalogo_nao_publica_alteracao_nem_filtro(monkeypatch):
     assert "id" not in pedido
     assert "data_consulta" not in pedido
     assert "data_consulta" in documento["components"]["schemas"]["LugarSaida"]["properties"]
+    assert any("HTTPBearer" in esquema for esquema in lista["get"]["security"])
+    assert "patch" not in item
+    assert "put" not in item
+
+
+def test_catalogo_exige_token_e_as_duas_contas_leem_o_mesmo_lugar(monkeypatch):
+    servico = _servico()
+    token_da_outra = criar_token_de_acesso(_OUTRA, _configuracao())
+
+    with _cliente(servico, monkeypatch, autenticar=False) as cliente:
+        ausente = cliente.get(f"/lugares/{_IDENTIFICADOR}")
+        with _cliente(servico, monkeypatch) as autenticado:
+            propria = autenticado.get(f"/lugares/{_IDENTIFICADOR}")
+            alheia = autenticado.get(
+                f"/lugares/{_IDENTIFICADOR}",
+                headers={"Authorization": f"Bearer {token_da_outra}"},
+            )
+            alteracao = autenticado.patch(
+                f"/lugares/{_IDENTIFICADOR}",
+                json={"nome_do_lugar": "Outro nome"},
+            )
+
+    assert ausente.status_code == 401
+    assert ausente.json()["codigo"] == "nao_autenticado"
+    assert ausente.headers["www-authenticate"] == "Bearer"
+    assert propria.status_code == 200
+    assert alheia.status_code == 200
+    assert propria.json()["id"] == alheia.json()["id"]
+    assert alteracao.status_code == 405
+    assert servico.buscar.await_count == 2
+    servico.atualizar.assert_not_called()
+
+
+def test_lugar_referenciado_nao_e_apagado_por_nenhuma_das_contas(monkeypatch):
+    servico = _servico()
+    servico.excluir.side_effect = IntegrityError(
+        "DELETE FROM lugares",
+        {},
+        Exception("foreign key"),
+    )
+    token_da_outra = criar_token_de_acesso(_OUTRA, _configuracao())
+
+    with _cliente(servico, monkeypatch) as cliente:
+        propria = cliente.delete(f"/lugares/{_IDENTIFICADOR}")
+        alheia = cliente.delete(
+            f"/lugares/{_IDENTIFICADOR}",
+            headers={"Authorization": f"Bearer {token_da_outra}"},
+        )
+
+    assert propria.status_code == 409
+    assert alheia.status_code == 409
+    assert propria.json()["codigo"] == "conflito"
+    assert "foreign key" not in propria.text
+    assert servico.excluir.await_count == 2

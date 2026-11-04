@@ -1,8 +1,8 @@
-"""Viagem, destino, proposta, dia e parada da conta autenticada.
+"""Viagem, destino, proposta, dia, parada e trajeto da conta autenticada.
 
 O id de quem pede sai de `obter_usuario_atual`. Os UUIDs do caminho são
-alvos. A posse percorre a cadeia no serviço: conta, viagem, proposta, dia
-e parada. Trajeto continua sem rota.
+alvos. A posse percorre a cadeia no serviço: conta, viagem, proposta, dia,
+parada e trajeto.
 """
 
 from fastapi import APIRouter, Depends
@@ -19,6 +19,7 @@ from app.esquemas.dia_roteiro import AtualizacaoDeDiaRoteiro, CadastroDeDiaRotei
 from app.esquemas.parada import AtualizacaoDeParada, CadastroDeParada, ParadaSaida
 from app.esquemas.proposta import AtualizacaoDeProposta, CadastroDeProposta, PropostaDetalhe, PropostaSaida
 from app.esquemas.tipos import Identificador
+from app.esquemas.trajeto import AtualizacaoDeTrajeto, CadastroDeTrajeto, TrajetoSaida
 from app.esquemas.usuario import UsuarioSaida
 from app.esquemas.viagem import AtualizacaoDeViagem, CadastroDeViagem, ViagemSaida
 from app.rotas.dependencias import Pagina, paginacao
@@ -27,6 +28,7 @@ from app.servicos.destino import DestinoServico
 from app.servicos.dia_roteiro import DiaRoteiroServico
 from app.servicos.parada import ParadaServico
 from app.servicos.proposta import PropostaServico
+from app.servicos.trajeto import TrajetoServico
 from app.servicos.viagem import ViagemServico
 
 roteador = APIRouter(tags=["Viagem"])
@@ -35,6 +37,7 @@ obter_servico_de_destino = dependencia_do_servico(DestinoServico)
 obter_servico_de_proposta = dependencia_do_servico(PropostaServico)
 obter_servico_de_dia = dependencia_do_servico(DiaRoteiroServico)
 obter_servico_de_parada = dependencia_do_servico(ParadaServico)
+obter_servico_de_trajeto = dependencia_do_servico(TrajetoServico)
 
 _EXEMPLO_AUSENTE = {"codigo": "nao_encontrado", "mensagem": MENSAGEM_NAO_ENCONTRADO}
 _EXEMPLO_CONFLITO = {"codigo": "conflito", "mensagem": MENSAGEM_CONFLITO}
@@ -621,3 +624,144 @@ async def excluir_parada(
     """Apaga a parada. As outras mantêm a ordem."""
 
     await servico.excluir(usuario.id, id_da_viagem, id_da_proposta, id_do_dia, id_da_parada)
+
+
+@roteador.post(
+    "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/trajetos",
+    status_code=201,
+    response_model=TrajetoSaida,
+    summary="Cadastrar trajeto do próprio dia",
+    responses=_RESPOSTAS_DE_CONFLITO,
+)
+async def cadastrar_trajeto(
+    id_da_viagem: Identificador,
+    id_da_proposta: Identificador,
+    id_do_dia: Identificador,
+    dados: CadastroDeTrajeto,
+    usuario: UsuarioSaida = Depends(obter_usuario_atual),
+    servico: TrajetoServico = Depends(obter_servico_de_trajeto),
+) -> TrajetoSaida:
+    """Liga duas paradas seguidas do dia da viagem do token."""
+
+    return await servico.cadastrar(usuario.id, id_da_viagem, id_da_proposta, id_do_dia, dados)
+
+
+@roteador.get(
+    "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/trajetos/{id_do_trajeto}",
+    response_model=TrajetoSaida,
+    summary="Consultar trajeto do próprio dia",
+    responses=_RESPOSTAS_DE_AUSENCIA,
+)
+async def consultar_trajeto(
+    id_da_viagem: Identificador,
+    id_da_proposta: Identificador,
+    id_do_dia: Identificador,
+    id_do_trajeto: Identificador,
+    usuario: UsuarioSaida = Depends(obter_usuario_atual),
+    servico: TrajetoServico = Depends(obter_servico_de_trajeto),
+) -> TrajetoSaida:
+    """Lê o trajeto quando as duas pontas estão no dia da viagem do token."""
+
+    return await servico.buscar(
+        usuario.id,
+        id_da_viagem,
+        id_da_proposta,
+        id_do_dia,
+        id_do_trajeto,
+    )
+
+
+@roteador.get(
+    "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/paradas/{id_saida}/trajeto-de-saida",
+    response_model=list[TrajetoSaida],
+    summary="Consultar o trajeto de saída da própria parada",
+    responses=_RESPOSTAS_DE_AUSENCIA,
+)
+async def listar_trajeto_de_saida(
+    id_da_viagem: Identificador,
+    id_da_proposta: Identificador,
+    id_do_dia: Identificador,
+    id_saida: Identificador,
+    usuario: UsuarioSaida = Depends(obter_usuario_atual),
+    servico: TrajetoServico = Depends(obter_servico_de_trajeto),
+) -> list[TrajetoSaida]:
+    """Devolve o trajeto que sai da parada, ou uma lista vazia."""
+
+    return await servico.listar_por_saida(
+        usuario.id,
+        id_da_viagem,
+        id_da_proposta,
+        id_do_dia,
+        id_saida,
+    )
+
+
+@roteador.get(
+    "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/paradas/{id_chegada}/trajeto-de-chegada",
+    response_model=list[TrajetoSaida],
+    summary="Consultar o trajeto de chegada da própria parada",
+    responses=_RESPOSTAS_DE_AUSENCIA,
+)
+async def listar_trajeto_de_chegada(
+    id_da_viagem: Identificador,
+    id_da_proposta: Identificador,
+    id_do_dia: Identificador,
+    id_chegada: Identificador,
+    usuario: UsuarioSaida = Depends(obter_usuario_atual),
+    servico: TrajetoServico = Depends(obter_servico_de_trajeto),
+) -> list[TrajetoSaida]:
+    """Devolve o trajeto que chega na parada, ou uma lista vazia."""
+
+    return await servico.listar_por_chegada(
+        usuario.id,
+        id_da_viagem,
+        id_da_proposta,
+        id_do_dia,
+        id_chegada,
+    )
+
+
+@roteador.patch(
+    "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/trajetos/{id_do_trajeto}",
+    response_model=TrajetoSaida,
+    summary="Alterar trajeto do próprio dia",
+    responses=_RESPOSTAS_DE_CONFLITO,
+)
+async def atualizar_trajeto(
+    id_da_viagem: Identificador,
+    id_da_proposta: Identificador,
+    id_do_dia: Identificador,
+    id_do_trajeto: Identificador,
+    dados: AtualizacaoDeTrajeto,
+    usuario: UsuarioSaida = Depends(obter_usuario_atual),
+    servico: TrajetoServico = Depends(obter_servico_de_trajeto),
+) -> TrajetoSaida:
+    """Grava os campos enviados. As pontas precisam continuar no mesmo dia."""
+
+    return await servico.atualizar(
+        usuario.id,
+        id_da_viagem,
+        id_da_proposta,
+        id_do_dia,
+        id_do_trajeto,
+        dados,
+    )
+
+
+@roteador.delete(
+    "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/trajetos/{id_do_trajeto}",
+    status_code=204,
+    summary="Excluir trajeto do próprio dia",
+    responses=_RESPOSTAS_DE_AUSENCIA,
+)
+async def excluir_trajeto(
+    id_da_viagem: Identificador,
+    id_da_proposta: Identificador,
+    id_do_dia: Identificador,
+    id_do_trajeto: Identificador,
+    usuario: UsuarioSaida = Depends(obter_usuario_atual),
+    servico: TrajetoServico = Depends(obter_servico_de_trajeto),
+) -> None:
+    """Apaga o trajeto do dia da viagem do token."""
+
+    await servico.excluir(usuario.id, id_da_viagem, id_da_proposta, id_do_dia, id_do_trajeto)

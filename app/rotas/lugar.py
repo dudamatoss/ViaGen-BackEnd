@@ -1,14 +1,18 @@
 """Rotas do catálogo de lugares.
 
-O catálogo não tem dono. Trajeto entre paradas fica no módulo da viagem.
-A alteração continua sem rota: o serviço copia todos os atributos, e o
-campo ausente chega como nulo.
+O catálogo não tem dono: qualquer conta autenticada lê e reutiliza o lugar.
+A associação a viagem, destino ou parada fica na rota desse recurso. A
+alteração continua sem rota, para uma conta não reescrever o lugar usado
+por outra. A exclusão de lugar referenciado fica com o RESTRICT do banco.
 """
 
 from fastapi import APIRouter, Depends
 
+from app.autenticacao import obter_usuario_atual
+from app.erros import MENSAGEM_NAO_AUTENTICADO
 from app.esquemas.lugar import CadastroDeLugar, LugarSaida
 from app.esquemas.tipos import Identificador
+from app.esquemas.usuario import UsuarioSaida
 from app.rotas.dependencias import Pagina, paginacao
 from app.servicos.base import dependencia_do_servico
 from app.servicos.lugar import LugarServico
@@ -24,18 +28,41 @@ _EXEMPLO_AUSENTE = {
     "codigo": "nao_encontrado",
     "mensagem": "Recurso não encontrado.",
 }
+_RESPOSTAS_DO_TOKEN = {
+    401: {
+        "description": "Token ausente, inválido, expirado ou conta inexistente.",
+        "headers": {
+            "WWW-Authenticate": {
+                "description": "Esquema exigido no cabeçalho Authorization.",
+                "schema": {"type": "string", "example": "Bearer"},
+            }
+        },
+        "content": {
+            "application/json": {
+                "example": {
+                    "codigo": "nao_autenticado",
+                    "mensagem": MENSAGEM_NAO_AUTENTICADO,
+                }
+            }
+        },
+    },
+}
 
 
 @roteador.get(
     "/lugares",
     response_model=list[LugarSaida],
     summary="Listar lugares",
+    responses=_RESPOSTAS_DO_TOKEN,
 )
 async def listar_lugares(
+    usuario: UsuarioSaida = Depends(obter_usuario_atual),
     pagina: Pagina = Depends(paginacao),
     servico: LugarServico = Depends(obter_servico_de_lugar),
 ) -> list[LugarSaida]:
-    """Devolve uma página do catálogo, por data de consulta. Não filtra nome, cidade nem país."""
+    """Devolve uma página do catálogo compartilhado. Não filtra pela conta."""
+
+    del usuario
 
     return await servico.listar(limite=pagina.limite, deslocamento=pagina.deslocamento)
 
@@ -46,6 +73,7 @@ async def listar_lugares(
     response_model=LugarSaida,
     summary="Cadastrar lugar",
     responses={
+        **_RESPOSTAS_DO_TOKEN,
         409: {
             "description": "O código do Google já está no catálogo ou a gravação viola uma regra já existente.",
             "content": {"application/json": {"example": _EXEMPLO_CONFLITO}},
@@ -54,9 +82,12 @@ async def listar_lugares(
 )
 async def cadastrar_lugar(
     dados: CadastroDeLugar,
+    usuario: UsuarioSaida = Depends(obter_usuario_atual),
     servico: LugarServico = Depends(obter_servico_de_lugar),
 ) -> LugarSaida:
     """Grava um lugar já reconhecido. Não consulta mapa e não liga o lugar a uma viagem."""
+
+    del usuario
 
     return await servico.cadastrar(dados)
 
@@ -66,6 +97,7 @@ async def cadastrar_lugar(
     response_model=LugarSaida,
     summary="Consultar lugar",
     responses={
+        **_RESPOSTAS_DO_TOKEN,
         404: {
             "description": "O lugar não está no catálogo.",
             "content": {"application/json": {"example": _EXEMPLO_AUSENTE}},
@@ -74,9 +106,12 @@ async def cadastrar_lugar(
 )
 async def buscar_lugar(
     identificador: Identificador,
+    usuario: UsuarioSaida = Depends(obter_usuario_atual),
     servico: LugarServico = Depends(obter_servico_de_lugar),
 ) -> LugarSaida:
-    """Devolve o lugar pelo identificador do catálogo."""
+    """Devolve o lugar do catálogo. O vínculo com uma viagem não o torna privado."""
+
+    del usuario
 
     return await servico.buscar(identificador)
 
@@ -86,6 +121,7 @@ async def buscar_lugar(
     status_code=204,
     summary="Excluir lugar",
     responses={
+        **_RESPOSTAS_DO_TOKEN,
         404: {
             "description": "O lugar não está no catálogo.",
             "content": {"application/json": {"example": _EXEMPLO_AUSENTE}},
@@ -98,8 +134,11 @@ async def buscar_lugar(
 )
 async def excluir_lugar(
     identificador: Identificador,
+    usuario: UsuarioSaida = Depends(obter_usuario_atual),
     servico: LugarServico = Depends(obter_servico_de_lugar),
 ) -> None:
-    """Apaga o lugar. A referência ainda usada fica com o RESTRICT do banco."""
+    """Apaga o lugar livre. A referência de qualquer conta fica com o RESTRICT."""
+
+    del usuario
 
     await servico.excluir(identificador)

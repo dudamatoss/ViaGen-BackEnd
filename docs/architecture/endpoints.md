@@ -2,7 +2,7 @@
 
 A composição está em `app/rotas/`. `criar_aplicacao`, em `app/main.py`, chama `incluir_rotas`. Cada módulo registra as próprias rotas. O arquivo principal não declara operação.
 
-As operações publicadas são `GET /health`, `POST /usuarios`, `POST /auth/registrar`, `POST /auth/login`, `GET /auth/me`, a própria conta em `/usuarios/{identificador}`, o planejamento em `/viagens` e o catálogo em `/lugares`. A saúde não abre sessão e não consulta o banco. O cadastro da conta está em `conta.py` e chama `UsuarioServico.cadastrar`. O login está no mesmo módulo e chama `UsuarioServico.autenticar`. A leitura da conta autenticada, os dados da própria conta e o planejamento chamam `obter_usuario_atual`. O catálogo está em `lugar.py` e chama `LugarServico`. Trajeto e o assistente reservam o domínio e a tag do OpenAPI.
+As operações publicadas são `GET /health`, `POST /usuarios`, `POST /auth/registrar`, `POST /auth/login`, `GET /auth/me`, a própria conta em `/usuarios/{identificador}`, o planejamento em `/viagens` (viagem, destino, proposta, dia, parada e trajeto) e o catálogo em `/lugares`. A saúde não abre sessão e não consulta o banco. O cadastro da conta está em `conta.py` e chama `UsuarioServico.cadastrar`. O login está no mesmo módulo e chama `UsuarioServico.autenticar`. A leitura da conta autenticada, os dados da própria conta, o planejamento e o catálogo chamam `obter_usuario_atual`. O assistente reserva o domínio e a tag do OpenAPI.
 
 Não há prefixo `/v1`. As rotas existentes não usam versão.
 
@@ -14,8 +14,8 @@ Um módulo por domínio, não um arquivo vazio por entidade. Entidades do mesmo 
 | --- | --- | --- | --- |
 | `saude.py` | — | `GET /health` | publicada |
 | `conta.py` | Conta | usuário, preferência, notificação e configuração da conta | cadastro, login, `GET /auth/me` e a própria conta em `/usuarios/{identificador}` |
-| `viagem.py` | Viagem | viagem, destino, proposta, dia, parada e trajeto | viagem, destino, proposta, dia e parada; trajeto sem rota |
-| `lugar.py` | Lugar | catálogo de lugares | `GET` e `POST /lugares`, `GET` e `DELETE /lugares/{identificador}` |
+| `viagem.py` | Viagem | viagem, destino, proposta, dia, parada e trajeto | publicadas; o trajeto fica no dia da proposta |
+| `lugar.py` | Lugar | catálogo de lugares | `GET` e `POST /lugares`, `GET` e `DELETE /lugares/{identificador}`; exigem token |
 | `assistente.py` | Assistente | conversa, mensagem, geração, chamada à IA e aviso de roteiro | sem rota |
 
 O trajeto liga paradas, então fica com a viagem. O lugar é o catálogo compartilhado e não tem dono. O aviso é resultado da validação do assistente, então fica com o assistente, mesmo apontando para proposta e parada.
@@ -36,7 +36,7 @@ Duas dependências de serviço no mesmo pedido recebem a mesma sessão: o FastAP
 
 `paginacao` devolve `Pagina`. O padrão da query é 20 linhas e deslocamento 0. O intervalo continua 1 a 100 e deslocamento a partir de 0, o mesmo de `LimiteDePagina` e `Deslocamento`. Fora dele, a resposta é `422`.
 
-`GET /auth/me`, as rotas da própria conta e as rotas de planejamento declaram `obter_usuario_atual`. Essa dependência chama `obter_id_do_solicitante` e, só com o token aceito, `UsuarioServico.buscar_autenticado`. `id_do_solicitante` não entra no corpo, na query nem no caminho. O UUID do caminho é o alvo. Quem pede é o id do token. Trajeto, conversa e o restante do assistente continuam sem publicação.
+`GET /auth/me`, as rotas da própria conta, as rotas de planejamento e o catálogo de lugares declaram `obter_usuario_atual`. Essa dependência chama `obter_id_do_solicitante` e, só com o token aceito, `UsuarioServico.buscar_autenticado`. `id_do_solicitante` não entra no corpo, na query nem no caminho. O UUID do caminho é o alvo. Quem pede é o id do token. O catálogo não recebe esse id: o lugar não tem dono. Conversa e o restante do assistente continuam sem publicação.
 
 ## O que o roteador faz
 
@@ -46,14 +46,16 @@ Formato da listagem publicada em `app/rotas/lugar.py`:
 
 ```python
 @roteador.get("/lugares", response_model=list[LugarSaida])
-async def listar(
+async def listar_lugares(
+    usuario: UsuarioSaida = Depends(obter_usuario_atual),
     pagina: Pagina = Depends(paginacao),
-    servico: LugarServico = Depends(dependencia_do_servico(LugarServico)),
+    servico: LugarServico = Depends(obter_servico_de_lugar),
 ) -> list[LugarSaida]:
+    del usuario
     return await servico.listar(limite=pagina.limite, deslocamento=pagina.deslocamento)
 ```
 
-O caminho `/lugares` está registrado. A query traz só `limite` e `deslocamento`.
+O caminho `/lugares` está registrado. A query traz só `limite` e `deslocamento`. O token autentica a leitura e não filtra o catálogo.
 
 Identificador no caminho usa `Identificador`. Corpo de criação usa a classe `CadastroDe*`. Corpo de alteração usa `AtualizacaoDe*` e só os campos enviados: a leitura da omissão é `campos_informados`. Resposta usa `*Saida` em `response_model`. O serviço monta esse objeto. O roteador não lê o model.
 
@@ -265,9 +267,9 @@ A listagem usa a página de 1 a 100, padrão 20, por `ordem_no_dia`. A ordem é 
 
 ## Trajeto
 
-Nenhuma rota de trajeto está publicada. `cadastrar`, `buscar`, `listar_por_saida`, `listar_por_chegada`, `atualizar` e `excluir` pedem `id_do_solicitante`, a viagem, a proposta e o dia. Não há dependência de autenticação, e o identificador de quem pede não entra no corpo, na query nem no caminho. Um caminho só com o id do trajeto não tem método correspondente: a busca percorre as paradas daquele dia.
+As rotas ficam em `planejamento.py`, incluído por `viagem.py`, e declaram `obter_usuario_atual`. `cadastrar`, `buscar`, `listar_por_saida`, `listar_por_chegada`, `atualizar` e `excluir` recebem o id do token, a viagem, a proposta e o dia do caminho. O identificador de quem pede não entra no corpo, na query nem no caminho. Um caminho só com o id do trajeto não existe: a busca percorre as paradas daquele dia e a cadeia `Usuario → Viagem → Proposta → DiaRoteiro → Parada → Trajeto`.
 
-O serviço já define o que a rota fará quando a autenticação existir. O cadastro da parada não cria trajeto. O serviço não mede distância, não mede tempo e não consulta mapa. `id` não entra no corpo.
+O cadastro da parada não cria trajeto. O serviço não mede distância, não mede tempo e não consulta mapa. `id` não entra no corpo.
 
 Não há uma lista única da parada. Há duas consultas, cada uma com no máximo uma linha, por `indice_unico_saida_do_trajeto` e `indice_unico_chegada_do_trajeto`.
 
@@ -280,13 +282,13 @@ Não há uma lista única da parada. Há duas consultas, cada uma com no máximo
 | `atualizar` | `PATCH` no caminho do trajeto | `200` e `TrajetoSaida` | Trajeto ou parada ausente: `404`. Ordem ou ponta ocupada: `409` |
 | `excluir` | `DELETE` no caminho do trajeto | `204` sem corpo | Trajeto de outro dia: `404` |
 
-`id_saida` e `id_chegada` são colunas distintas. As duas paradas precisam existir no mesmo dia, ser diferentes e a chegada precisa ter `ordem_no_dia` igual à saída mais um. O serviço não troca as pontas. O `CHECK` `trajetos_pontas_diferentes` recusa a mesma parada nas duas pontas. Distância e tempo, quando vêm, são não negativos e já calculados. `servico` omitido no cadastro fica `rotas_do_google`. `data_calculo` só entra se vier no pedido. Elo quebrado na cadeia da conta responde `404`. Integridade no `flush` responde `409`. Falha inesperada responde `500`.
+`id_saida` e `id_chegada` são colunas distintas. As duas paradas precisam existir no mesmo dia, ser diferentes e a chegada precisa ter `ordem_no_dia` igual à saída mais um. O serviço não troca as pontas. O `CHECK` `trajetos_pontas_diferentes` recusa a mesma parada nas duas pontas. Distância e tempo, quando vêm, são não negativos e já calculados. `servico` omitido no cadastro fica `rotas_do_google`. `data_calculo` só entra se vier no pedido. Elo quebrado na cadeia da conta responde `404`. Integridade no `flush` responde `409`. Falha inesperada responde `500`. Token ausente ou inválido responde `401`.
 
-Há um limite na alteração. O texto de `AtualizacaoDeTrajeto` diz que campo ausente conserva o valor. `TrajetoServico.atualizar` copia as pontas e as medidas, e o ausente chega como `None`. A rota fica de fora até essa leitura ser autorizada, junto com a autenticação.
+`AtualizacaoDeTrajeto` é parcial. `TrajetoServico.atualizar` grava só `campos_informados`. Campo ausente conserva o valor. Ponta omitida permanece a já gravada e as duas são conferidas de novo no mesmo dia.
 
 ## Lugar
 
-O catálogo não tem dono. `LugarServico` não recebe `id_do_solicitante`. As rotas publicadas ficam em `lugar.py` e usam `obter_servico_de_lugar`.
+O catálogo não tem dono. `LugarServico` não recebe `id_do_solicitante`. As rotas publicadas ficam em `lugar.py`, declaram `obter_usuario_atual` e usam `obter_servico_de_lugar`. Qualquer conta autenticada lista, consulta e reutiliza o lugar. O vínculo com viagem, destino ou parada só nasce na rota desse recurso, que já confere a posse. Token ausente ou inválido responde `401`.
 
 | Operação | Método e caminho | Sucesso | Corpo |
 | --- | --- | --- | --- |
@@ -394,7 +396,7 @@ A listagem usa a página de 1 a 100, padrão 20, por `data_criacao` e, no empate
 ## Fora desta etapa
 
 - Exclusão da conta e `buscar_por_email`. Consulta e alteração do próprio perfil, das preferências, dos avisos e da configuração já estão publicadas e declaram `obter_usuario_atual`.
-- Rotas de trajeto, conversa, mensagem, geração, chamada à IA e aviso de roteiro. A alteração desses recursos também espera o serviço gravar só `campos_informados`. Viagem, destino, proposta, dia e parada já estão publicados e declaram `obter_usuario_atual`.
-- Alteração do lugar, até `LugarServico.atualizar` gravar só `campos_informados`.
+- Rotas de conversa, mensagem, geração, chamada à IA e aviso de roteiro. A alteração desses recursos também espera o serviço gravar só `campos_informados`. Viagem, destino, proposta, dia, parada e trajeto já estão publicados e declaram `obter_usuario_atual`.
+- Alteração do lugar, até `LugarServico.atualizar` gravar só `campos_informados`. O catálogo autenticado já publica cadastro, listagem, consulta e exclusão.
 - Troca de senha, refresh token, logout, login social e papéis de acesso. `POST /auth/login` emite o token. `GET /auth/me` lê a conta desse token.
 - Alterar model, repositório, esquema físico ou frontend.

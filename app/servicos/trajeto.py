@@ -101,9 +101,15 @@ class TrajetoServico(Servico):
     ) -> TrajetoSaida:
         await self._dia_da_conta(id_do_solicitante, id_da_viagem, id_da_proposta, id_do_dia)
         trajeto = await self._do_dia(id_do_dia, id_do_trajeto)
-        saida, chegada = await self._pontas_seguidas(id_do_dia, dados.id_saida, dados.id_chegada)
+        id_saida = dados.id_saida if dados.foi_informado("id_saida") else trajeto.id_saida
+        id_chegada = dados.id_chegada if dados.foi_informado("id_chegada") else trajeto.id_chegada
+        saida, chegada = await self._pontas_seguidas(id_do_dia, id_saida, id_chegada)
         await self._exigir_ponta_livre(saida.id, chegada.id, trajeto.id)
-        _aplicar(trajeto, dados)
+        alteracoes = dados.campos_informados()
+        if not alteracoes:
+            return _saida(trajeto)
+        for campo, valor in alteracoes.items():
+            setattr(trajeto, campo, valor)
         await self._trajetos.atualizar(trajeto)
         await self.concluir()
         return _saida(trajeto)
@@ -187,7 +193,7 @@ class TrajetoServico(Servico):
             deslocamento += limite
 
 
-def _aplicar(trajeto: Trajeto, dados: CadastroDeTrajeto | AtualizacaoDeTrajeto) -> None:
+def _aplicar(trajeto: Trajeto, dados: CadastroDeTrajeto) -> None:
     trajeto.id_saida = dados.id_saida
     trajeto.id_chegada = dados.id_chegada
     trajeto.transporte = dados.transporte
