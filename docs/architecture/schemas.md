@@ -2,7 +2,7 @@
 
 Os contratos da API ficam em `app/esquemas/`. A configuração comum continua em `ModeloApi`, em `app/validacao.py`. O papel de cada operação está em `app/esquemas/base.py`. Os tipos reutilizáveis estão em `app/esquemas/tipos.py`.
 
-Esta página fixa o padrão. Conta, preferências, viagens, destinos, propostas, dias de roteiro, paradas, lugares, trajetos e mensagens já seguem os três papéis. A conversa segue só a resposta: não há corpo de cadastro nem de atualização. Os outros contratos que os serviços já usam permanecem como estavam até a tarefa de cada um.
+Esta página fixa o padrão. Conta, preferências, viagens, destinos, propostas, dias de roteiro, paradas, lugares, trajetos, mensagens e gerações já seguem os três papéis. A conversa segue só a resposta: não há corpo de cadastro nem de atualização. Os outros contratos que os serviços já usam permanecem como estavam até a tarefa de cada um.
 
 ## Objetivo
 
@@ -24,7 +24,7 @@ Subpacotes por domínio separariam arquivos que os serviços já importam como `
 | Propostas e roteiros | `proposta.py`, `dia_roteiro.py`, `parada.py` | `CadastroDeProposta`, `AtualizacaoDeProposta`, `PropostaSaida`, `PropostaDetalhe`, `CadastroDeDiaRoteiro`, `AtualizacaoDeDiaRoteiro`, `DiaRoteiroSaida`, `CadastroDeParada`, `AtualizacaoDeParada` e `ParadaSaida` |
 | Lugares e trajetos | `lugar.py`, `trajeto.py` | `CadastroDeLugar`, `AtualizacaoDeLugar`, `LugarSaida`, `CadastroDeTrajeto`, `AtualizacaoDeTrajeto` e `TrajetoSaida` |
 | Conversas e mensagens | `conversa.py`, `mensagem.py` | `ConversaSaida`, `CadastroDeMensagem`, `AtualizacaoDeMensagem` e `MensagemSaida` |
-| Gerações e chamadas de IA | `geracao.py`, `chamada_ia.py` | Contratos já usados pelos serviços |
+| Gerações e chamadas de IA | `geracao.py`, `chamada_ia.py` | `CadastroDeGeracao`, `AtualizacaoDeGeracao` e `GeracaoSaida`. Chamadas ainda no contrato já usado pelo serviço |
 | Notificações e avisos | `notificacao.py`, `aviso_roteiro.py` | Contratos já usados pelos serviços |
 
 A base compartilhada, nova nesta etapa:
@@ -52,7 +52,7 @@ A classe diz a operação e a entidade:
 | Atualização | `EsquemaAtualizacao` | `AtualizacaoDeUsuario` |
 | Resposta | `EsquemaSaida` | `UsuarioSaida` |
 
-Conta, preferências, viagens, destinos, propostas, dias de roteiro, paradas, lugares, trajetos e mensagens herdam a classe do papel. A conversa herda `EsquemaSaida`. Os outros contratos já gravados herdam `ModeloApi` direto. Nas duas formas, campo desconhecido é recusado e o texto perde os espaços das pontas.
+Conta, preferências, viagens, destinos, propostas, dias de roteiro, paradas, lugares, trajetos, mensagens e gerações herdam a classe do papel. A conversa herda `EsquemaSaida`. Os outros contratos já gravados herdam `ModeloApi` direto. Nas duas formas, campo desconhecido é recusado e o texto perde os espaços das pontas.
 
 ## Cadastro, atualização e saída
 
@@ -77,7 +77,7 @@ O mesmo conjunto de campos não serve às três operações. Cada uma publica s�
 - `foi_informado` responde se aquele nome veio no pedido.
 - `campos_informados` devolve os tipos Python do contrato, como `UUID` e `Decimal`. A resposta HTTP usa `para_json`.
 
-`AtualizacaoDeUsuario`, `AtualizacaoDePreferencia`, `AtualizacaoDeViagem`, `AtualizacaoDeDestino`, `AtualizacaoDeProposta`, `AtualizacaoDeDiaRoteiro`, `AtualizacaoDeParada`, `AtualizacaoDeLugar`, `AtualizacaoDeTrajeto` e `AtualizacaoDeMensagem` seguem este corpo parcial. `UsuarioServico.atualizar`, `PreferenciaServico.atualizar`, `ViagemServico.atualizar`, `DestinoServico.atualizar`, `PropostaServico.atualizar`, `DiaRoteiroServico.atualizar`, `ParadaServico.atualizar`, `LugarServico.atualizar`, `TrajetoServico.atualizar` e `MensagemServico.atualizar` ainda copiam todos os atributos do objeto, então um campo ausente chega ao serviço como `None` e a gravação atual substitui o valor. A moeda omitida da viagem é a exceção: o atributo permanece `BRL`, o padrão da coluna. A leitura correta da omissão é `campos_informados`, quando o serviço for autorizado a usá-la.
+`AtualizacaoDeUsuario`, `AtualizacaoDePreferencia`, `AtualizacaoDeViagem`, `AtualizacaoDeDestino`, `AtualizacaoDeProposta`, `AtualizacaoDeDiaRoteiro`, `AtualizacaoDeParada`, `AtualizacaoDeLugar`, `AtualizacaoDeTrajeto`, `AtualizacaoDeMensagem` e `AtualizacaoDeGeracao` seguem este corpo parcial. `UsuarioServico.atualizar`, `PreferenciaServico.atualizar`, `ViagemServico.atualizar`, `DestinoServico.atualizar`, `PropostaServico.atualizar`, `DiaRoteiroServico.atualizar`, `ParadaServico.atualizar`, `LugarServico.atualizar`, `TrajetoServico.atualizar`, `MensagemServico.atualizar` e `GeracaoServico.atualizar` ainda copiam todos os atributos do objeto, então um campo ausente chega ao serviço como `None` e a gravação atual substitui o valor. A moeda omitida da viagem é a exceção: o atributo permanece `BRL`, o padrão da coluna. A leitura correta da omissão é `campos_informados`, quando o serviço for autorizado a usá-la.
 
 Os outros contratos de atualização já usados pelos serviços substituem o conjunto que o próprio módulo declara. O opcional omitido vira nulo, e o serviço grava esse nulo. Alinhar cada um ao corpo parcial fica para a tarefa daquele módulo.
 
@@ -610,11 +610,52 @@ O `CHECK` de `ordem_da_mensagem` é maior que zero. O único `(id_da_conversa, o
 }
 ```
 
+## Gerações
+
+O módulo é `app/esquemas/geracao.py`. Cada tentativa pertence a uma viagem. O serviço recebe a viagem e a conta. O banco gera a chave e preenche `data_pedido` com `now()`. O cadastro grava `status_geracao` como `pendente`, o padrão da coluna.
+
+| Papel | Classe |
+| --- | --- |
+| Criação | `CadastroDeGeracao` |
+| Atualização | `AtualizacaoDeGeracao` |
+| Resposta | `GeracaoSaida` |
+
+`id`, `id_da_viagem`, `status_geracao`, `codigo_erro`, `data_pedido`, `data_inicio` e `data_fim` não entram no cadastro. A atualização não transfere a tentativa para outra viagem, não muda `origem` e não reescreve `data_pedido`.
+
+| Campo | No cadastro | Na atualização |
+| --- | --- | --- |
+| `origem` | Obrigatório | Recusado |
+| `id_mensagem` | Opcional | Ausente conserva; nulo apaga |
+| `id_proposta_gerada` | Opcional | Ausente conserva; nulo apaga |
+| `status_geracao` | Recusado. Nasce `pendente` | Ausente conserva; nulo é recusado |
+| `codigo_erro` | Recusado | Ausente conserva; nulo apaga |
+| `data_inicio`, `data_fim` | Recusados | Ausente conserva; nulo apaga |
+
+Os códigos de `origem` são os do `CHECK`: `planejamento_inicial` e `ajuste_do_assistente`. Os de `status_geracao` são `pendente`, `em_andamento`, `concluida`, `bloqueada` e `falhou`. Não há rótulo separado no dicionário. Outro texto é recusado.
+
+`codigo_erro` é um nome curto para a equipe, com 1 a 64 caracteres em minúsculas, dígitos e `_`. Não é a frase que a pessoa lê. Vazio é recusado. A coluna é `text` e o teto fica na aplicação, como em RN-37.
+
+`id_mensagem` aponta para `mensagens`. É opcional e o banco esvazia a coluna se a fala for apagada. `id_proposta_gerada` aponta para `propostas`, também opcional, e é único: cada proposta entra em no máximo uma tentativa. O schema só confere o formato dos identificadores. A existência na mesma viagem, a posse da conta e a proposta já ocupada ficam em `GeracaoServico`.
+
+A resposta devolve a linha plana: `id`, `id_da_viagem`, `origem`, `id_mensagem`, `status_geracao`, `id_proposta_gerada`, `codigo_erro`, `data_pedido`, `data_inicio` e `data_fim`. Não embute a viagem, a mensagem, a proposta nem as chamadas. Não há prompt, histórico nem checkpoint: essas colunas não existem em `geracoes`.
+
+Fornecedor, modelo, esforço, contagem de pedaços e custo ficam em `chamadas_ia`. Uma tentativa tem zero ou mais chamadas, pela chave `chamadas_ia.id_geracao`. Excluir a tentativa apaga as chamadas. Esse contrato não as lista.
+
+`GeracaoServico.atualizar` ainda grava status, vínculos, código de erro e as duas datas de trabalho do objeto. A omissão que o schema separa em `campos_informados` ainda não chega ao banco como conservação.
+
+```json
+{
+  "origem": "ajuste_do_assistente",
+  "id_mensagem": null,
+  "id_proposta_gerada": null
+}
+```
+
 ## Fora desta etapa
 
-- Reescrever o contrato das outras entidades, inclusive gerações, chamadas, avisos, notificações e a tabela `configuracoes`.
+- Reescrever o contrato das outras entidades, inclusive chamadas, avisos, notificações e a tabela `configuracoes`.
 - Mudar o model, o repositório, o serviço, o esquema físico ou o frontend.
 - Publicar endpoint de negócio.
-- Fazer `UsuarioServico.atualizar`, `PreferenciaServico.atualizar`, `ViagemServico.atualizar`, `DestinoServico.atualizar`, `PropostaServico.atualizar`, `DiaRoteiroServico.atualizar`, `ParadaServico.atualizar`, `LugarServico.atualizar`, `TrajetoServico.atualizar` e `MensagemServico.atualizar` gravarem só `campos_informados`.
+- Fazer `UsuarioServico.atualizar`, `PreferenciaServico.atualizar`, `ViagemServico.atualizar`, `DestinoServico.atualizar`, `PropostaServico.atualizar`, `DiaRoteiroServico.atualizar`, `ParadaServico.atualizar`, `LugarServico.atualizar`, `TrajetoServico.atualizar`, `MensagemServico.atualizar` e `GeracaoServico.atualizar` gravarem só `campos_informados`.
 - Login, sessão e troca de senha. O mínimo de oito caracteres de RF-U07 continua nessa troca.
 - Escolher se cada atualização das outras entidades passa a ser parcial.

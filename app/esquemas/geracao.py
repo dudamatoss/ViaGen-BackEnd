@@ -1,88 +1,114 @@
-"""Contratos da geração. Os códigos gravados são os do banco."""
+"""Contratos da geração.
+
+A viagem chega pelo serviço. A origem não muda depois do cadastro.
+Os códigos gravados são os do CHECK. Mensagem e proposta, quando vêm,
+são só identificadores. Custo, modelo e contagem ficam em `chamadas_ia`.
+"""
 
 import re
-import uuid
-from datetime import datetime
 
-from pydantic import field_validator
+from pydantic import Field, field_validator
+from pydantic_core import PydanticCustomError
 
-from app.validacao import ModeloApi
+from app.esquemas.base import EsquemaAtualizacao, EsquemaCadastro, EsquemaSaida
+from app.esquemas.tipos import Identificador, Instante
 
-_ORIGEM = {
-    "planejamento_inicial": "planejamento_inicial",
-    "ajuste_do_assistente": "ajuste_do_assistente",
-}
-_STATUS = {
-    "pendente": "pendente",
-    "em_andamento": "em_andamento",
-    "concluida": "concluida",
-    "bloqueada": "bloqueada",
-    "falhou": "falhou",
-}
+_ORIGENS = frozenset({"planejamento_inicial", "ajuste_do_assistente"})
+_STATUS = frozenset({"pendente", "em_andamento", "concluida", "bloqueada", "falhou"})
 _CODIGO = re.compile(r"^[a-z0-9_]{1,64}$")
 
 
-def _codigo_de(tabela: dict[str, str], valor: object) -> str:
-    if not isinstance(valor, str):
-        raise ValueError("valor não permitido")
-    try:
-        return tabela[valor.strip()]
-    except KeyError:
-        raise ValueError("valor não permitido") from None
+def _codigo(tabela: frozenset[str], valor: object) -> str:
+    if isinstance(valor, str):
+        codigo = valor.strip()
+        if codigo in tabela:
+            return codigo
+    raise PydanticCustomError("literal_error", "valor não permitido")
 
 
 def _codigo_erro(valor: object) -> str | None:
     if valor is None:
         return None
-    if not isinstance(valor, str) or _CODIGO.fullmatch(valor.strip()) is None:
-        raise ValueError("valor não permitido")
-    return valor.strip()
+    if isinstance(valor, str):
+        codigo = valor.strip()
+        if _CODIGO.fullmatch(codigo):
+            return codigo
+    raise PydanticCustomError("literal_error", "valor não permitido")
 
 
-class CadastroDeGeracao(ModeloApi):
-    """Tentativa nova. O status nasce `pendente` e as datas ficam com o banco."""
+class CadastroDeGeracao(EsquemaCadastro):
+    """Tentativa nova. O status nasce pendente e as datas ficam com o banco."""
 
-    origem: str
-    id_mensagem: uuid.UUID | None = None
-    id_proposta_gerada: uuid.UUID | None = None
+    origem: str = Field(
+        description="Código do CHECK: planejamento_inicial ou ajuste_do_assistente.",
+        examples=["planejamento_inicial"],
+    )
+    id_mensagem: Identificador | None = Field(
+        default=None,
+        description="Fala da mesma viagem que pediu o ajuste. Ausente não liga mensagem.",
+    )
+    id_proposta_gerada: Identificador | None = Field(
+        default=None,
+        description="Proposta já gravada na mesma viagem. Ausente não liga proposta.",
+    )
 
     @field_validator("origem", mode="before")
     @classmethod
-    def _normalizar_origem(cls, valor: object) -> str:
-        return _codigo_de(_ORIGEM, valor)
+    def _origem_informada(cls, valor: object) -> str:
+        return _codigo(_ORIGENS, valor)
 
 
-class AtualizacaoDeGeracao(ModeloApi):
-    """Substitui o estado e o resultado. Origem, viagem e data do pedido permanecem."""
+class AtualizacaoDeGeracao(EsquemaAtualizacao):
+    """Estado, vínculos e datas de trabalho. Viagem, origem e pedido ficam de fora."""
 
-    status_geracao: str
-    id_mensagem: uuid.UUID | None = None
-    id_proposta_gerada: uuid.UUID | None = None
-    codigo_erro: str | None = None
-    data_inicio: datetime | None = None
-    data_fim: datetime | None = None
+    status_geracao: str | None = Field(
+        default=None,
+        description="Código do CHECK. Ausente conserva; nulo é recusado.",
+        examples=["em_andamento"],
+    )
+    id_mensagem: Identificador | None = Field(
+        default=None,
+        description="Fala ligada à tentativa. Ausente conserva; nulo apaga.",
+    )
+    id_proposta_gerada: Identificador | None = Field(
+        default=None,
+        description="Proposta produzida. Ausente conserva; nulo apaga.",
+    )
+    codigo_erro: str | None = Field(
+        default=None,
+        description="Nome curto do erro, até 64 caracteres em minúsculas, dígitos e _.",
+        examples=["tempo_esgotado"],
+    )
+    data_inicio: Instante | None = Field(
+        default=None,
+        description="Quando o trabalho começou. Ausente conserva; nulo apaga.",
+    )
+    data_fim: Instante | None = Field(
+        default=None,
+        description="Quando o trabalho terminou. Ausente conserva; nulo apaga.",
+    )
 
     @field_validator("status_geracao", mode="before")
     @classmethod
-    def _normalizar_status(cls, valor: object) -> str:
-        return _codigo_de(_STATUS, valor)
+    def _status_informado(cls, valor: object) -> str:
+        return _codigo(_STATUS, valor)
 
     @field_validator("codigo_erro", mode="before")
     @classmethod
-    def _normalizar_codigo_erro(cls, valor: object) -> str | None:
+    def _erro_informado(cls, valor: object) -> str | None:
         return _codigo_erro(valor)
 
 
-class GeracaoSaida(ModeloApi):
+class GeracaoSaida(EsquemaSaida):
     """Geração devolvida. Não inclui chamadas, proposta nem mensagem."""
 
-    id: uuid.UUID
-    id_da_viagem: uuid.UUID
+    id: Identificador
+    id_da_viagem: Identificador = Field(description="Viagem a que a tentativa pertence.")
     origem: str
-    id_mensagem: uuid.UUID | None
+    id_mensagem: Identificador | None
     status_geracao: str
-    id_proposta_gerada: uuid.UUID | None
+    id_proposta_gerada: Identificador | None
     codigo_erro: str | None
-    data_pedido: datetime
-    data_inicio: datetime | None
-    data_fim: datetime | None
+    data_pedido: Instante = Field(description="Quando a pessoa pediu para gerar.")
+    data_inicio: Instante | None
+    data_fim: Instante | None

@@ -1,7 +1,7 @@
 """Contratos de entrada e saída da API.
 
 O padrão comum está em `base` e `tipos`. Cada entidade continua no próprio módulo.
-Conta, preferências, viagens, destinos, propostas, dias de roteiro, paradas, lugares, trajetos e mensagens herdam o papel em `base`. A conversa herda `EsquemaSaida`. As outras herdam `ModeloApi` até a tarefa do domínio.
+Conta, preferências, viagens, destinos, propostas, dias de roteiro, paradas, lugares, trajetos, mensagens e gerações herdam o papel em `base`. A conversa herda `EsquemaSaida`. As outras herdam `ModeloApi` até a tarefa do domínio.
 """
 
 from app.esquemas.base import EsquemaAtualizacao, EsquemaCadastro, EsquemaSaida
