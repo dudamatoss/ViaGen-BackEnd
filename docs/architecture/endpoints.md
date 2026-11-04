@@ -132,6 +132,25 @@ O serviço já define o que a rota fará quando a autenticação existir. Cada c
 
 Há um limite na alteração. O texto de `AtualizacaoDeNotificacao` diz que campo ausente conserva o valor. `NotificacaoServico.atualizar` copia os três interruptores, e o ausente chega como `None`. A rota fica de fora até essa leitura ser autorizada, junto com a autenticação. A exclusão apaga só a linha. A conta permanece.
 
+## Configuração da conta
+
+Nenhuma rota de configuração está publicada. `cadastrar`, `buscar`, `atualizar`, `excluir` e `existe` pedem `id_do_solicitante` e `id_do_usuario`. Não há dependência de autenticação, e esse primeiro identificador não entra no corpo, na query nem no caminho. O caminho `/usuarios/{id_do_usuario}/configuracao` entregaria o dono pelo cliente. Usá-lo também como quem pede anularia a conferência de posse.
+
+A linha guarda só `idioma` e `aparencia_da_tela`. Preferência de viagem continua em outro serviço. A classe de ambiente em `app/configuracao.py` é outra coisa. `buscar_do_usuario` é a mesma leitura de `buscar` e não ganha outro caminho.
+
+O serviço já define o que a rota fará quando a autenticação existir. Cada conta tem zero ou uma linha, e `POST /usuarios` não cria essa linha. `atualizar` não cria a linha ausente: responde recurso inexistente. A criação fica em `cadastrar`, e a segunda linha responde conflito. O `PUT` pedido nesta etapa não cobre os dois comportamentos.
+
+| Operação no serviço | Quando a rota existir | Sucesso | Ausência |
+| --- | --- | --- | --- |
+| `cadastrar` | `POST /usuarios/{id_do_usuario}/configuracao` | `201` e `ConfiguracaoSaida` | Conta ausente ou de outra pessoa: `404`. Segunda linha: `409` |
+| `buscar` | `GET` no mesmo caminho | `200` e `ConfiguracaoSaida` | Conta ausente ou de outra pessoa: `404`. Conta sem linha: o serviço devolve ausência, não `RecursoNaoEncontrado` |
+| `atualizar` | alteração no mesmo caminho, com os dois campos | `200` e `ConfiguracaoSaida` | Conta ou linha ausente, ou outra conta: `404` |
+| `excluir` | `DELETE` no mesmo caminho | `204` sem corpo | Linha ausente ou outra conta: `404` |
+
+`idioma` só aceita `pt-BR`. `aparencia_da_tela` só aceita `claro`, `escuro` e `sistema`. O schema também aceita o rótulo `Claro`, `Escuro` e `Sistema` e devolve o código. O serviço não lê esse schema: recebe os dois textos e recusa o rótulo com `ValueError`. No cadastro, o omitido fica com o padrão da coluna, `pt-BR` e `sistema`. A alteração exige os dois e substitui o conjunto. Não há atualização parcial. Falha inesperada responde `500`.
+
+Há dois limites antes da rota. `ConfiguracaoServico` devolve o model, não `ConfiguracaoSaida`. O schema de saída não lê o ORM. E o texto de `AtualizacaoDeConfiguracao` diz que o campo ausente conserva o valor, mas `atualizar` não chama `campos_informados`. A rota fica de fora até o serviço devolver o schema e gravar só o que foi enviado, junto com a autenticação. A exclusão apaga só a linha. A conta permanece.
+
 ## Viagem
 
 Nenhuma rota de viagem está publicada. `cadastrar`, `listar`, `buscar`, `atualizar`, `excluir` e `pertence` pedem `id_do_solicitante`. Não há dependência de autenticação, e esse identificador não entra no corpo, na query nem no caminho. Os caminhos abaixo entregariam o dono ou a viagem pelo cliente. Usar esse UUID também como quem pede anularia a conferência de posse.
@@ -362,8 +381,7 @@ A listagem usa a página de 1 a 100, padrão 20, por `data_criacao` e, no empate
 
 ## Fora desta etapa
 
-- Consulta, alteração e exclusão de usuário, e todas as rotas de preferência, viagem, destino, proposta, dia do roteiro, parada, trajeto, conversa, mensagem, geração, chamada à IA aviso de roteiro e notificação, até a autenticação entregar `id_do_solicitante`. A alteração desses recursos também espera o serviço gravar só `campos_informados`.
+- Consulta, alteração e exclusão de usuário, e todas as rotas de preferência, viagem, destino, proposta, dia do roteiro, parada, trajeto, conversa, mensagem, geração, chamada à IA, aviso de roteiro, notificação e configuração, até a autenticação entregar `id_do_solicitante`. A alteração desses recursos também espera o serviço gravar só `campos_informados`.
 - Alteração do lugar, até `LugarServico.atualizar` gravar só `campos_informados`.
-- Endpoints de configuração.
 - Autenticação, login e troca de senha.
 - Alterar model, repositório, esquema físico ou frontend.

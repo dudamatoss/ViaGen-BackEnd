@@ -2,9 +2,9 @@
 
 Agrupa usuário, preferência, notificação e configuração. O prefixo de cada
 recurso entra com a primeira rota autorizada. A conta publica o cadastro.
-Preferências, notificações, consulta, alteração e exclusão continuam sem
-rota: o serviço exige o id de quem pede, e esse id só pode vir da
-autenticação.
+Preferências, notificações, configurações, consulta, alteração e exclusão
+continuam sem rota: o serviço exige o id de quem pede, e esse id só pode
+vir da autenticação.
 """
 
 from fastapi import APIRouter, Depends
