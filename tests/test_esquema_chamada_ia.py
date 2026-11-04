@@ -269,6 +269,10 @@ def test_saida_serializa_geracao_custo_e_instantes():
         "data_fim": None,
     }
 
+    with pytest.raises(ValidationError) as flutuante:
+        ChamadaIASaida(**{**saida.model_dump(), "custo_dolar": 0.1})
+    assert _tipo(flutuante.value) == "decimal_type"
+
     with pytest.raises(ValidationError) as aninhada:
         ChamadaIASaida.model_validate({**saida.para_json(), "geracao": {}, "avisos": [], "prompt": "texto"})
     assert _tipo(aninhada.value) == "extra_forbidden"

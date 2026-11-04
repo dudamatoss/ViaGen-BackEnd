@@ -6,7 +6,6 @@ do CHECK. O aviso que aponta para a chamada fica em `avisos_roteiro`.
 """
 
 import re
-from decimal import Decimal
 from typing import Annotated
 
 from pydantic import Field, field_validator
@@ -216,7 +215,7 @@ class ChamadaIASaida(EsquemaSaida):
     texto_enviado_para_ia: int | None
     texto_reusado: int | None
     texto_resposta: int | None
-    custo_dolar: Decimal | None
+    custo_dolar: CustoDolar | None
     codigo_erro: str | None
     data_inicio: Instante
     data_fim: Instante | None

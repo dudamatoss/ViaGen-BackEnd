@@ -134,6 +134,16 @@ def test_saida_serializa_a_conta_e_os_interruptores():
         )
     assert _tipo(ingenuo.value) == "timezone_aware"
 
+    with pytest.raises(ValidationError) as numero:
+        NotificacaoSaida(
+            id_do_usuario=_USUARIO,
+            avisa_roteiro=1,
+            avisa_viagem=False,
+            avisa_novidades=False,
+            data_atualizacao=_INSTANTE,
+        )
+    assert _tipo(numero.value) == "bool_type"
+
     with pytest.raises(ValidationError) as aninhada:
         NotificacaoSaida.model_validate({**saida.para_json(), "usuario": {}})
     assert _tipo(aninhada.value) == "extra_forbidden"

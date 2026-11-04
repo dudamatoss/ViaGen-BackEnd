@@ -225,3 +225,16 @@ def test_saida_serializa_status_atual_e_viagem():
             data_criacao=datetime(2026, 12, 1, 15, 0),
         )
     assert _tipo(ingênuo.value) == "timezone_aware"
+
+    with pytest.raises(ValidationError) as marca:
+        PropostaSaida(
+            id=_PROPOSTA,
+            id_da_viagem=_VIAGEM,
+            numero_da_proposta=1,
+            status_exibicao="rascunho",
+            atual=1,
+            data_inicio=date(2026, 12, 1),
+            quantidade_de_dias=4,
+            data_criacao=_INSTANTE,
+        )
+    assert _tipo(marca.value) == "bool_type"

@@ -9,7 +9,7 @@ from pydantic import Field, field_validator
 from pydantic_core import PydanticCustomError
 
 from app.esquemas.base import EsquemaAtualizacao, EsquemaCadastro, EsquemaSaida
-from app.esquemas.tipos import Dia, Identificador, Instante, InteiroPositivo
+from app.esquemas.tipos import Booleano, Dia, Identificador, Instante, InteiroPositivo
 
 _STATUS = frozenset(
     {
@@ -96,7 +96,7 @@ class PropostaSaida(EsquemaSaida):
     id_da_viagem: Identificador = Field(description="Viagem dona da proposta.")
     numero_da_proposta: int
     status_exibicao: str
-    atual: bool
+    atual: Booleano
     data_inicio: Dia
     quantidade_de_dias: int
     data_criacao: Instante

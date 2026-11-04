@@ -67,7 +67,7 @@ class NotificacaoSaida(EsquemaSaida):
     """Interruptores devolvidos. A chave é a da conta. Não inclui o usuário."""
 
     id_do_usuario: Identificador = Field(description="Conta dona da linha.")
-    avisa_roteiro: bool
-    avisa_viagem: bool
-    avisa_novidades: bool
+    avisa_roteiro: Booleano
+    avisa_viagem: Booleano
+    avisa_novidades: Booleano
     data_atualizacao: Instante = Field(description="Momento da última alteração dos interruptores.")

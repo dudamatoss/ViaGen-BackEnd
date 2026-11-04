@@ -27,14 +27,14 @@ Subpacotes por domínio separariam arquivos que os serviços já importam como `
 | Gerações e chamadas de IA | `geracao.py`, `chamada_ia.py` | `CadastroDeGeracao`, `AtualizacaoDeGeracao`, `GeracaoSaida`, `CadastroDeChamadaIA`, `AtualizacaoDeChamadaIA` e `ChamadaIASaida` |
 | Notificações e avisos | `notificacao.py`, `aviso_roteiro.py` | `CadastroDeNotificacao`, `AtualizacaoDeNotificacao`, `NotificacaoSaida`, `CadastroDeAvisoRoteiro`, `AtualizacaoDeAvisoRoteiro` e `AvisoRoteiroSaida` |
 
-A base compartilhada, nova nesta etapa:
+A base compartilhada:
 
 | Arquivo | O que guarda |
 | --- | --- |
 | `app/validacao.py` | `ModeloApi`: campo desconhecido é recusado e o texto perde espaços nas pontas |
 | `app/esquemas/base.py` | `EsquemaCadastro`, `EsquemaAtualizacao` e `EsquemaSaida` |
 | `app/esquemas/tipos.py` | UUID, data, hora, instante, decimal, inteiro, página, booleano e texto opcional |
-| `app/esquemas/<entidade>.py` | Campos daquela entidade, quando a tarefa dela autorizar |
+| `app/esquemas/<entidade>.py` | Campos daquela entidade |
 
 `app/configuracao.py` lê o ambiente. Não é o contrato da tabela `configuracoes`.
 
@@ -78,8 +78,6 @@ O mesmo conjunto de campos não serve às três operações. Cada uma publica s�
 - `campos_informados` devolve os tipos Python do contrato, como `UUID` e `Decimal`. A resposta HTTP usa `para_json`.
 
 `AtualizacaoDeUsuario`, `AtualizacaoDePreferencia`, `AtualizacaoDeViagem`, `AtualizacaoDeDestino`, `AtualizacaoDeProposta`, `AtualizacaoDeDiaRoteiro`, `AtualizacaoDeParada`, `AtualizacaoDeLugar`, `AtualizacaoDeTrajeto`, `AtualizacaoDeMensagem`, `AtualizacaoDeGeracao`, `AtualizacaoDeChamadaIA`, `AtualizacaoDeAvisoRoteiro`, `AtualizacaoDeNotificacao` e `AtualizacaoDeConfiguracao` seguem este corpo parcial. `UsuarioServico.atualizar`, `PreferenciaServico.atualizar`, `ViagemServico.atualizar`, `DestinoServico.atualizar`, `PropostaServico.atualizar`, `DiaRoteiroServico.atualizar`, `ParadaServico.atualizar`, `LugarServico.atualizar`, `TrajetoServico.atualizar`, `MensagemServico.atualizar`, `GeracaoServico.atualizar`, `ChamadaIAServico.atualizar`, `AvisoRoteiroServico.atualizar` e `NotificacaoServico.atualizar` ainda copiam todos os atributos do objeto, então um campo ausente chega ao serviço como `None` e a gravação atual substitui o valor. `ConfiguracaoServico.atualizar` ainda exige os dois argumentos e não lê este contrato. A moeda omitida da viagem é a exceção: o atributo permanece `BRL`, o padrão da coluna. A leitura correta da omissão é `campos_informados`, quando o serviço for autorizado a usá-la.
-
-Os outros contratos de atualização já usados pelos serviços substituem o conjunto que o próprio módulo declara. O opcional omitido vira nulo, e o serviço grava esse nulo. Alinhar cada um ao corpo parcial fica para a tarefa daquele módulo.
 
 ### Saída
 
@@ -814,4 +812,3 @@ A existência da conta, a segunda linha e a conta alheia ficam em `ConfiguracaoS
 - Publicar endpoint de negócio.
 - Fazer `UsuarioServico.atualizar`, `PreferenciaServico.atualizar`, `ViagemServico.atualizar`, `DestinoServico.atualizar`, `PropostaServico.atualizar`, `DiaRoteiroServico.atualizar`, `ParadaServico.atualizar`, `LugarServico.atualizar`, `TrajetoServico.atualizar`, `MensagemServico.atualizar`, `GeracaoServico.atualizar`, `ChamadaIAServico.atualizar`, `AvisoRoteiroServico.atualizar`, `NotificacaoServico.atualizar` e `ConfiguracaoServico.atualizar` gravarem só `campos_informados`.
 - Login, sessão e troca de senha. O mínimo de oito caracteres de RF-U07 continua nessa troca.
-- Escolher se cada atualização das outras entidades passa a ser parcial.
