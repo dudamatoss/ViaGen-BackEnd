@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import uuid
+from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from sqlalchemy.exc import IntegrityError, OperationalError
@@ -15,7 +16,17 @@ from app.esquemas.chamada_ia import ChamadaIASaida
 from app.esquemas.conversa import ConversaSaida
 from app.esquemas.geracao import GeracaoSaida
 from app.esquemas.mensagem import MensagemSaida
-from app.ia.cliente import UsoDoAssistente, solicitar_assistente
+from app.esquemas.alteracao import PlanoDeAlteracao
+from app.ia.alteracao import (
+    confirmacao_solta,
+    planejar_alteracao,
+    plano_de_confirmacao_solta,
+    plano_de_conversa,
+    plano_de_falha_na_leitura,
+    plano_de_resposta_invalida,
+    plano_sem_proposta,
+)
+from app.ia.cliente import UsoDaAlteracao, UsoDoAssistente, solicitar_alteracao, solicitar_assistente
 from app.ia.contexto import ContextoServico
 from app.ia.erros import (
     ChaveDaOpenAIAusente,
@@ -28,6 +39,7 @@ from app.ia.erros import (
     RespostaDaOpenAIIncompleta,
     RespostaDaOpenAIInesperada,
 )
+from app.ia.prompts.alteracao import montar_alteracao
 from app.ia.prompts.assistente import montar_assistente
 from app.ia.prompts.comum import Fala, PedidoPreparado, texto_de_usuario
 from app.ia.prompts.saida import RespostaEstruturadaInvalida
@@ -43,6 +55,18 @@ from app.repositorios.viagem import ViagemRepository
 
 _registro = logging.getLogger("viagen.ia")
 JANELA_DE_MENSAGENS = 20
+
+
+@dataclass
+class _Leitura:
+    """Resultado da interpretação, ainda sem gravação de roteiro."""
+
+    plano: PlanoDeAlteracao
+    origem: UsoDaAlteracao | ErroDaOpenAI | None = None
+    resultado: str | None = None
+    codigo: str | None = None
+
+
 _FORNECEDOR = "openai"
 _MOTIVO = "extrair_dados"
 _ORIGEM = "ajuste_do_assistente"
@@ -76,10 +100,12 @@ class AssistenteServico:
         fabrica: async_sessionmaker[AsyncSession],
         configuracao: Configuracao,
         solicitar=solicitar_assistente,
+        solicitar_alteracao=solicitar_alteracao,
     ) -> None:
         self._fabrica = fabrica
         self._configuracao = configuracao
         self._solicitar = solicitar
+        self._solicitar_alteracao = solicitar_alteracao
 
     async def conversar(
         self,
@@ -117,14 +143,18 @@ class AssistenteServico:
                     None,
                     "resposta_invalida",
                 )
+            leitura = None
+            if uso.saida.intencao == "alteracao":
+                leitura = await self._ler_pedido(contexto, mensagem, historico)
             try:
-                return await self._responder(
+                turno = await self._responder(
                     id_do_solicitante,
                     id_da_viagem,
                     conversa,
                     geracao,
                     fala_do_usuario,
                     uso,
+                    leitura,
                 )
             except RecursoNaoEncontrado:
                 await self._encerrar(
@@ -141,7 +171,7 @@ class AssistenteServico:
                 raise
             except (IntegrityError, OperationalError):
                 _registro.warning("falha ao gravar a resposta do assistente")
-                return await self._encerrar(
+                turno = await self._encerrar(
                     id_da_viagem,
                     conversa,
                     geracao,
@@ -152,6 +182,14 @@ class AssistenteServico:
                     uso,
                     None,
                 )
+                if leitura is not None and leitura.resultado is not None:
+                    await self._gravar_complemento(id_da_viagem, geracao, leitura)
+                if leitura is None:
+                    return turno
+                return turno.model_copy(update={"plano": leitura.plano})
+            if leitura is None:
+                return turno.model_copy(update={"plano": plano_de_conversa(uso.saida.intencao)})
+            return turno
 
     async def _contexto(self, id_do_solicitante: uuid.UUID, id_da_viagem: uuid.UUID):
         async with self._fabrica() as sessao:
@@ -225,6 +263,65 @@ class AssistenteServico:
             ]
             return conversa, historico, geracao, fala
 
+    async def _ler_pedido(self, contexto, mensagem: str, historico: list[Fala]) -> _Leitura:
+        if confirmacao_solta(mensagem):
+            return _Leitura(plano=plano_de_confirmacao_solta())
+        if contexto.proposta is None:
+            return _Leitura(plano=plano_sem_proposta())
+        pedido = montar_alteracao(contexto, mensagem, historico)
+        try:
+            uso = await self._solicitar_alteracao(
+                self._configuracao,
+                instrucoes=pedido.instrucoes,
+                entrada=_entrada(pedido),
+            )
+        except ErroDaOpenAI as erro:
+            codigo = _CODIGOS.get(type(erro), "resposta_inesperada")
+            resultado = "recusada" if isinstance(
+                erro,
+                (RespostaDaOpenAIInesperada, RespostaDaOpenAIIncompleta),
+            ) else "falhou"
+            _registro.warning("leitura da alteracao codigo=%s", codigo)
+            return _Leitura(
+                plano=plano_de_falha_na_leitura(codigo),
+                origem=erro,
+                resultado=resultado,
+                codigo=codigo,
+            )
+        except RespostaEstruturadaInvalida:
+            return _Leitura(
+                plano=plano_de_resposta_invalida(),
+                resultado="recusada",
+                codigo="resposta_invalida",
+            )
+        plano = planejar_alteracao(contexto, uso.saida)
+        if plano.situacao == "validada":
+            return _Leitura(plano=plano, origem=uso, resultado="concluida")
+        return _Leitura(
+            plano=plano,
+            origem=uso,
+            resultado="recusada",
+            codigo=plano.codigo or "esclarecimento",
+        )
+
+    async def _gravar_complemento(
+        self,
+        id_da_viagem: uuid.UUID,
+        geracao: Geracao,
+        leitura: _Leitura,
+    ) -> None:
+        try:
+            async with self._fabrica() as sessao:
+                gravada = await GeracaoRepository(sessao).buscar_da_viagem(geracao.id, id_da_viagem)
+                if gravada is None or leitura.resultado is None:
+                    return
+                await ChamadaIARepository(sessao).adicionar(
+                    _chamada(gravada.id, leitura.resultado, leitura.codigo, leitura.origem, 2)
+                )
+                await sessao.commit()
+        except (IntegrityError, OperationalError):
+            _registro.warning("falha ao gravar a leitura da alteracao")
+
     async def _responder(
         self,
         id_do_solicitante: uuid.UUID,
@@ -233,6 +330,7 @@ class AssistenteServico:
         geracao: Geracao,
         fala_do_usuario: Mensagem,
         uso: UsoDoAssistente,
+        leitura: _Leitura | None = None,
     ) -> TurnoDoAssistenteSaida:
         async with self._fabrica() as sessao:
             if not await ViagemRepository(sessao).pertence_ao_usuario(
@@ -246,16 +344,23 @@ class AssistenteServico:
                 raise RecursoNaoEncontrado()
             agora = _agora()
             mensagens = MensagemRepository(sessao)
+            texto = uso.saida.texto
+            if leitura is not None and leitura.plano.resumo:
+                texto = f"{texto}\n\n{leitura.plano.resumo}"
             resposta = Mensagem(
                 id_da_conversa=conversa_gravada.id,
                 ordem_da_mensagem=1 + await mensagens.maior_ordem(conversa_gravada.id),
                 quem_escreveu="assistente",
-                texto_da_mensagem=uso.saida.texto,
+                texto_da_mensagem=texto,
                 data_envio=agora,
             )
             await mensagens.adicionar(resposta)
             chamada = _chamada(gravada.id, "concluida", None, uso)
             await ChamadaIARepository(sessao).adicionar(chamada)
+            if leitura is not None and leitura.resultado is not None:
+                await ChamadaIARepository(sessao).adicionar(
+                    _chamada(gravada.id, leitura.resultado, leitura.codigo, leitura.origem, 2)
+                )
             gravada.status_geracao = "concluida"
             gravada.id_proposta_gerada = None
             gravada.codigo_erro = None
@@ -273,6 +378,7 @@ class AssistenteServico:
                 list(uso.saida.sugestoes),
                 list(uso.saida.informacoes_ausentes),
                 list(uso.saida.avisos),
+                None if leitura is None else leitura.plano,
             )
 
     async def _encerrar_provedor(
@@ -355,12 +461,13 @@ def _chamada(
     id_da_geracao: uuid.UUID,
     resultado: str,
     codigo: str | None,
-    origem: UsoDoAssistente | ErroDaOpenAI | None,
+    origem: UsoDoAssistente | UsoDaAlteracao | ErroDaOpenAI | None,
+    ordem: int = 1,
 ) -> ChamadaIA:
     agora = _agora()
     return ChamadaIA(
         id_geracao=id_da_geracao,
-        ordem_da_chamada=1,
+        ordem_da_chamada=ordem,
         fornecedor=_FORNECEDOR,
         modelo=_modelo(origem),
         esforco=None,
@@ -377,7 +484,7 @@ def _chamada(
     )
 
 
-def _modelo(origem: UsoDoAssistente | ErroDaOpenAI | None) -> str:
+def _modelo(origem: UsoDoAssistente | UsoDaAlteracao | ErroDaOpenAI | None) -> str:
     nome = getattr(origem, "modelo", None)
     if isinstance(nome, str) and nome.strip():
         return nome.strip()
@@ -393,6 +500,7 @@ def _turno(
     sugestoes: list[str],
     ausencias: list[str],
     avisos: list[str],
+    plano: PlanoDeAlteracao | None = None,
 ) -> TurnoDoAssistenteSaida:
     return TurnoDoAssistenteSaida(
         conversa=ConversaSaida(
@@ -438,6 +546,7 @@ def _turno(
         sugestoes=sugestoes,
         informacoes_ausentes=ausencias,
         avisos=avisos,
+        plano=plano,
     )
 
 

@@ -29,6 +29,7 @@ Operações aceitas, no campo operacao:
 - Para transferir_entre_dias, informe o dia de origem, o dia de destino e a parada.
 - Para adaptar_preferencias, proponha um candidato quando os dados bastarem.
 - Se faltar dado, deixe o parâmetro de fora e registre a lacuna em informacoes_ausentes. Não invente o que falta.
+- Não invente identificador de parada, dia ou lugar. Se a referência não puder ser associada a uma atividade do contexto, registre a lacuna em informacoes_ausentes.
 - Quando puder propor o roteiro resultante, preencha candidato. Ele continua sendo proposta, não publicação.
 - O texto deve dizer que a alteração está proposta e ainda não foi aplicada.
 - Não altere destino da viagem nem as datas do pedido. Essas operações não estão na lista.

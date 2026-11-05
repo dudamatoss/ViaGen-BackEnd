@@ -4,7 +4,7 @@ Data do plano: **4 de novembro de 2026**.
 
 Este documento descreve como a integração com a OpenAI se encaixa no backend. Ele não aprova as decisões D1 a D18 e não cria tabela nem assistente. As decisões D1 a D18 continuam **recomendadas**, **adiadas** ou **rejeitadas para a primeira versão** em [10-decisoes-arquiteturais.md](10-decisoes-arquiteturais.md). As pendências de [12-questoes-em-aberto.md](12-questoes-em-aberto.md) continuam abertas.
 
-Em 4 de novembro de 2026, a etapa 107 acrescentou a infraestrutura do cliente. A etapa 109 acrescentou a estrutura de prompts. A etapa 110 acrescentou a geração de um rascunho, descrita em Fluxo de geração implementado. A etapa 111 acrescentou o turno do assistente, descrito em Fluxo de conversa implementado. A alteração automática de roteiro continua sem chamada.
+Em 4 de novembro de 2026, a etapa 107 acrescentou a infraestrutura do cliente. A etapa 109 acrescentou a estrutura de prompts. A etapa 110 acrescentou a geração de um rascunho, descrita em Fluxo de geração implementado. A etapa 111 acrescentou o turno do assistente, descrito em Fluxo de conversa implementado. A etapa 112 interpreta um pedido de alteração e devolve um plano validado, descrito em Fluxo de interpretação de alteração implementado. Esse plano não grava parada, dia, proposta nem trajeto.
 
 Os estudos de geração, assistente, mapas, segurança e bibliotecas permanecem a fonte do desenho funcional: [05-geracao-e-validacao-de-roteiros.md](05-geracao-e-validacao-de-roteiros.md), [06-assistente-contexto-historico-ferramentas.md](06-assistente-contexto-historico-ferramentas.md), [07-integracao-fastapi-postgresql-google-maps.md](07-integracao-fastapi-postgresql-google-maps.md), [08-seguranca-privacidade-testes-observabilidade-custos.md](08-seguranca-privacidade-testes-observabilidade-custos.md) e [09-comparacao-de-bibliotecas.md](09-comparacao-de-bibliotecas.md).
 
@@ -75,7 +75,7 @@ O resultado da validação vira `AvisoRoteiro` na proposta: `conferencia` em `fo
 
 ### API
 
-Os roteadores atuais de conta, planejamento, catálogo e assistente autenticam com `obter_usuario_atual` e delegam a posse ao serviço. O cadastro manual de geração não chama modelo. A geração de rascunho está em `POST /viagens/{id_da_viagem}/geracoes/roteiro`. O turno do assistente está em `POST /viagens/{id_da_viagem}/assistente`. A alteração automática de roteiro continua sem rota.
+Os roteadores atuais de conta, planejamento, catálogo e assistente autenticam com `obter_usuario_atual` e delegam a posse ao serviço. O cadastro manual de geração não chama modelo. A geração de rascunho está em `POST /viagens/{id_da_viagem}/geracoes/roteiro`. O turno do assistente está em `POST /viagens/{id_da_viagem}/assistente`. Quando o turno classifica a mensagem como alteração, a mesma rota devolve o plano. Não há rota que execute a alteração.
 
 ## 3. Fluxo de geração de roteiros
 
@@ -126,7 +126,7 @@ sequenceDiagram
     Orquestra->>Servicos: ChamadaIA e mensagem do assistente
 ```
 
-O desenho acima é o alvo com ferramentas e alteração do roteiro. O turno gravado na etapa 111 está em Fluxo de conversa implementado: ele responde e sugere, sem executar ferramenta e sem gravar parada.
+O desenho acima é o alvo com ferramentas e alteração do roteiro. O turno gravado na etapa 111 está em Fluxo de conversa implementado. A etapa 112 acrescenta a interpretação, em Fluxo de interpretação de alteração implementado: ela estrutura e valida o pedido, sem executar ferramenta e sem gravar parada.
 
 O contexto do turno pode incluir a proposta `atual`, os dias, as paradas, os trajetos, os avisos e as preferências que mudam o roteiro. Outra viagem da mesma conta não entra. Conversa de outra conta não entra: a leitura continua em `ConversaServico` e `MensagemServico`.
 
@@ -143,7 +143,7 @@ O assistente devolve um candidato completo do roteiro alterado, não um diff em 
 | Redistribuir dias | Paradas movidas entre dias da mesma proposta, com trajetos refeitos |
 | Adaptar preferências | Novo candidato gerado com o perfil já gravado, mesma validação |
 
-Nenhuma dessas escritas ocorre na primeira resposta do modelo. A validação roda antes. Uma falha bloqueante grava aviso com `nao_mostrar` e deixa a proposta vigente intocada. Uma ressalva compatível com `mostrar_com_aviso` só publica se o status `aprovado_com_ressalvas` estiver aceito. A questão 5 ainda não responde se a ressalva pode ser mostrada.
+Nenhuma dessas escritas ocorre na primeira resposta do modelo. A etapa 112 para antes delas: o plano pode ficar `validada`, mas `executada` e `pode_executar` permanecem falsos. A validação do alvo, quando a execução existir, roda antes. Uma falha bloqueante grava aviso com `nao_mostrar` e deixa a proposta vigente intocada. Uma ressalva compatível com `mostrar_com_aviso` só publica se o status `aprovado_com_ressalvas` estiver aceito. A questão 5 ainda não responde se a ressalva pode ser mostrada.
 
 A ordem entre dias e a otimização automática de rotas continuam fora: D14 está adiada e a questão 16 está aberta. O modelo não chama `reordenar` nem apaga parada por conta própria.
 
@@ -213,9 +213,11 @@ app/ia/contexto.py             existe: recorte da viagem, sem chamada a modelo
 app/ia/prompts/                existe: instruções, recorte para o modelo e contratos de saída
 app/ia/validacao.py            existe: fidelidade do candidato à viagem, sem mapa e sem gravação
 app/ia/orquestrador.py         existe: geração de rascunho
-app/ia/assistente.py           existe: turno de conversa, sem alterar roteiro
+app/ia/assistente.py           existe: turno de conversa; interpreta alteração e não a executa
+app/ia/alteracao.py            existe: plano validado, sem gravação de roteiro
 app/esquemas/geracao_roteiro.py existe: resposta de POST .../geracoes/roteiro
 app/esquemas/assistente.py     existe: pedido e resposta de POST .../assistente
+app/esquemas/alteracao.py      existe: plano e operação planejada, sem coluna nova
 app/servicos/                  posse, integridade e gravação dos cadastros manuais
 app/rotas/assistente.py        borda HTTP da geração de rascunho e do turno
 docs/ai/                       estudos, decisões e este plano
@@ -390,6 +392,114 @@ O modelo vem de `OPENAI_MODEL`. O prazo é `OPENAI_TIMEOUT`. A chamada usa `resp
 ```
 
 A suíte não chama a rede. Uma validação real usa o mesmo `POST` com token e credenciais no `.env`. Ela gasta crédito e fica fora da suíte.
+
+Quando a resposta traz `intencao` `alteracao`, o complemento está em Fluxo de interpretação de alteração implementado. Pergunta, sugestão e esclarecimento não fazem essa segunda consulta.
+
+## Fluxo de interpretação de alteração implementado
+
+Data: **4 de novembro de 2026**. O fluxo lê um pedido de mudança, devolve um plano e não executa a operação. Não cria parada, não apaga atividade, não altera proposta, não chama mapa e não busca lugar fora do contexto já autorizado.
+
+### Sequência
+
+```mermaid
+sequenceDiagram
+    participant Usuario
+    participant Assistente
+    participant Interpretador
+    participant Validador
+    participant Backend
+    Usuario->>Assistente: mensagem na viagem da própria conta
+    Assistente->>Backend: contexto autorizado e janela recente
+    Backend-->>Assistente: proposta vigente, sem acesso da IA ao banco
+    Assistente->>Assistente: classifica pergunta, sugestão, alteração ou esclarecimento
+    alt alteração com proposta vigente
+        Assistente->>Interpretador: pedido, histórico e contexto
+        Interpretador-->>Assistente: uma operação estruturada
+        Assistente->>Validador: operação tratada como entrada não confiável
+        Validador->>Backend: confere dia, parada, cidade e horário desta viagem
+        Backend-->>Validador: só entidades da proposta vigente
+        Validador-->>Assistente: plano validado ou esclarecimento
+    else pergunta, sugestão, confirmação solta ou sem proposta
+        Assistente->>Assistente: plano sem operação
+    end
+    Assistente-->>Usuario: resumo, impactos e indicação de que nada foi executado
+```
+
+1. O turno segue o Fluxo de conversa implementado até a resposta do assistente.
+2. `intencao` vem dessa resposta. `pergunta`, `sugestao` e `esclarecimento` devolvem um plano sem operação e sem segunda chamada.
+3. `alteracao` com o texto só de confirmação, como “pode fazer” ou “confirmo”, também não chama o interpretador. A frase não identifica a operação.
+4. Sem proposta vigente, o plano pede esclarecimento e o modelo de alteração não é chamado.
+5. Nos demais pedidos, fora do banco, `montar_alteracao` reaproveita o histórico da janela. `solicitar_alteracao` usa o mesmo cliente, com `text_format` `SaidaDeAlteracao`, `store` falso e teto técnico de 8192 tokens de saída.
+6. `planejar_alteracao` resolve dia, parada e lugar somente no contexto desta viagem. Identificador inventado pelo modelo não entra: a forma recusa chave `id` e `id_`.
+7. O plano volta em `TurnoDoAssistenteSaida.plano`. A fala do assistente ganha o resumo no fim. A geração continua sem `id_proposta_gerada`.
+
+### Operações
+
+O modelo continua limitado a uma operação principal. O plano guarda uma lista para um conjunto relacionado; esta etapa preenche no máximo um item.
+
+| Pedido | `operacao` | O que o plano identifica |
+| --- | --- | --- |
+| Incluir atividade | `adicionar_parada` | Dia, nome, cidade, país, horário e duração quando os dois horários existem |
+| Retirar atividade | `remover_atividade` | Parada e dia, só se a referência for única |
+| Trocar lugar ou atividade | `substituir_lugar` | Parada atual, nome novo, cidade e país |
+| Mudar horário | `alterar_horarios` | Parada, horário atual, horário pedido e conflito com outra atividade do dia |
+| Reordenar o dia | `reorganizar_sequencia` | Dia e permutação das ordens já gravadas |
+| Levar a outro dia | `transferir_entre_dias` | Parada, dia de origem, dia de destino e a ordem que seria o fim desse dia |
+| Adaptar preferências | `adaptar_preferencias` | Candidato conferido contra a viagem e depois descartado |
+
+Nome parecido com mais de uma parada, lugar parecido com mais de um cadastro, dia ausente, parada ausente e informação declarada como faltante viram `classificacao` `esclarecimento`, com `operacoes` vazio. O backend não escolhe uma delas.
+
+### Schemas
+
+`SaidaDeAlteracao` é o que o modelo pode devolver. `OperacaoPlanejada` e `PlanoDeAlteracao`, em `app/esquemas/alteracao.py`, são a leitura do backend. Os identificadores de dia, parada e lugar desse plano só aparecem depois que o backend os encontra na proposta vigente. Campo fora dessa lista não passa para uma escrita, porque esta etapa não escreve.
+
+| Campo do plano | Significado |
+| --- | --- |
+| `classificacao` | `pergunta`, `sugestao`, `alteracao` ou `esclarecimento` |
+| `situacao` | `ausente`, `interpretada` ou `validada` |
+| `executada` | sempre falso |
+| `pode_executar` | sempre falso |
+| `exige_confirmacao` | verdadeiro só quando `situacao` é `validada` |
+| `referencia_de_confirmacao` | texto da operação validada, para uma confirmação futura saber qual é |
+| `operacoes` | zero ou uma operação nesta etapa; a lista comporta um conjunto |
+| `informacoes_ausentes`, `avisos`, `impactos` | lacunas, conflitos e o efeito que ainda não aconteceu |
+
+### Validação
+
+A conferência em `app/ia/alteracao.py` não acredita na resposta do modelo.
+
+| Conferência | Código quando falha |
+| --- | --- |
+| Proposta vigente existe | `proposta_ausente` |
+| O pedido declara lacuna | `informacao_insuficiente` |
+| O dia está na proposta vigente | `dia_inexistente` |
+| A data do dia cabe no período da viagem | `data_fora_do_periodo` |
+| A parada está nesse dia e a referência é única | `parada_inexistente` ou `referencia_ambigua` |
+| A cidade cabe na partida ou num destino | `destino_extra` |
+| O horário não fica invertido nem cruza outra atividade | `horario_invalido` ou `horarios_sobrepostos` |
+| A nova ordem é permutação das ordens do dia | `ordem_incompativel` |
+| O lugar do catálogo, se houver, é único | `lugar_ambiguo`; sem cadastro, o plano segue sem criar lugar |
+| O candidato de `adaptar_preferencias` obedece à viagem | o código de `validar_candidato` |
+
+Conflito e ordem incompatível deixam a operação em `situacao` `interpretada`, com `valida` falso. Ambiguidade não cria operação.
+
+### Confirmação
+
+Quatro estados ficam separados no plano: sugestão (`classificacao` `sugestao`), alteração interpretada (`situacao` `interpretada`), alteração validada (`situacao` `validada`) e alteração executada (`executada`, que esta etapa não produz). Uma operação validada traz `exige_confirmacao` e `referencia_de_confirmacao`. Não há endpoint que aceite essa referência. Repetir o pedido gera outra leitura e continua sem gravar.
+
+### Registro e limites
+
+A segunda chamada, quando ocorre, usa `motivo` `extrair_dados` e `ordem_da_chamada` 2 na mesma geração. `corrigir_roteiro` continua reservado ao reparo de um roteiro recusado. A geração do turno permanece `concluida` se a fala do assistente foi gravada, mesmo quando a interpretação é recusada. `custo_dolar` fica nulo. O candidato conferido não é gravado.
+
+A questão 26 continua aberta para o tamanho da janela. A questão 4 continua aberta: destino e datas da viagem não entram nas operações. A questão 5 continua aberta: o plano não grava `avisos_roteiro`. Mapas, busca externa de lugar e a execução da alteração continuam fora. D1 a D18 não mudam de status.
+
+### Testes
+
+```bash
+.venv/bin/python -m pytest tests/test_ia_alteracao.py tests/test_ia_assistente.py tests/test_ia_prompts.py tests/test_ia_cliente.py tests/test_rotas.py
+```
+
+A suíte usa cliente falso. Não chama a OpenAI.
 
 ## Serviço de contexto
 
@@ -650,7 +760,7 @@ A saída é `comunicação confirmada` ou uma das frases seguras. O comando não
 
 ## Decisões que dependem de aprovação
 
-A etapa 107 autorizou a infraestrutura do cliente. A etapa 109 autorizou a estrutura de prompts. A etapa 110 grava um rascunho de roteiro pela Responses API. A etapa 111 responde um turno de conversa, sem ferramenta e sem alterar o roteiro. Nenhuma delas aprova D1 a D18. Continua sem aceite explícito:
+A etapa 107 autorizou a infraestrutura do cliente. A etapa 109 autorizou a estrutura de prompts. A etapa 110 grava um rascunho de roteiro pela Responses API. A etapa 111 responde um turno de conversa, sem ferramenta e sem alterar o roteiro. A etapa 112 estrutura um plano de alteração e não o executa. Nenhuma delas aprova D1 a D18. Continua sem aceite explícito:
 
 - D1 a D8 continuam sem status **aprovada**. A geração usa o modelo de `OPENAI_MODEL`, a Responses API e o schema já descrito em `app/ia/prompts/saida.py`. Seleção por regras, mapas, teto de custo e a publicação do roteiro continuam sem código.
 - D9 a D14, adiadas: LangGraph, Agents SDK, RAG, fila durável, tracing externo e otimização de ordem.

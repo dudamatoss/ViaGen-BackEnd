@@ -2,7 +2,7 @@
 
 import asyncio
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, time, timezone
 from unittest.mock import AsyncMock
 
 import psycopg
@@ -16,19 +16,38 @@ from app.esquemas.usuario import UsuarioSaida
 from app.ia.assistente import JANELA_DE_MENSAGENS, AssistenteServico
 from app.ia.cliente import (
     LIMITE_DE_SAIDA_DO_ASSISTENTE,
+    UsoDaAlteracao,
     UsoDoAssistente,
     esquecer_cliente,
     solicitar_assistente,
 )
-from app.ia.contexto import ContextoDaViagem, DestinoDoContexto, ViagemDoContexto
+from app.ia.contexto import (
+    ContextoDaViagem,
+    DestinoDoContexto,
+    DiaDoContexto,
+    ParadaDoContexto,
+    PropostaDoContexto,
+    ViagemDoContexto,
+)
 from app.ia.erros import (
     OpenAIIndisponivel,
     PrazoDaOpenAIEsgotado,
     RespostaDaOpenAIIncompleta,
 )
+from app.ia.prompts.alteracao import INSTRUCOES_DE_ALTERACAO
 from app.ia.prompts.assistente import INSTRUCOES_DO_ASSISTENTE
 from app.ia.prompts.comum import INSTRUCOES_GERAIS
-from app.ia.prompts.saida import RespostaEstruturadaInvalida, SaidaDoAssistente
+from app.ia.prompts.saida import (
+    ParametrosDeAlteracao,
+    RespostaEstruturadaInvalida,
+    SaidaDeAlteracao,
+    SaidaDoAssistente,
+)
+from app.repositorios.dia_roteiro import DiaRoteiroRepository
+from app.repositorios.lugar import LugarRepository
+from app.repositorios.parada import ParadaRepository
+from app.repositorios.proposta import PropostaRepository
+from app.repositorios.trajeto import TrajetoRepository
 from app.main import criar_aplicacao
 from app.modelos.chamada_ia import ChamadaIA
 from app.modelos.conversa import Conversa
@@ -580,3 +599,240 @@ def test_endpoint_recusa_token_ausente_texto_longo_e_uuid_alheio(monkeypatch):
     assert "texto" in esquema["properties"]
     assert esquema["properties"]["texto"]["maxLength"] == 4000
     assert "id_da_conversa" not in esquema["properties"]
+    assert corpo["plano"]["classificacao"] == "pergunta"
+    assert corpo["plano"]["executada"] is False
+    assert corpo["plano"]["operacoes"] == []
+
+
+def _contexto_com_proposta() -> ContextoDaViagem:
+    def parada(nome: str, ordem: int, inicio: time, fim: time) -> ParadaDoContexto:
+        return ParadaDoContexto(
+            id=uuid.uuid4(),
+            ordem_no_dia=ordem,
+            nome_da_parada=nome,
+            cidade="Salvador",
+            pais="Brasil",
+            hora_de_inicio=inicio,
+            hora_de_fim=fim,
+            duracao_em_minutos=None,
+            horario_visita="ainda_nao_verificado",
+            comentario=None,
+            lugar=None,
+            deslocamento=None,
+        )
+
+    base = _contexto()
+    return base.model_copy(
+        update={
+            "viagem": base.viagem.model_copy(
+                update={"quantidade_de_dias": 2, "data_de_termino": date(2026, 12, 2)}
+            ),
+            "proposta": PropostaDoContexto(
+                id=uuid.uuid4(),
+                numero_da_proposta=1,
+                status_exibicao="aprovado",
+                atual=True,
+                data_inicio=date(2026, 12, 1),
+                data_de_termino=date(2026, 12, 2),
+                quantidade_de_dias=2,
+                dias=[
+                    DiaDoContexto(
+                        id=uuid.uuid4(),
+                        numero_do_dia=1,
+                        data_dia=date(2026, 12, 1),
+                        titulo_do_dia=None,
+                        paradas=[
+                            parada("Mercado", 1, time(9, 0), time(11, 0)),
+                            parada("Farol", 2, time(11, 0), time(12, 0)),
+                        ],
+                    ),
+                    DiaDoContexto(
+                        id=uuid.uuid4(),
+                        numero_do_dia=2,
+                        data_dia=date(2026, 12, 2),
+                        titulo_do_dia=None,
+                        paradas=[parada("Praia", 1, time(8, 0), time(9, 0))],
+                    ),
+                ],
+                avisos=[],
+            ),
+        }
+    )
+
+
+def _proibir_roteiro(monkeypatch):
+    def proibido(self, *_args, **_kwargs):
+        raise AssertionError("o roteiro não pode ser gravado")
+
+    for classe in (
+        ParadaRepository,
+        PropostaRepository,
+        DiaRoteiroRepository,
+        TrajetoRepository,
+        LugarRepository,
+    ):
+        monkeypatch.setattr(classe, "adicionar", proibido)
+        monkeypatch.setattr(classe, "atualizar", proibido)
+
+
+def test_alteracao_validada_nao_grava_roteiro(monkeypatch):
+    memoria = _Memoria()
+    _conversa_pronta(memoria, 1)
+    contexto = _contexto_com_proposta()
+    chamadas, _pedir = _ligar(monkeypatch, memoria, contexto)
+    leituras: list[dict[str, object]] = []
+    _proibir_roteiro(monkeypatch)
+
+    async def pedir(_configuracao, *, instrucoes, entrada):
+        chamadas.append({"instrucoes": instrucoes, "entrada": entrada})
+        return UsoDoAssistente(
+            modelo="modelo-de-teste",
+            saida=SaidaDoAssistente(texto="Posso incluir o passeio.", intencao="alteracao"),
+            texto_enviado=11,
+            texto_reusado=0,
+            texto_resposta=7,
+        )
+
+    async def interpretar(_configuracao, *, instrucoes, entrada):
+        leituras.append({"instrucoes": instrucoes, "entrada": entrada})
+        return UsoDaAlteracao(
+            modelo="modelo-de-teste",
+            saida=SaidaDeAlteracao(
+                texto="Incluir o passeio no segundo dia.",
+                operacao="adicionar_parada",
+                parametros=ParametrosDeAlteracao(
+                    numero_do_dia=2,
+                    nome_da_parada="Passeio de barco",
+                    cidade="Salvador",
+                    pais="Brasil",
+                    hora_de_inicio=time(14, 0),
+                    hora_de_fim=time(16, 0),
+                ),
+            ),
+            texto_enviado=5,
+            texto_reusado=1,
+            texto_resposta=4,
+        )
+
+    resultado = _falar(
+        AssistenteServico(
+            _fabrica(memoria),
+            _configuracao(),
+            solicitar=pedir,
+            solicitar_alteracao=interpretar,
+        ),
+        "Quero adicionar um passeio de barco no segundo dia.",
+    )
+
+    assert resultado.plano is not None
+    assert resultado.plano.situacao == "validada"
+    assert resultado.plano.executada is False
+    assert resultado.plano.pode_executar is False
+    assert resultado.plano.exige_confirmacao is True
+    assert resultado.plano.operacoes[0].tipo == "adicionar_parada"
+    assert resultado.mensagem_do_assistente is not None
+    assert "não foi executada" in resultado.mensagem_do_assistente.texto_da_mensagem
+    assert "fala-1" in leituras[0]["entrada"][1]["content"]
+    assert "passeio de barco" not in leituras[0]["instrucoes"]
+    assert INSTRUCOES_DE_ALTERACAO in leituras[0]["instrucoes"]
+    assert [chamada.ordem_da_chamada for chamada in memoria.chamadas] == [1, 2]
+    assert {chamada.motivo for chamada in memoria.chamadas} == {"extrair_dados"}
+    assert memoria.chamadas[1].resultado == "concluida"
+    assert resultado.geracao.id_proposta_gerada is None
+    assert [mensagem.quem_escreveu for mensagem in memoria.mensagens] == ["usuario", "usuario", "assistente"]
+    assert len(contexto.proposta.dias[1].paradas) == 1
+
+
+def test_pergunta_e_confirmacao_solta_nao_executam(monkeypatch):
+    memoria = _Memoria()
+    chamadas, pedir = _ligar(monkeypatch, memoria)
+    leituras: list[object] = []
+
+    async def interpretar(*_args, **_kwargs):
+        leituras.append(True)
+        raise AssertionError("pergunta não pede interpretação")
+
+    resultado = _falar(
+        AssistenteServico(
+            _fabrica(memoria),
+            _configuracao(),
+            solicitar=pedir,
+            solicitar_alteracao=interpretar,
+        )
+    )
+
+    assert resultado.plano is not None
+    assert resultado.plano.classificacao == "pergunta"
+    assert resultado.plano.situacao == "ausente"
+    assert leituras == []
+    assert len(memoria.chamadas) == 1
+
+    memoria_confirmacao = _Memoria()
+    contexto = _contexto_com_proposta()
+    _ligar(monkeypatch, memoria_confirmacao, contexto)
+
+    async def classificar(_configuracao, *, instrucoes, entrada):
+        chamadas.append({"instrucoes": instrucoes, "entrada": entrada})
+        return UsoDoAssistente(
+            modelo="modelo-de-teste",
+            saida=SaidaDoAssistente(texto="Qual alteração?", intencao="alteracao"),
+            texto_enviado=1,
+            texto_reusado=0,
+            texto_resposta=1,
+        )
+
+    confirmacao = _falar(
+        AssistenteServico(
+            _fabrica(memoria_confirmacao),
+            _configuracao(),
+            solicitar=classificar,
+            solicitar_alteracao=interpretar,
+        ),
+        "pode fazer",
+    )
+
+    assert confirmacao.plano is not None
+    assert confirmacao.plano.codigo == "confirmacao_insuficiente"
+    assert confirmacao.plano.executada is False
+    assert confirmacao.plano.operacoes == []
+    assert leituras == []
+    assert len(memoria_confirmacao.chamadas) == 1
+    assert len(contexto.proposta.dias[0].paradas) == 2
+
+
+def test_interpretacao_invalida_nao_grava_parada(monkeypatch):
+    memoria = _Memoria()
+    contexto = _contexto_com_proposta()
+    _ligar(monkeypatch, memoria, contexto)
+    _proibir_roteiro(monkeypatch)
+
+    async def pedir(_configuracao, *, instrucoes, entrada):
+        return UsoDoAssistente(
+            modelo="modelo-de-teste",
+            saida=SaidaDoAssistente(texto="Vou ler o pedido.", intencao="alteracao"),
+            texto_enviado=1,
+            texto_reusado=0,
+            texto_resposta=1,
+        )
+
+    async def interpretar(_configuracao, *, instrucoes, entrada):
+        raise RespostaEstruturadaInvalida()
+
+    resultado = _falar(
+        AssistenteServico(
+            _fabrica(memoria),
+            _configuracao(),
+            solicitar=pedir,
+            solicitar_alteracao=interpretar,
+        ),
+        "Tire aquela atividade.",
+    )
+
+    assert resultado.plano is not None
+    assert resultado.plano.codigo == "resposta_invalida"
+    assert resultado.plano.operacoes == []
+    assert resultado.plano.executada is False
+    assert memoria.chamadas[1].resultado == "recusada"
+    assert memoria.chamadas[1].codigo_erro == "resposta_invalida"
+    assert resultado.geracao.id_proposta_gerada is None
+    assert len(contexto.proposta.dias[0].paradas) == 2

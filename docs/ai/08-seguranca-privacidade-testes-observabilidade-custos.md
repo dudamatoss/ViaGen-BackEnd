@@ -2,7 +2,7 @@
 
 Nenhuma destas práticas foi implementada por completo. Elas são requisitos para a fase de código.
 
-Atualização de 4 de novembro de 2026: `app/ia/prompts/` separa a instrução de sistema do texto do usuário e recusa forma inválida. A geração de rascunho e o turno do assistente chamam o provedor pelo cliente único, com `store` falso, e não gravam o prompt. O restante desta página continua sem implementação.
+Atualização de 4 de novembro de 2026: `app/ia/prompts/` separa a instrução de sistema do texto do usuário e recusa forma inválida. A geração de rascunho, o turno do assistente e a leitura de alteração chamam o provedor pelo cliente único, com `store` falso, e não gravam o prompt. A leitura não executa a alteração. O restante desta página continua sem implementação.
 
 ## Dados que o ViaGen já pretende tratar
 
@@ -24,7 +24,7 @@ Conforme o guia de dados da OpenAI, consultado em 19 de outubro de 2026:
 
 Recomendação operacional, ainda não aprovada como configuração:
 
-- `store: false` nas chamadas de geração e de assistente
+- `store: false` nas chamadas de geração, de assistente e de leitura de alteração
 - não usar Conversations API nem Assistants API como memória do produto
 - não ativar opt-in de treino
 - decidir explicitamente se a conta precisa de Zero Data Retention antes de produção

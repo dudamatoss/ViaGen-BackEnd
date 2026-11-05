@@ -340,7 +340,7 @@ A listagem usa a página de 1 a 100, padrão 20, por `data_envio` e depois `orde
 
 ## Turno do assistente
 
-`POST /viagens/{id_da_viagem}/assistente` fica em `assistente.py` e declara `obter_usuario_atual`. O corpo é `PedidoDoAssistente`, só com `texto` de 1 a 4000 caracteres. O dono sai do token. A conversa é a da viagem: o serviço reutiliza a existente ou cria a única permitida. A resposta é `TurnoDoAssistenteSaida`, com `201`. Viagem de outra conta responde `404`. Texto vazio ou longo demais responde `422`. O histórico continua nos `GET` da conversa e das mensagens. O fluxo está em [ai/13-arquitetura-de-integracao.md](../ai/13-arquitetura-de-integracao.md). A rota lê a fábrica de sessões da aplicação, como a geração de rascunho, para a espera da OpenAI ficar fora do banco.
+`POST /viagens/{id_da_viagem}/assistente` fica em `assistente.py` e declara `obter_usuario_atual`. O corpo é `PedidoDoAssistente`, só com `texto` de 1 a 4000 caracteres. O dono sai do token. A conversa é a da viagem: o serviço reutiliza a existente ou cria a única permitida. A resposta é `TurnoDoAssistenteSaida`, com `201`. Viagem de outra conta responde `404`. Texto vazio ou longo demais responde `422`. O histórico continua nos `GET` da conversa e das mensagens. A resposta inclui `plano`. Em pergunta ou sugestão ele não traz operação. Em pedido de alteração traz a operação interpretada ou validada, com `executada` falso. A rota não grava parada nem proposta. O fluxo está em [ai/13-arquitetura-de-integracao.md](../ai/13-arquitetura-de-integracao.md). A rota lê a fábrica de sessões da aplicação, como a geração de rascunho, para a espera da OpenAI ficar fora do banco.
 
 ## Geração
 

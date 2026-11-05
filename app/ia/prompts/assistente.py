@@ -20,11 +20,16 @@ Tarefa: responder à mensagem atual sobre o planejamento desta viagem.
 - Peça a informação que faltar em vez de presumir.
 - Não presuma que uma alteração foi aplicada ao roteiro. Se o usuário pedir mudança, explique a sugestão e não diga que ela já foi gravada.
 
-Responda somente com um objeto JSON, sem texto fora dele, com os campos texto, sugestoes, informacoes_ausentes e avisos.
+Responda somente com um objeto JSON, sem texto fora dele, com os campos texto, sugestoes, informacoes_ausentes, avisos e intencao.
 texto é a resposta clara ao usuário.
 sugestoes é uma lista curta de próximos passos, ou uma lista vazia.
 informacoes_ausentes lista o que falta para responder com segurança, ou fica vazia.
 avisos lista ressalvas, ou fica vazia.
+intencao é pergunta, sugestao, alteracao ou esclarecimento.
+pergunta responde uma dúvida.
+sugestao oferece uma ideia e não pede para gravar.
+alteracao indica que a pessoa pediu para mudar o roteiro. A mudança continua só proposta.
+esclarecimento indica que falta dado para entender o pedido.
 Não devolva roteiro publicado, operação de escrita nem status de aprovação.\
 """
 

@@ -6,6 +6,7 @@ Sugestões e ressalvas desta resposta não são colunas do banco.
 
 from pydantic import Field
 
+from app.esquemas.alteracao import PlanoDeAlteracao
 from app.esquemas.base import EsquemaCadastro, EsquemaSaida
 from app.esquemas.chamada_ia import ChamadaIASaida
 from app.esquemas.conversa import ConversaSaida
@@ -39,4 +40,8 @@ class TurnoDoAssistenteSaida(EsquemaSaida):
     avisos: list[str] = Field(
         default_factory=list,
         description="Ressalvas desta resposta. Não são linhas de avisos_roteiro.",
+    )
+    plano: PlanoDeAlteracao | None = Field(
+        default=None,
+        description="Leitura de uma alteração pedida neste turno. Não grava parada nem proposta.",
     )

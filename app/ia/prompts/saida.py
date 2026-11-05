@@ -177,6 +177,7 @@ class SaidaDoAssistente(EsquemaSaida):
     sugestoes: list[_TEXTO] = Field(default_factory=list)
     informacoes_ausentes: list[_TEXTO] = Field(default_factory=list)
     avisos: list[_TEXTO] = Field(default_factory=list)
+    intencao: Literal["pergunta", "sugestao", "alteracao", "esclarecimento"] = "pergunta"
 
 
 class ParametrosDeAlteracao(EsquemaSaida):
@@ -248,6 +249,7 @@ class ResultadoDoAssistente(EsquemaSaida):
     sugestoes: list[str]
     informacoes_ausentes: list[str]
     avisos: list[str]
+    intencao: Literal["pergunta", "sugestao", "alteracao", "esclarecimento"] = "pergunta"
 
 
 class ResultadoDeAlteracao(EsquemaSaida):
@@ -313,6 +315,7 @@ def ler_resposta_do_assistente(texto: str) -> ResultadoDoAssistente:
         sugestoes=list(saida.sugestoes),
         informacoes_ausentes=list(saida.informacoes_ausentes),
         avisos=list(saida.avisos),
+        intencao=saida.intencao,
     )
 
 

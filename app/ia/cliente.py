@@ -29,8 +29,10 @@ from app.ia.erros import (
 )
 from app.ia.prompts.saida import (
     RespostaEstruturadaInvalida,
+    SaidaDeAlteracao,
     SaidaDeGeracao,
     SaidaDoAssistente,
+    ler_resposta_de_alteracao,
     ler_resposta_de_geracao,
     ler_resposta_do_assistente,
 )
@@ -40,6 +42,7 @@ _ENTRADA_DE_VERIFICACAO = "Responda apenas ok."
 _LIMITE_DE_SAIDA = 16
 LIMITE_DE_SAIDA_DA_GERACAO = 8192
 LIMITE_DE_SAIDA_DO_ASSISTENTE = 2048
+LIMITE_DE_SAIDA_DA_ALTERACAO = 8192
 
 _cliente: AsyncOpenAI | None = None
 _marca: tuple[str, float] | None = None
@@ -189,6 +192,42 @@ class UsoDoAssistente:
     texto_resposta: int | None
 
 
+@dataclass(frozen=True)
+class UsoDaAlteracao:
+    """Contagens da interpretação. Os números não são o texto enviado nem a resposta."""
+
+    modelo: str
+    saida: SaidaDeAlteracao
+    texto_enviado: int | None
+    texto_reusado: int | None
+    texto_resposta: int | None
+
+
+async def solicitar_alteracao(
+    configuracao: Configuracao,
+    *,
+    instrucoes: str,
+    entrada: list[dict[str, str]],
+) -> UsoDaAlteracao:
+    """Pede a leitura de uma alteração. Não grava, não lê o banco e não executa a operação."""
+
+    modelo, saida, enviado, reusado, resposta = await _pedir(
+        configuracao,
+        instrucoes=instrucoes,
+        entrada=entrada,
+        formato=SaidaDeAlteracao,
+        ler=ler_resposta_de_alteracao,
+        limite=LIMITE_DE_SAIDA_DA_ALTERACAO,
+    )
+    return UsoDaAlteracao(
+        modelo=modelo,
+        saida=saida,
+        texto_enviado=enviado,
+        texto_reusado=reusado,
+        texto_resposta=resposta,
+    )
+
+
 async def solicitar_assistente(
     configuracao: Configuracao,
     *,
@@ -219,7 +258,7 @@ async def _pedir(
     *,
     instrucoes: str,
     entrada: list[dict[str, str]],
-    formato: type[SaidaDeGeracao] | type[SaidaDoAssistente],
+    formato: type[SaidaDeGeracao] | type[SaidaDoAssistente] | type[SaidaDeAlteracao],
     ler,
     limite: int,
 ):
