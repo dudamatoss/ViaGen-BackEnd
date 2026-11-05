@@ -30,13 +30,16 @@ from app.ia.erros import (
 from app.ia.prompts.saida import (
     RespostaEstruturadaInvalida,
     SaidaDeGeracao,
+    SaidaDoAssistente,
     ler_resposta_de_geracao,
+    ler_resposta_do_assistente,
 )
 
 _registro = logging.getLogger("viagen.ia")
 _ENTRADA_DE_VERIFICACAO = "Responda apenas ok."
 _LIMITE_DE_SAIDA = 16
 LIMITE_DE_SAIDA_DA_GERACAO = 8192
+LIMITE_DE_SAIDA_DO_ASSISTENTE = 2048
 
 _cliente: AsyncOpenAI | None = None
 _marca: tuple[str, float] | None = None
@@ -158,6 +161,68 @@ async def solicitar_geracao(
 ) -> UsoDaGeracao:
     """Pede um candidato no schema da geração. Não grava e não lê o banco."""
 
+    modelo, saida, enviado, reusado, resposta = await _pedir(
+        configuracao,
+        instrucoes=instrucoes,
+        entrada=entrada,
+        formato=SaidaDeGeracao,
+        ler=ler_resposta_de_geracao,
+        limite=LIMITE_DE_SAIDA_DA_GERACAO,
+    )
+    return UsoDaGeracao(
+        modelo=modelo,
+        saida=saida,
+        texto_enviado=enviado,
+        texto_reusado=reusado,
+        texto_resposta=resposta,
+    )
+
+
+@dataclass(frozen=True)
+class UsoDoAssistente:
+    """Contagens do turno. Os números não são o texto enviado nem a resposta."""
+
+    modelo: str
+    saida: SaidaDoAssistente
+    texto_enviado: int | None
+    texto_reusado: int | None
+    texto_resposta: int | None
+
+
+async def solicitar_assistente(
+    configuracao: Configuracao,
+    *,
+    instrucoes: str,
+    entrada: list[dict[str, str]],
+) -> UsoDoAssistente:
+    """Pede a resposta do turno. Não grava, não lê o banco e não altera roteiro."""
+
+    modelo, saida, enviado, reusado, resposta = await _pedir(
+        configuracao,
+        instrucoes=instrucoes,
+        entrada=entrada,
+        formato=SaidaDoAssistente,
+        ler=ler_resposta_do_assistente,
+        limite=LIMITE_DE_SAIDA_DO_ASSISTENTE,
+    )
+    return UsoDoAssistente(
+        modelo=modelo,
+        saida=saida,
+        texto_enviado=enviado,
+        texto_reusado=reusado,
+        texto_resposta=resposta,
+    )
+
+
+async def _pedir(
+    configuracao: Configuracao,
+    *,
+    instrucoes: str,
+    entrada: list[dict[str, str]],
+    formato: type[SaidaDeGeracao] | type[SaidaDoAssistente],
+    ler,
+    limite: int,
+):
     if not configuracao.openai_api_key:
         raise ChaveDaOpenAIAusente()
     if not configuracao.openai_model:
@@ -168,9 +233,9 @@ async def solicitar_geracao(
             model=configuracao.openai_model,
             instructions=instrucoes,
             input=entrada,
-            text_format=SaidaDeGeracao,
+            text_format=formato,
             store=False,
-            max_output_tokens=LIMITE_DE_SAIDA_DA_GERACAO,
+            max_output_tokens=limite,
         )
     except ErroDaOpenAI:
         raise
@@ -185,27 +250,21 @@ async def solicitar_geracao(
         incompleta.texto_resposta = uso[3]
         raise incompleta
     parsed = getattr(resposta, "output_parsed", None)
-    if isinstance(parsed, SaidaDeGeracao):
+    if isinstance(parsed, formato):
         saida = parsed
     else:
         try:
-            saida = SaidaDeGeracao.model_validate(parsed)
+            saida = formato.model_validate(parsed)
         except Exception:
-            _registro.warning("objeto de geracao ausente")
+            _registro.warning("objeto da openai ausente")
             raise RespostaDaOpenAIInesperada() from None
     try:
-        ler_resposta_de_geracao(saida.model_dump_json())
+        ler(saida.model_dump_json())
     except RespostaEstruturadaInvalida:
         raise
     except Exception:
         raise RespostaDaOpenAIInesperada() from None
-    return UsoDaGeracao(
-        modelo=uso[0] or configuracao.openai_model,
-        saida=saida,
-        texto_enviado=uso[1],
-        texto_reusado=uso[2],
-        texto_resposta=uso[3],
-    )
+    return uso[0] or configuracao.openai_model, saida, uso[1], uso[2], uso[3]
 
 
 def _uso(resposta: object) -> tuple[str, int | None, int | None, int | None]:

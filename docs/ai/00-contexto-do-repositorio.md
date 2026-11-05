@@ -2,7 +2,7 @@
 
 Data da inspeção: 19 de outubro de 2026.
 
-Atualização de 4 de novembro de 2026: o backend descrito na seção seguinte já existe. A inspeção de 19 de outubro permanece como registro daquela data. O plano de integração está em [13-arquitetura-de-integracao.md](13-arquitetura-de-integracao.md). Na mesma data, o cliente de verificação da OpenAI passou a existir em `app/ia/`. A etapa 109 acrescentou `app/ia/prompts/`. A etapa 110 grava um rascunho em `POST /viagens/{id_da_viagem}/geracoes/roteiro`. Assistente e publicação do roteiro continuam fora.
+Atualização de 4 de novembro de 2026: o backend descrito na seção seguinte já existe. A inspeção de 19 de outubro permanece como registro daquela data. O plano de integração está em [13-arquitetura-de-integracao.md](13-arquitetura-de-integracao.md). Na mesma data, o cliente de verificação da OpenAI passou a existir em `app/ia/`. A etapa 109 acrescentou `app/ia/prompts/`. A etapa 110 grava um rascunho em `POST /viagens/{id_da_viagem}/geracoes/roteiro`. A etapa 111 responde em `POST /viagens/{id_da_viagem}/assistente`. A alteração automática e a publicação do roteiro continuam fora.
 
 ## Backend
 

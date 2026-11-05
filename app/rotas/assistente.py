@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, Request
 
 from app.autenticacao import obter_usuario_atual
 from app.erros import MENSAGEM_CONFLITO, MENSAGEM_NAO_AUTENTICADO, MENSAGEM_NAO_ENCONTRADO
+from app.esquemas.assistente import PedidoDoAssistente, TurnoDoAssistenteSaida
 from app.esquemas.aviso_roteiro import (
     AtualizacaoDeAvisoRoteiro,
     AvisoRoteiroSaida,
@@ -23,6 +24,7 @@ from app.esquemas.geracao_roteiro import GeracaoDeRoteiroSaida
 from app.esquemas.mensagem import CadastroDeMensagem, MensagemSaida
 from app.esquemas.tipos import Identificador
 from app.esquemas.usuario import UsuarioSaida
+from app.ia.assistente import AssistenteServico
 from app.ia.orquestrador import GeracaoDeRoteiroServico
 from app.rotas.dependencias import Pagina, paginacao
 from app.servicos.aviso_roteiro import AvisoRoteiroServico
@@ -44,6 +46,15 @@ def obter_geracao_de_roteiro(pedido: Request) -> GeracaoDeRoteiroServico:
     """Usa a fábrica da aplicação. A rota não segura uma sessão durante o modelo."""
 
     return GeracaoDeRoteiroServico(
+        pedido.app.state.fabrica_de_sessoes,
+        pedido.app.state.configuracao,
+    )
+
+
+def obter_assistente(pedido: Request) -> AssistenteServico:
+    """Usa a fábrica da aplicação. A espera do modelo fica fora da sessão."""
+
+    return AssistenteServico(
         pedido.app.state.fabrica_de_sessoes,
         pedido.app.state.configuracao,
     )
@@ -203,6 +214,27 @@ async def consultar_mensagem(
     """Lê a fala quando a conversa é da viagem do token."""
 
     return await servico.buscar(usuario.id, id_da_viagem, id_da_conversa, id_da_mensagem)
+
+
+@roteador.post(
+    "/viagens/{id_da_viagem}/assistente",
+    status_code=201,
+    response_model=TurnoDoAssistenteSaida,
+    summary="Enviar mensagem ao assistente da própria viagem",
+    responses=_RESPOSTAS_DE_AUSENCIA,
+)
+async def conversar_com_assistente(
+    id_da_viagem: Identificador,
+    dados: PedidoDoAssistente,
+    usuario: UsuarioSaida = Depends(obter_usuario_atual),
+    servico: AssistenteServico = Depends(obter_assistente),
+) -> TurnoDoAssistenteSaida:
+    """Responde o turno da viagem do token. Não altera o roteiro.
+
+    O histórico já publicado continua em `GET` da conversa e das mensagens.
+    """
+
+    return await servico.conversar(usuario.id, id_da_viagem, dados.texto)
 
 
 @roteador.post(

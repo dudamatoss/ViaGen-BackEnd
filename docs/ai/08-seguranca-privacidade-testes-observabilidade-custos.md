@@ -2,7 +2,7 @@
 
 Nenhuma destas práticas foi implementada por completo. Elas são requisitos para a fase de código.
 
-Atualização de 4 de novembro de 2026: `app/ia/prompts/` separa a instrução de sistema do texto do usuário e recusa forma inválida. A geração de rascunho chama o provedor pelo cliente único, com `store` falso, e não grava o prompt. O restante desta página continua sem implementação.
+Atualização de 4 de novembro de 2026: `app/ia/prompts/` separa a instrução de sistema do texto do usuário e recusa forma inválida. A geração de rascunho e o turno do assistente chamam o provedor pelo cliente único, com `store` falso, e não gravam o prompt. O restante desta página continua sem implementação.
 
 ## Dados que o ViaGen já pretende tratar
 

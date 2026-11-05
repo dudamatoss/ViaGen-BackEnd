@@ -6,7 +6,8 @@ As operações publicadas são `GET /health`, o cadastro e o login da conta,
 `/lugares` e o assistente em `/viagens`. Preferências, avisos, configuração,
 viagem, destino, proposta, dia, parada, trajeto, conversa, mensagem,
 geração, chamada à IA e aviso de roteiro usam o id do token. A geração de
-rascunho fica em `POST /viagens/{id_da_viagem}/geracoes/roteiro`. O catálogo
+rascunho fica em `POST /viagens/{id_da_viagem}/geracoes/roteiro`. O turno
+do assistente fica em `POST /viagens/{id_da_viagem}/assistente`. O catálogo
 exige o token e não tem dono. Não há prefixo `/v1`.
 """
 

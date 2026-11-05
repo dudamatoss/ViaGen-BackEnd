@@ -4,7 +4,7 @@ Data do plano: **4 de novembro de 2026**.
 
 Este documento descreve como a integração com a OpenAI se encaixa no backend. Ele não aprova as decisões D1 a D18 e não cria tabela nem assistente. As decisões D1 a D18 continuam **recomendadas**, **adiadas** ou **rejeitadas para a primeira versão** em [10-decisoes-arquiteturais.md](10-decisoes-arquiteturais.md). As pendências de [12-questoes-em-aberto.md](12-questoes-em-aberto.md) continuam abertas.
 
-Em 4 de novembro de 2026, a etapa 107 acrescentou a infraestrutura do cliente. A etapa 109 acrescentou a estrutura de prompts. A etapa 110 acrescentou a geração de um rascunho, descrita em Fluxo de geração implementado. Conversa e alteração de roteiro continuam sem chamada.
+Em 4 de novembro de 2026, a etapa 107 acrescentou a infraestrutura do cliente. A etapa 109 acrescentou a estrutura de prompts. A etapa 110 acrescentou a geração de um rascunho, descrita em Fluxo de geração implementado. A etapa 111 acrescentou o turno do assistente, descrito em Fluxo de conversa implementado. A alteração automática de roteiro continua sem chamada.
 
 Os estudos de geração, assistente, mapas, segurança e bibliotecas permanecem a fonte do desenho funcional: [05-geracao-e-validacao-de-roteiros.md](05-geracao-e-validacao-de-roteiros.md), [06-assistente-contexto-historico-ferramentas.md](06-assistente-contexto-historico-ferramentas.md), [07-integracao-fastapi-postgresql-google-maps.md](07-integracao-fastapi-postgresql-google-maps.md), [08-seguranca-privacidade-testes-observabilidade-custos.md](08-seguranca-privacidade-testes-observabilidade-custos.md) e [09-comparacao-de-bibliotecas.md](09-comparacao-de-bibliotecas.md).
 
@@ -75,7 +75,7 @@ O resultado da validação vira `AvisoRoteiro` na proposta: `conferencia` em `fo
 
 ### API
 
-Os roteadores atuais de conta, planejamento, catálogo e assistente autenticam com `obter_usuario_atual` e delegam a posse ao serviço. O cadastro manual de geração não chama modelo. A geração de rascunho está em `POST /viagens/{id_da_viagem}/geracoes/roteiro`. O turno do assistente continua sem rota.
+Os roteadores atuais de conta, planejamento, catálogo e assistente autenticam com `obter_usuario_atual` e delegam a posse ao serviço. O cadastro manual de geração não chama modelo. A geração de rascunho está em `POST /viagens/{id_da_viagem}/geracoes/roteiro`. O turno do assistente está em `POST /viagens/{id_da_viagem}/assistente`. A alteração automática de roteiro continua sem rota.
 
 ## 3. Fluxo de geração de roteiros
 
@@ -126,7 +126,7 @@ sequenceDiagram
     Orquestra->>Servicos: ChamadaIA e mensagem do assistente
 ```
 
-A mensagem do assistente só é gravada depois que o orquestrador sabe o desfecho. Se a alteração do roteiro não passar na validação, o texto diz que a mudança não foi aplicada. A frase mockada que confirma a alteração sem checagem não entra nesse fluxo.
+O desenho acima é o alvo com ferramentas e alteração do roteiro. O turno gravado na etapa 111 está em Fluxo de conversa implementado: ele responde e sugere, sem executar ferramenta e sem gravar parada.
 
 O contexto do turno pode incluir a proposta `atual`, os dias, as paradas, os trajetos, os avisos e as preferências que mudam o roteiro. Outra viagem da mesma conta não entra. Conversa de outra conta não entra: a leitura continua em `ConversaServico` e `MensagemServico`.
 
@@ -212,10 +212,12 @@ app/ia/verificar.py            existe: execução manual, fora da suíte
 app/ia/contexto.py             existe: recorte da viagem, sem chamada a modelo
 app/ia/prompts/                existe: instruções, recorte para o modelo e contratos de saída
 app/ia/validacao.py            existe: fidelidade do candidato à viagem, sem mapa e sem gravação
-app/ia/orquestrador.py         existe: geração de rascunho; conversa e alteração continuam de fora
+app/ia/orquestrador.py         existe: geração de rascunho
+app/ia/assistente.py           existe: turno de conversa, sem alterar roteiro
 app/esquemas/geracao_roteiro.py existe: resposta de POST .../geracoes/roteiro
+app/esquemas/assistente.py     existe: pedido e resposta de POST .../assistente
 app/servicos/                  posse, integridade e gravação dos cadastros manuais
-app/rotas/assistente.py        borda HTTP, inclusive a geração de rascunho
+app/rotas/assistente.py        borda HTTP da geração de rascunho e do turno
 docs/ai/                       estudos, decisões e este plano
 ```
 
@@ -324,6 +326,70 @@ curl -s -X POST \
 ```
 
 A resposta `201` com `proposta.status_exibicao` `rascunho` e `atual` falso é o rascunho gravado. `python -m app.ia.verificar` continua sendo só o teste barato de comunicação. Ele não gera roteiro.
+
+## Fluxo de conversa implementado
+
+Data: **4 de novembro de 2026**. O fluxo responde um turno sobre a viagem. Não altera proposta, dia, parada nem trajeto. Não chama ferramenta, mapa nem sumarização. Não transmite a resposta em partes.
+
+### Sequência
+
+1. `POST /viagens/{id_da_viagem}/assistente` exige o token e recebe só `texto`.
+2. Uma sessão lê o contexto atual da viagem. Viagem de outra conta responde `404` antes de criar conversa e antes de chamar o modelo.
+3. Se a chave ou o modelo não estiverem configurados, a chamada para aqui, sem gravar fala.
+4. Outra sessão trava a conversa da viagem. Se ela não existir, cria uma. Cada viagem continua com no máximo uma conversa.
+5. Lê as últimas 20 mensagens dessa conversa, da mais antiga para a mais nova. A mensagem nova ainda não entra nessa janela.
+6. Grava a fala do usuário, abre uma geração `em_andamento` com origem `ajuste_do_assistente` e aponta `id_mensagem` para essa fala. A sessão fecha.
+7. Fora do banco, `montar_assistente` separa as instruções da entrada. `solicitar_assistente` usa o mesmo cliente de `app/ia/cliente.py`.
+8. Se a forma da resposta passar, outra sessão grava a fala do assistente, a chamada e o fechamento da geração. Se não passar, ou se o provedor falhar, a fala do assistente não é gravada.
+9. Duas mensagens da mesma viagem neste processo esperam a trava da viagem. No banco, a conversa fica travada durante a gravação, e uma ordem repetida tenta a gravação de novo uma vez.
+
+### Endpoints
+
+| | |
+| --- | --- |
+| Envio | `POST /viagens/{id_da_viagem}/assistente` |
+| Corpo | `{"texto": "..."}`, de 1 a 4000 caracteres. Campo extra é recusado |
+| Sucesso | `201` e `TurnoDoAssistenteSaida` |
+| Viagem de outra conta | `404` |
+| Token ausente | `401` |
+| Texto vazio, só com espaços ou acima de 4000 caracteres | `422` |
+
+O histórico já existia e continua o mesmo. `GET /viagens/{id_da_viagem}/conversa` devolve a conversa. `GET /viagens/{id_da_viagem}/conversa/{id_da_conversa}/mensagens` devolve as falas, paginadas. O cliente não informa o dono nem o id da conversa no envio.
+
+### Contexto e histórico
+
+Cada turno relê `ContextoDaViagem`: destinos, datas, orçamento, preferências, proposta vigente, dias, paradas e lugares já ligados. O recorte não leva e-mail, telefone nem senha. O histórico enviado ao modelo são as 20 falas mais recentes, em ordem, mais a mensagem atual. As falas antigas permanecem no banco. Não há resumo. A questão 26 continua aberta para o tamanho aprovado dessa janela.
+
+As instruções de sistema ficam no canal de instruções. O texto do usuário e o histórico ficam na entrada, marcados como dado.
+
+### Persistência
+
+A fala do usuário é gravada antes da consulta. A fala do assistente só entra quando `SaidaDoAssistente` passou em `ler_resposta_do_assistente`. O texto gravado é o campo `texto`. Sugestões, ausências e avisos voltam nesta resposta e não viram coluna nem linha de `avisos_roteiro`.
+
+`quem_escreveu` fica `usuario` ou `assistente`. A ordem é a maior da conversa mais um. Uma falha de gravação da resposta desfaz essa fala e conserva a fala do usuário. Uma falha do provedor também não inventa resposta.
+
+A geração não recebe `id_proposta_gerada`. O roteiro vigente não muda.
+
+### Registro de uso
+
+`chamadas_ia.motivo` é `extrair_dados`, o código já existente para entender o pedido. `gerar_roteiro` e `corrigir_roteiro` continuam com a geração e o reparo. `fornecedor` é `openai`. `custo_dolar` fica nulo. As três colunas de texto são contagens de tokens.
+
+| Desfecho | `geracoes.status_geracao` | Fala do assistente |
+| --- | --- | --- |
+| Resposta aceita | `concluida` | gravada |
+| Forma inválida ou resposta truncada | `bloqueada` | ausente |
+| Prazo, limite, credencial ou provedor | `falhou` | ausente |
+| Gravação da resposta falhou | `falhou`, código `falha_de_gravacao` | ausente; a chamada fica `concluida` |
+
+O modelo vem de `OPENAI_MODEL`. O prazo é `OPENAI_TIMEOUT`. A chamada usa `responses.parse`, com `text_format` `SaidaDoAssistente`, `store` falso e teto técnico de 2048 tokens de saída.
+
+### Testes
+
+```bash
+.venv/bin/python -m pytest tests/test_ia_assistente.py tests/test_ia_cliente.py tests/test_ia_prompts.py tests/test_ia_contexto.py
+```
+
+A suíte não chama a rede. Uma validação real usa o mesmo `POST` com token e credenciais no `.env`. Ela gasta crédito e fica fora da suíte.
 
 ## Serviço de contexto
 
@@ -438,7 +504,7 @@ sequenceDiagram
     Prompts-->>Futuro: PedidoPreparado
 ```
 
-A mensagem do usuário e a janela de histórico chegam prontas. Este pacote não lê `mensagens` e não escolhe o tamanho da janela. A questão 26 continua aberta.
+A mensagem do usuário e a janela de histórico chegam prontas. Este pacote não lê `mensagens`. Quem escolhe a janela é `app/ia/assistente.py`: as últimas 20 falas, sem resumo. A questão 26 continua aberta para o tamanho aprovado e para uma eventual sumarização.
 
 ### Instruções gerais
 
@@ -584,7 +650,7 @@ A saída é `comunicação confirmada` ou uma das frases seguras. O comando não
 
 ## Decisões que dependem de aprovação
 
-A etapa 107 autorizou a infraestrutura do cliente. A etapa 109 autorizou a estrutura de prompts. A etapa 110 grava um rascunho de roteiro pela Responses API, sem aprovar D1 a D18 e sem publicar a proposta. Continua sem aceite explícito:
+A etapa 107 autorizou a infraestrutura do cliente. A etapa 109 autorizou a estrutura de prompts. A etapa 110 grava um rascunho de roteiro pela Responses API. A etapa 111 responde um turno de conversa, sem ferramenta e sem alterar o roteiro. Nenhuma delas aprova D1 a D18. Continua sem aceite explícito:
 
 - D1 a D8 continuam sem status **aprovada**. A geração usa o modelo de `OPENAI_MODEL`, a Responses API e o schema já descrito em `app/ia/prompts/saida.py`. Seleção por regras, mapas, teto de custo e a publicação do roteiro continuam sem código.
 - D9 a D14, adiadas: LangGraph, Agents SDK, RAG, fila durável, tracing externo e otimização de ordem.

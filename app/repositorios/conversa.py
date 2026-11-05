@@ -32,6 +32,17 @@ class ConversaRepository:
         resultado = await self._sessao.execute(consulta)
         return resultado.scalar_one_or_none()
 
+    async def bloquear_da_viagem(self, id_da_viagem: uuid.UUID) -> Conversa | None:
+        """Trava a conversa desta viagem até o fim da transação."""
+
+        consulta = (
+            select(Conversa)
+            .where(Conversa.id_da_viagem == id_da_viagem)
+            .with_for_update()
+        )
+        resultado = await self._sessao.execute(consulta)
+        return resultado.scalar_one_or_none()
+
     async def existe(self, identificador: uuid.UUID) -> bool:
         consulta = select(Conversa.id).where(Conversa.id == identificador)
         resultado = await self._sessao.execute(consulta)

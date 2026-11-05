@@ -1,0 +1,582 @@
+"""Turno do assistente com sessão e cliente falsos. Não abre o banco nem a rede."""
+
+import asyncio
+import uuid
+from datetime import datetime, timezone
+from unittest.mock import AsyncMock
+
+import psycopg
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy.exc import IntegrityError
+
+from app.configuracao import Configuracao
+from app.erros import RecursoNaoEncontrado
+from app.esquemas.usuario import UsuarioSaida
+from app.ia.assistente import JANELA_DE_MENSAGENS, AssistenteServico
+from app.ia.cliente import (
+    LIMITE_DE_SAIDA_DO_ASSISTENTE,
+    UsoDoAssistente,
+    esquecer_cliente,
+    solicitar_assistente,
+)
+from app.ia.contexto import ContextoDaViagem, DestinoDoContexto, ViagemDoContexto
+from app.ia.erros import (
+    OpenAIIndisponivel,
+    PrazoDaOpenAIEsgotado,
+    RespostaDaOpenAIIncompleta,
+)
+from app.ia.prompts.assistente import INSTRUCOES_DO_ASSISTENTE
+from app.ia.prompts.comum import INSTRUCOES_GERAIS
+from app.ia.prompts.saida import RespostaEstruturadaInvalida, SaidaDoAssistente
+from app.main import criar_aplicacao
+from app.modelos.chamada_ia import ChamadaIA
+from app.modelos.conversa import Conversa
+from app.modelos.geracao import Geracao
+from app.modelos.mensagem import Mensagem
+from app.repositorios.conversa import ConversaRepository
+from app.repositorios.geracao import GeracaoRepository
+from app.repositorios.mensagem import MensagemRepository
+from app.repositorios.viagem import ViagemRepository
+from app.rotas.assistente import obter_assistente
+from app.servicos.usuario import UsuarioServico, obter_servico_de_usuario
+from app.tokens import criar_token_de_acesso
+
+_CONTA = uuid.UUID("6b9c1c2e-8f4a-4d1e-9a3b-1c2d3e4f5a6b")
+_OUTRA = uuid.UUID("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+_VIAGEM = uuid.UUID("11111111-2222-3333-4444-555555555555")
+_INSTANTE = datetime(2026, 11, 4, 12, 0, tzinfo=timezone.utc)
+_SEGREDO = "d" * 32
+
+
+class _Memoria:
+    def __init__(self, falhar_no: int | None = None) -> None:
+        self.conversa: Conversa | None = None
+        self.mensagens: list[Mensagem] = []
+        self.geracoes: dict[uuid.UUID, Geracao] = {}
+        self.chamadas: list[ChamadaIA] = []
+        self.commits = 0
+        self.rollbacks = 0
+        self.falhar_no = falhar_no
+        self.posse = True
+
+
+class _Sessao:
+    def __init__(self, memoria: _Memoria) -> None:
+        self.memoria = memoria
+        self.novos: list[object] = []
+
+    async def __aenter__(self) -> "_Sessao":
+        return self
+
+    async def __aexit__(self, exc_type, _exc, _tb) -> bool:
+        if exc_type is not None:
+            await self.rollback()
+        return False
+
+    def add(self, item: object) -> None:
+        self.novos.append(item)
+
+    async def flush(self) -> None:
+        for item in self.novos:
+            if getattr(item, "id", None) is None:
+                item.id = uuid.uuid4()
+
+    async def commit(self) -> None:
+        self.memoria.commits += 1
+        if self.memoria.falhar_no == self.memoria.commits:
+            raise IntegrityError("insert", {}, Exception("falha"))
+        for item in self.novos:
+            if isinstance(item, Conversa):
+                self.memoria.conversa = item
+            elif isinstance(item, Mensagem):
+                self.memoria.mensagens.append(item)
+            elif isinstance(item, Geracao):
+                self.memoria.geracoes[item.id] = item
+            elif isinstance(item, ChamadaIA):
+                self.memoria.chamadas.append(item)
+        self.novos.clear()
+
+    async def rollback(self) -> None:
+        self.memoria.rollbacks += 1
+        self.novos.clear()
+
+
+def _fabrica(memoria: _Memoria):
+    def abrir() -> _Sessao:
+        return _Sessao(memoria)
+
+    return abrir
+
+
+def _configuracao(**alteracoes) -> Configuracao:
+    dados = {
+        "viagen_ambiente": "local",
+        "viagen_banco_host": "localhost",
+        "viagen_banco_porta": 5432,
+        "viagen_banco_nome": "viagen",
+        "viagen_banco_usuario": "usuario_de_teste",
+        "viagen_banco_senha": "segredo-de-teste",
+        "viagen_jwt_segredo": _SEGREDO,
+        "viagen_jwt_minutos": 30,
+        "openai_api_key": "chave-de-teste",
+        "openai_model": "modelo-de-teste",
+        "openai_timeout": 30,
+    }
+    dados.update(alteracoes)
+    return Configuracao(_env_file=None, **dados)
+
+
+def _contexto() -> ContextoDaViagem:
+    return ContextoDaViagem(
+        preferencias=None,
+        viagem=ViagemDoContexto(
+            id=_VIAGEM,
+            local_de_partida="Salvador",
+            lugar_de_partida=None,
+            quantidade_de_dias=1,
+            quantidade_de_viajantes=2,
+            data_de_inicio=datetime(2026, 12, 1).date(),
+            data_de_termino=datetime(2026, 12, 1).date(),
+            faixa_de_orcamento="nao_definido",
+            moeda="BRL",
+            atracoes=None,
+            observacoes=None,
+            resumo_do_roteiro=None,
+        ),
+        destinos=[
+            DestinoDoContexto(
+                id=uuid.uuid4(),
+                ordem_do_destino=1,
+                nome_destino="Salvador",
+                lugar=None,
+            )
+        ],
+        proposta=None,
+        ausencias=[],
+    )
+
+
+def _saida() -> SaidaDoAssistente:
+    return SaidaDoAssistente(
+        texto="Visite o centro pela manhã.",
+        sugestoes=["Confira o horário no local."],
+        informacoes_ausentes=[],
+        avisos=["Isto é uma sugestão."],
+    )
+
+
+def _uso() -> UsoDoAssistente:
+    return UsoDoAssistente(
+        modelo="modelo-de-teste",
+        saida=_saida(),
+        texto_enviado=11,
+        texto_reusado=2,
+        texto_resposta=7,
+    )
+
+
+def _ligar(monkeypatch, memoria: _Memoria, contexto: ContextoDaViagem | None = None):
+    chamadas: list[dict[str, object]] = []
+    recorte = _contexto() if contexto is None else contexto
+
+    async def montar(_self, id_do_solicitante, id_da_viagem):
+        if id_do_solicitante != _CONTA or id_da_viagem != _VIAGEM:
+            raise RecursoNaoEncontrado()
+        return recorte
+
+    async def bloquear(self, id_da_viagem):
+        conversa = self._sessao.memoria.conversa
+        if conversa is None or conversa.id_da_viagem != id_da_viagem:
+            return None
+        return conversa
+
+    async def recentes(self, id_da_conversa, *, limite):
+        itens = [
+            mensagem
+            for mensagem in self._sessao.memoria.mensagens
+            if mensagem.id_da_conversa == id_da_conversa
+        ]
+        itens.sort(key=lambda mensagem: mensagem.ordem_da_mensagem)
+        return itens[-limite:]
+
+    async def maior(self, id_da_conversa):
+        ordens = [
+            mensagem.ordem_da_mensagem
+            for mensagem in self._sessao.memoria.mensagens
+            if mensagem.id_da_conversa == id_da_conversa
+        ]
+        return max(ordens, default=0)
+
+    async def buscar(self, identificador, id_da_viagem):
+        geracao = self._sessao.memoria.geracoes.get(identificador)
+        if geracao is None or geracao.id_da_viagem != id_da_viagem:
+            return None
+        return geracao
+
+    async def pertence(self, identificador, id_do_usuario):
+        return (
+            self._sessao.memoria.posse
+            and identificador == _VIAGEM
+            and id_do_usuario == _CONTA
+        )
+
+    async def pedir(_configuracao, *, instrucoes, entrada):
+        chamadas.append({"instrucoes": instrucoes, "entrada": entrada})
+        return _uso()
+
+    monkeypatch.setattr("app.ia.assistente.ContextoServico.montar", montar)
+    monkeypatch.setattr(ConversaRepository, "bloquear_da_viagem", bloquear)
+    monkeypatch.setattr(MensagemRepository, "listar_recentes", recentes)
+    monkeypatch.setattr(MensagemRepository, "maior_ordem", maior)
+    monkeypatch.setattr(GeracaoRepository, "buscar_da_viagem", buscar)
+    monkeypatch.setattr(ViagemRepository, "pertence_ao_usuario", pertence)
+    return chamadas, pedir
+
+
+def _servico(memoria: _Memoria, pedir, **configuracao) -> AssistenteServico:
+    return AssistenteServico(
+        _fabrica(memoria),
+        _configuracao(**configuracao),
+        solicitar=pedir,
+    )
+
+
+def _falar(servico: AssistenteServico, texto: str = "O que fazer no primeiro dia?"):
+    return asyncio.run(servico.conversar(_CONTA, _VIAGEM, texto))
+
+
+def _conversa_pronta(memoria: _Memoria, quantidade: int = 0) -> Conversa:
+    conversa = Conversa(
+        id=uuid.uuid4(),
+        id_da_viagem=_VIAGEM,
+        data_criacao=_INSTANTE,
+        data_atualizacao=_INSTANTE,
+    )
+    memoria.conversa = conversa
+    for ordem in range(1, quantidade + 1):
+        memoria.mensagens.append(
+            Mensagem(
+                id=uuid.uuid4(),
+                id_da_conversa=conversa.id,
+                ordem_da_mensagem=ordem,
+                quem_escreveu="usuario" if ordem % 2 else "assistente",
+                texto_da_mensagem=f"fala-{ordem}",
+                data_envio=_INSTANTE,
+            )
+        )
+    return conversa
+
+
+def test_viagem_propria_cria_conversa_e_grava_o_turno(monkeypatch):
+    memoria = _Memoria()
+    chamadas, pedir = _ligar(monkeypatch, memoria)
+
+    resultado = _falar(_servico(memoria, pedir))
+
+    assert memoria.conversa is not None
+    assert resultado.conversa.id == memoria.conversa.id
+    assert resultado.mensagem_do_usuario.quem_escreveu == "usuario"
+    assert resultado.mensagem_do_usuario.ordem_da_mensagem == 1
+    assert resultado.mensagem_do_usuario.texto_da_mensagem == "O que fazer no primeiro dia?"
+    assert resultado.mensagem_do_assistente is not None
+    assert resultado.mensagem_do_assistente.quem_escreveu == "assistente"
+    assert resultado.mensagem_do_assistente.ordem_da_mensagem == 2
+    assert resultado.mensagem_do_assistente.texto_da_mensagem == "Visite o centro pela manhã."
+    assert resultado.geracao.status_geracao == "concluida"
+    assert resultado.geracao.origem == "ajuste_do_assistente"
+    assert resultado.geracao.id_mensagem == resultado.mensagem_do_usuario.id
+    assert resultado.geracao.id_proposta_gerada is None
+    assert resultado.chamada is not None
+    assert resultado.chamada.motivo == "extrair_dados"
+    assert resultado.chamada.resultado == "concluida"
+    assert resultado.chamada.texto_enviado_para_ia == 11
+    assert resultado.chamada.texto_reusado == 2
+    assert resultado.chamada.texto_resposta == 7
+    assert resultado.chamada.custo_dolar is None
+    assert isinstance(resultado.chamada.texto_enviado_para_ia, int)
+    assert "Visite o centro" not in str(resultado.chamada.texto_resposta)
+    assert resultado.sugestoes == ["Confira o horário no local."]
+    assert resultado.avisos == ["Isto é uma sugestão."]
+    assert chamadas[0]["instrucoes"].startswith(INSTRUCOES_GERAIS)
+    assert INSTRUCOES_DO_ASSISTENTE in chamadas[0]["instrucoes"]
+    assert "Salvador" in chamadas[0]["entrada"][0]["content"]
+    assert "Salvador" not in chamadas[0]["instrucoes"]
+    assert "O que fazer no primeiro dia?" not in chamadas[0]["instrucoes"]
+    assert chamadas[0]["entrada"][-1]["role"] == "user"
+    assert "O que fazer no primeiro dia?" in chamadas[0]["entrada"][-1]["content"]
+
+
+def test_reutiliza_a_conversa_e_limita_o_historico_as_mais_recentes(monkeypatch):
+    memoria = _Memoria()
+    conversa = _conversa_pronta(memoria, quantidade=25)
+    chamadas, pedir = _ligar(monkeypatch, memoria)
+
+    resultado = _falar(_servico(memoria, pedir), "E agora?")
+
+    assert resultado.conversa.id == conversa.id
+    entrada = chamadas[0]["entrada"]
+    assert len(entrada) == 1 + JANELA_DE_MENSAGENS + 1
+    textos = [trecho["content"] for trecho in entrada]
+    historico = textos[1:-1]
+    assert historico[0] == "fala-6"
+    assert historico[-1] == "fala-25"
+    assert "fala-1" not in historico
+    assert historico == [f"fala-{ordem}" for ordem in range(6, 26)]
+    assert resultado.mensagem_do_usuario.ordem_da_mensagem == 26
+    assert resultado.mensagem_do_assistente is not None
+    assert resultado.mensagem_do_assistente.ordem_da_mensagem == 27
+    ordens = [mensagem.ordem_da_mensagem for mensagem in memoria.mensagens]
+    assert ordens == list(range(1, 28))
+
+
+def test_viagem_de_outro_usuario_nao_grava_nem_chama_modelo(monkeypatch):
+    memoria = _Memoria()
+    chamadas, pedir = _ligar(monkeypatch, memoria)
+
+    with pytest.raises(RecursoNaoEncontrado):
+        asyncio.run(_servico(memoria, pedir).conversar(_OUTRA, _VIAGEM, "Olá"))
+
+    assert chamadas == []
+    assert memoria.conversa is None
+    assert memoria.mensagens == []
+    assert memoria.geracoes == {}
+
+
+def test_falha_de_comunicacao_nao_grava_resposta_ficticia(monkeypatch):
+    memoria = _Memoria()
+    _ligar(monkeypatch, memoria)
+
+    async def pedir(_configuracao, *, instrucoes, entrada):
+        raise OpenAIIndisponivel()
+
+    resultado = _falar(_servico(memoria, pedir))
+
+    assert resultado.mensagem_do_assistente is None
+    assert resultado.geracao.status_geracao == "falhou"
+    assert resultado.geracao.codigo_erro == "provedor_indisponivel"
+    assert resultado.chamada is not None
+    assert resultado.chamada.resultado == "falhou"
+    assert [mensagem.quem_escreveu for mensagem in memoria.mensagens] == ["usuario"]
+
+
+def test_prazo_esgotado_registra_a_falha(monkeypatch):
+    memoria = _Memoria()
+    _ligar(monkeypatch, memoria)
+
+    async def pedir(_configuracao, *, instrucoes, entrada):
+        raise PrazoDaOpenAIEsgotado()
+
+    resultado = _falar(_servico(memoria, pedir))
+
+    assert resultado.mensagem_do_assistente is None
+    assert resultado.geracao.codigo_erro == "prazo_esgotado"
+    assert resultado.chamada is not None
+    assert resultado.chamada.codigo_erro == "prazo_esgotado"
+
+
+def test_resposta_incompleta_nao_grava_fala_do_assistente(monkeypatch):
+    memoria = _Memoria()
+    _ligar(monkeypatch, memoria)
+    falha = RespostaDaOpenAIIncompleta()
+    falha.modelo = "modelo-de-teste"
+    falha.texto_enviado = 4
+    falha.texto_resposta = 1
+
+    async def pedir(_configuracao, *, instrucoes, entrada):
+        raise falha
+
+    resultado = _falar(_servico(memoria, pedir))
+
+    assert resultado.mensagem_do_assistente is None
+    assert resultado.geracao.status_geracao == "bloqueada"
+    assert resultado.geracao.codigo_erro == "resposta_incompleta"
+    assert resultado.chamada is not None
+    assert resultado.chamada.resultado == "recusada"
+    assert resultado.chamada.texto_enviado_para_ia == 4
+    assert memoria.mensagens[-1].quem_escreveu == "usuario"
+
+
+def test_forma_invalida_nao_grava_fala_do_assistente(monkeypatch):
+    memoria = _Memoria()
+    _ligar(monkeypatch, memoria)
+
+    async def pedir(_configuracao, *, instrucoes, entrada):
+        raise RespostaEstruturadaInvalida()
+
+    resultado = _falar(_servico(memoria, pedir))
+
+    assert resultado.mensagem_do_assistente is None
+    assert resultado.geracao.codigo_erro == "resposta_invalida"
+    assert [mensagem.quem_escreveu for mensagem in memoria.mensagens] == ["usuario"]
+
+
+def test_falha_de_gravacao_desfaz_a_resposta_e_preserva_a_fala_do_usuario(monkeypatch):
+    memoria = _Memoria(falhar_no=2)
+    _pedidos, pedir = _ligar(monkeypatch, memoria)
+
+    resultado = _falar(_servico(memoria, pedir))
+
+    assert resultado.mensagem_do_assistente is None
+    assert resultado.geracao.status_geracao == "falhou"
+    assert resultado.geracao.codigo_erro == "falha_de_gravacao"
+    assert resultado.geracao.id_proposta_gerada is None
+    assert resultado.chamada is not None
+    assert resultado.chamada.resultado == "concluida"
+    assert resultado.chamada.codigo_erro is None
+    assert [mensagem.quem_escreveu for mensagem in memoria.mensagens] == ["usuario"]
+    assert memoria.rollbacks >= 1
+
+
+def test_pedidos_simultaneos_nao_repetem_ordem(monkeypatch):
+    memoria = _Memoria()
+    chamadas: list[dict[str, object]] = []
+    _ligar(monkeypatch, memoria)
+    ativo = 0
+    maximo = 0
+
+    async def pedir(_configuracao, *, instrucoes, entrada):
+        nonlocal ativo, maximo
+        ativo += 1
+        maximo = max(maximo, ativo)
+        await asyncio.sleep(0.02)
+        ativo -= 1
+        chamadas.append({"entrada": entrada})
+        return _uso()
+
+    servico = _servico(memoria, pedir)
+
+    async def dois():
+        return await asyncio.gather(
+            servico.conversar(_CONTA, _VIAGEM, "primeira"),
+            servico.conversar(_CONTA, _VIAGEM, "segunda"),
+        )
+
+    asyncio.run(dois())
+
+    assert maximo == 1
+    assert [mensagem.ordem_da_mensagem for mensagem in memoria.mensagens] == [1, 2, 3, 4]
+    assert [mensagem.quem_escreveu for mensagem in memoria.mensagens] == [
+        "usuario",
+        "assistente",
+        "usuario",
+        "assistente",
+    ]
+    assert memoria.conversa is not None
+    segundo = chamadas[1]["entrada"]
+    assert any("primeira" in trecho["content"] for trecho in segundo)
+    assert any("Visite o centro pela manhã." in trecho["content"] for trecho in segundo)
+
+
+def test_cliente_do_assistente_pede_schema_curto(monkeypatch):
+    esquecer_cliente()
+    chamadas = []
+
+    class _Cliente:
+        async def parse(self, **kwargs):
+            chamadas.append(kwargs)
+            detalhe = type("Detalhe", (), {"cached_tokens": 1})()
+            uso = type(
+                "Uso",
+                (),
+                {"input_tokens": 3, "output_tokens": 4, "input_tokens_details": detalhe},
+            )()
+            return type(
+                "Resposta",
+                (),
+                {
+                    "status": "completed",
+                    "model": "modelo-de-teste",
+                    "output_parsed": _saida(),
+                    "usage": uso,
+                },
+            )()
+
+        async def close(self):
+            return None
+
+    cliente = _Cliente()
+    cliente.responses = cliente
+    monkeypatch.setattr("app.ia.cliente.obter_cliente", lambda _configuracao: cliente)
+
+    uso = asyncio.run(
+        solicitar_assistente(
+            _configuracao(),
+            instrucoes="regras",
+            entrada=[{"role": "user", "content": "dados"}],
+        )
+    )
+
+    assert chamadas[0]["text_format"] is SaidaDoAssistente
+    assert chamadas[0]["store"] is False
+    assert chamadas[0]["max_output_tokens"] == LIMITE_DE_SAIDA_DO_ASSISTENTE
+    assert chamadas[0]["instructions"] == "regras"
+    assert uso.texto_enviado == 3
+    assert uso.saida.texto == "Visite o centro pela manhã."
+    esquecer_cliente()
+
+
+def _usuarios() -> AsyncMock:
+    servico = AsyncMock(spec=UsuarioServico)
+
+    async def conta(identificador: uuid.UUID) -> UsuarioSaida:
+        return UsuarioSaida(
+            id=identificador,
+            nome_completo="Pessoa de exemplo",
+            email="pessoa@exemplo.com",
+            telefone=None,
+            pais_onde_mora=None,
+            caminho_da_foto=None,
+            data_aceite_termos=_INSTANTE,
+            data_criacao=_INSTANTE,
+            data_atualizacao=_INSTANTE,
+        )
+
+    servico.buscar_autenticado.side_effect = conta
+    return servico
+
+
+def test_endpoint_recusa_token_ausente_texto_longo_e_uuid_alheio(monkeypatch):
+    memoria = _Memoria()
+    chamadas, pedir = _ligar(monkeypatch, memoria)
+
+    async def conexao_proibida(**_parametros):
+        raise AssertionError("o teste do endpoint não deve conectar ao banco")
+
+    monkeypatch.setattr(psycopg.AsyncConnection, "connect", conexao_proibida)
+    aplicacao = criar_aplicacao(_configuracao())
+    aplicacao.dependency_overrides[obter_servico_de_usuario] = lambda: _usuarios()
+    aplicacao.dependency_overrides[obter_assistente] = lambda: _servico(memoria, pedir)
+    cliente = TestClient(aplicacao)
+    caminho = f"/viagens/{_VIAGEM}/assistente"
+    cabecalho = {"Authorization": f"Bearer {criar_token_de_acesso(_CONTA, _configuracao())}"}
+
+    assert cliente.post(caminho, json={"texto": "Olá"}).status_code == 401
+    assert cliente.post(caminho, headers=cabecalho, json={"texto": "x" * 4001}).status_code == 422
+    assert cliente.post(caminho, headers=cabecalho, json={"texto": "   "}).status_code == 422
+    alheio = cliente.post(
+        caminho,
+        headers=cabecalho,
+        json={"texto": "Olá", "id_da_conversa": str(_OUTRA), "quem_escreveu": "assistente"},
+    )
+    assert alheio.status_code == 422
+    assert chamadas == []
+
+    resposta = cliente.post(caminho, headers=cabecalho, json={"texto": "Olá"})
+
+    assert resposta.status_code == 201
+    corpo = resposta.json()
+    assert corpo["mensagem_do_usuario"]["quem_escreveu"] == "usuario"
+    assert corpo["mensagem_do_assistente"]["texto_da_mensagem"] == "Visite o centro pela manhã."
+    assert corpo["geracao"]["id_proposta_gerada"] is None
+    assert "chave-de-teste" not in resposta.text
+    documento = cliente.app.openapi()["paths"]["/viagens/{id_da_viagem}/assistente"]["post"]
+    assert "401" in documento["responses"]
+    assert "404" in documento["responses"]
+    esquema = documento["requestBody"]["content"]["application/json"]["schema"]
+    if "$ref" in esquema:
+        nome = esquema["$ref"].rsplit("/", 1)[-1]
+        esquema = cliente.app.openapi()["components"]["schemas"][nome]
+    assert "texto" in esquema["properties"]
+    assert esquema["properties"]["texto"]["maxLength"] == 4000
+    assert "id_da_conversa" not in esquema["properties"]

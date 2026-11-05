@@ -338,6 +338,10 @@ A listagem usa a página de 1 a 100, padrão 20, por `data_envio` e depois `orde
 
 `atualizar` e `excluir` existem no serviço e continuam sem rota. A alteração copia remetente e texto, e o ausente chega como `None`, embora `AtualizacaoDeMensagem` diga que o ausente conserva o valor. A exclusão apagaria a fala e o banco esvaziaria `geracoes.id_mensagem` com `ON DELETE SET NULL`, sem apagar a tentativa.
 
+## Turno do assistente
+
+`POST /viagens/{id_da_viagem}/assistente` fica em `assistente.py` e declara `obter_usuario_atual`. O corpo é `PedidoDoAssistente`, só com `texto` de 1 a 4000 caracteres. O dono sai do token. A conversa é a da viagem: o serviço reutiliza a existente ou cria a única permitida. A resposta é `TurnoDoAssistenteSaida`, com `201`. Viagem de outra conta responde `404`. Texto vazio ou longo demais responde `422`. O histórico continua nos `GET` da conversa e das mensagens. O fluxo está em [ai/13-arquitetura-de-integracao.md](../ai/13-arquitetura-de-integracao.md). A rota lê a fábrica de sessões da aplicação, como a geração de rascunho, para a espera da OpenAI ficar fora do banco.
+
 ## Geração
 
 As rotas ficam em `assistente.py` e declaram `obter_usuario_atual`. `cadastrar`, `listar` e `buscar` recebem o id do token e a viagem do caminho. O identificador de quem pede não entra no corpo, na query nem no caminho. Um caminho só com o id da geração não existe: a busca exige a viagem.

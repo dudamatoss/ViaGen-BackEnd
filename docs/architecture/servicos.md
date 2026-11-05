@@ -39,6 +39,7 @@ O pacote segue o mesmo critério de `app/modelos/` e `app/repositorios/`: módul
 | Contexto da viagem | `app/ia/contexto.py` | `ContextoServico` | Vários, só leitura, depois da posse da viagem |
 | Prompts da IA | `app/ia/prompts/` | funções, sem classe `Servico` | Nenhum. Recebe o contexto já montado e não grava |
 | Geração de roteiro | `app/ia/orquestrador.py` | `GeracaoDeRoteiroServico` | Vários, em duas sessões curtas. A espera da OpenAI fica fora do banco |
+| Assistente | `app/ia/assistente.py` | `AssistenteServico` | Vários, em sessões curtas. A espera da OpenAI fica fora do banco |
 
 `ConfiguracaoServico` é o registro da conta. A classe de ambiente em `app/configuracao.py` continua sendo outra coisa.
 
@@ -297,6 +298,10 @@ A estrutura está em `app/ia/prompts/`. Não fica em `app/servicos/` porque não
 
 O fluxo grava um rascunho com `atual` falso. A proposta vigente não é substituída. Sem mapas, não há trajeto nem linha em `avisos_roteiro`. Conversa e alteração de roteiro continuam sem este serviço. O detalhe está em [ai/13-arquitetura-de-integracao.md](../ai/13-arquitetura-de-integracao.md).
 
+## Assistente conversacional
+
+`AssistenteServico` está em `app/ia/assistente.py`. A rota `POST /viagens/{id_da_viagem}/assistente` usa a fábrica de sessões da aplicação. O corpo traz só o texto, até 4000 caracteres. A conversa da viagem é reutilizada ou criada. As últimas 20 mensagens entram no pedido. A fala do assistente só é gravada quando a resposta tem a forma esperada. O roteiro não muda. O histórico continua nos `GET` já publicados da conversa e das mensagens. O detalhe está em [ai/13-arquitetura-de-integracao.md](../ai/13-arquitetura-de-integracao.md).
+
 ## O que o próximo serviço precisa trazer
 
 1. O módulo do domínio, herdando `Servico`.
@@ -310,5 +315,5 @@ O fluxo grava um rascunho com `atual` falso. A proposta vigente não é substitu
 
 - Proteção das demais rotas. `POST /usuarios` chama `UsuarioServico.cadastrar`, `POST /auth/login` chama `UsuarioServico.autenticar` e `GET /auth/me` chama `obter_usuario_atual`. O perfil, as preferências, os avisos e a configuração da própria conta também declaram essa dependência. Viagem, destino, proposta, dia, parada, trajeto, conversa, mensagem, geração e chamada à IA declaram a mesma dependência e passam o id do token ao serviço. O catálogo em `/lugares` declara a mesma dependência e chama `LugarServico` para cadastro, listagem, consulta e exclusão, sem filtrar pela conta. A alteração do lugar continua sem rota. A exclusão da conta continua sem rota. A alteração e a exclusão de mensagem, geração e chamada à IA continuam sem rota. O aviso de roteiro declara a mesma dependência e passa o id do token ao serviço. O desenho está em [endpoints.md](endpoints.md).
 - Troca de senha, refresh token, logout, login social e papéis de acesso. O hash e o token estão em `app/senhas.py`, `app/tokens.py` e `app/autenticacao.py`. `POST /auth/login` chama `UsuarioServico.autenticar`. `GET /auth/me` e os dados da própria conta pedem o token.
-- Chamada ao assistente conversacional, alteração automática de roteiro, geração automática de avisos e envio de notificação. A geração de um rascunho está em `app/ia/orquestrador.py` e não publica a proposta.
+- Alteração automática de roteiro, execução de ferramenta pela IA, geração automática de avisos e envio de notificação. O turno do assistente está em `app/ia/assistente.py` e não grava parada. A geração de um rascunho está em `app/ia/orquestrador.py` e não publica a proposta.
 - Alteração de modelo ou `db/esquema.sql` por causa da conta, das preferências, das viagens, dos destinos, das propostas, dos dias, das paradas, dos lugares, dos trajetos, das conversas, das mensagens, das gerações, das chamadas à IA, dos avisos do roteiro, das notificações ou das configurações da conta.

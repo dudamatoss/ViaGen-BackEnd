@@ -31,8 +31,8 @@ Nada nesta pasta está aprovado para implementação, exceto quando uma decisão
 | [10-decisoes-arquiteturais.md](10-decisoes-arquiteturais.md) | Recomendações e o que ainda precisa de aprovação |
 | [11-referencias-oficiais.md](11-referencias-oficiais.md) | Páginas oficiais consultadas |
 | [12-questoes-em-aberto.md](12-questoes-em-aberto.md) | Pendências que bloqueiam a implementação |
-| [13-arquitetura-de-integracao.md](13-arquitetura-de-integracao.md) | Plano de encaixe, cliente da OpenAI, contexto, prompts e geração de rascunho |
+| [13-arquitetura-de-integracao.md](13-arquitetura-de-integracao.md) | Plano de encaixe, cliente da OpenAI, contexto, prompts, geração de rascunho e turno do assistente |
 
 ## Fora de escopo desta base
 
-Esta documentação não autoriza tabelas de negócio, alterações de banco nem mudanças no frontend. O ambiente Python, o FastAPI, o Uvicorn e o psycopg 3 estão aceitos em E1 e E2 de [10-decisoes-arquiteturais.md](10-decisoes-arquiteturais.md). A infraestrutura do SQLAlchemy está aceita em E3. O SDK `openai` 3.45.0 atende o cliente de verificação e a geração de rascunho. A estrutura de prompts organiza instruções e contratos. O rascunho não publica a proposta. LangChain, LangGraph, Agents SDK e o cliente de mapas continuam de fora.
+Esta documentação não autoriza tabelas de negócio, alterações de banco nem mudanças no frontend. O ambiente Python, o FastAPI, o Uvicorn e o psycopg 3 estão aceitos em E1 e E2 de [10-decisoes-arquiteturais.md](10-decisoes-arquiteturais.md). A infraestrutura do SQLAlchemy está aceita em E3. O SDK `openai` 3.45.0 atende o cliente de verificação, a geração de rascunho e o turno do assistente. A estrutura de prompts organiza instruções e contratos. O rascunho não publica a proposta. O assistente não altera o roteiro. LangChain, LangGraph, Agents SDK e o cliente de mapas continuam de fora.

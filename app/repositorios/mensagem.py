@@ -2,7 +2,7 @@
 
 import uuid
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modelos.mensagem import Mensagem
@@ -62,6 +62,39 @@ class MensagemRepository:
         )
         resultado = await self._sessao.execute(consulta)
         return list(resultado.scalars().all())
+
+    async def listar_recentes(
+        self,
+        id_da_conversa: uuid.UUID,
+        *,
+        limite: int,
+    ) -> list[Mensagem]:
+        """Devolve as últimas falas desta conversa, da mais antiga para a mais nova."""
+
+        if limite < 1 or limite > self.LIMITE_MAXIMO:
+            raise ValueError("paginação fora do limite")
+        consulta = (
+            select(Mensagem)
+            .where(Mensagem.id_da_conversa == id_da_conversa)
+            .order_by(Mensagem.ordem_da_mensagem.desc())
+            .limit(limite)
+        )
+        resultado = await self._sessao.execute(consulta)
+        recentes = list(resultado.scalars().all())
+        recentes.reverse()
+        return recentes
+
+    async def maior_ordem(self, id_da_conversa: uuid.UUID) -> int:
+        """Devolve a maior ordem já gravada nesta conversa, ou zero."""
+
+        consulta = select(func.max(Mensagem.ordem_da_mensagem)).where(
+            Mensagem.id_da_conversa == id_da_conversa,
+        )
+        resultado = await self._sessao.execute(consulta)
+        valor = resultado.scalar_one()
+        if valor is None:
+            return 0
+        return int(valor)
 
     async def existe(self, identificador: uuid.UUID) -> bool:
         consulta = select(Mensagem.id).where(Mensagem.id == identificador)
