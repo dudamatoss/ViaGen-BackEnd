@@ -62,6 +62,19 @@ class ParadaRepository:
         resultado = await self._sessao.execute(consulta)
         return list(resultado.scalars().all())
 
+    async def listar_dos_dias(self, ids_dos_dias: list[uuid.UUID]) -> list[Parada]:
+        """Paradas dos dias já autorizados, numa consulta. Lista vazia não consulta."""
+
+        if not ids_dos_dias:
+            return []
+        consulta = (
+            select(Parada)
+            .where(Parada.id_do_dia.in_(list(dict.fromkeys(ids_dos_dias))))
+            .order_by(Parada.id_do_dia, Parada.ordem_no_dia, Parada.id)
+        )
+        resultado = await self._sessao.execute(consulta)
+        return list(resultado.scalars().all())
+
     async def existe(self, identificador: uuid.UUID) -> bool:
         consulta = select(Parada.id).where(Parada.id == identificador)
         resultado = await self._sessao.execute(consulta)

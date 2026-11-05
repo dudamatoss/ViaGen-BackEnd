@@ -37,6 +37,15 @@ class LugarRepository:
         resultado = await self._sessao.execute(consulta)
         return resultado.scalar_one_or_none()
 
+    async def buscar_por_ids(self, identificadores: list[uuid.UUID]) -> list[Lugar]:
+        """Lugares já apontados pela viagem. Lista vazia não consulta."""
+
+        if not identificadores:
+            return []
+        consulta = select(Lugar).where(Lugar.id.in_(list(dict.fromkeys(identificadores))))
+        resultado = await self._sessao.execute(consulta)
+        return list(resultado.scalars().all())
+
     async def listar(self, *, limite: int, deslocamento: int) -> list[Lugar]:
         if limite < 1 or limite > self.LIMITE_MAXIMO or deslocamento < 0:
             raise ValueError("paginação fora do limite")

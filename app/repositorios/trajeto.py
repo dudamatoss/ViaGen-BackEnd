@@ -46,6 +46,19 @@ class TrajetoRepository:
         resultado = await self._sessao.execute(consulta)
         return list(resultado.scalars().all())
 
+    async def listar_por_saidas(self, ids_de_saida: list[uuid.UUID]) -> list[Trajeto]:
+        """Deslocamentos que saem das paradas já autorizadas. Lista vazia não consulta."""
+
+        if not ids_de_saida:
+            return []
+        consulta = (
+            select(Trajeto)
+            .where(Trajeto.id_saida.in_(list(dict.fromkeys(ids_de_saida))))
+            .order_by(Trajeto.id)
+        )
+        resultado = await self._sessao.execute(consulta)
+        return list(resultado.scalars().all())
+
     async def buscar_pelas_paradas(
         self,
         identificador: uuid.UUID,

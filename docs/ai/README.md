@@ -31,7 +31,7 @@ Nada nesta pasta está aprovado para implementação, exceto quando uma decisão
 | [10-decisoes-arquiteturais.md](10-decisoes-arquiteturais.md) | Recomendações e o que ainda precisa de aprovação |
 | [11-referencias-oficiais.md](11-referencias-oficiais.md) | Páginas oficiais consultadas |
 | [12-questoes-em-aberto.md](12-questoes-em-aberto.md) | Pendências que bloqueiam a implementação |
-| [13-arquitetura-de-integracao.md](13-arquitetura-de-integracao.md) | Plano de encaixe da OpenAI e a infraestrutura do cliente |
+| [13-arquitetura-de-integracao.md](13-arquitetura-de-integracao.md) | Plano de encaixe, cliente da OpenAI e contexto da viagem |
 
 ## Fora de escopo desta base
 

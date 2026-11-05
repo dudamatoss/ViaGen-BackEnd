@@ -36,6 +36,7 @@ O pacote segue o mesmo critério de `app/modelos/` e `app/repositorios/`: módul
 | Aviso do roteiro | `aviso_roteiro.py` | `AvisoRoteiroServico` | `AvisoRoteiroRepository` |
 | Notificação | `notificacao.py` | `NotificacaoServico` | `NotificacaoRepository` |
 | Configuração da conta | `configuracao.py` | `ConfiguracaoServico` | `ConfiguracaoRepository` |
+| Contexto da viagem | `app/ia/contexto.py` | `ContextoServico` | Vários, só leitura, depois da posse da viagem |
 
 `ConfiguracaoServico` é o registro da conta. A classe de ambiente em `app/configuracao.py` continua sendo outra coisa.
 
@@ -277,6 +278,12 @@ Cada conta tem zero ou uma linha. A chave é `id_do_usuario`, a mesma da conta: 
 `idioma` só aceita `pt-BR`. `aparencia_da_tela` só aceita `claro`, `escuro` e `sistema`. No cadastro, o omitido fica com o padrão da coluna: `pt-BR` e `sistema`. A alteração exige os dois e substitui o conjunto. Código fora dessa lista levanta `ValueError` antes do `flush`. `data_atualizacao` avança na alteração. Não há outro campo.
 
 Quem pede informa o próprio id e o id da conta. Se diferem, a operação não lê a linha da outra conta. A exclusão apaga só essa linha. A conta permanece. Apagar a conta apaga a linha pelo `ON DELETE CASCADE`.
+
+## Contexto da viagem
+
+`ContextoServico` está em `app/ia/contexto.py`. Não fica em `app/servicos/` porque não grava domínio e não atende rota. O contrato de saída é `ContextoDaViagem`, no mesmo módulo. A descrição dos campos, das ausências e das consultas está em [ai/13-arquitetura-de-integracao.md](../ai/13-arquitetura-de-integracao.md).
+
+`montar` recebe o id do token e o id da viagem. Outra conta responde como recurso inexistente, antes de ler o restante. A leitura não chama `concluir`. O retorno não é modelo do ORM. Esta camada não chama a OpenAI, não monta prompt e não altera roteiro.
 
 ## O que o próximo serviço precisa trazer
 

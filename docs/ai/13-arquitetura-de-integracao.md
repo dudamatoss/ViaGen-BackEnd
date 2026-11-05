@@ -61,9 +61,9 @@ A ordem segura é: autorizar e carregar o recorte, registrar a `Geracao` como `p
 
 ### Montagem de contexto
 
-Seleciona campos já carregados pelos serviços. O recorte da geração inicial é o da viagem e do perfil: `local_de_partida`, destinos, `data_de_inicio`, `quantidade_de_dias`, `quantidade_de_viajantes`, `faixa_de_orcamento`, `atracoes`, `observacoes`, `estilo_de_viagem`, `tipo_de_acomodacao`, `interesses` e `destinos_que_quer_evitar`.
+`ContextoServico`, em `app/ia/contexto.py`, lê a viagem de quem pede e devolve `ContextoDaViagem`. O recorte traz preferências, viagem, destinos, a proposta vigente, dias, paradas, lugares ligados, deslocamentos e avisos dessa proposta. A janela do histórico da conversa continua na questão 26 e não entra neste objeto.
 
-Ficam de fora e-mail, telefone, senha, hash, foto, identificador interno e chave. O assistente acrescenta a proposta vigente, os dias, as paradas, os trajetos, os avisos e uma janela do histórico da conversa daquela viagem. O tamanho dessa janela continua na questão 26.
+Ficam de fora e-mail, telefone, senha, hash, foto, `id_do_usuario` e chave. Também ficam de fora `id_google`, tipo e data da consulta do lugar, e o identificador da chamada no aviso. O detalhe dos campos e das ausências está na seção Serviço de contexto.
 
 ### Validação
 
@@ -207,7 +207,7 @@ A sessão do pedido hoje dura a requisição inteira, com `NullPool`. Uma chamad
 app/ia/cliente.py              existe: cliente e verificação, sem regra de viagem
 app/ia/erros.py                existe: falhas classificadas, sem detalhe do provedor
 app/ia/verificar.py            existe: execução manual, fora da suíte
-app/ia/contexto.py             ainda não criado
+app/ia/contexto.py             existe: recorte da viagem, sem chamada a modelo
 app/ia/candidato.py            ainda não criado
 app/ia/validacao.py            ainda não criado
 app/ia/orquestrador.py         ainda não criado
@@ -219,6 +219,90 @@ docs/ai/                       estudos, decisões e este plano
 Instruções ao modelo ficam em módulo próprio dentro de `app/ia/` somente quando o texto for aprovado. A verificação usa uma frase fixa no cliente. Ela não é o prompt do produto.
 
 Fora desse conjunto, até decisão nova: LangChain, LangGraph, Agents SDK, banco vetorial e cliente de mapas. O SDK `openai` 3.45.0 está instalado. `httpx` para mapas continua de fora. O SDK atual traz `httpx2` como dependência própria; isso não autoriza Places nem Routes.
+
+## Serviço de contexto
+
+Data: **4 de novembro de 2026**. O serviço está em `app/ia/contexto.py`. Não há rota, cache, prompt nem chamada à OpenAI.
+
+### Responsabilidade
+
+`ContextoServico.montar(id_do_solicitante, id_da_viagem)` devolve `ContextoDaViagem`. A leitura e a cópia para o contrato são funções separadas: `_carregar` consulta; `organizar_contexto` monta o objeto. O retorno é Pydantic. Modelo do SQLAlchemy não sai do serviço.
+
+Um módulo futuro usa a mesma sessão de leitura:
+
+```python
+contexto = await ContextoServico(sessao).montar(id_do_solicitante, id_da_viagem)
+```
+
+A operação não chama `concluir`.
+
+### Fluxo
+
+```mermaid
+sequenceDiagram
+    participant Futuro as Modulo futuro
+    participant Contexto
+    participant Banco
+    Futuro->>Contexto: id do token e id da viagem
+    Contexto->>Banco: viagem desse usuario
+    alt outra conta ou viagem ausente
+        Contexto-->>Futuro: recurso nao encontrado
+    else dono
+        Contexto->>Banco: preferencias, destinos, proposta atual
+        Contexto->>Banco: dias, paradas, lugares, trajetos e avisos
+        Contexto-->>Futuro: ContextoDaViagem
+    end
+```
+
+A proposta lida é a linha `atual` com status `aprovado` ou `aprovado_com_ressalvas`. Rascunho e bloqueio não entram, mesmo que existam dias ligados a eles.
+
+### Origem dos campos
+
+| Grupo | Colunas usadas | O que não existe na tabela |
+| --- | --- | --- |
+| Preferências | `estilo_de_viagem`, `tipo_de_acomodacao`, `interesses`, `destinos_que_quer_evitar` | Preferência de transporte. O meio fica em `trajetos.transporte` |
+| Viagem | partida, lugar de partida, dias, viajantes, início, faixa, moeda, atrações, observações, resumo | Título. `data_de_termino` é calculada: início mais a duração, menos um dia |
+| Destino | ordem e nome. Cidade, país, sigla e coordenadas vêm do lugar ligado | Região |
+| Proposta vigente | número, status, `atual`, início, duração, término calculado | — |
+| Dia | número, data e título | — |
+| Parada | ordem, nome, cidade, país, horários, situação do horário e comentário. `duracao_em_minutos` só quando o fim é igual ou posterior ao início | Coluna de duração |
+| Lugar | nome, endereço, cidade, país, sigla e coordenadas | `id_google`, tipo da busca e data da consulta |
+| Deslocamento | transporte, distância e tempo, da parada de saída para outra parada desta proposta | Serviço e data do cálculo |
+| Aviso | conferência, decisão, problema, mensagem e parada, quando ela é desta proposta | `id_chamada` |
+
+Lista vazia ou nulo cobre o opcional. A ausência vira um item de `ausencias`, com código e, quando cabe, o id da linha desta viagem. Não vira erro.
+
+| Código | Quando aparece |
+| --- | --- |
+| `preferencias_ausentes` | A conta não tem a linha, ou a linha não é dela |
+| `lugar_de_partida_ausente` | A viagem não aponta um lugar recuperado |
+| `destinos_ausentes` | Nenhum destino desta viagem |
+| `lugar_do_destino_ausente` | O destino não tem lugar recuperado |
+| `proposta_vigente_ausente` | Não há proposta atual aprovada |
+| `dias_ausentes` | A proposta vigente não tem dia |
+| `paradas_ausentes` | O dia não tem parada |
+| `lugar_da_parada_ausente` | A parada não tem lugar recuperado |
+| `horario_invertido` | Os dois horários existem e o fim é anterior ao início |
+| `deslocamento_fora_das_paradas` | A chegada do trajeto não é parada desta proposta |
+
+Atração, observação, comentário e título do dia vazios permanecem nulos e não geram código.
+
+### Autorização
+
+O argumento público é o id do token e o id da viagem. A primeira consulta é `buscar_do_usuario`. Se a viagem não é dessa conta, o serviço responde `RecursoNaoEncontrado` e não lê preferência, destino nem proposta. As consultas seguintes recebem ids que saíram dessa viagem. Linha com viagem, proposta, dia ou parada diferente é descartada antes de entrar no contrato. Preferência é a do solicitante. Lugar é o catálogo compartilhado, mas só entra se uma linha desta viagem apontar para ele.
+
+### Consultas
+
+Destinos, dias e avisos usam a paginação já existente, de até 100 linhas, até a página curta. Paradas de todos os dias saem numa consulta. Lugares apontados saem numa consulta. Trajetos das paradas saem numa consulta. Lista de ids vazia não abre consulta. Não há cache.
+
+### Testes
+
+```bash
+source .venv/bin/activate
+python -m pytest tests/test_ia_contexto.py
+```
+
+Os testes substituem os repositórios. Nenhum chama a OpenAI.
 
 ## Infraestrutura do cliente
 
