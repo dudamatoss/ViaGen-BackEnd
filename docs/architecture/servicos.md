@@ -37,6 +37,7 @@ O pacote segue o mesmo critério de `app/modelos/` e `app/repositorios/`: módul
 | Notificação | `notificacao.py` | `NotificacaoServico` | `NotificacaoRepository` |
 | Configuração da conta | `configuracao.py` | `ConfiguracaoServico` | `ConfiguracaoRepository` |
 | Contexto da viagem | `app/ia/contexto.py` | `ContextoServico` | Vários, só leitura, depois da posse da viagem |
+| Prompts da IA | `app/ia/prompts/` | funções, sem classe `Servico` | Nenhum. Recebe o contexto já montado e não grava |
 
 `ConfiguracaoServico` é o registro da conta. A classe de ambiente em `app/configuracao.py` continua sendo outra coisa.
 
@@ -285,6 +286,10 @@ Quem pede informa o próprio id e o id da conta. Se diferem, a operação não l
 
 `montar` recebe o id do token e o id da viagem. Outra conta responde como recurso inexistente, antes de ler o restante. A leitura não chama `concluir`. O retorno não é modelo do ORM. Esta camada não chama a OpenAI, não monta prompt e não altera roteiro.
 
+## Prompts da IA
+
+A estrutura está em `app/ia/prompts/`. Não fica em `app/servicos/` porque não grava domínio e não atende rota. Ela recebe `ContextoDaViagem` já montado, separa instruções e entrada e confere a forma de uma resposta. Não chama a OpenAI e não persiste. A descrição dos módulos, dos contratos e da validação está em [ai/13-arquitetura-de-integracao.md](../ai/13-arquitetura-de-integracao.md).
+
 ## O que o próximo serviço precisa trazer
 
 1. O módulo do domínio, herdando `Servico`.
@@ -298,5 +303,5 @@ Quem pede informa o próprio id e o id da conta. Se diferem, a operação não l
 
 - Proteção das demais rotas. `POST /usuarios` chama `UsuarioServico.cadastrar`, `POST /auth/login` chama `UsuarioServico.autenticar` e `GET /auth/me` chama `obter_usuario_atual`. O perfil, as preferências, os avisos e a configuração da própria conta também declaram essa dependência. Viagem, destino, proposta, dia, parada, trajeto, conversa, mensagem, geração e chamada à IA declaram a mesma dependência e passam o id do token ao serviço. O catálogo em `/lugares` declara a mesma dependência e chama `LugarServico` para cadastro, listagem, consulta e exclusão, sem filtrar pela conta. A alteração do lugar continua sem rota. A exclusão da conta continua sem rota. A alteração e a exclusão de mensagem, geração e chamada à IA continuam sem rota. O aviso de roteiro declara a mesma dependência e passa o id do token ao serviço. O desenho está em [endpoints.md](endpoints.md).
 - Troca de senha, refresh token, logout, login social e papéis de acesso. O hash e o token estão em `app/senhas.py`, `app/tokens.py` e `app/autenticacao.py`. `POST /auth/login` chama `UsuarioServico.autenticar`. `GET /auth/me` e os dados da própria conta pedem o token.
-- Chamada a um provedor de IA, geração de roteiro, geração automática de avisos e envio de notificação.
+- Chamada a um provedor de IA, geração de roteiro, geração automática de avisos e envio de notificação. A estrutura de prompts em `app/ia/prompts/` não faz essa chamada.
 - Alteração de modelo ou `db/esquema.sql` por causa da conta, das preferências, das viagens, dos destinos, das propostas, dos dias, das paradas, dos lugares, dos trajetos, das conversas, das mensagens, das gerações, das chamadas à IA, dos avisos do roteiro, das notificações ou das configurações da conta.

@@ -1,0 +1,411 @@
+"""Contratos de saída da IA. Forma aceita não publica roteiro nem grava."""
+
+import json
+import re
+from datetime import date, time
+from typing import Annotated, Any, Literal, TypeVar
+
+from pydantic import Field, ValidationError, field_validator, model_validator
+from pydantic_core import PydanticCustomError
+
+from app.esquemas.base import EsquemaSaida
+from app.ia.prompts.comum import (
+    ALTERAR_ROTEIRO,
+    CONVERSAR,
+    GERAR_ROTEIRO,
+    EntradaDePromptInvalida,
+)
+
+OPERACOES = (
+    "adicionar_parada",
+    "remover_atividade",
+    "substituir_lugar",
+    "alterar_horarios",
+    "reorganizar_sequencia",
+    "transferir_entre_dias",
+    "adaptar_preferencias",
+)
+
+_FAIXAS = frozenset(
+    {
+        "nao_definido",
+        "ate_3000",
+        "de_3000_a_5000",
+        "de_5000_a_8000",
+        "de_8000_a_12000",
+        "acima_12000",
+    }
+)
+_MOEDA = re.compile(r"^[A-Z]{3}$")
+_TEXTO = Annotated[str, Field(min_length=1)]
+_ORDEM = Annotated[int, Field(ge=1)]
+_PROIBIDAS = frozenset(
+    {
+        "status_exibicao",
+        "aprovado",
+        "valida",
+        "valido",
+        "alteracao_aplicada",
+        "alteracao_realizada",
+        "pode_persistir",
+        "exige_validacao",
+        "situacao",
+        "atual",
+        "decisao",
+        "senha",
+        "senha_protegida",
+        "api_key",
+        "openai_api_key",
+        "email",
+        "telefone",
+        "id_do_usuario",
+        "id_google",
+    }
+)
+
+
+class RespostaEstruturadaInvalida(Exception):
+    """O texto não obedece ao contrato. A mensagem não repete o corpo recebido."""
+
+    def __init__(self) -> None:
+        super().__init__("A resposta estruturada da IA é inválida.")
+
+
+class DeslocamentoCandidato(EsquemaSaida):
+    """Estimativa declarada pelo modelo. Não é medição de mapa."""
+
+    transporte: str | None = Field(default=None, min_length=1)
+    distancia_em_metros: int | None = Field(default=None, ge=0)
+    tempo_em_segundos: int | None = Field(default=None, ge=0)
+
+
+class ParadaCandidata(EsquemaSaida):
+    """Atividade proposta. Cidade e país são obrigatórios; horário pode faltar."""
+
+    ordem_no_dia: int = Field(ge=1)
+    nome_da_parada: str = Field(min_length=1)
+    cidade: str = Field(min_length=1)
+    pais: str = Field(min_length=1)
+    hora_de_inicio: time | None = None
+    hora_de_fim: time | None = None
+    comentario: str | None = Field(default=None, min_length=1)
+    deslocamento: DeslocamentoCandidato | None = None
+
+    @model_validator(mode="after")
+    def _janela(self) -> "ParadaCandidata":
+        _recusar_janela(self.hora_de_inicio, self.hora_de_fim)
+        return self
+
+
+class AvisoDoCandidato(EsquemaSaida):
+    """Ressalva escrita pelo modelo. Não escolhe se o roteiro pode aparecer."""
+
+    problema: str = Field(min_length=1)
+    mensagem: str = Field(min_length=1)
+
+
+class DiaCandidato(EsquemaSaida):
+    """Dia proposto, com paradas em ordem única."""
+
+    numero_do_dia: int = Field(ge=1)
+    data_dia: date
+    titulo_do_dia: str | None = Field(default=None, min_length=1)
+    paradas: list[ParadaCandidata]
+
+    @model_validator(mode="after")
+    def _ordens(self) -> "DiaCandidato":
+        ordens = [parada.ordem_no_dia for parada in self.paradas]
+        if len(ordens) != len(set(ordens)):
+            raise ValueError("valor não permitido")
+        return self
+
+
+class CandidatoDeRoteiro(EsquemaSaida):
+    """Candidato para validação posterior. A faixa repete o código gravado na viagem."""
+
+    quantidade_de_dias: int = Field(ge=1)
+    quantidade_de_viajantes: int = Field(ge=1)
+    data_de_inicio: date
+    data_de_termino: date
+    moeda: str
+    faixa_de_orcamento: str
+    dias: list[DiaCandidato]
+    avisos: list[AvisoDoCandidato] = Field(default_factory=list)
+
+    @field_validator("moeda", mode="before")
+    @classmethod
+    def _moeda(cls, valor: object) -> str:
+        if isinstance(valor, str):
+            codigo = valor.strip().upper()
+            if _MOEDA.fullmatch(codigo):
+                return codigo
+        raise PydanticCustomError("literal_error", "valor não permitido")
+
+    @field_validator("faixa_de_orcamento", mode="before")
+    @classmethod
+    def _faixa(cls, valor: object) -> str:
+        if isinstance(valor, str):
+            codigo = valor.strip()
+            if codigo in _FAIXAS:
+                return codigo
+        raise PydanticCustomError("literal_error", "valor não permitido")
+
+    @model_validator(mode="after")
+    def _dias(self) -> "CandidatoDeRoteiro":
+        if self.data_de_termino < self.data_de_inicio:
+            raise ValueError("valor não permitido")
+        numeros = [dia.numero_do_dia for dia in self.dias]
+        datas = [dia.data_dia for dia in self.dias]
+        if len(numeros) != len(set(numeros)) or len(datas) != len(set(datas)):
+            raise ValueError("valor não permitido")
+        return self
+
+
+class SaidaDeGeracao(EsquemaSaida):
+    """Objeto que o modelo devolveria na geração. Ainda não é roteiro publicado."""
+
+    texto: str = Field(min_length=1)
+    candidato: CandidatoDeRoteiro
+    informacoes_ausentes: list[_TEXTO] = Field(default_factory=list)
+    avisos: list[_TEXTO] = Field(default_factory=list)
+
+
+class SaidaDoAssistente(EsquemaSaida):
+    """Resposta de conversa. Não carrega operação de escrita."""
+
+    texto: str = Field(min_length=1)
+    sugestoes: list[_TEXTO] = Field(default_factory=list)
+    informacoes_ausentes: list[_TEXTO] = Field(default_factory=list)
+    avisos: list[_TEXTO] = Field(default_factory=list)
+
+
+class ParametrosDeAlteracao(EsquemaSaida):
+    """Dados citados no pedido. Campo ausente permanece nulo."""
+
+    numero_do_dia: int | None = Field(default=None, ge=1)
+    numero_do_dia_destino: int | None = Field(default=None, ge=1)
+    ordem_no_dia: int | None = Field(default=None, ge=1)
+    nome_da_parada: str | None = Field(default=None, min_length=1)
+    nome_novo: str | None = Field(default=None, min_length=1)
+    cidade: str | None = Field(default=None, min_length=1)
+    pais: str | None = Field(default=None, min_length=1)
+    hora_de_inicio: time | None = None
+    hora_de_fim: time | None = None
+    nova_ordem: list[_ORDEM] | None = None
+
+    @field_validator("nova_ordem")
+    @classmethod
+    def _ordens(cls, valor: list[int] | None) -> list[int] | None:
+        if valor is not None and len(valor) != len(set(valor)):
+            raise PydanticCustomError("literal_error", "valor não permitido")
+        return valor
+
+    @model_validator(mode="after")
+    def _janela(self) -> "ParametrosDeAlteracao":
+        _recusar_janela(self.hora_de_inicio, self.hora_de_fim)
+        return self
+
+
+class SaidaDeAlteracao(EsquemaSaida):
+    """Operação proposta. O candidato, se vier, continua sem publicação."""
+
+    texto: str = Field(min_length=1)
+    operacao: str
+    parametros: ParametrosDeAlteracao = Field(default_factory=ParametrosDeAlteracao)
+    candidato: CandidatoDeRoteiro | None = None
+    informacoes_ausentes: list[_TEXTO] = Field(default_factory=list)
+    avisos: list[_TEXTO] = Field(default_factory=list)
+
+    @field_validator("operacao", mode="before")
+    @classmethod
+    def _operacao(cls, valor: object) -> str:
+        if isinstance(valor, str) and valor.strip() in OPERACOES:
+            return valor.strip()
+        raise PydanticCustomError("literal_error", "valor não permitido")
+
+
+class ResultadoDeGeracao(EsquemaSaida):
+    """Leitura do backend. A situação fixa impede tratar o JSON como roteiro pronto."""
+
+    funcionalidade: Literal["gerar_roteiro"]
+    situacao: Literal["aguardando_validacao"]
+    exige_validacao: Literal[True]
+    pode_persistir: Literal[False]
+    texto: str
+    candidato: CandidatoDeRoteiro
+    informacoes_ausentes: list[str]
+    avisos: list[str]
+
+
+class ResultadoDoAssistente(EsquemaSaida):
+    """Leitura do backend para a conversa. Não registra a mensagem."""
+
+    funcionalidade: Literal["conversar"]
+    situacao: Literal["aguardando_validacao"]
+    exige_validacao: Literal[True]
+    pode_persistir: Literal[False]
+    texto: str
+    sugestoes: list[str]
+    informacoes_ausentes: list[str]
+    avisos: list[str]
+
+
+class ResultadoDeAlteracao(EsquemaSaida):
+    """Leitura do backend para a proposta de mudança. Não executa a operação."""
+
+    funcionalidade: Literal["alterar_roteiro"]
+    situacao: Literal["aguardando_validacao"]
+    exige_validacao: Literal[True]
+    pode_persistir: Literal[False]
+    texto: str
+    operacao: str
+    parametros: ParametrosDeAlteracao
+    candidato: CandidatoDeRoteiro | None
+    informacoes_ausentes: list[str]
+    avisos: list[str]
+
+
+_ESQUEMAS = {
+    GERAR_ROTEIRO: SaidaDeGeracao,
+    CONVERSAR: SaidaDoAssistente,
+    ALTERAR_ROTEIRO: SaidaDeAlteracao,
+}
+_Esquema = TypeVar("_Esquema", bound=EsquemaSaida)
+
+
+def esquema_da_resposta(funcionalidade: str) -> dict[str, Any]:
+    """Devolve o JSON Schema do que o modelo deve produzir, sem o envelope do backend."""
+
+    classe = _ESQUEMAS.get(funcionalidade)
+    if classe is None:
+        raise EntradaDePromptInvalida()
+    return classe.model_json_schema()
+
+
+def ler_resposta_de_geracao(texto: str) -> ResultadoDeGeracao:
+    """Confere a forma da geração. O retorno permanece aguardando validação."""
+
+    saida = _ler(texto, SaidaDeGeracao)
+    if not saida.candidato.dias and not saida.informacoes_ausentes:
+        raise RespostaEstruturadaInvalida()
+    return ResultadoDeGeracao(
+        funcionalidade=GERAR_ROTEIRO,
+        situacao="aguardando_validacao",
+        exige_validacao=True,
+        pode_persistir=False,
+        texto=saida.texto,
+        candidato=saida.candidato,
+        informacoes_ausentes=list(saida.informacoes_ausentes),
+        avisos=list(saida.avisos),
+    )
+
+
+def ler_resposta_do_assistente(texto: str) -> ResultadoDoAssistente:
+    """Confere a forma da conversa. O retorno não grava mensagem nem roteiro."""
+
+    saida = _ler(texto, SaidaDoAssistente)
+    return ResultadoDoAssistente(
+        funcionalidade=CONVERSAR,
+        situacao="aguardando_validacao",
+        exige_validacao=True,
+        pode_persistir=False,
+        texto=saida.texto,
+        sugestoes=list(saida.sugestoes),
+        informacoes_ausentes=list(saida.informacoes_ausentes),
+        avisos=list(saida.avisos),
+    )
+
+
+def ler_resposta_de_alteracao(texto: str) -> ResultadoDeAlteracao:
+    """Confere a forma da proposta. Operação incompleta sem lacuna declarada é recusada."""
+
+    saida = _ler(texto, SaidaDeAlteracao)
+    if _alteracao_incompleta(saida) and not saida.informacoes_ausentes:
+        raise RespostaEstruturadaInvalida()
+    return ResultadoDeAlteracao(
+        funcionalidade=ALTERAR_ROTEIRO,
+        situacao="aguardando_validacao",
+        exige_validacao=True,
+        pode_persistir=False,
+        texto=saida.texto,
+        operacao=saida.operacao,
+        parametros=saida.parametros,
+        candidato=saida.candidato,
+        informacoes_ausentes=list(saida.informacoes_ausentes),
+        avisos=list(saida.avisos),
+    )
+
+
+def _ler(texto: object, classe: type[_Esquema]) -> _Esquema:
+    dados = _objeto(texto)
+    _recusar_chaves(dados)
+    try:
+        return classe.model_validate(dados)
+    except ValidationError:
+        raise RespostaEstruturadaInvalida() from None
+
+
+def _objeto(texto: object) -> dict[str, Any]:
+    if not isinstance(texto, str) or not texto.strip():
+        raise RespostaEstruturadaInvalida()
+    try:
+        dados = json.loads(texto)
+    except json.JSONDecodeError:
+        raise RespostaEstruturadaInvalida() from None
+    if not isinstance(dados, dict):
+        raise RespostaEstruturadaInvalida()
+    return dados
+
+
+def _recusar_chaves(valor: object) -> None:
+    if isinstance(valor, dict):
+        for chave, item in valor.items():
+            if _chave_proibida(chave):
+                raise RespostaEstruturadaInvalida()
+            _recusar_chaves(item)
+        return
+    if isinstance(valor, list):
+        for item in valor:
+            _recusar_chaves(item)
+
+
+def _chave_proibida(chave: object) -> bool:
+    if not isinstance(chave, str):
+        return True
+    nome = chave.casefold()
+    if nome in _PROIBIDAS or nome == "id" or nome.startswith("id_"):
+        return True
+    return False
+
+
+def _recusar_janela(inicio: time | None, fim: time | None) -> None:
+    if inicio is not None and fim is not None and fim < inicio:
+        raise ValueError("valor não permitido")
+
+
+def _alteracao_incompleta(saida: SaidaDeAlteracao) -> bool:
+    parametros = saida.parametros
+    dia = parametros.numero_do_dia is not None
+    parada = bool(parametros.nome_da_parada) or parametros.ordem_no_dia is not None
+    if saida.operacao == "adicionar_parada":
+        return not (dia and parametros.nome_da_parada and parametros.cidade and parametros.pais)
+    if saida.operacao == "remover_atividade":
+        return not (dia and parada)
+    if saida.operacao == "substituir_lugar":
+        return not (
+            dia and parada and parametros.nome_novo and parametros.cidade and parametros.pais
+        )
+    if saida.operacao == "alterar_horarios":
+        tem_horario = parametros.hora_de_inicio is not None or parametros.hora_de_fim is not None
+        return not (dia and parada and tem_horario)
+    if saida.operacao == "reorganizar_sequencia":
+        return not (dia and parametros.nova_ordem)
+    if saida.operacao == "transferir_entre_dias":
+        outro_dia = (
+            parametros.numero_do_dia_destino is not None
+            and parametros.numero_do_dia_destino != parametros.numero_do_dia
+        )
+        return not (dia and outro_dia and parada)
+    if saida.operacao == "adaptar_preferencias":
+        return saida.candidato is None
+    return True

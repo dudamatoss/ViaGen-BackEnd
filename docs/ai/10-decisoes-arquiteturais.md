@@ -7,7 +7,7 @@ Status usados:
 - **adiada**: não entra na primeira versão
 - **rejeitada para a primeira versão**: não adotar agora, mesmo que a biblioteca seja válida
 
-As decisões D1 a D18 continuam sem aprovação. A implementação dos fluxos de IA deve esperar a mudança explícita desse status. O plano de 4 de novembro de 2026, em [13-arquitetura-de-integracao.md](13-arquitetura-de-integracao.md), organiza o encaixe futuro e não altera estes status. Na mesma data, a etapa 107 instalou o SDK `openai` 3.45.0 e o cliente de verificação. Isso não aprova D1 nem autoriza geração, assistente, seleção de modelo ou schema.
+As decisões D1 a D18 continuam sem aprovação. A implementação dos fluxos de IA deve esperar a mudança explícita desse status. O plano de 4 de novembro de 2026, em [13-arquitetura-de-integracao.md](13-arquitetura-de-integracao.md), organiza o encaixe futuro e não altera estes status. Na mesma data, a etapa 107 instalou o SDK `openai` 3.45.0 e o cliente de verificação. A etapa 109 gravou a estrutura de prompts em `app/ia/prompts/`. Isso não aprova D1 nem autoriza geração, assistente, seleção de modelo, schema enviado ao provedor ou chamada de produto.
 
 As decisões de ambiente E1 e E2 foram aceitas em 21 de outubro de 2026, na tarefa de preparar o Python. Elas autorizam o ambiente virtual e as dependências listadas nessa data. Não autorizam endpoint, migração nem chamada de modelo. A infraestrutura do ORM, sem modelo de entidade, foi aceita em 24 de outubro de 2026 na decisão E3.
 

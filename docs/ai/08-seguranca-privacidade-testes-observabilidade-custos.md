@@ -1,6 +1,8 @@
 # Segurança, privacidade, testes, observabilidade e custos
 
-Nenhuma destas práticas foi implementada. Elas são requisitos para a fase de código.
+Nenhuma destas práticas foi implementada por completo. Elas são requisitos para a fase de código.
+
+Atualização de 4 de novembro de 2026: `app/ia/prompts/` separa a instrução de sistema do texto do usuário, recusa forma inválida e não chama o provedor. O restante desta página continua sem implementação.
 
 ## Dados que o ViaGen já pretende tratar
 
