@@ -55,3 +55,14 @@ class RespostaDaOpenAIInesperada(ErroDaOpenAI):
 
     def __init__(self) -> None:
         super().__init__("A integração com a IA devolveu uma resposta inesperada.")
+
+
+class RespostaDaOpenAIIncompleta(ErroDaOpenAI):
+    """A resposta veio truncada ou sem o objeto esperado. A mensagem é fixa."""
+
+    def __init__(self) -> None:
+        super().__init__("A integração com a IA devolveu uma resposta incompleta.")
+        self.modelo = ""
+        self.texto_enviado: int | None = None
+        self.texto_reusado: int | None = None
+        self.texto_resposta: int | None = None

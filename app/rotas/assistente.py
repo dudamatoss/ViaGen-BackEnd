@@ -2,10 +2,12 @@
 
 Conversa, mensagem, geração, chamada à IA e aviso de roteiro exigem o
 token. O id de quem pede sai de `obter_usuario_atual`. Os UUIDs do caminho
-são alvos. A posse percorre a viagem no serviço.
+são alvos. A posse percorre a viagem no serviço. A geração de roteiro abre
+sessões curtas na fábrica da aplicação para a espera do modelo ficar fora
+do banco.
 """
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 
 from app.autenticacao import obter_usuario_atual
 from app.erros import MENSAGEM_CONFLITO, MENSAGEM_NAO_AUTENTICADO, MENSAGEM_NAO_ENCONTRADO
@@ -17,9 +19,11 @@ from app.esquemas.aviso_roteiro import (
 from app.esquemas.chamada_ia import CadastroDeChamadaIA, ChamadaIASaida
 from app.esquemas.conversa import ConversaSaida
 from app.esquemas.geracao import CadastroDeGeracao, GeracaoSaida
+from app.esquemas.geracao_roteiro import GeracaoDeRoteiroSaida
 from app.esquemas.mensagem import CadastroDeMensagem, MensagemSaida
 from app.esquemas.tipos import Identificador
 from app.esquemas.usuario import UsuarioSaida
+from app.ia.orquestrador import GeracaoDeRoteiroServico
 from app.rotas.dependencias import Pagina, paginacao
 from app.servicos.aviso_roteiro import AvisoRoteiroServico
 from app.servicos.base import dependencia_do_servico
@@ -34,6 +38,15 @@ obter_servico_de_mensagem = dependencia_do_servico(MensagemServico)
 obter_servico_de_geracao = dependencia_do_servico(GeracaoServico)
 obter_servico_de_chamada = dependencia_do_servico(ChamadaIAServico)
 obter_servico_de_aviso = dependencia_do_servico(AvisoRoteiroServico)
+
+
+def obter_geracao_de_roteiro(pedido: Request) -> GeracaoDeRoteiroServico:
+    """Usa a fábrica da aplicação. A rota não segura uma sessão durante o modelo."""
+
+    return GeracaoDeRoteiroServico(
+        pedido.app.state.fabrica_de_sessoes,
+        pedido.app.state.configuracao,
+    )
 
 _EXEMPLO_AUSENTE = {"codigo": "nao_encontrado", "mensagem": MENSAGEM_NAO_ENCONTRADO}
 _EXEMPLO_CONFLITO = {"codigo": "conflito", "mensagem": MENSAGEM_CONFLITO}
@@ -190,6 +203,26 @@ async def consultar_mensagem(
     """Lê a fala quando a conversa é da viagem do token."""
 
     return await servico.buscar(usuario.id, id_da_viagem, id_da_conversa, id_da_mensagem)
+
+
+@roteador.post(
+    "/viagens/{id_da_viagem}/geracoes/roteiro",
+    status_code=201,
+    response_model=GeracaoDeRoteiroSaida,
+    summary="Gerar rascunho de roteiro da própria viagem",
+    responses=_RESPOSTAS_DE_AUSENCIA,
+)
+async def gerar_roteiro(
+    id_da_viagem: Identificador,
+    usuario: UsuarioSaida = Depends(obter_usuario_atual),
+    servico: GeracaoDeRoteiroServico = Depends(obter_geracao_de_roteiro),
+) -> GeracaoDeRoteiroSaida:
+    """Pede um candidato à IA e grava rascunho só depois da validação.
+
+    Não recebe corpo. O dono é o token. A proposta vigente não é substituída.
+    """
+
+    return await servico.gerar(usuario.id, id_da_viagem)
 
 
 @roteador.post(

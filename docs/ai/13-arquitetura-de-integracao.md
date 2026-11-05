@@ -2,9 +2,9 @@
 
 Data do plano: **4 de novembro de 2026**.
 
-Este documento descreve como a integração com a OpenAI deve se encaixar no backend que já existe. Ele não aprova as decisões D1 a D18 e não cria endpoint, tabela, geração nem assistente. As decisões D1 a D18 continuam **recomendadas**, **adiadas** ou **rejeitadas para a primeira versão** em [10-decisoes-arquiteturais.md](10-decisoes-arquiteturais.md). As pendências de [12-questoes-em-aberto.md](12-questoes-em-aberto.md) continuam abertas.
+Este documento descreve como a integração com a OpenAI se encaixa no backend. Ele não aprova as decisões D1 a D18 e não cria tabela nem assistente. As decisões D1 a D18 continuam **recomendadas**, **adiadas** ou **rejeitadas para a primeira versão** em [10-decisoes-arquiteturais.md](10-decisoes-arquiteturais.md). As pendências de [12-questoes-em-aberto.md](12-questoes-em-aberto.md) continuam abertas.
 
-Em 4 de novembro de 2026, a etapa 107 acrescentou só a infraestrutura do cliente. Ela está na seção Infraestrutura do cliente. Na mesma data, a etapa 109 acrescentou a estrutura de prompts. Ela está na seção Estrutura de prompts e não chama o modelo. O diagrama abaixo continua descrevendo o encaixe futuro da geração, da conversa e da alteração.
+Em 4 de novembro de 2026, a etapa 107 acrescentou a infraestrutura do cliente. A etapa 109 acrescentou a estrutura de prompts. A etapa 110 acrescentou a geração de um rascunho, descrita em Fluxo de geração implementado. Conversa e alteração de roteiro continuam sem chamada.
 
 Os estudos de geração, assistente, mapas, segurança e bibliotecas permanecem a fonte do desenho funcional: [05-geracao-e-validacao-de-roteiros.md](05-geracao-e-validacao-de-roteiros.md), [06-assistente-contexto-historico-ferramentas.md](06-assistente-contexto-historico-ferramentas.md), [07-integracao-fastapi-postgresql-google-maps.md](07-integracao-fastapi-postgresql-google-maps.md), [08-seguranca-privacidade-testes-observabilidade-custos.md](08-seguranca-privacidade-testes-observabilidade-custos.md) e [09-comparacao-de-bibliotecas.md](09-comparacao-de-bibliotecas.md).
 
@@ -75,9 +75,7 @@ O resultado da validação vira `AvisoRoteiro` na proposta: `conferencia` em `fo
 
 ### API
 
-Os roteadores atuais de conta, planejamento, catálogo e assistente autenticam com `obter_usuario_atual` e delegam a posse ao serviço. Eles já permitem gravar conversa, mensagem, geração, chamada e aviso à mão. Nenhum deles chama modelo.
-
-Os endpoints de geração e de turno do assistente só devem nascer numa etapa posterior, com o mesmo contrato: o id de quem pede sai do token, o UUID do caminho é o alvo, e o corpo não escolhe o dono. Esta etapa não os cria.
+Os roteadores atuais de conta, planejamento, catálogo e assistente autenticam com `obter_usuario_atual` e delegam a posse ao serviço. O cadastro manual de geração não chama modelo. A geração de rascunho está em `POST /viagens/{id_da_viagem}/geracoes/roteiro`. O turno do assistente continua sem rota.
 
 ## 3. Fluxo de geração de roteiros
 
@@ -103,7 +101,7 @@ sequenceDiagram
     end
 ```
 
-O candidato é um objeto Pydantic da integração, não uma tabela. A forma recomendada está em [05-geracao-e-validacao-de-roteiros.md](05-geracao-e-validacao-de-roteiros.md): dias, paradas com nome, cidade, país e janela local, e deslocamento declarado como estimativa. O Place ID só entra depois que a aplicação resolver o lugar.
+O desenho acima é o alvo com mapas e publicação. O que a etapa 110 grava está em Fluxo de geração implementado: a proposta nasce `rascunho`, `atual` fica falso, e não há trajeto nem linha em `avisos_roteiro`.
 
 A proposta publicada usa os status que o banco já aceita: `rascunho`, `aprovado`, `aprovado_com_ressalvas` e `bloqueado`. Só `aprovado` e `aprovado_com_ressalvas` podem ser `atual`. Cada proposta entra em no máximo uma geração, pelo índice `indice_unica_proposta_gerada`.
 
@@ -157,7 +155,7 @@ As tabelas atuais bastam. Não há coluna nova neste plano.
 | --- | --- |
 | `conversas` | Uma conversa por viagem. Nasce pela aplicação, não pelo provedor |
 | `mensagens` | Falas exibidas. `id_da_geracao` no cadastro liga a fala a uma tentativa da mesma viagem |
-| `geracoes` | Uma tentativa. `origem` é `planejamento_inicial` ou `ajuste_do_assistente`. `status_geracao` percorre `pendente`, `em_andamento`, `concluida`, `bloqueada` e `falhou`. `id_proposta_gerada` só aponta para a proposta publicada |
+| `geracoes` | Uma tentativa. `origem` é `planejamento_inicial` ou `ajuste_do_assistente`. `status_geracao` percorre `pendente`, `em_andamento`, `concluida`, `bloqueada` e `falhou`. `id_proposta_gerada` aponta para a proposta produzida. Na geração implementada, essa proposta é `rascunho` e não é a vigente |
 | `chamadas_ia` | Uma linha por chamada ao modelo. `motivo` é `extrair_dados`, `gerar_roteiro` ou `corrigir_roteiro`. `resultado` é `concluida`, `falhou` ou `recusada` |
 | `avisos_roteiro` | Achados da validação, ligados à proposta e, quando couber, à chamada e à parada |
 | `propostas`, `dias_roteiro`, `paradas`, `trajetos`, `lugares` | Roteiro que o usuário pode ver, escrito pelos serviços atuais |
@@ -175,7 +173,7 @@ A leitura em `app/ia/prompts/saida.py` só confere a forma do texto. Ela não ex
 1. O cliente pede saída estruturada. JSON que não obedece ao schema do candidato encerra a chamada como `recusada` ou entra em reparo, dentro do teto.
 2. A camada de forma confere duração, datas, destinos, viajantes, orçamento e horários do mesmo dia, sem modelo e sem mapa.
 3. A camada de lugar e a camada de deslocamento só rodam com a integração de mapas aprovada. Até lá, a proposta permanece `rascunho` ou `bloqueado`.
-4. Cada falha vira aviso. Bloqueio usa `nao_mostrar`. Ressalva usa `mostrar_com_aviso` somente se o produto aceitar `aprovado_com_ressalvas`.
+4. A etapa 110 executa as camadas 1 e 2 em `app/ia/prompts/saida.py` e `app/ia/validacao.py`. Ela não grava `avisos_roteiro`: sem mapas, o texto do modelo não escolhe `decisao`. A proposta aceita permanece `rascunho`.
 5. A proposta só vira `atual` pelos serviços que já exigem status aprovado. O modelo não envia esse status.
 
 Recusa do provedor, prazo estourado e resposta truncada seguem o mesmo fim: nenhuma parada nova é gravada e a mensagem do assistente, quando houver, descreve a falha sem repetir o candidato.
@@ -192,7 +190,7 @@ Recusa do provedor, prazo estourado e resposta truncada seguem o mesmo fim: nenh
 | Conflito de proposta já ligada a outra geração | `409`, a segunda publicação não ocorre |
 | Texto de erro | `codigo_erro` curto, no formato que o schema já aceita. Sem chave, sem prompt e sem corpo da resposta |
 
-A sessão do pedido hoje dura a requisição inteira, com `NullPool`. Uma chamada longa ao provedor seguraria a conexão do banco se for feita dentro dessa sessão. O desenho da implementação deve separar a leitura autorizada, a espera externa e a gravação curta. Fila durável continua adiada em D12 e na questão 23. `BackgroundTasks` não substitui essa fila.
+A geração implementada abre uma sessão para registrar a tentativa, fecha essa sessão antes da OpenAI e abre outra só para gravar o rascunho. Fila durável continua adiada em D12 e na questão 23. `BackgroundTasks` não substitui essa fila.
 
 ## 9. Segurança e controle de custos
 
@@ -213,16 +211,119 @@ app/ia/erros.py                existe: falhas classificadas, sem detalhe do prov
 app/ia/verificar.py            existe: execução manual, fora da suíte
 app/ia/contexto.py             existe: recorte da viagem, sem chamada a modelo
 app/ia/prompts/                existe: instruções, recorte para o modelo e contratos de saída
-app/ia/validacao.py            ainda não criado
-app/ia/orquestrador.py         ainda não criado
-app/servicos/                  posse, integridade e gravação, como já estão
-app/rotas/                     borda HTTP, quando o endpoint for autorizado
+app/ia/validacao.py            existe: fidelidade do candidato à viagem, sem mapa e sem gravação
+app/ia/orquestrador.py         existe: geração de rascunho; conversa e alteração continuam de fora
+app/esquemas/geracao_roteiro.py existe: resposta de POST .../geracoes/roteiro
+app/servicos/                  posse, integridade e gravação dos cadastros manuais
+app/rotas/assistente.py        borda HTTP, inclusive a geração de rascunho
 docs/ai/                       estudos, decisões e este plano
 ```
 
 As instruções do produto estão em `app/ia/prompts/`. A etapa 109 gravou esse texto como estrutura, sem executar chamada. D1 a D18 continuam sem status **aprovada**. A frase fixa do cliente de verificação não é o prompt do produto. O contrato do candidato fica em `app/ia/prompts/saida.py`, junto dos outros formatos de resposta.
 
 Fora desse conjunto, até decisão nova: LangChain, LangGraph, Agents SDK, banco vetorial e cliente de mapas. O SDK `openai` 3.45.0 está instalado. `httpx` para mapas continua de fora. O SDK atual traz `httpx2` como dependência própria; isso não autoriza Places nem Routes.
+
+## Fluxo de geração implementado
+
+Data: **4 de novembro de 2026**. O fluxo pede um candidato e, se a forma e a viagem conferirem, grava um rascunho. Não publica, não chama mapa e não abre o assistente.
+
+### Sequência
+
+1. `POST /viagens/{id_da_viagem}/geracoes/roteiro` exige o token. O corpo é ignorado. O dono é o id do token.
+2. Uma sessão curta monta o contexto com `ContextoServico.montar`. Viagem de outra conta responde `404` antes de criar geração e antes de chamar o modelo.
+3. Sem destino, a geração fica `bloqueada`, com `codigo_erro` `contexto_insuficiente`. Não há chamada.
+4. Com destino, a geração nasce `em_andamento`, `origem` `planejamento_inicial`, e a sessão é encerrada.
+5. Fora do banco, `montar_geracao` separa as instruções da entrada. `solicitar_geracao` usa o cliente único de `app/ia/cliente.py`.
+6. A resposta passa por `ler_resposta_de_geracao` e por `validar_candidato`.
+7. Só então uma segunda sessão grava proposta, dias, paradas, a chamada e o fechamento da geração, num único `commit`.
+8. Falha de gravação desfaz esse segundo trabalho. A proposta vigente não é alterada. Uma sessão nova marca a geração como `falhou`.
+
+### Endpoint
+
+| | |
+| --- | --- |
+| Método e caminho | `POST /viagens/{id_da_viagem}/geracoes/roteiro` |
+| Autenticação | `obter_usuario_atual` |
+| Corpo | Nenhum. Um JSON enviado pelo cliente não escolhe o dono |
+| Sucesso | `201` e `GeracaoDeRoteiroSaida` |
+| Viagem de outra conta | `404`, sem geração e sem chamada ao modelo |
+| Token ausente | `401` |
+
+O contrato está em `app/esquemas/geracao_roteiro.py`. A rota não usa `dependencia_do_servico`: `obter_geracao_de_roteiro` lê a fábrica de sessões e a configuração já guardadas na aplicação, para a espera da OpenAI ficar fora da sessão.
+
+### Solicitação ao modelo
+
+`OPENAI_MODEL` escolhe o modelo. Vazio recusa a chamada com `modelo_ausente`. `OPENAI_API_KEY` vazia recusa com `chave_ausente`. O prazo é `OPENAI_TIMEOUT`, de 1 a 600 segundos, padrão 30, aplicado no cliente. A chamada é `responses.parse`, com `text_format` `SaidaDeGeracao`, `store` falso e `max_output_tokens` 8192. Esse 8192 é teto técnico para perceber truncamento. Não é teto de custo. Não há `temperature` nem esforço de raciocínio. `custo_dolar` fica nulo.
+
+### Resposta
+
+`GeracaoDeRoteiroSaida` traz a geração, a chamada quando houve, a proposta quando o rascunho foi gravado, os dias com paradas, `texto` e `avisos`. `texto` e `avisos` são desta resposta HTTP. Não há coluna para eles e eles não viram linha de `avisos_roteiro`.
+
+A proposta, quando existe, tem `status_exibicao` `rascunho` e `atual` falso. O número é o maior já gravado na viagem, mais um. A proposta vigente permanece `atual`.
+
+Cada dia grava `numero_do_dia`, `data_dia` e `titulo_do_dia`. Cada parada grava ordem, nome, cidade, país, horários e comentário. `horario_visita` fica `ainda_nao_verificado`. `id_lugar` só é preenchido quando um único lugar do contexto autorizado coincide em nome, cidade e país, sem acento e sem diferença de maiúsculas. Nome contido no outro também coincide quando o lado menor tem ao menos quatro caracteres. Ambiguidade ou ausência deixam `id_lugar` nulo. O fluxo não cria lugar e não grava `trajetos`: o padrão `rotas_do_google` afirmaria um cálculo que não ocorreu.
+
+### Validações
+
+A resposta do modelo é entrada não confiável. A forma recusa JSON incompleto, chave proibida, campo extra, horário invertido e ordem ou data repetida. A fidelidade, em `validar_candidato`, recusa sem corrigir o texto:
+
+| Código | Quando |
+| --- | --- |
+| `resposta_incompleta` | Há `informacoes_ausentes`, não há dia, ou nenhuma parada |
+| `dias_divergentes` | A quantidade ou os números dos dias não são 1..N da viagem |
+| `datas_divergentes` | Início, término ou a data de um dia fogem do período |
+| `viajantes_divergentes` | A quantidade difere da viagem |
+| `moeda_divergente` | A moeda difere da viagem |
+| `orcamento_divergente` | A faixa difere da viagem, inclusive `nao_definido` |
+| `destino_ausente` | Algum destino da viagem não aparece numa cidade de parada |
+| `destino_extra` | Uma cidade de parada não cabe nos destinos nem na partida |
+| `horarios_sobrepostos` | No mesmo dia, duas janelas com início e fim se cruzam |
+
+Horários que apenas se encostam passam. Janela de duração zero passa. Horário só de início ou só de fim não é completado. A validação não reordena parada e não reescreve cidade.
+
+### Persistência e transação
+
+A primeira transação só registra a geração. A chamada ao modelo ocorre com a sessão fechada. A segunda transação insere a proposta, os dias e as paradas, insere a `ChamadaIA` e atualiza a geração para `concluida` com `id_proposta_gerada`. Um `commit` fecha o conjunto. `IntegrityError` ou `OperationalError` desfazem esse conjunto. A proposta vigente não é lida para ser substituída: a nova linha nasce com `atual` falso, e a linha anterior não é atualizada.
+
+Os cadastros de `PropostaServico`, `DiaRoteiroServico` e `ParadaServico` não são usados aqui porque cada um chama `concluir` na própria operação.
+
+### Registro de uso
+
+`chamadas_ia.motivo` é `gerar_roteiro`. `fornecedor` é `openai`. `modelo` é o nome devolvido pela resposta ou, na falta dele, `OPENAI_MODEL`. `ordem_da_chamada` é 1. `esforco` e `modo_de_raciocinio` ficam nulos.
+
+`texto_enviado_para_ia`, `texto_reusado` e `texto_resposta` são inteiros: tokens de entrada, tokens reaproveitados e tokens de saída. Não são o prompt nem o roteiro. `custo_dolar` fica nulo porque a resposta usada não traz preço.
+
+| Desfecho | `geracoes.status_geracao` | `chamadas_ia.resultado` |
+| --- | --- | --- |
+| Rascunho gravado | `concluida` | `concluida` |
+| Forma inválida ou candidato recusado | `bloqueada` | `recusada` |
+| Resposta truncada | `bloqueada`, código `resposta_incompleta` | `recusada` |
+| Prazo, limite, credencial ou provedor | `falhou` | `falhou` |
+| Gravação do rascunho falhou | `falhou`, código `falha_de_gravacao` | `concluida`, porque o modelo respondeu |
+| Contexto sem destino | `bloqueada`, código `contexto_insuficiente` | não há chamada |
+| A viagem deixa de pertencer à conta antes da gravação | `falhou`, código `viagem_indisponivel`, e a rota responde `404` | `falhou` |
+
+Códigos do provedor: `chave_ausente`, `modelo_ausente`, `credenciais_recusadas`, `prazo_esgotado`, `limite_excedido`, `provedor_indisponivel`, `resposta_inesperada`. A mensagem devolvida é fixa. Log registra só o código.
+
+### Testes
+
+A suíte não chama a rede:
+
+```bash
+.venv/bin/python -m pytest tests/test_ia_geracao_roteiro.py tests/test_ia_cliente.py tests/test_ia_prompts.py tests/test_ia_contexto.py
+```
+
+### Validação real
+
+Este passo gasta crédito e fica fora da suíte. Com `OPENAI_API_KEY` e `OPENAI_MODEL` no `.env` local, um token da conta e uma viagem dessa conta que já tenha destino:
+
+```bash
+curl -s -X POST \
+  -H "Authorization: Bearer <token>" \
+  http://localhost:8000/viagens/<id-da-viagem>/geracoes/roteiro
+```
+
+A resposta `201` com `proposta.status_exibicao` `rascunho` e `atual` falso é o rascunho gravado. `python -m app.ia.verificar` continua sendo só o teste barato de comunicação. Ele não gera roteiro.
 
 ## Serviço de contexto
 
@@ -483,11 +584,11 @@ A saída é `comunicação confirmada` ou uma das frases seguras. O comando não
 
 ## Decisões que dependem de aprovação
 
-A etapa 107 autorizou a infraestrutura do cliente. A etapa 109 autorizou a estrutura de prompts descrita acima. Nenhuma das duas muda o status das decisões. Continua sem aceite explícito, e portanto sem o fluxo de produto:
+A etapa 107 autorizou a infraestrutura do cliente. A etapa 109 autorizou a estrutura de prompts. A etapa 110 grava um rascunho de roteiro pela Responses API, sem aprovar D1 a D18 e sem publicar a proposta. Continua sem aceite explícito:
 
-- D1 a D8 continuam sem status **aprovada**. A verificação já usa a Responses API porque ela é a API primária do SDK 3.45.0. A etapa 109 gravou instruções e o contrato do candidato, sem enviar esse contrato ao modelo. Seleção por regras, mapas, pipeline de validação, teto de custo e a publicação do roteiro continuam sem código.
+- D1 a D8 continuam sem status **aprovada**. A geração usa o modelo de `OPENAI_MODEL`, a Responses API e o schema já descrito em `app/ia/prompts/saida.py`. Seleção por regras, mapas, teto de custo e a publicação do roteiro continuam sem código.
 - D9 a D14, adiadas: LangGraph, Agents SDK, RAG, fila durável, tracing externo e otimização de ordem.
-- D15 a D18, rejeitadas para a primeira versão.
+- D15 a D18, rejeitadas para a primeira versão. O rascunho não é exibido como roteiro pronto: `atual` permanece falso.
 - As questões 1 a 23 e 26, 28 e 29 de [12-questoes-em-aberto.md](12-questoes-em-aberto.md). Em especial: o contrato que o frontend exibe, se a geração termina na requisição, o teto de custo, a chave e o modo do Google, a retenção na OpenAI e o tamanho do histórico. A questão 4 também continua aberta: o prompt de alteração não oferece mudar destino nem datas.
 
 E1, E2 e E3 já estão aceitas e não mudam com este plano: Python 3.12, psycopg 3 e SQLAlchemy assíncrono sem `create_all()`.

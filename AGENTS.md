@@ -21,7 +21,7 @@ Antes de alterar o esquema, leia o dicionário e as decisões. Não acrescente t
 
 ## Ambiente
 
-Python 3.12 e o driver psycopg 3 estão aceitos em E1 e E2 de `docs/ai/10-decisoes-arquiteturais.md`. A infraestrutura assíncrona do SQLAlchemy está aceita em E3. A forma de migração continua em aberto. O SDK `openai` 3.45.0 está instalado para o cliente em `app/ia/`. O contexto da viagem está em `app/ia/contexto.py` e não chama modelo. A estrutura de prompts está em `app/ia/prompts/` e também não chama modelo. Não instalar LangChain, LangGraph nem Agents SDK. Não acrescentar geração, assistente nem chamada de produto sem decisão aprovada.
+Python 3.12 e o driver psycopg 3 estão aceitos em E1 e E2 de `docs/ai/10-decisoes-arquiteturais.md`. A infraestrutura assíncrona do SQLAlchemy está aceita em E3. A forma de migração continua em aberto. O SDK `openai` 3.45.0 está instalado para o cliente em `app/ia/`. O contexto da viagem está em `app/ia/contexto.py`. A estrutura de prompts está em `app/ia/prompts/`. A geração de um rascunho está em `app/ia/orquestrador.py` e em `POST /viagens/{id_da_viagem}/geracoes/roteiro`. Ela não publica a proposta e não abre o assistente. Não instalar LangChain, LangGraph nem Agents SDK. Não acrescentar assistente nem outra chamada de produto sem decisão aprovada.
 
 ## Fora desta fase até autorização explícita
 

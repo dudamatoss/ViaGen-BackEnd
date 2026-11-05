@@ -38,6 +38,7 @@ O pacote segue o mesmo critério de `app/modelos/` e `app/repositorios/`: módul
 | Configuração da conta | `configuracao.py` | `ConfiguracaoServico` | `ConfiguracaoRepository` |
 | Contexto da viagem | `app/ia/contexto.py` | `ContextoServico` | Vários, só leitura, depois da posse da viagem |
 | Prompts da IA | `app/ia/prompts/` | funções, sem classe `Servico` | Nenhum. Recebe o contexto já montado e não grava |
+| Geração de roteiro | `app/ia/orquestrador.py` | `GeracaoDeRoteiroServico` | Vários, em duas sessões curtas. A espera da OpenAI fica fora do banco |
 
 `ConfiguracaoServico` é o registro da conta. A classe de ambiente em `app/configuracao.py` continua sendo outra coisa.
 
@@ -290,6 +291,12 @@ Quem pede informa o próprio id e o id da conta. Se diferem, a operação não l
 
 A estrutura está em `app/ia/prompts/`. Não fica em `app/servicos/` porque não grava domínio e não atende rota. Ela recebe `ContextoDaViagem` já montado, separa instruções e entrada e confere a forma de uma resposta. Não chama a OpenAI e não persiste. A descrição dos módulos, dos contratos e da validação está em [ai/13-arquitetura-de-integracao.md](../ai/13-arquitetura-de-integracao.md).
 
+## Geração de roteiro
+
+`GeracaoDeRoteiroServico` está em `app/ia/orquestrador.py`. A rota `POST /viagens/{id_da_viagem}/geracoes/roteiro` pede esse serviço pela fábrica de sessões da aplicação, não por `dependencia_do_servico`, porque a espera da OpenAI não pode segurar a sessão. A validação do candidato está em `app/ia/validacao.py`. O contrato da resposta está em `app/esquemas/geracao_roteiro.py`.
+
+O fluxo grava um rascunho com `atual` falso. A proposta vigente não é substituída. Sem mapas, não há trajeto nem linha em `avisos_roteiro`. Conversa e alteração de roteiro continuam sem este serviço. O detalhe está em [ai/13-arquitetura-de-integracao.md](../ai/13-arquitetura-de-integracao.md).
+
 ## O que o próximo serviço precisa trazer
 
 1. O módulo do domínio, herdando `Servico`.
@@ -303,5 +310,5 @@ A estrutura está em `app/ia/prompts/`. Não fica em `app/servicos/` porque não
 
 - Proteção das demais rotas. `POST /usuarios` chama `UsuarioServico.cadastrar`, `POST /auth/login` chama `UsuarioServico.autenticar` e `GET /auth/me` chama `obter_usuario_atual`. O perfil, as preferências, os avisos e a configuração da própria conta também declaram essa dependência. Viagem, destino, proposta, dia, parada, trajeto, conversa, mensagem, geração e chamada à IA declaram a mesma dependência e passam o id do token ao serviço. O catálogo em `/lugares` declara a mesma dependência e chama `LugarServico` para cadastro, listagem, consulta e exclusão, sem filtrar pela conta. A alteração do lugar continua sem rota. A exclusão da conta continua sem rota. A alteração e a exclusão de mensagem, geração e chamada à IA continuam sem rota. O aviso de roteiro declara a mesma dependência e passa o id do token ao serviço. O desenho está em [endpoints.md](endpoints.md).
 - Troca de senha, refresh token, logout, login social e papéis de acesso. O hash e o token estão em `app/senhas.py`, `app/tokens.py` e `app/autenticacao.py`. `POST /auth/login` chama `UsuarioServico.autenticar`. `GET /auth/me` e os dados da própria conta pedem o token.
-- Chamada a um provedor de IA, geração de roteiro, geração automática de avisos e envio de notificação. A estrutura de prompts em `app/ia/prompts/` não faz essa chamada.
+- Chamada ao assistente conversacional, alteração automática de roteiro, geração automática de avisos e envio de notificação. A geração de um rascunho está em `app/ia/orquestrador.py` e não publica a proposta.
 - Alteração de modelo ou `db/esquema.sql` por causa da conta, das preferências, das viagens, dos destinos, das propostas, dos dias, das paradas, dos lugares, dos trajetos, das conversas, das mensagens, das gerações, das chamadas à IA, dos avisos do roteiro, das notificações ou das configurações da conta.

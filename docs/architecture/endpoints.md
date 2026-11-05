@@ -352,6 +352,8 @@ O cadastro não chama modelo, não cria mensagem e não cria proposta. O status 
 
 A listagem usa a página de 1 a 100, padrão 20, por `data_pedido` decrescente. Não há outro filtro. `origem` aceita `planejamento_inicial` e `ajuste_do_assistente`. `id_mensagem` e `id_proposta_gerada` são opcionais e, quando vêm, precisam existir nessa viagem. A mensagem é conferida pela conversa da viagem. Cada proposta entra em no máximo uma tentativa. O status `concluida` pode ficar sem proposta. Falha inesperada responde `500`. Token ausente ou inválido responde `401`.
 
+`POST /viagens/{id_da_viagem}/geracoes/roteiro` é outra operação. Não recebe corpo. O dono sai do token. O serviço está em `app/ia/orquestrador.py` e a resposta é `GeracaoDeRoteiroSaida`, com `201`. Viagem de outra conta responde `404` antes de criar geração. A proposta gravada, quando a validação passa, é `rascunho` com `atual` falso e não substitui a vigente. O fluxo, as validações e os códigos de erro estão em [ai/13-arquitetura-de-integracao.md](../ai/13-arquitetura-de-integracao.md). A rota lê a fábrica de sessões da aplicação em vez de `dependencia_do_servico`, para a espera da OpenAI ficar fora do banco.
+
 `atualizar` e `excluir` existem no serviço e continuam sem rota. A alteração copia status, vínculos, código de erro e as datas de trabalho, e o ausente chega como `None`, embora `AtualizacaoDeGeracao` diga que o ausente conserva o valor. Origem, viagem e data do pedido permanecem. A exclusão apagaria a tentativa. As chamadas sairiam pelo `ON DELETE CASCADE`. A mensagem e a proposta permaneceriam.
 
 ## Chamada à IA
@@ -393,7 +395,7 @@ A listagem usa a página de 1 a 100, padrão 20, por `data_criacao` e, no empate
 1. Confirmar que a operação está autorizada e que o serviço já devolve o schema de saída.
 2. Declarar a função no módulo do domínio, com tag já definida nesse roteador.
 3. Escolher o caminho nesse momento. Sem prefixo de versão.
-4. Receber o serviço por `dependencia_do_servico`. Não abrir sessão na função.
+4. Receber o serviço por `dependencia_do_servico`. Não abrir sessão na função. A geração de roteiro é a exceção: ela usa a fábrica já guardada na aplicação e mais de uma sessão curta.
 5. Passar `id_do_solicitante` só quando existir a dependência de autenticação. Não aceitar esse identificador do cliente.
 6. Cobrir a rota com `TestClient`, substituindo `obter_sessao` quando o teste não precisa do PostgreSQL.
 

@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import logging
+from dataclasses import dataclass
 
 from openai import (
     APIConnectionError,
@@ -23,12 +24,19 @@ from app.ia.erros import (
     ModeloDaOpenAIAusente,
     OpenAIIndisponivel,
     PrazoDaOpenAIEsgotado,
+    RespostaDaOpenAIIncompleta,
     RespostaDaOpenAIInesperada,
+)
+from app.ia.prompts.saida import (
+    RespostaEstruturadaInvalida,
+    SaidaDeGeracao,
+    ler_resposta_de_geracao,
 )
 
 _registro = logging.getLogger("viagen.ia")
 _ENTRADA_DE_VERIFICACAO = "Responda apenas ok."
 _LIMITE_DE_SAIDA = 16
+LIMITE_DE_SAIDA_DA_GERACAO = 8192
 
 _cliente: AsyncOpenAI | None = None
 _marca: tuple[str, float] | None = None
@@ -129,3 +137,96 @@ async def verificar_comunicacao(configuracao: Configuracao) -> str:
         _registro.warning("resposta vazia da openai")
         raise RespostaDaOpenAIInesperada()
     return texto.strip()
+
+
+@dataclass(frozen=True)
+class UsoDaGeracao:
+    """Contagens da chamada. Os números não são o texto enviado nem a resposta."""
+
+    modelo: str
+    saida: SaidaDeGeracao
+    texto_enviado: int | None
+    texto_reusado: int | None
+    texto_resposta: int | None
+
+
+async def solicitar_geracao(
+    configuracao: Configuracao,
+    *,
+    instrucoes: str,
+    entrada: list[dict[str, str]],
+) -> UsoDaGeracao:
+    """Pede um candidato no schema da geração. Não grava e não lê o banco."""
+
+    if not configuracao.openai_api_key:
+        raise ChaveDaOpenAIAusente()
+    if not configuracao.openai_model:
+        raise ModeloDaOpenAIAusente()
+    cliente = obter_cliente(configuracao)
+    try:
+        resposta = await cliente.responses.parse(
+            model=configuracao.openai_model,
+            instructions=instrucoes,
+            input=entrada,
+            text_format=SaidaDeGeracao,
+            store=False,
+            max_output_tokens=LIMITE_DE_SAIDA_DA_GERACAO,
+        )
+    except ErroDaOpenAI:
+        raise
+    except Exception as erro:
+        raise _classificar(erro) from None
+    uso = _uso(resposta)
+    if getattr(resposta, "status", None) not in (None, "completed"):
+        incompleta = RespostaDaOpenAIIncompleta()
+        incompleta.modelo = uso[0]
+        incompleta.texto_enviado = uso[1]
+        incompleta.texto_reusado = uso[2]
+        incompleta.texto_resposta = uso[3]
+        raise incompleta
+    parsed = getattr(resposta, "output_parsed", None)
+    if isinstance(parsed, SaidaDeGeracao):
+        saida = parsed
+    else:
+        try:
+            saida = SaidaDeGeracao.model_validate(parsed)
+        except Exception:
+            _registro.warning("objeto de geracao ausente")
+            raise RespostaDaOpenAIInesperada() from None
+    try:
+        ler_resposta_de_geracao(saida.model_dump_json())
+    except RespostaEstruturadaInvalida:
+        raise
+    except Exception:
+        raise RespostaDaOpenAIInesperada() from None
+    return UsoDaGeracao(
+        modelo=uso[0] or configuracao.openai_model,
+        saida=saida,
+        texto_enviado=uso[1],
+        texto_reusado=uso[2],
+        texto_resposta=uso[3],
+    )
+
+
+def _uso(resposta: object) -> tuple[str, int | None, int | None, int | None]:
+    modelo = getattr(resposta, "model", None)
+    nome = modelo if isinstance(modelo, str) and modelo.strip() else ""
+    usage = getattr(resposta, "usage", None)
+    if usage is None:
+        return nome, None, None, None
+    detalhes = getattr(usage, "input_tokens_details", None)
+    reusado = getattr(detalhes, "cached_tokens", None) if detalhes is not None else None
+    return (
+        nome,
+        _inteiro(getattr(usage, "input_tokens", None)),
+        _inteiro(reusado),
+        _inteiro(getattr(usage, "output_tokens", None)),
+    )
+
+
+def _inteiro(valor: object) -> int | None:
+    if isinstance(valor, bool) or not isinstance(valor, int):
+        return None
+    if valor < 0:
+        return None
+    return valor

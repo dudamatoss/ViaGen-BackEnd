@@ -1,0 +1,815 @@
+"""Geração de roteiro com sessão e cliente falsos. Não abre o banco nem a rede."""
+
+import asyncio
+import uuid
+from datetime import date, datetime, time, timezone
+from types import SimpleNamespace
+
+import httpx2
+import psycopg
+import pytest
+from fastapi.testclient import TestClient
+from openai import APIConnectionError, APITimeoutError, RateLimitError
+from pydantic import ValidationError
+from sqlalchemy.exc import IntegrityError, OperationalError
+
+from app.configuracao import Configuracao
+from app.erros import RecursoNaoEncontrado
+from app.ia.cliente import (
+    LIMITE_DE_SAIDA_DA_GERACAO,
+    esquecer_cliente,
+    solicitar_geracao,
+)
+from app.ia.contexto import (
+    ContextoDaViagem,
+    DestinoDoContexto,
+    LugarDoContexto,
+    ViagemDoContexto,
+)
+from app.ia.erros import (
+    LimiteDaOpenAIExcedido,
+    OpenAIIndisponivel,
+    PrazoDaOpenAIEsgotado,
+    RespostaDaOpenAIIncompleta,
+    RespostaDaOpenAIInesperada,
+)
+from app.ia.orquestrador import GeracaoDeRoteiroServico
+from app.ia.prompts.comum import INSTRUCOES_GERAIS
+from app.ia.prompts.saida import ParadaCandidata, RespostaEstruturadaInvalida, SaidaDeGeracao
+from app.ia.validacao import CandidatoRejeitado, lugar_da_parada, validar_candidato
+from app.main import criar_aplicacao
+from app.modelos.chamada_ia import ChamadaIA
+from app.modelos.dia_roteiro import DiaRoteiro
+from app.modelos.geracao import Geracao
+from app.modelos.parada import Parada
+from app.modelos.proposta import Proposta
+from app.repositorios.geracao import GeracaoRepository
+from app.repositorios.proposta import PropostaRepository
+from app.repositorios.viagem import ViagemRepository
+from app.rotas.assistente import obter_geracao_de_roteiro
+from app.servicos.usuario import UsuarioServico, obter_servico_de_usuario
+from app.tokens import criar_token_de_acesso
+from unittest.mock import AsyncMock
+
+from app.esquemas.usuario import UsuarioSaida
+
+_CONTA = uuid.UUID("6b9c1c2e-8f4a-4d1e-9a3b-1c2d3e4f5a6b")
+_OUTRA = uuid.UUID("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+_VIAGEM = uuid.UUID("11111111-2222-3333-4444-555555555555")
+_LUGAR = uuid.UUID("99999999-8888-7777-6666-555555555555")
+_ESTRANHO = uuid.UUID("12121212-3434-5656-7878-909090909090")
+_INICIO = date(2026, 12, 1)
+_SEGREDO = "d" * 32
+_INSTANTE = datetime(2026, 11, 4, 12, 0, tzinfo=timezone.utc)
+
+
+class _Memoria:
+    def __init__(self, falhar_no: int | None = None, erro: Exception | None = None) -> None:
+        self.geracoes: dict[uuid.UUID, Geracao] = {}
+        self.propostas: dict[uuid.UUID, Proposta] = {}
+        self.dias: list[DiaRoteiro] = []
+        self.paradas: list[Parada] = []
+        self.chamadas: list[ChamadaIA] = []
+        self.commits = 0
+        self.rollbacks = 0
+        self.falhar_no = falhar_no
+        self.erro = erro
+        self.posse = True
+        vigente = Proposta(
+            id=uuid.uuid4(),
+            id_da_viagem=_VIAGEM,
+            numero_da_proposta=1,
+            status_exibicao="aprovado",
+            atual=True,
+            data_inicio=_INICIO,
+            quantidade_de_dias=1,
+            data_criacao=_INSTANTE,
+        )
+        self.vigente = vigente
+        self.propostas[vigente.id] = vigente
+
+
+class _Sessao:
+    def __init__(self, memoria: _Memoria) -> None:
+        self.memoria = memoria
+        self.novos: list[object] = []
+
+    async def __aenter__(self) -> "_Sessao":
+        return self
+
+    async def __aexit__(self, exc_type, _exc, _tb) -> bool:
+        if exc_type is not None:
+            await self.rollback()
+        return False
+
+    def add(self, item: object) -> None:
+        self.novos.append(item)
+
+    async def flush(self) -> None:
+        for item in self.novos:
+            if getattr(item, "id", None) is None:
+                item.id = uuid.uuid4()
+
+    async def commit(self) -> None:
+        self.memoria.commits += 1
+        if self.memoria.falhar_no == self.memoria.commits:
+            raise self.memoria.erro or IntegrityError("insert", {}, Exception("falha"))
+        for item in self.novos:
+            if isinstance(item, Geracao):
+                self.memoria.geracoes[item.id] = item
+            elif isinstance(item, Proposta):
+                self.memoria.propostas[item.id] = item
+            elif isinstance(item, DiaRoteiro):
+                self.memoria.dias.append(item)
+            elif isinstance(item, Parada):
+                self.memoria.paradas.append(item)
+            elif isinstance(item, ChamadaIA):
+                self.memoria.chamadas.append(item)
+        self.novos.clear()
+
+    async def rollback(self) -> None:
+        self.memoria.rollbacks += 1
+        self.novos.clear()
+
+
+def _fabrica(memoria: _Memoria):
+    def abrir() -> _Sessao:
+        return _Sessao(memoria)
+
+    return abrir
+
+
+def _configuracao(**alteracoes) -> Configuracao:
+    dados = {
+        "viagen_ambiente": "local",
+        "viagen_banco_host": "localhost",
+        "viagen_banco_porta": 5432,
+        "viagen_banco_nome": "viagen",
+        "viagen_banco_usuario": "usuario_de_teste",
+        "viagen_banco_senha": "segredo-de-teste",
+        "viagen_jwt_segredo": _SEGREDO,
+        "viagen_jwt_minutos": 30,
+        "openai_api_key": "chave-de-teste",
+        "openai_model": "modelo-de-teste",
+        "openai_timeout": 30,
+    }
+    dados.update(alteracoes)
+    return Configuracao(_env_file=None, **dados)
+
+
+def _lugar() -> LugarDoContexto:
+    return LugarDoContexto(
+        id=_LUGAR,
+        nome_do_lugar="Mercado Modelo",
+        endereco_completo=None,
+        cidade="Salvador",
+        pais="Brasil",
+        sigla_do_pais="BR",
+        latitude=None,
+        longitude=None,
+    )
+
+
+def _contexto(*destinos: str) -> ContextoDaViagem:
+    nomes = destinos or ("Salvador",)
+    return ContextoDaViagem(
+        preferencias=None,
+        viagem=ViagemDoContexto(
+            id=_VIAGEM,
+            local_de_partida="Salvador",
+            lugar_de_partida=None,
+            quantidade_de_dias=1,
+            quantidade_de_viajantes=2,
+            data_de_inicio=_INICIO,
+            data_de_termino=_INICIO,
+            faixa_de_orcamento="nao_definido",
+            moeda="BRL",
+            atracoes="mercado",
+            observacoes=None,
+            resumo_do_roteiro=None,
+        ),
+        destinos=[
+            DestinoDoContexto(
+                id=uuid.uuid4(),
+                ordem_do_destino=ordem,
+                nome_destino=nome,
+                lugar=_lugar() if nome == "Salvador" else None,
+            )
+            for ordem, nome in enumerate(nomes, start=1)
+        ],
+        proposta=None,
+        ausencias=[],
+    )
+
+
+def _parada(**trocas) -> dict[str, object]:
+    parada = {
+        "ordem_no_dia": 1,
+        "nome_da_parada": "Mercado Modelo",
+        "cidade": "Salvador",
+        "pais": "Brasil",
+        "hora_de_inicio": "09:00:00",
+        "hora_de_fim": "11:00:00",
+        "comentario": None,
+        "deslocamento": None,
+    }
+    parada.update(trocas)
+    return parada
+
+
+def _saida(
+    paradas: list[dict[str, object]] | None = None,
+    **candidato,
+) -> SaidaDeGeracao:
+    corpo = {
+        "quantidade_de_dias": 1,
+        "quantidade_de_viajantes": 2,
+        "data_de_inicio": "2026-12-01",
+        "data_de_termino": "2026-12-01",
+        "moeda": "BRL",
+        "faixa_de_orcamento": "nao_definido",
+        "dias": [
+            {
+                "numero_do_dia": 1,
+                "data_dia": "2026-12-01",
+                "titulo_do_dia": "Centro",
+                "paradas": paradas if paradas is not None else [_parada()],
+            }
+        ],
+        "avisos": [],
+    }
+    corpo.update(candidato)
+    return SaidaDeGeracao.model_validate(
+        {
+            "texto": "Resumo para validação.",
+            "candidato": corpo,
+            "informacoes_ausentes": [],
+            "avisos": ["Confirme o horário no local."],
+        }
+    )
+
+
+def _uso(saida: SaidaDeGeracao | None = None):
+    from app.ia.cliente import UsoDaGeracao
+
+    return UsoDaGeracao(
+        modelo="modelo-de-teste",
+        saida=saida or _saida(),
+        texto_enviado=11,
+        texto_reusado=2,
+        texto_resposta=7,
+    )
+
+
+def _ligar(monkeypatch, memoria: _Memoria, contexto: ContextoDaViagem | None = None):
+    pedidos: list[tuple[uuid.UUID, uuid.UUID]] = []
+    chamadas: list[dict[str, object]] = []
+    recorte = _contexto() if contexto is None else contexto
+
+    async def montar(_self, id_do_solicitante, id_da_viagem):
+        pedidos.append((id_do_solicitante, id_da_viagem))
+        if id_do_solicitante != _CONTA:
+            raise RecursoNaoEncontrado()
+        return recorte
+
+    async def buscar(self, identificador, id_da_viagem):
+        geracao = self._sessao.memoria.geracoes.get(identificador)
+        if geracao is None or geracao.id_da_viagem != id_da_viagem:
+            return None
+        return geracao
+
+    async def listar(self, id_da_viagem, *, limite, deslocamento):
+        itens = [
+            proposta
+            for proposta in self._sessao.memoria.propostas.values()
+            if proposta.id_da_viagem == id_da_viagem
+        ]
+        itens.sort(key=lambda proposta: (proposta.numero_da_proposta, str(proposta.id)))
+        return itens[deslocamento : deslocamento + limite]
+
+    async def pertence(self, identificador, _id_do_usuario):
+        return self._sessao.memoria.posse and identificador == _VIAGEM
+
+    async def pedir(_configuracao, *, instrucoes, entrada):
+        chamadas.append({"instrucoes": instrucoes, "entrada": entrada})
+        return _uso()
+
+    monkeypatch.setattr("app.ia.orquestrador.ContextoServico.montar", montar)
+    monkeypatch.setattr(GeracaoRepository, "buscar_da_viagem", buscar)
+    monkeypatch.setattr(PropostaRepository, "listar", listar)
+    monkeypatch.setattr(ViagemRepository, "pertence_ao_usuario", pertence)
+    return pedidos, chamadas, pedir
+
+
+def _servico(memoria: _Memoria, pedir) -> GeracaoDeRoteiroServico:
+    return GeracaoDeRoteiroServico(_fabrica(memoria), _configuracao(), solicitar=pedir)
+
+
+def _gerar(servico: GeracaoDeRoteiroServico):
+    return asyncio.run(servico.gerar(_CONTA, _VIAGEM))
+
+
+def test_viagem_propria_grava_rascunho_e_preserva_a_vigente(monkeypatch):
+    memoria = _Memoria()
+    _pedidos, chamadas, pedir = _ligar(monkeypatch, memoria)
+
+    resultado = _gerar(_servico(memoria, pedir))
+
+    assert _pedidos == [(_CONTA, _VIAGEM)]
+    assert resultado.geracao.status_geracao == "concluida"
+    assert resultado.geracao.codigo_erro is None
+    assert resultado.proposta is not None
+    assert resultado.proposta.status_exibicao == "rascunho"
+    assert resultado.proposta.atual is False
+    assert resultado.proposta.numero_da_proposta == 2
+    assert resultado.proposta.id == resultado.geracao.id_proposta_gerada
+    assert memoria.vigente.atual is True
+    assert memoria.vigente.status_exibicao == "aprovado"
+    assert len(memoria.propostas) == 2
+    assert resultado.dias[0].data_dia == _INICIO
+    parada = resultado.dias[0].paradas[0]
+    assert parada.id_lugar == _LUGAR
+    assert parada.id_lugar != _ESTRANHO
+    assert parada.horario_visita == "ainda_nao_verificado"
+    assert resultado.texto == "Resumo para validação."
+    assert resultado.avisos == ["Confirme o horário no local."]
+    chamada = resultado.chamada
+    assert chamada is not None
+    assert chamada.motivo == "gerar_roteiro"
+    assert chamada.modelo == "modelo-de-teste"
+    assert chamada.resultado == "concluida"
+    assert chamada.texto_enviado_para_ia == 11
+    assert chamada.texto_reusado == 2
+    assert chamada.texto_resposta == 7
+    assert chamada.custo_dolar is None
+    assert chamada.codigo_erro is None
+    assert "Resumo para validação." not in (
+        str(chamada.texto_enviado_para_ia),
+        str(chamada.texto_resposta),
+        chamada.modelo,
+    )
+    assert memoria.commits == 2
+    assert "Salvador" in chamadas[0]["entrada"][0]["content"]
+    assert "Salvador" not in chamadas[0]["instrucoes"]
+    assert chamadas[0]["instrucoes"].startswith(INSTRUCOES_GERAIS)
+
+
+def test_viagem_de_outro_usuario_nao_chama_modelo(monkeypatch):
+    memoria = _Memoria()
+    _pedidos, chamadas, pedir = _ligar(monkeypatch, memoria)
+    servico = _servico(memoria, pedir)
+
+    with pytest.raises(RecursoNaoEncontrado):
+        asyncio.run(servico.gerar(_OUTRA, _VIAGEM))
+
+    assert chamadas == []
+    assert memoria.geracoes == {}
+    assert memoria.commits == 0
+    assert memoria.vigente.atual is True
+
+
+def test_contexto_sem_destino_nao_chama_modelo(monkeypatch):
+    memoria = _Memoria()
+    recorte = _contexto().model_copy(update={"destinos": []})
+    _pedidos, chamadas, pedir = _ligar(monkeypatch, memoria, recorte)
+
+    resultado = _gerar(_servico(memoria, pedir))
+
+    assert chamadas == []
+    assert resultado.geracao.status_geracao == "bloqueada"
+    assert resultado.geracao.codigo_erro == "contexto_insuficiente"
+    assert resultado.chamada is None
+    assert resultado.proposta is None
+    assert len(memoria.propostas) == 1
+
+
+def _recusar(monkeypatch, saida: SaidaDeGeracao, codigo: str) -> _Memoria:
+    memoria = _Memoria()
+    _pedidos, _chamadas, _pedir = _ligar(monkeypatch, memoria)
+
+    async def pedir(_configuracao, *, instrucoes, entrada):
+        return _uso(saida)
+
+    resultado = _gerar(_servico(memoria, pedir))
+    assert resultado.geracao.status_geracao == "bloqueada"
+    assert resultado.geracao.codigo_erro == codigo
+    assert resultado.proposta is None
+    assert resultado.chamada is not None
+    assert resultado.chamada.resultado == "recusada"
+    assert resultado.chamada.texto_enviado_para_ia == 11
+    assert len(memoria.propostas) == 1
+    assert memoria.vigente.atual is True
+    assert memoria.dias == []
+    assert memoria.paradas == []
+    return memoria
+
+
+def _saida_raiz(**raiz) -> SaidaDeGeracao:
+    saida = _saida()
+    return saida.model_copy(update=raiz)
+
+
+def test_ausencia_declarada_bloqueia(monkeypatch):
+    _recusar(monkeypatch, _saida_raiz(informacoes_ausentes=["datas"]), "resposta_incompleta")
+
+
+def test_dia_sem_parada_bloqueia(monkeypatch):
+    _recusar(monkeypatch, _saida(paradas=[]), "resposta_incompleta")
+
+
+def test_data_fora_da_viagem_bloqueia(monkeypatch):
+    saida = _saida()
+    dia = saida.candidato.dias[0].model_copy(update={"data_dia": date(2026, 12, 2)})
+    candidato = saida.candidato.model_copy(update={"dias": [dia]})
+    _recusar(
+        monkeypatch,
+        saida.model_copy(update={"candidato": candidato}),
+        "datas_divergentes",
+    )
+
+
+def test_horarios_sobrepostos_bloqueiam(monkeypatch):
+    saida = _saida(
+        paradas=[
+            _parada(),
+            _parada(ordem_no_dia=2, hora_de_inicio="10:00:00", hora_de_fim="12:00:00"),
+        ]
+    )
+    _recusar(monkeypatch, saida, "horarios_sobrepostos")
+
+
+def test_moeda_divergente_bloqueia(monkeypatch):
+    saida = _saida()
+    candidato = saida.candidato.model_copy(update={"moeda": "USD"})
+    _recusar(monkeypatch, saida.model_copy(update={"candidato": candidato}), "moeda_divergente")
+
+
+def test_forma_invalida_nao_grava_proposta(monkeypatch):
+    memoria = _Memoria()
+    _ligar(monkeypatch, memoria)
+
+    async def pedir(_configuracao, *, instrucoes, entrada):
+        raise RespostaEstruturadaInvalida()
+
+    resultado = _gerar(_servico(memoria, pedir))
+
+    assert resultado.geracao.status_geracao == "bloqueada"
+    assert resultado.geracao.codigo_erro == "resposta_invalida"
+    assert resultado.proposta is None
+    assert resultado.chamada is not None
+    assert resultado.chamada.resultado == "recusada"
+    assert memoria.vigente.atual is True
+
+
+@pytest.mark.parametrize(
+    ("erro", "codigo"),
+    [
+        (OpenAIIndisponivel(), "provedor_indisponivel"),
+        (PrazoDaOpenAIEsgotado(), "prazo_esgotado"),
+        (LimiteDaOpenAIExcedido(), "limite_excedido"),
+    ],
+)
+def test_falha_do_provedor_registra_chamada_sem_proposta(monkeypatch, erro, codigo):
+    memoria = _Memoria()
+    _ligar(monkeypatch, memoria)
+
+    async def pedir(_configuracao, *, instrucoes, entrada):
+        raise erro
+
+    resultado = _gerar(_servico(memoria, pedir))
+
+    assert resultado.geracao.status_geracao == "falhou"
+    assert resultado.geracao.codigo_erro == codigo
+    assert resultado.proposta is None
+    assert resultado.chamada is not None
+    assert resultado.chamada.resultado == "falhou"
+    assert resultado.chamada.codigo_erro == codigo
+    assert "chave-de-teste" not in str(erro)
+    assert len(memoria.propostas) == 1
+    assert memoria.vigente.atual is True
+
+
+def test_resposta_incompleta_do_provedor_fica_recusada(monkeypatch):
+    memoria = _Memoria()
+    _ligar(monkeypatch, memoria)
+    falha = RespostaDaOpenAIIncompleta()
+    falha.modelo = "modelo-de-teste"
+    falha.texto_enviado = 4
+    falha.texto_resposta = 1
+
+    async def pedir(_configuracao, *, instrucoes, entrada):
+        raise falha
+
+    resultado = _gerar(_servico(memoria, pedir))
+
+    assert resultado.geracao.status_geracao == "bloqueada"
+    assert resultado.geracao.codigo_erro == "resposta_incompleta"
+    assert resultado.chamada is not None
+    assert resultado.chamada.resultado == "recusada"
+    assert resultado.chamada.texto_enviado_para_ia == 4
+    assert resultado.proposta is None
+    assert memoria.vigente.atual is True
+
+
+@pytest.mark.parametrize("erro", [IntegrityError("insert", {}, Exception("falha")), OperationalError("insert", {}, Exception("falha"))])
+def test_falha_de_gravacao_desfaz_o_rascunho_e_mantem_a_vigente(monkeypatch, erro):
+    memoria = _Memoria(falhar_no=2, erro=erro)
+    _pedidos, _chamadas, pedir = _ligar(monkeypatch, memoria)
+
+    resultado = _gerar(_servico(memoria, pedir))
+
+    assert resultado.geracao.status_geracao == "falhou"
+    assert resultado.geracao.codigo_erro == "falha_de_gravacao"
+    assert resultado.geracao.id_proposta_gerada is None
+    assert resultado.proposta is None
+    assert resultado.chamada is not None
+    assert resultado.chamada.resultado == "concluida"
+    assert resultado.chamada.codigo_erro is None
+    assert resultado.chamada.texto_enviado_para_ia == 11
+    assert isinstance(resultado.chamada.texto_enviado_para_ia, int)
+    assert memoria.vigente.atual is True
+    assert list(memoria.propostas) == [memoria.vigente.id]
+    assert memoria.dias == []
+    assert memoria.paradas == []
+    assert memoria.rollbacks >= 1
+
+
+def test_perda_de_posse_na_gravacao_nao_cria_proposta(monkeypatch):
+    memoria = _Memoria()
+    _ligar(monkeypatch, memoria)
+
+    async def pedir(_configuracao, *, instrucoes, entrada):
+        memoria.posse = False
+        return _uso()
+
+    with pytest.raises(RecursoNaoEncontrado):
+        _gerar(_servico(memoria, pedir))
+
+    geracao = next(iter(memoria.geracoes.values()))
+    assert geracao.status_geracao == "falhou"
+    assert geracao.codigo_erro == "viagem_indisponivel"
+    assert geracao.id_proposta_gerada is None
+    assert list(memoria.propostas) == [memoria.vigente.id]
+    assert memoria.vigente.atual is True
+
+
+def test_validacao_aceita_horarios_encostados_e_rejeita_destino_extra():
+    contexto = _contexto()
+    encostado = _saida(
+        paradas=[
+            _parada(hora_de_fim="11:00:00"),
+            _parada(
+                ordem_no_dia=2,
+                nome_da_parada="Farol",
+                hora_de_inicio="11:00:00",
+                hora_de_fim="12:00:00",
+            ),
+        ]
+    )
+    validar_candidato(contexto, encostado)
+    extra = _saida(paradas=[_parada(cidade="Lisboa", pais="Portugal")])
+    with pytest.raises(CandidatoRejeitado) as falha:
+        validar_candidato(contexto, extra)
+    assert falha.value.codigo == "destino_extra"
+    assert "Lisboa" not in str(falha.value)
+
+
+def test_validacao_exige_cada_destino_e_nao_liga_lugar_ambiguo():
+    contexto = _contexto("Salvador", "Recife")
+    with pytest.raises(CandidatoRejeitado) as falha:
+        validar_candidato(contexto, _saida())
+    assert falha.value.codigo == "destino_ausente"
+    repetido = _lugar().model_copy(update={"id": _ESTRANHO})
+    ambiguo = contexto.model_copy(
+        update={
+            "destinos": [
+                contexto.destinos[0],
+                DestinoDoContexto(
+                    id=uuid.uuid4(),
+                    ordem_do_destino=2,
+                    nome_destino="Salvador",
+                    lugar=repetido,
+                ),
+            ]
+        }
+    )
+    assert lugar_da_parada(ambiguo, _saida().candidato.dias[0].paradas[0]) is None
+    assert lugar_da_parada(contexto, _saida().candidato.dias[0].paradas[0]) == _LUGAR
+
+
+def test_horario_invertido_nao_entra_no_contrato():
+    with pytest.raises(ValidationError):
+        ParadaCandidata(
+            ordem_no_dia=1,
+            nome_da_parada="Mercado Modelo",
+            cidade="Salvador",
+            pais="Brasil",
+            hora_de_inicio=time(12, 0),
+            hora_de_fim=time(9, 0),
+        )
+
+
+def test_cidade_sem_acento_cobre_o_destino():
+    contexto = _contexto()
+    destino = contexto.destinos[0].model_copy(update={"nome_destino": "São Salvador"})
+    lugar = _lugar().model_copy(update={"cidade": "São Salvador"})
+    recorte = contexto.model_copy(
+        update={"destinos": [destino.model_copy(update={"lugar": lugar})]}
+    )
+    validar_candidato(recorte, _saida(paradas=[_parada(cidade="Sao Salvador")]))
+
+
+class _ClienteDeGeracao:
+    def __init__(self) -> None:
+        self.responses = self
+        self.chamadas = []
+        self.erro = None
+        self.resposta = None
+
+    async def parse(self, **kwargs):
+        self.chamadas.append(kwargs)
+        if self.erro is not None:
+            raise self.erro
+        return self.resposta
+
+    async def close(self):
+        return None
+
+
+@pytest.fixture
+def _cliente_de_geracao(monkeypatch):
+    esquecer_cliente()
+    cliente = _ClienteDeGeracao()
+    monkeypatch.setattr("app.ia.cliente.obter_cliente", lambda _configuracao: cliente)
+    yield cliente
+    esquecer_cliente()
+
+
+def _resposta_parseada(status="completed", parsed=None, usage=True):
+    detalhes = SimpleNamespace(cached_tokens=2) if usage else None
+    return SimpleNamespace(
+        status=status,
+        model="modelo-de-teste",
+        output_parsed=parsed if parsed is not None else _saida(),
+        usage=SimpleNamespace(input_tokens=11, output_tokens=7, input_tokens_details=detalhes)
+        if usage
+        else None,
+    )
+
+
+def test_cliente_pede_schema_sem_guardar_e_separa_instrucoes(_cliente_de_geracao):
+    _cliente_de_geracao.resposta = _resposta_parseada()
+    uso = asyncio.run(
+        solicitar_geracao(
+            _configuracao(),
+            instrucoes="regras",
+            entrada=[{"role": "user", "content": "dados da viagem"}],
+        )
+    )
+
+    chamada = _cliente_de_geracao.chamadas[0]
+    assert chamada["model"] == "modelo-de-teste"
+    assert chamada["instructions"] == "regras"
+    assert chamada["input"] == [{"role": "user", "content": "dados da viagem"}]
+    assert chamada["store"] is False
+    assert chamada["text_format"] is SaidaDeGeracao
+    assert chamada["max_output_tokens"] == LIMITE_DE_SAIDA_DA_GERACAO
+    assert "timeout" not in chamada
+    assert uso.texto_enviado == 11
+    assert uso.texto_reusado == 2
+    assert uso.texto_resposta == 7
+    assert uso.saida.texto == "Resumo para validação."
+
+
+def test_cliente_trata_resposta_truncada(_cliente_de_geracao):
+    _cliente_de_geracao.resposta = _resposta_parseada(status="incomplete")
+
+    with pytest.raises(RespostaDaOpenAIIncompleta) as falha:
+        asyncio.run(
+            solicitar_geracao(
+                _configuracao(),
+                instrucoes="regras",
+                entrada=[{"role": "user", "content": "dados"}],
+            )
+        )
+
+    assert falha.value.texto_enviado == 11
+    assert "Resumo" not in str(falha.value)
+
+
+def test_cliente_rejeita_objeto_ausente_ou_invalido(_cliente_de_geracao):
+    _cliente_de_geracao.resposta = _resposta_parseada(parsed={"status_exibicao": "aprovado"})
+
+    with pytest.raises(RespostaDaOpenAIInesperada):
+        asyncio.run(
+            solicitar_geracao(
+                _configuracao(),
+                instrucoes="regras",
+                entrada=[{"role": "user", "content": "dados"}],
+            )
+        )
+
+
+@pytest.mark.parametrize(
+    ("erro", "esperado"),
+    [
+        (lambda: APITimeoutError(_pedido()), PrazoDaOpenAIEsgotado),
+        (lambda: RateLimitError("chave-de-teste", response=_resposta_http(429), body=None), LimiteDaOpenAIExcedido),
+        (lambda: APIConnectionError(message="chave-de-teste", request=_pedido()), OpenAIIndisponivel),
+    ],
+)
+def test_cliente_classifica_falhas_sem_vazar_a_chave(_cliente_de_geracao, erro, esperado):
+    _cliente_de_geracao.erro = erro()
+
+    with pytest.raises(esperado) as falha:
+        asyncio.run(
+            solicitar_geracao(
+                _configuracao(),
+                instrucoes="regras",
+                entrada=[{"role": "user", "content": "dados"}],
+            )
+        )
+
+    assert "chave-de-teste" not in str(falha.value)
+
+
+def _pedido():
+    return httpx2.Request("POST", "https://api.openai.com/v1/responses")
+
+
+def _resposta_http(status: int):
+    return httpx2.Response(status, request=_pedido(), headers={"x-request-id": "req-teste"})
+
+
+def _usuarios() -> AsyncMock:
+    servico = AsyncMock(spec=UsuarioServico)
+
+    async def conta_do_token(identificador: uuid.UUID) -> UsuarioSaida:
+        return UsuarioSaida(
+            id=identificador,
+            nome_completo="Pessoa de exemplo",
+            email="pessoa@exemplo.com",
+            telefone=None,
+            pais_onde_mora=None,
+            caminho_da_foto=None,
+            data_aceite_termos=_INSTANTE,
+            data_criacao=_INSTANTE,
+            data_atualizacao=_INSTANTE,
+        )
+
+    servico.buscar_autenticado.side_effect = conta_do_token
+    return servico
+
+
+def _http(monkeypatch, servico: GeracaoDeRoteiroServico) -> TestClient:
+    async def conexao_proibida(**_parametros):
+        raise AssertionError("o teste do endpoint não deve conectar ao banco")
+
+    monkeypatch.setattr(psycopg.AsyncConnection, "connect", conexao_proibida)
+    aplicacao = criar_aplicacao(_configuracao())
+    aplicacao.dependency_overrides[obter_servico_de_usuario] = lambda: _usuarios()
+    aplicacao.dependency_overrides[obter_geracao_de_roteiro] = lambda: servico
+    return TestClient(aplicacao)
+
+
+def test_endpoint_exige_token_e_usa_o_dono_do_token(monkeypatch):
+    memoria = _Memoria()
+    pedidos, _chamadas, pedir = _ligar(monkeypatch, memoria)
+    cliente = _http(monkeypatch, _servico(memoria, pedir))
+    caminho = f"/viagens/{_VIAGEM}/geracoes/roteiro"
+
+    sem_token = cliente.post(caminho, json={"id_do_solicitante": str(_OUTRA)})
+    assert sem_token.status_code == 401
+
+    resposta = cliente.post(
+        caminho,
+        headers={"Authorization": f"Bearer {criar_token_de_acesso(_CONTA, _configuracao())}"},
+        json={"id_do_solicitante": str(_OUTRA)},
+    )
+
+    assert resposta.status_code == 201
+    corpo = resposta.json()
+    assert corpo["proposta"]["status_exibicao"] == "rascunho"
+    assert corpo["proposta"]["atual"] is False
+    assert corpo["geracao"]["id_da_viagem"] == str(_VIAGEM)
+    assert pedidos == [(_CONTA, _VIAGEM)]
+    assert "chave-de-teste" not in resposta.text
+    documento = cliente.app.openapi()["paths"]["/viagens/{id_da_viagem}/geracoes/roteiro"]["post"]
+    assert "requestBody" not in documento
+    assert "401" in documento["responses"]
+    assert "404" in documento["responses"]
+
+
+def test_endpoint_esconde_viagem_de_outra_conta(monkeypatch):
+    memoria = _Memoria()
+    _pedidos, chamadas, pedir = _ligar(monkeypatch, memoria)
+    cliente = _http(monkeypatch, _servico(memoria, pedir))
+
+    resposta = cliente.post(
+        f"/viagens/{_VIAGEM}/geracoes/roteiro",
+        headers={"Authorization": f"Bearer {criar_token_de_acesso(_OUTRA, _configuracao())}"},
+    )
+
+    assert resposta.status_code == 404
+    assert chamadas == []
+    assert memoria.geracoes == {}
