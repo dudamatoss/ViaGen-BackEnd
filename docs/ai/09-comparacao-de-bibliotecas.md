@@ -39,7 +39,7 @@ Não é requisito da primeira versão: trocar de provedor, indexar documentos, v
 
 Quando a implementação for autorizada, o conjunto inicial é:
 
-- Python 3.12, decidido em E1. O SDK `openai` pede 3.9 ou superior. O FastAPI e o psycopg atuais pedem 3.10 ou superior
+- Python 3.12, decidido em E1. O SDK `openai` 3.45.0, consultado em 4 de novembro de 2026, pede Python 3.10 ou superior. O texto de 19 de outubro citava 3.9. O FastAPI e o psycopg atuais pedem 3.10 ou superior
 - `openai`
 - Pydantic, também exigido pelo FastAPI
 - FastAPI, quando houver API
@@ -48,4 +48,4 @@ Quando a implementação for autorizada, o conjunto inicial é:
 
 Fora desse conjunto até nova decisão: `langchain`, `langgraph`, `langgraph-checkpoint-postgres`, Agents SDK, cliente Google legado, framework de vetor e LangSmith.
 
-FastAPI, Uvicorn e o driver psycopg 3 foram instalados na preparação do ambiente, pela decisão E1 e E2. O SQLAlchemy 2.1.6 entrou depois, pela decisão E3, só como infraestrutura de persistência. `openai`, `httpx` como cliente de mapas, LangChain, LangGraph e o Agents SDK continuam fora até decisão própria.
+FastAPI, Uvicorn e o driver psycopg 3 foram instalados na preparação do ambiente, pela decisão E1 e E2. O SQLAlchemy 2.1.6 entrou depois, pela decisão E3, só como infraestrutura de persistência. Em 4 de novembro de 2026, a etapa 107 instalou `openai` 3.45.0 para o cliente de verificação. O pacote passou a depender de `httpx2`, não do `httpx` citado em 19 de outubro. `httpx` como cliente de mapas, LangChain, LangGraph e o Agents SDK continuam fora.

@@ -21,7 +21,7 @@ Antes de alterar o esquema, leia o dicionário e as decisões. Não acrescente t
 
 ## Ambiente
 
-Python 3.12 e o driver psycopg 3 estão aceitos em E1 e E2 de `docs/ai/10-decisoes-arquiteturais.md`. A infraestrutura assíncrona do SQLAlchemy está aceita em E3. A forma de migração continua em aberto. Não instalar `openai`, LangChain, LangGraph nem Agents SDK nesta fase.
+Python 3.12 e o driver psycopg 3 estão aceitos em E1 e E2 de `docs/ai/10-decisoes-arquiteturais.md`. A infraestrutura assíncrona do SQLAlchemy está aceita em E3. A forma de migração continua em aberto. O SDK `openai` 3.45.0 está instalado só para o cliente em `app/ia/`. Não instalar LangChain, LangGraph nem Agents SDK. Não acrescentar geração, assistente nem chamada de produto sem decisão aprovada.
 
 ## Fora desta fase até autorização explícita
 

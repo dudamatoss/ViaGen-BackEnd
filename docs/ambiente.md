@@ -15,6 +15,7 @@ Preparado em 21 de outubro de 2026. A aplicação está em `app/main.py`. A infr
 | pydantic-settings | 2.16.1 | Leitura e validação das variáveis de ambiente |
 | PyJWT | 2.15.1 | Assinatura e leitura do token de acesso |
 | pwdlib | 0.3.1, extra `argon2` | Hash Argon2 da senha. O extra instalou o argon2-cffi 25.1.0 |
+| openai | 3.45.0 | Cliente oficial da OpenAI. A etapa de 4 de novembro de 2026 autoriza só a verificação. A instalação trouxe o httpx2 2.16.0 |
 
 A justificativa está em E1, E2 e E3 de [ai/10-decisoes-arquiteturais.md](ai/10-decisoes-arquiteturais.md).
 
@@ -38,6 +39,8 @@ Os nomes das variáveis estão em `.env.example`, com valores fictícios. Copie 
 Não há senha do banco neste repositório. A conexão local atual do PostgreSQL não foi alterada.
 
 O token de acesso usa `VIAGEN_JWT_SEGREDO`, `VIAGEN_JWT_ALGORITMO` e `VIAGEN_JWT_MINUTOS`. O algoritmo aceito é `HS256`. O prazo padrão é 30 minutos, no máximo 1440. Em `local`, o segredo pode ficar vazio e a aplicação sobe, mas nenhum token é assinado. Fora de `local`, o segredo é obrigatório e precisa ter pelo menos 32 caracteres. O arquivo de exemplo deixa esse valor vazio.
+
+A OpenAI usa `OPENAI_API_KEY`, `OPENAI_MODEL` e `OPENAI_TIMEOUT`. A chave e o modelo nascem vazios. Sem eles, a aplicação sobe e a verificação em `python -m app.ia.verificar` informa a falha, sem chamar a API quando a chave ou o modelo faltam. O prazo padrão é 30 segundos, aceito de 1 a 600. O exemplo versionado não traz chave. O uso do cliente está em [ai/13-arquitetura-de-integracao.md](ai/13-arquitetura-de-integracao.md).
 
 ## Conexão
 
@@ -85,5 +88,5 @@ O próximo passo, depois de aprovação, é o primeiro modelo de entidade. Esta 
 - Não criou modelo de usuário, viagem ou roteiro.
 - Não criou migração. A ferramenta de migração continua em aberto.
 - Não chamou `Base.metadata.create_all()`.
-- Não instalou `openai`, LangChain, LangGraph nem Agents SDK.
+- Instalou `openai` 3.45.0 só para o cliente de verificação. Não instalou LangChain, LangGraph nem Agents SDK.
 - Não instalou o extra `pool` do psycopg.

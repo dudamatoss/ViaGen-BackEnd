@@ -4,7 +4,7 @@ Esta pasta é a fonte persistente sobre inteligência artificial do backend ViaG
 
 Data da pesquisa: **19 de outubro de 2026**.
 
-Nada nesta pasta está aprovado para implementação, exceto quando uma decisão for marcada explicitamente como **aprovada**. O estado atual das decisões está em [10-decisoes-arquiteturais.md](10-decisoes-arquiteturais.md).
+Nada nesta pasta está aprovado para implementação, exceto quando uma decisão for marcada explicitamente como **aprovada**. O estado atual das decisões está em [10-decisoes-arquiteturais.md](10-decisoes-arquiteturais.md). O cliente de verificação instalado em 4 de novembro de 2026 não muda esse status.
 
 ## Como usar
 
@@ -31,8 +31,8 @@ Nada nesta pasta está aprovado para implementação, exceto quando uma decisão
 | [10-decisoes-arquiteturais.md](10-decisoes-arquiteturais.md) | Recomendações e o que ainda precisa de aprovação |
 | [11-referencias-oficiais.md](11-referencias-oficiais.md) | Páginas oficiais consultadas |
 | [12-questoes-em-aberto.md](12-questoes-em-aberto.md) | Pendências que bloqueiam a implementação |
-| [13-arquitetura-de-integracao.md](13-arquitetura-de-integracao.md) | Plano de encaixe da OpenAI no backend atual, sem implementação |
+| [13-arquitetura-de-integracao.md](13-arquitetura-de-integracao.md) | Plano de encaixe da OpenAI e a infraestrutura do cliente |
 
 ## Fora de escopo desta base
 
-Esta documentação não autoriza endpoints, tabelas de negócio, alterações de banco, mudanças no frontend nem instalação de bibliotecas de IA. O ambiente Python, o FastAPI, o Uvicorn e o psycopg 3 estão aceitos em E1 e E2 de [10-decisoes-arquiteturais.md](10-decisoes-arquiteturais.md). A infraestrutura do SQLAlchemy está aceita em E3. O restante depende de uma tarefa posterior e de aprovação explícita.
+Esta documentação não autoriza endpoints, tabelas de negócio, alterações de banco nem mudanças no frontend. O ambiente Python, o FastAPI, o Uvicorn e o psycopg 3 estão aceitos em E1 e E2 de [10-decisoes-arquiteturais.md](10-decisoes-arquiteturais.md). A infraestrutura do SQLAlchemy está aceita em E3. O SDK `openai` 3.45.0 entrou só com o cliente de verificação. LangChain, LangGraph, Agents SDK e o cliente de mapas continuam de fora.

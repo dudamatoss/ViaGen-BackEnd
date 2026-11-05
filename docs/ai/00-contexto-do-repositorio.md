@@ -2,7 +2,7 @@
 
 Data da inspeção: 19 de outubro de 2026.
 
-Atualização de 4 de novembro de 2026: o backend descrito na seção seguinte já existe. A inspeção de 19 de outubro permanece como registro daquela data. O plano de integração, sem chamada a modelo, está em [13-arquitetura-de-integracao.md](13-arquitetura-de-integracao.md).
+Atualização de 4 de novembro de 2026: o backend descrito na seção seguinte já existe. A inspeção de 19 de outubro permanece como registro daquela data. O plano de integração está em [13-arquitetura-de-integracao.md](13-arquitetura-de-integracao.md). Na mesma data, o cliente de verificação da OpenAI passou a existir em `app/ia/`. Geração, assistente e chamada real continuam fora.
 
 ## Backend
 

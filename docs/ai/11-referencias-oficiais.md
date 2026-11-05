@@ -1,6 +1,8 @@
 # Referências oficiais
 
-Consulta em 19 de outubro de 2026. As páginas foram lidas para esta base. Onde a página é longa, o arquivo de estudo indica qual trecho sustenta a afirmação. Não houve chamada às APIs nem instalação dos pacotes.
+Consulta em 19 de outubro de 2026. As páginas foram lidas para esta base. Onde a página é longa, o arquivo de estudo indica qual trecho sustenta a afirmação. Não houve chamada às APIs nessa data.
+
+Consulta complementar em 4 de novembro de 2026, só para o cliente: o pacote `openai` 3.45.0 no PyPI exige Python `>=3.10` e declara dependência de `httpx2`. A referência Python descreve a Responses API como primária, o prazo padrão de 10 minutos, `APITimeoutError`, `AuthenticationError` no 401, `RateLimitError` no 429, `InternalServerError` a partir do 500 e `APIConnectionError` quando não há resposta. O cliente instalado usa essa leitura. Não houve chamada real à API.
 
 Preços, identificadores de modelo e SKUs mudam. Antes de implementar, reler as páginas de modelos, preços, reasoning e campos da Places API.
 

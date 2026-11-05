@@ -6,10 +6,13 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 ALGORITMO_JWT = "HS256"
 MINUTOS_JWT = 30
 TAMANHO_MINIMO_DO_SEGREDO_JWT = 32
+PRAZO_PADRAO_OPENAI = 30.0
+PRAZO_MINIMO_OPENAI = 1.0
+PRAZO_MAXIMO_OPENAI = 600.0
 
 
 class Configuracao(BaseSettings):
-    """Parâmetros da conexão e do token. Cada ambiente define os seus por variável."""
+    """Parâmetros da conexão, do token e da OpenAI. Cada ambiente define os seus."""
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -27,6 +30,9 @@ class Configuracao(BaseSettings):
     viagen_jwt_segredo: str = Field(default="", repr=False)
     viagen_jwt_algoritmo: str = ALGORITMO_JWT
     viagen_jwt_minutos: int = MINUTOS_JWT
+    openai_api_key: str = Field(default="", repr=False)
+    openai_model: str = ""
+    openai_timeout: float = PRAZO_PADRAO_OPENAI
 
     @field_validator("viagen_banco_host", "viagen_banco_nome", "viagen_banco_usuario")
     @classmethod
@@ -56,6 +62,18 @@ class Configuracao(BaseSettings):
         if not 1 <= valor <= 1440:
             raise ValueError("expiração jwt fora do limite")
         return valor
+
+    @field_validator("openai_api_key", "openai_model")
+    @classmethod
+    def texto_opcional(cls, valor: str) -> str:
+        return valor.strip()
+
+    @field_validator("openai_timeout")
+    @classmethod
+    def prazo_da_openai_valido(cls, valor: float) -> float:
+        if not PRAZO_MINIMO_OPENAI <= valor <= PRAZO_MAXIMO_OPENAI:
+            raise ValueError("prazo da openai fora do limite")
+        return float(valor)
 
     @model_validator(mode="after")
     def segredo_jwt_aceitavel(self) -> "Configuracao":

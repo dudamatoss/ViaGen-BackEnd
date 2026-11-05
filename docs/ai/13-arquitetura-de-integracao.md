@@ -2,7 +2,9 @@
 
 Data do plano: **4 de novembro de 2026**.
 
-Este documento descreve como a integração com a OpenAI deve se encaixar no backend que já existe. Ele não aprova decisão, não instala biblioteca e não cria endpoint, tabela nem cliente. As decisões D1 a D18 continuam **recomendadas**, **adiadas** ou **rejeitadas para a primeira versão** em [10-decisoes-arquiteturais.md](10-decisoes-arquiteturais.md). As pendências de [12-questoes-em-aberto.md](12-questoes-em-aberto.md) continuam abertas.
+Este documento descreve como a integração com a OpenAI deve se encaixar no backend que já existe. Ele não aprova as decisões D1 a D18 e não cria endpoint, tabela, geração nem assistente. As decisões D1 a D18 continuam **recomendadas**, **adiadas** ou **rejeitadas para a primeira versão** em [10-decisoes-arquiteturais.md](10-decisoes-arquiteturais.md). As pendências de [12-questoes-em-aberto.md](12-questoes-em-aberto.md) continuam abertas.
+
+Em 4 de novembro de 2026, a etapa 107 acrescentou só a infraestrutura do cliente. Ela está na última seção. O diagrama abaixo continua descrevendo o encaixe futuro da geração, da conversa e da alteração.
 
 Os estudos de geração, assistente, mapas, segurança e bibliotecas permanecem a fonte do desenho funcional: [05-geracao-e-validacao-de-roteiros.md](05-geracao-e-validacao-de-roteiros.md), [06-assistente-contexto-historico-ferramentas.md](06-assistente-contexto-historico-ferramentas.md), [07-integracao-fastapi-postgresql-google-maps.md](07-integracao-fastapi-postgresql-google-maps.md), [08-seguranca-privacidade-testes-observabilidade-custos.md](08-seguranca-privacidade-testes-observabilidade-custos.md) e [09-comparacao-de-bibliotecas.md](09-comparacao-de-bibliotecas.md).
 
@@ -45,11 +47,11 @@ O modelo não recebe sessão de banco, repositório nem permissão de escrita. F
 
 ### Cliente da OpenAI
 
-Um módulo fino, ainda não criado, concentra a chamada assíncrona, o identificador do modelo, o esforço, o schema estrito e a leitura de uso de tokens. Ele devolve o candidato ou uma falha classificada: indisponibilidade, recusa, schema inválido, prazo estourado. Não escolhe o que gravar e não conhece viagem.
+`app/ia/cliente.py` guarda um `AsyncOpenAI` do processo e expõe a verificação de comunicação. Ainda não escolhe esforço, não pede schema estrito e não lê uso de tokens. Não escolhe o que gravar e não conhece viagem.
 
-A chave entra por `Configuracao`, no mesmo padrão de `viagen_jwt_segredo`: variável de ambiente, `repr=False`, ausente no ambiente local de teste e obrigatória fora dele quando a integração for autorizada. O nome previsto segue o estudo: a chave não aparece em documento, teste nem exemplo. `app/configuracao.py` hoje não tem campo de provedor.
+A chave entra por `Configuracao`, no mesmo padrão de `viagen_jwt_segredo`: variável `OPENAI_API_KEY`, `repr=False`, sem valor no exemplo versionado. A ausência da chave não impede a subida da aplicação, em nenhum ambiente. Quem chamar a verificação recebe a falha de chave ausente. Tornar a chave obrigatória fora de `local` continua sem decisão.
 
-Identificadores, esforço e preços do recorte de 19 de outubro de 2026, em [04-selecao-dinamica-de-modelos.md](04-selecao-dinamica-de-modelos.md), precisam ser relidos na documentação oficial antes de virarem constante. Esta etapa não os fixa.
+`OPENAI_MODEL` também fica vazio até o ambiente defini-lo. O código não grava identificador de 19 de outubro de 2026. Esforço e preço continuam fora desta infraestrutura.
 
 ### Orquestrador
 
@@ -201,28 +203,88 @@ A sessão do pedido hoje dura a requisição inteira, com `NullPool`. Uma chamad
 
 ## 10. Estrutura de diretórios sugerida
 
-Os arquivos abaixo são a organização proposta para a etapa que for autorizada a implementar. Eles não existem agora.
-
 ```text
-app/ia/cliente.py              chamada assíncrona, sem regra de viagem
-app/ia/contexto.py             recorte mínimo a partir dos objetos já autorizados
-app/ia/candidato.py            schema Pydantic do roteiro candidato, sem tabela
-app/ia/validacao.py            camadas determinísticas e, depois, o encaixe de mapas
-app/ia/orquestrador.py         gerar, conversar e alterar, chamando os serviços atuais
+app/ia/cliente.py              existe: cliente e verificação, sem regra de viagem
+app/ia/erros.py                existe: falhas classificadas, sem detalhe do provedor
+app/ia/verificar.py            existe: execução manual, fora da suíte
+app/ia/contexto.py             ainda não criado
+app/ia/candidato.py            ainda não criado
+app/ia/validacao.py            ainda não criado
+app/ia/orquestrador.py         ainda não criado
 app/servicos/                  posse, integridade e gravação, como já estão
 app/rotas/                     borda HTTP, quando o endpoint for autorizado
 docs/ai/                       estudos, decisões e este plano
 ```
 
-Instruções ao modelo ficam em módulo próprio dentro de `app/ia/` somente quando o texto for aprovado. Esta etapa não grava prompt.
+Instruções ao modelo ficam em módulo próprio dentro de `app/ia/` somente quando o texto for aprovado. A verificação usa uma frase fixa no cliente. Ela não é o prompt do produto.
 
-Fora desse conjunto, até decisão nova: LangChain, LangGraph, Agents SDK, banco vetorial e cliente de mapas além do que D4 e [09-comparacao-de-bibliotecas.md](09-comparacao-de-bibliotecas.md) deixarem entrar. O conjunto mínimo recomendado, ainda não instalado, é o SDK `openai` e, para mapas, `httpx`.
+Fora desse conjunto, até decisão nova: LangChain, LangGraph, Agents SDK, banco vetorial e cliente de mapas. O SDK `openai` 3.45.0 está instalado. `httpx` para mapas continua de fora. O SDK atual traz `httpx2` como dependência própria; isso não autoriza Places nem Routes.
+
+## Infraestrutura do cliente
+
+Data: **4 de novembro de 2026**. Fonte do SDK: a página do pacote `openai` 3.45.0 e a referência Python da OpenAI, lidas nessa data. O pacote exige Python `>=3.10`. O projeto permanece em 3.12.
+
+### Dependência
+
+`requirements.txt` fixa `openai==3.45.0`. A instalação puxa `httpx2` 2.16.0, `httpcore2` 2.16.0, `jiter` 0.18.0, `sniffio` e `truststore`. O `httpx` 0.28.1 dos testes permanece. Não há extra de voz, tempo real nem nuvem.
+
+### Variáveis
+
+| Variável | Campo | Padrão | Efeito |
+| --- | --- | --- | --- |
+| `OPENAI_API_KEY` | `openai_api_key` | vazio | Sem chave, a aplicação sobe e a verificação falha antes de criar o cliente |
+| `OPENAI_MODEL` | `openai_model` | vazio | Sem modelo, a verificação não chama a API |
+| `OPENAI_TIMEOUT` | `openai_timeout` | 30 | Segundos de uma tentativa. Fora de 1 a 600, a configuração é recusada |
+
+A chave usa `repr=False`. O exemplo versionado deixa a chave vazia.
+
+### Cliente
+
+`obter_cliente` cria um `AsyncOpenAI` com a chave, o prazo e `max_retries=0`. O zero impede que o prazo configurado seja repetido pelas duas novas tentativas que o SDK faria por padrão. A mesma chave e o mesmo prazo reutilizam o objeto. Outra chave ou outro prazo fecha o anterior e cria outro. `esquecer_cliente` descarta o guardado.
+
+`verificar_comunicacao` é a única chamada. Ela usa a Responses API, pede `store` falso e limita a saída a 16 tokens. Não lê banco, não grava geração e não recebe dado de usuário. Não há rota HTTP para ela.
+
+### Erros
+
+As classes estão em `app/ia/erros.py`. A mensagem é fixa. O log registra o tipo da exceção do SDK, o status e o identificador do pedido, quando existem. Não registra a chave, o corpo enviado nem o corpo recebido.
+
+| Situação | Classe |
+| --- | --- |
+| Chave vazia | `ChaveDaOpenAIAusente` |
+| Modelo vazio | `ModeloDaOpenAIAusente` |
+| HTTP 401 ou 403 | `CredenciaisDaOpenAIInvalidas` |
+| Prazo estourado | `PrazoDaOpenAIEsgotado` |
+| HTTP 429 | `LimiteDaOpenAIExcedido` |
+| Sem conexão ou HTTP 500 ou acima | `OpenAIIndisponivel` |
+| Outro status, exceção ou texto vazio | `RespostaDaOpenAIInesperada` |
+
+Se uma dessas falhas escapar até o FastAPI, o tratador responde `503` com o código `integracao_indisponivel` e a frase da classe. Nenhuma rota publicada levanta essa falha nesta etapa.
+
+### Testes
+
+Os testes de configuração e do cliente usam mock. Nenhum deles abre rede.
+
+```bash
+source .venv/bin/activate
+python -m pytest tests/test_configuracao.py tests/test_ia_cliente.py
+```
+
+### Validação real
+
+Este passo gasta crédito e fica fora da suíte. Com `OPENAI_API_KEY` e `OPENAI_MODEL` no `.env` local:
+
+```bash
+source .venv/bin/activate
+python -m app.ia.verificar
+```
+
+A saída é `comunicação confirmada` ou uma das frases seguras. O comando não imprime a chave nem o texto devolvido pelo modelo.
 
 ## Decisões que dependem de aprovação
 
-Continua sem aceite explícito, e portanto sem código:
+A etapa 107 autorizou a infraestrutura acima. Ela não muda o status das decisões. Continua sem aceite explícito, e portanto sem o fluxo de produto:
 
-- D1 a D8, inclusive Responses API, seleção por regras, candidato separado, mapas, histórico na aplicação, pipeline Python, dados mínimos e teto de custo.
+- D1 a D8 continuam sem status **aprovada**. A verificação já usa a Responses API porque ela é a API primária do SDK 3.45.0. Seleção por regras, candidato separado, mapas, histórico na aplicação, pipeline, dados mínimos e teto de custo continuam sem código.
 - D9 a D14, adiadas: LangGraph, Agents SDK, RAG, fila durável, tracing externo e otimização de ordem.
 - D15 a D18, rejeitadas para a primeira versão.
 - As questões 1 a 23 e 26, 28 e 29 de [12-questoes-em-aberto.md](12-questoes-em-aberto.md). Em especial: o contrato que o frontend exibe, se a geração termina na requisição, o teto de custo, a chave e o modo do Google, a retenção na OpenAI e o tamanho do histórico.
