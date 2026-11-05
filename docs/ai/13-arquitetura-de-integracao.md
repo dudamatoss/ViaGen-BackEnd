@@ -501,6 +501,38 @@ A questão 26 continua aberta para o tamanho da janela. A questão 4 continua ab
 
 A suíte usa cliente falso. Não chama a OpenAI.
 
+## Execução da alteração ainda bloqueada
+
+Data: **4 de novembro de 2026**. A etapa 113 pediu a execução controlada do plano. Ela não foi codificada. O esquema de 21 de outubro de 2026 não guarda uma confirmação de uso único, então não há como executar com a integridade pedida. `db/esquema.sql` permanece com as 16 tabelas.
+
+O plano validado existe só na resposta HTTP e no resumo acrescentado à fala. `referencia_de_confirmacao` é um texto como `adicionar_parada:2:2`. Ele não identifica o usuário, a proposta nem o conteúdo completo da operação. `mensagens.texto_da_mensagem` é a fala exibida, por DB-07. `chamadas_ia` guarda contagem de tokens, não o corpo. `geracoes` não tem coluna para a operação nem para o estado do roteiro, e `id_proposta_gerada` é único por proposta. `avisos_roteiro` registra achado de validação, com `conferencia` e `decisao` fechados. `propostas`, `dias_roteiro` e `paradas` não têm coluna de versão: a proposta só tem `data_criacao`. DB-06 recusa JSONB de negócio, então o plano não cabe numa coluna JSON.
+
+Um token assinado, sem linha no banco, também não basta. Ele prova o conteúdo na hora da assinatura. Se a viagem voltar ao mesmo estado, o mesmo token aplicaria a operação de novo. A reexecução pedida nesta etapa exige uma linha que passe de pendente a executada uma única vez, na mesma transação da escrita do roteiro.
+
+A operação `adaptar_preferencias` continua fora da execução. O candidato é conferido e descartado. Guardá-lo seria o roteiro inteiro em JSON, recusado em DB-03 e DB-06. Ajustar título ou outra informação solta do dia também não entra: o plano da etapa 112 não tem essa operação.
+
+Enquanto a tabela não for aprovada, `POST /viagens/{id_da_viagem}/assistente` continua só interpretando. “sim”, “pode fazer” e “confirmo” não escolhem operação e não gravam parada. Não há endpoint de execução. Um booleano de confirmação não seria aceito.
+
+### O que a tabela precisa guardar
+
+A proposta abaixo espera aprovação. Ela não está em `db/esquema.sql`.
+
+Uma linha por plano validado, no momento em que o assistente o apresenta. O cliente devolveria só o `id` dessa linha, no caminho da própria viagem. O servidor leria a operação da linha, não do corpo. A execução trancaria a linha, recusaria outra conta, outra viagem, proposta que deixou de ser a vigente, prazo vencido e estado diferente. A escrita do roteiro e a mudança para `executada` seriam o mesmo `commit`. Falha desfaz os dois. A segunda chamada encontra a linha já executada e não grava de novo.
+
+| Coluna | Papel |
+| --- | --- |
+| `id` | Identificador que o cliente devolve. Sozinho não autoriza a escrita |
+| `id_do_usuario`, `id_da_viagem`, `id_proposta` | Dono, viagem e proposta vigente no momento do plano |
+| `id_geracao` | Turno que apresentou o plano. Opcional |
+| `situacao` | `pendente`, `executada` ou `expirada` |
+| Campos da operação | Tipo e dados já resolvidos, em colunas, no formato de `OperacaoPlanejada`. Sem JSON |
+| `estado` | Resumo curto do roteiro na hora do plano, para recusar proposta desatualizada |
+| `data_criacao`, `data_expiracao`, `data_execucao` | Apresentação, prazo e execução. O prazo ainda não está decidido |
+
+A questão 30 registra essa decisão. O prazo de expiração também.
+
+Quando a execução existir, ela reutiliza as regras já aplicadas nos serviços de parada e dia. Em particular: a data do dia continua `data_inicio + numero_do_dia - 1`; a ordem é única no dia; horários do mesmo dia não se cruzam; o lugar só é ligado se já existir no catálogo; `horario_visita` permanece `ainda_nao_verificado`. Trajeto que deixe de ligar a ordem `n` à ordem `n + 1` do mesmo dia sai na mesma transação. Trajeto novo não é criado, porque a medição depende de mapa e o padrão de `trajetos.servico` é `rotas_do_google`.
+
 ## Serviço de contexto
 
 Data: **4 de novembro de 2026**. O serviço está em `app/ia/contexto.py`. Não há rota, cache nem chamada à OpenAI. Este serviço não monta prompt. Quem monta o texto a partir do objeto devolvido é `app/ia/prompts/`.

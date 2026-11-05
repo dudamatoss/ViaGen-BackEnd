@@ -48,3 +48,4 @@ Estas questões bloqueiam implementação, modelagem de banco e instalação de 
 27. O remoto `https://github.com/dudamatoss/ViaGen-BackEnd.git` pode ter conteúdo que o fetch local não leu. Se tiver, esta base precisa ser reconciliada antes de qualquer outro arquivo entrar no repositório.
 28. Nenhum exemplo de schema foi executado contra a API. A compatibilidade do schema final com o modo estrito precisa de um teste quando houver chave e autorização para gastar crédito.
 29. Não houve medição de latência nem de custo de um roteiro real.
+30. A execução de uma alteração interpretada pode ganhar uma tabela de confirmação de uso único, com o plano em colunas e um prazo de expiração? Em 4 de novembro de 2026 as 16 tabelas não cobrem esse registro. A etapa 113 não criou a tabela nem o endpoint. O desenho proposto está em [13-arquitetura-de-integracao.md](13-arquitetura-de-integracao.md).

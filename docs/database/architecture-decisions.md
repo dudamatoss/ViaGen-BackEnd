@@ -74,5 +74,6 @@ O pedido não copia estilo e acomodação. A leitura da geração junta as duas 
 6. Qual meio de transporte padrão gravar em `transporte`?
 7. Logs de custo sobrevivem anonimizados à exclusão da conta? Hoje a cascata os apaga junto com o pedido.
 8. O PDF `Proposta_PDS_Eduarda (3).pdf` pode conter requisitos que este modelo não viu.
+9. A execução de uma alteração do assistente precisa de uma linha de confirmação de uso único? Em 4 de novembro de 2026 a etapa 113 parou porque as 16 tabelas não guardam o plano aprovado, o estado do roteiro nem a passagem de pendente para executada. A descrição está em [ai/13-arquitetura-de-integracao.md](../ai/13-arquitetura-de-integracao.md). Não há tabela nova enquanto esta pendência não for decidida.
 
 O esquema em `db/esquema.sql` executa este desenho, inclusive as premissas das pendências. Uma resposta diferente a uma pendência exige decisão nova antes de alterar tabelas.
