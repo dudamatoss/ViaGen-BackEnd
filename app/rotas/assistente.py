@@ -231,6 +231,8 @@ async def conversar_com_assistente(
 ) -> TurnoDoAssistenteSaida:
     """Responde o turno da viagem do token. Não altera o roteiro.
 
+    Se o modelo pedir pesquisa, deslocamento ou ordem, o texto publicado é o
+    da leitura verificada. Essa leitura não grava lugar, parada nem trajeto.
     O histórico já publicado continua em `GET` da conversa e das mensagens.
     """
 
@@ -251,7 +253,8 @@ async def gerar_roteiro(
 ) -> GeracaoDeRoteiroSaida:
     """Pede um candidato à IA e grava rascunho só depois da validação.
 
-    Não recebe corpo. O dono é o token. A proposta vigente não é substituída.
+    Não recebe corpo e não consulta o Google. O dono é o token.
+    A proposta vigente não é substituída.
     """
 
     return await servico.gerar(usuario.id, id_da_viagem)

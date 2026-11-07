@@ -69,8 +69,9 @@ Identificador no caminho usa `Identificador`. Corpo de criação usa a classe `C
 | Criação | `POST` | 201 | schema de saída |
 | Alteração parcial | `PATCH` | 200 | schema de saída |
 | Exclusão | `DELETE` | 204 | vazio |
+| Substituição de um conjunto | `PUT` | 200 | schema de saída |
 
-Não há `PUT`. A alteração dos contratos é parcial. Lista usa `GET` e `paginacao` quando o serviço já lista.
+A alteração de um recurso continua parcial, em `PATCH`. `PUT` aparece na reordenação dos destinos e na escolha da proposta atual. Lista usa `GET` e `paginacao` quando o serviço já lista.
 
 ## Erro
 
@@ -350,7 +351,7 @@ A listagem usa a página de 1 a 100, padrão 20, por `data_envio` e depois `orde
 
 ## Turno do assistente
 
-`POST /viagens/{id_da_viagem}/assistente` fica em `assistente.py` e declara `obter_usuario_atual`. O corpo é `PedidoDoAssistente`, só com `texto` de 1 a 4000 caracteres. O dono sai do token. A conversa é a da viagem: o serviço reutiliza a existente ou cria a única permitida. A resposta é `TurnoDoAssistenteSaida`, com `201`. Viagem de outra conta responde `404`. Texto vazio ou longo demais responde `422`. O histórico continua nos `GET` da conversa e das mensagens. A resposta inclui `plano`. Em pergunta ou sugestão ele não traz operação. Em pedido de alteração traz a operação interpretada ou validada, com `executada` falso. A rota não grava parada nem proposta. Não há rota de confirmação: “sim”, “pode fazer” e “confirmo” não executam, e um booleano de confirmação não é aceito. A questão 30 registra a tabela que falta. O fluxo está em [ai/13-arquitetura-de-integracao.md](../ai/13-arquitetura-de-integracao.md). A rota lê a fábrica de sessões da aplicação, como a geração de rascunho, para a espera da OpenAI ficar fora do banco.
+`POST /viagens/{id_da_viagem}/assistente` fica em `assistente.py` e declara `obter_usuario_atual`. O corpo é `PedidoDoAssistente`, só com `texto` de 1 a 4000 caracteres. O dono sai do token. A conversa é a da viagem: o serviço reutiliza a existente ou cria a única permitida. A resposta é `TurnoDoAssistenteSaida`, com `201`. Viagem de outra conta responde `404`. Texto vazio ou longo demais responde `422`. O histórico continua nos `GET` da conversa e das mensagens. A resposta inclui `plano`. Em pergunta ou sugestão ele não traz operação. Em pedido de alteração traz a operação interpretada ou validada, com `executada` falso. A rota não grava parada nem proposta. Se a resposta do modelo pedir pesquisa de lugares, medição de deslocamento ou proposta de ordem, o texto publicado é o da leitura verificada e um aviso informa que a consulta não foi gravada. A pesquisa usa o primeiro destino. O transporte público não é medido nesse turno. A geração de rascunho não faz essa leitura. Não há rota de confirmação: “sim”, “pode fazer” e “confirmo” não executam, e um booleano de confirmação não é aceito. A questão 30 registra a tabela que falta. O fluxo está em [ai/13-arquitetura-de-integracao.md](../ai/13-arquitetura-de-integracao.md). A rota lê a fábrica de sessões da aplicação, como a geração de rascunho, para a espera da OpenAI ficar fora do banco.
 
 ## Geração
 

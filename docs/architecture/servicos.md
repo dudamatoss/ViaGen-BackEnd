@@ -1,6 +1,6 @@
 # Camada de serviços
 
-A coordenação está em `app/servicos/base.py`. O primeiro serviço de domínio é `UsuarioServico`, em `app/servicos/usuario.py`. Os demais entram em `app/servicos/` quando a tarefa correspondente autorizar. Esta página fixa o padrão que eles vão seguir. O contrato de entrada e saída está em [schemas.md](schemas.md).
+A coordenação está em `app/servicos/base.py`. Os serviços de domínio já publicados estão na tabela abaixo. Esta página fixa o padrão que eles seguem. O contrato de entrada e saída está em [schemas.md](schemas.md).
 
 ## Onde cada peça fica
 

@@ -145,6 +145,20 @@ def test_prazo_dos_mapas_fora_do_intervalo_e_recusado(prazo):
     assert "cole-aqui-a-chave-privada" not in str(erro.value)
 
 
+def test_origens_cors_separam_e_recusam_curinga():
+    configuracao = Configuracao(
+        _env_file=None,
+        **_dados(viagen_cors_origens=" http://localhost:3000/, http://localhost:3000 "),
+    )
+
+    assert configuracao.viagen_cors_origens == ["http://localhost:3000"]
+    assert Configuracao(_env_file=None, **_dados()).viagen_cors_origens == []
+    with pytest.raises(ValidationError):
+        Configuracao(_env_file=None, **_dados(viagen_cors_origens="*"))
+    with pytest.raises(ValidationError):
+        Configuracao(_env_file=None, **_dados(viagen_cors_origens="http://localhost:3000/api"))
+
+
 def test_repr_omite_o_segredo_jwt():
     configuracao = Configuracao(
         _env_file=None,

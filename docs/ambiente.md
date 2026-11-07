@@ -1,6 +1,6 @@
 # Ambiente Python
 
-Preparado em 21 de outubro de 2026. A aplicação está em `app/main.py`. A infraestrutura do ORM está em `app/persistencia.py`. Os modelos de entidade são `Usuario`, `Preferencia`, `Notificacao`, `Configuracao`, `Viagem`, `Destino`, `Proposta`, `DiaRoteiro`, `Parada`, `Lugar`, `Trajeto`, `Conversa`, `Mensagem`, `Geracao`, `ChamadaIA` e `AvisoRoteiro`. Não há endpoint de negócio.
+Revisado em 6 de novembro de 2026. A aplicação está em `app/main.py`. A infraestrutura do ORM está em `app/persistencia.py`. Os modelos de entidade são `Usuario`, `Preferencia`, `Notificacao`, `Configuracao`, `Viagem`, `Destino`, `Proposta`, `DiaRoteiro`, `Parada`, `Lugar`, `Trajeto`, `Conversa`, `Mensagem`, `Geracao`, `ChamadaIA` e `AvisoRoteiro`. As rotas publicadas estão em [architecture/endpoints.md](architecture/endpoints.md). A entrada para quem vai rodar o projeto está no [README](../README.md).
 
 ## Versões
 
@@ -15,8 +15,8 @@ Preparado em 21 de outubro de 2026. A aplicação está em `app/main.py`. A infr
 | pydantic-settings | 2.16.1 | Leitura e validação das variáveis de ambiente |
 | PyJWT | 2.15.1 | Assinatura e leitura do token de acesso |
 | pwdlib | 0.3.1, extra `argon2` | Hash Argon2 da senha. O extra instalou o argon2-cffi 25.1.0 |
-| openai | 3.45.0 | Cliente oficial da OpenAI. A etapa de 4 de novembro de 2026 autoriza só a verificação. A instalação trouxe o httpx2 2.16.0 |
-| httpx | 0.28.1 | Cliente HTTP de `app/mapas/`. A etapa de 6 de novembro de 2026 não chama Places nem Routes |
+| openai | 3.45.0 | Cliente oficial da OpenAI, usado pelo assistente, pela interpretação e pela geração de rascunho. A instalação trouxe o httpx2 2.16.0 |
+| httpx | 0.28.1 | Cliente HTTP de `app/mapas/`. Places, Routes e a matriz de ordem usam esse cliente |
 
 A justificativa está em E1, E2 e E3 de [ai/10-decisoes-arquiteturais.md](ai/10-decisoes-arquiteturais.md).
 
@@ -36,6 +36,8 @@ O diretório `.venv` não entra no Git. Para recriar, é preciso um Python 3.12.
 ## Configuração local
 
 Os nomes das variáveis estão em `.env.example`, com valores fictícios. Copie para `.env` na máquina local. O `.env` está no `.gitignore`. A chave do Google Maps e o prazo estão descritos em [integracao-google-maps.md](integracao-google-maps.md).
+
+`VIAGEN_CORS_ORIGENS` lista as origens do navegador, separadas por vírgula. Vazio não envia cabeçalho CORS. O exemplo local aponta para `http://localhost:3000`, a porta usual do Next.js. `*` é recusado. O token continua no cabeçalho `Authorization`; a API não grava cookie de sessão.
 
 Não há senha do banco neste repositório. A conexão local atual do PostgreSQL não foi alterada.
 
@@ -69,25 +71,24 @@ uvicorn app.main:criar_aplicacao --factory --reload
 
 Com `VIAGEN_AMBIENTE=local`, a documentação automática fica em <http://127.0.0.1:8000/docs>. Fora desse ambiente, `/docs` e `/openapi.json` não são publicados. A rota técnica é <http://127.0.0.1:8000/health> e responde `{"status": "ok"}`. O cadastro da conta é `POST /usuarios` e `POST /auth/registrar`. O login é `POST /auth/login`. A conta autenticada é `GET /auth/me`. Perfil, preferências, avisos e configuração da própria conta ficam em `/usuarios/{identificador}` e exigem o token. Viagem, destino, proposta, dia, parada e trajeto ficam em `/viagens` e também exigem o token. O catálogo de lugares está em `/lugares` e exige o token, sem filtrar a leitura pela conta. Conversa, mensagem, geração, chamada à IA e aviso de roteiro ficam em `/viagens` e exigem o token. A composição das rotas está em `app/rotas/` e o comportamento está em [architecture/endpoints.md](architecture/endpoints.md).
 
-O ciclo de vida configura o log, cria o motor do ORM e o descarta no desligamento. Importar os módulos e subir a aplicação não abrem conexão. Cada uso abre e fecha a própria conexão.
+O ciclo de vida configura o log em `INFO` na saída padrão, cria o motor do ORM e o descarta no desligamento. Não há variável de debug. Importar os módulos e subir a aplicação não abrem conexão. Cada uso abre e fecha a própria conexão. Fora de `local`, `VIAGEN_JWT_SEGREDO` é obrigatório. Não há token de renovação: expirado, o cliente entra de novo.
 
-A organização dos modelos, a sessão e o motivo de não criar tabelas pelo ORM estão em [persistencia.md](persistencia.md). A camada entre o endpoint e os repositórios está em [architecture/servicos.md](architecture/servicos.md). O serviço da conta está em `app/servicos/usuario.py`. O serviço das preferências está em `app/servicos/preferencia.py`. O serviço das viagens está em `app/servicos/viagem.py`. O serviço dos destinos está em `app/servicos/destino.py`. O serviço das propostas está em `app/servicos/proposta.py`. O serviço dos dias de roteiro está em `app/servicos/dia_roteiro.py`. O serviço das paradas está em `app/servicos/parada.py`. O serviço dos lugares está em `app/servicos/lugar.py`. O serviço dos trajetos está em `app/servicos/trajeto.py`. O serviço das conversas está em `app/servicos/conversa.py`. O serviço das mensagens está em `app/servicos/mensagem.py`. O serviço das gerações está em `app/servicos/geracao.py`. O serviço das chamadas à IA está em `app/servicos/chamada_ia.py`. O serviço dos avisos do roteiro está em `app/servicos/aviso_roteiro.py`. O serviço das notificações está em `app/servicos/notificacao.py`. O serviço das configurações da conta está em `app/servicos/configuracao.py`.
+A organização dos modelos, a sessão e o motivo de não criar tabelas pelo ORM estão em [persistencia.md](persistencia.md). A camada entre o endpoint e os repositórios está em [architecture/servicos.md](architecture/servicos.md). O serviço da conta está em `app/servicos/usuario.py`. O serviço das preferências está em `app/servicos/preferencia.py`. O serviço da proposta de ordem está em `app/servicos/otimizacao.py`. O serviço do deslocamento está em `app/servicos/deslocamento.py`. O serviço das viagens está em `app/servicos/viagem.py`. O serviço dos destinos está em `app/servicos/destino.py`. O serviço das propostas está em `app/servicos/proposta.py`. O serviço dos dias de roteiro está em `app/servicos/dia_roteiro.py`. O serviço das paradas está em `app/servicos/parada.py`. O serviço dos lugares está em `app/servicos/lugar.py`. O serviço dos trajetos está em `app/servicos/trajeto.py`. O serviço das conversas está em `app/servicos/conversa.py`. O serviço das mensagens está em `app/servicos/mensagem.py`. O serviço das gerações está em `app/servicos/geracao.py`. O serviço das chamadas à IA está em `app/servicos/chamada_ia.py`. O serviço dos avisos do roteiro está em `app/servicos/aviso_roteiro.py`. O serviço das notificações está em `app/servicos/notificacao.py`. O serviço das configurações da conta está em `app/servicos/configuracao.py`.
 
 Validação e erros da API estão em [validacao-e-erros.md](validacao-e-erros.md). Os contratos estão em [architecture/schemas.md](architecture/schemas.md). As rotas estão em [architecture/endpoints.md](architecture/endpoints.md).
 
-Os testes da aplicação e de `tests/test_persistencia.py` não usam o banco. Os testes de integração da conexão estão em `tests/test_verificacao_integracao.py` e `tests/test_persistencia_integracao.py`. Não há linter configurado no repositório.
+Parte dos testes usa o banco isolado `viagen_auditoria` e não grava no banco de desenvolvimento `viagen`. Google e OpenAI ficam simulados na suíte. Não há linter, formatador nem verificador de tipos configurados no repositório.
 
 ```bash
 python -m pip install -r requirements-dev.txt
 python -m pytest
 ```
 
-O próximo passo, depois de aprovação, é o primeiro modelo de entidade. Esta etapa não o inicia.
+## Limites que continuam
 
-## O que esta etapa não fez
-
-- Não criou modelo de usuário, viagem ou roteiro.
-- Não criou migração. A ferramenta de migração continua em aberto.
-- Não chamou `Base.metadata.create_all()`.
-- Instalou `openai` 3.45.0 só para o cliente de verificação. Não instalou LangChain, LangGraph nem Agents SDK.
-- Não instalou o extra `pool` do psycopg.
+- Não há ferramenta de migração. O esquema entra por `db/esquema.sql` num banco vazio. A questão 25 continua aberta. O ORM não chama `Base.metadata.create_all()`.
+- Não há Docker nem arquivo de implantação. O processo de produção previsto é o Uvicorn sem `--reload`, com as variáveis do ambiente.
+- A geração de rascunho não consulta Places nem Routes.
+- A proposta de ordem e a alteração interpretada pelo assistente não são gravadas. D14 e as questões 16 e 30 continuam sem aprovação.
+- Não há LangChain, LangGraph nem Agents SDK.
+- Não há linter configurado.

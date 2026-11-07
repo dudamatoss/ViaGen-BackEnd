@@ -66,6 +66,32 @@ def test_documentacao_aparece_no_ambiente_local():
         assert cliente.get("/openapi.json").status_code == 200
 
 
+def test_cors_so_reflete_a_origem_configurada():
+    liberada = _configuracao()
+    liberada.viagen_cors_origens = ["http://localhost:3000"]
+    with TestClient(criar_aplicacao(liberada)) as cliente:
+        permitida = cliente.get("/health", headers={"Origin": "http://localhost:3000"})
+        recusada = cliente.get("/health", headers={"Origin": "http://outra.exemplo"})
+        previa = cliente.options(
+            "/health",
+            headers={
+                "Origin": "http://localhost:3000",
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "authorization,content-type",
+            },
+        )
+
+    assert permitida.headers["access-control-allow-origin"] == "http://localhost:3000"
+    assert "access-control-allow-origin" not in recusada.headers
+    assert previa.status_code == 200
+    assert previa.headers["access-control-allow-origin"] == "http://localhost:3000"
+
+    with TestClient(criar_aplicacao(_configuracao())) as cliente:
+        resposta = cliente.get("/health", headers={"Origin": "http://localhost:3000"})
+
+    assert "access-control-allow-origin" not in resposta.headers
+
+
 def test_documentacao_fica_oculta_fora_do_ambiente_local():
     aplicacao = criar_aplicacao(_configuracao("producao"))
 

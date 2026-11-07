@@ -1,5 +1,7 @@
 """Configuração lida do ambiente. Não há credencial neste arquivo."""
 
+from urllib.parse import urlsplit
+
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -38,6 +40,7 @@ class Configuracao(BaseSettings):
     openai_timeout: float = PRAZO_PADRAO_OPENAI
     google_maps_api_key: str = Field(default="", repr=False)
     google_maps_timeout: float = PRAZO_PADRAO_MAPAS
+    viagen_cors_origens: list[str] = Field(default_factory=list)
 
     @field_validator("viagen_banco_host", "viagen_banco_nome", "viagen_banco_usuario")
     @classmethod
@@ -80,6 +83,11 @@ class Configuracao(BaseSettings):
             raise ValueError("prazo da openai fora do limite")
         return float(valor)
 
+    @field_validator("viagen_cors_origens", mode="before")
+    @classmethod
+    def origens_cors(cls, valor: object) -> list[str]:
+        return _origens_cors(valor)
+
     @field_validator("google_maps_timeout")
     @classmethod
     def prazo_dos_mapas_valido(cls, valor: float) -> float:
@@ -99,3 +107,35 @@ class Configuracao(BaseSettings):
 
 def carregar_configuracao() -> Configuracao:
     return Configuracao()
+
+
+def _origens_cors(valor: object) -> list[str]:
+    """Aceita uma lista ou origens separadas por vírgula. Vazio não libera navegador."""
+
+    if valor is None or valor == "":
+        return []
+    if isinstance(valor, list):
+        texto = ",".join(str(item) for item in valor)
+    elif isinstance(valor, str):
+        texto = valor
+    else:
+        raise ValueError("origem cors inválida")
+    origens: list[str] = []
+    for parte in texto.split(","):
+        origem = parte.strip().rstrip("/")
+        if not origem or origem in origens:
+            continue
+        if origem == "*":
+            raise ValueError("origem cors não pode ser curinga")
+        endereco = urlsplit(origem)
+        if (
+            endereco.scheme not in {"http", "https"}
+            or not endereco.hostname
+            or endereco.path not in {"", "/"}
+            or endereco.query
+            or endereco.fragment
+            or endereco.username
+        ):
+            raise ValueError("origem cors inválida")
+        origens.append(origem)
+    return origens

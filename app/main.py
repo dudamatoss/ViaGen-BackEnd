@@ -4,6 +4,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from app.configuracao import Configuracao, carregar_configuracao
 from app.erros import registrar_tratadores
@@ -11,6 +12,15 @@ from app.mapas.cliente import encerrar_cliente
 from app.persistencia import criar_fabrica_de_sessoes, criar_motor, registrar_modelos
 from app.registro import configurar_registro
 from app.rotas import incluir_rotas
+
+_METODOS_PUBLICADOS = ["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"]
+_CABECALHOS_ACEITOS = ["Authorization", "Content-Type", "Accept"]
+_DESCRICAO = (
+    "Planejamento de viagens da conta autenticada. "
+    "O acesso usa JWT Bearer e o token não é renovado. "
+    "A geração de rascunho não consulta o Google. "
+    "A leitura pedida pelo assistente e a proposta de ordem não gravam a sugestão."
+)
 
 
 @asynccontextmanager
@@ -35,12 +45,21 @@ def criar_aplicacao(configuracao: Configuracao | None = None) -> FastAPI:
     documentacao_ligada = configuracao.viagen_ambiente == "local"
     aplicacao = FastAPI(
         title="ViaGen",
+        description=_DESCRICAO,
         lifespan=ciclo_de_vida,
         docs_url="/docs" if documentacao_ligada else None,
         redoc_url="/redoc" if documentacao_ligada else None,
         openapi_url="/openapi.json" if documentacao_ligada else None,
     )
     aplicacao.state.configuracao = configuracao
+    if configuracao.viagen_cors_origens:
+        aplicacao.add_middleware(
+            CORSMiddleware,
+            allow_origins=configuracao.viagen_cors_origens,
+            allow_credentials=False,
+            allow_methods=_METODOS_PUBLICADOS,
+            allow_headers=_CABECALHOS_ACEITOS,
+        )
     incluir_rotas(aplicacao)
     registrar_tratadores(aplicacao)
     return aplicacao
