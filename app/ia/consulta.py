@@ -38,12 +38,16 @@ async def aplicar_consulta(
     contexto: ContextoDaViagem,
     consulta: ConsultaGeografica,
     *,
-    pesquisar=pesquisar_no_google,
-    medir=calcular_no_google,
+    pesquisar=None,
+    medir=None,
     propor=None,
 ) -> ResultadoDaConsulta:
     """Executa no máximo uma leitura. Coordenada e dia saem do contexto autorizado."""
 
+    if pesquisar is None:
+        pesquisar = pesquisar_no_google
+    if medir is None:
+        medir = calcular_no_google
     if consulta.operacao == "nenhuma":
         return ResultadoDaConsulta("O contexto já responde esta solicitação.", False)
     if consulta.operacao == "pesquisar_lugares":
