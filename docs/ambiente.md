@@ -16,6 +16,7 @@ Preparado em 21 de outubro de 2026. A aplicação está em `app/main.py`. A infr
 | PyJWT | 2.15.1 | Assinatura e leitura do token de acesso |
 | pwdlib | 0.3.1, extra `argon2` | Hash Argon2 da senha. O extra instalou o argon2-cffi 25.1.0 |
 | openai | 3.45.0 | Cliente oficial da OpenAI. A etapa de 4 de novembro de 2026 autoriza só a verificação. A instalação trouxe o httpx2 2.16.0 |
+| httpx | 0.28.1 | Cliente HTTP de `app/mapas/`. A etapa de 6 de novembro de 2026 não chama Places nem Routes |
 
 A justificativa está em E1, E2 e E3 de [ai/10-decisoes-arquiteturais.md](ai/10-decisoes-arquiteturais.md).
 
@@ -34,7 +35,7 @@ O diretório `.venv` não entra no Git. Para recriar, é preciso um Python 3.12.
 
 ## Configuração local
 
-Os nomes das variáveis estão em `.env.example`, com valores fictícios. Copie para `.env` na máquina local. O `.env` está no `.gitignore`.
+Os nomes das variáveis estão em `.env.example`, com valores fictícios. Copie para `.env` na máquina local. O `.env` está no `.gitignore`. A chave do Google Maps e o prazo estão descritos em [integracao-google-maps.md](integracao-google-maps.md).
 
 Não há senha do banco neste repositório. A conexão local atual do PostgreSQL não foi alterada.
 

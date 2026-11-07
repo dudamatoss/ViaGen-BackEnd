@@ -109,6 +109,42 @@ def test_prazo_da_openai_fora_do_intervalo_e_recusado(prazo):
     assert "chave-de-teste" not in str(erro.value)
 
 
+def test_mapas_ausentes_nao_impedem_a_subida(monkeypatch):
+    monkeypatch.delenv("GOOGLE_MAPS_API_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_MAPS_TIMEOUT", raising=False)
+
+    configuracao = Configuracao(_env_file=None, **_dados())
+
+    assert configuracao.google_maps_api_key == ""
+    assert configuracao.google_maps_timeout == 10.0
+
+
+def test_variaveis_dos_mapas_preenchem_a_configuracao(monkeypatch):
+    monkeypatch.setenv("VIAGEN_BANCO_HOST", "localhost")
+    monkeypatch.setenv("VIAGEN_BANCO_PORTA", "5432")
+    monkeypatch.setenv("VIAGEN_BANCO_NOME", "viagen")
+    monkeypatch.setenv("VIAGEN_BANCO_USUARIO", "usuario_de_teste")
+    monkeypatch.setenv("GOOGLE_MAPS_API_KEY", " cole-aqui-a-chave-privada ")
+    monkeypatch.setenv("GOOGLE_MAPS_TIMEOUT", "12")
+
+    configuracao = Configuracao(_env_file=None)
+
+    assert configuracao.google_maps_api_key == "cole-aqui-a-chave-privada"
+    assert configuracao.google_maps_timeout == 12.0
+    assert "cole-aqui-a-chave-privada" not in repr(configuracao)
+
+
+@pytest.mark.parametrize("prazo", [0, 60.1])
+def test_prazo_dos_mapas_fora_do_intervalo_e_recusado(prazo):
+    with pytest.raises(ValidationError) as erro:
+        Configuracao(
+            _env_file=None,
+            **_dados(google_maps_timeout=prazo, google_maps_api_key="cole-aqui-a-chave-privada"),
+        )
+
+    assert "cole-aqui-a-chave-privada" not in str(erro.value)
+
+
 def test_repr_omite_o_segredo_jwt():
     configuracao = Configuracao(
         _env_file=None,

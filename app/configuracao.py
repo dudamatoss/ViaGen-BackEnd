@@ -9,6 +9,9 @@ TAMANHO_MINIMO_DO_SEGREDO_JWT = 32
 PRAZO_PADRAO_OPENAI = 30.0
 PRAZO_MINIMO_OPENAI = 1.0
 PRAZO_MAXIMO_OPENAI = 600.0
+PRAZO_PADRAO_MAPAS = 10.0
+PRAZO_MINIMO_MAPAS = 1.0
+PRAZO_MAXIMO_MAPAS = 60.0
 
 
 class Configuracao(BaseSettings):
@@ -33,6 +36,8 @@ class Configuracao(BaseSettings):
     openai_api_key: str = Field(default="", repr=False)
     openai_model: str = ""
     openai_timeout: float = PRAZO_PADRAO_OPENAI
+    google_maps_api_key: str = Field(default="", repr=False)
+    google_maps_timeout: float = PRAZO_PADRAO_MAPAS
 
     @field_validator("viagen_banco_host", "viagen_banco_nome", "viagen_banco_usuario")
     @classmethod
@@ -63,7 +68,7 @@ class Configuracao(BaseSettings):
             raise ValueError("expiração jwt fora do limite")
         return valor
 
-    @field_validator("openai_api_key", "openai_model")
+    @field_validator("openai_api_key", "openai_model", "google_maps_api_key")
     @classmethod
     def texto_opcional(cls, valor: str) -> str:
         return valor.strip()
@@ -73,6 +78,13 @@ class Configuracao(BaseSettings):
     def prazo_da_openai_valido(cls, valor: float) -> float:
         if not PRAZO_MINIMO_OPENAI <= valor <= PRAZO_MAXIMO_OPENAI:
             raise ValueError("prazo da openai fora do limite")
+        return float(valor)
+
+    @field_validator("google_maps_timeout")
+    @classmethod
+    def prazo_dos_mapas_valido(cls, valor: float) -> float:
+        if not PRAZO_MINIMO_MAPAS <= valor <= PRAZO_MAXIMO_MAPAS:
+            raise ValueError("prazo dos mapas fora do limite")
         return float(valor)
 
     @model_validator(mode="after")

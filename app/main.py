@@ -7,6 +7,7 @@ from fastapi import FastAPI
 
 from app.configuracao import Configuracao, carregar_configuracao
 from app.erros import registrar_tratadores
+from app.mapas.cliente import encerrar_cliente
 from app.persistencia import criar_fabrica_de_sessoes, criar_motor, registrar_modelos
 from app.registro import configurar_registro
 from app.rotas import incluir_rotas
@@ -25,6 +26,7 @@ async def ciclo_de_vida(aplicacao: FastAPI) -> AsyncIterator[None]:
         yield
     finally:
         await motor.dispose()
+        await encerrar_cliente()
 
 
 def criar_aplicacao(configuracao: Configuracao | None = None) -> FastAPI:
