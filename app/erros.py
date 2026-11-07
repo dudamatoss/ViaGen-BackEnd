@@ -21,6 +21,7 @@ from app.mapas.erros import (
     LimiteDoGoogleMapsExcedido,
     PrazoDoGoogleMapsEsgotado,
     RespostaDoGoogleMapsInesperada,
+    RotaDoGoogleNaoEncontrada,
 )
 
 MENSAGEM_ERRO_INTERNO = "Erro interno."
@@ -81,6 +82,20 @@ class RecursoNaoEncontrado(Exception):
     """Um recurso pedido não existe. A mensagem precisa ser segura para a resposta."""
 
     def __init__(self, mensagem: str = MENSAGEM_NAO_ENCONTRADO) -> None:
+        super().__init__(mensagem)
+
+
+class CoordenadasAusentes(Exception):
+    """As paradas não têm o par de coordenadas exigido pelo cálculo."""
+
+    def __init__(self, mensagem: str = "As paradas do cálculo não têm coordenadas.") -> None:
+        super().__init__(mensagem)
+
+
+class CalculoDeRotaRecusado(Exception):
+    """O pedido não pode ir ao Google. A mensagem é fixa e segura."""
+
+    def __init__(self, mensagem: str) -> None:
         super().__init__(mensagem)
 
 
@@ -167,6 +182,14 @@ async def tratar_dependencia(_pedido: Request, erro: Exception) -> JSONResponse:
     return resposta_erro(503, "dependencia_indisponivel", MENSAGEM_DEPENDENCIA)
 
 
+async def tratar_coordenadas_ausentes(_pedido: Request, erro: Exception) -> JSONResponse:
+    return resposta_erro(422, "coordenadas_ausentes", str(erro))
+
+
+async def tratar_calculo_recusado(_pedido: Request, erro: Exception) -> JSONResponse:
+    return resposta_erro(422, "calculo_recusado", str(erro))
+
+
 async def tratar_conflito(_pedido: Request, _erro: Exception) -> JSONResponse:
     return resposta_erro(409, "conflito", MENSAGEM_CONFLITO)
 
@@ -195,6 +218,7 @@ async def tratar_mapas(_pedido: Request, erro: Exception) -> JSONResponse:
         LimiteDoGoogleMapsExcedido: (429, "mapas_limite"),
         GoogleMapsIndisponivel: (503, "mapas_indisponivel"),
         RespostaDoGoogleMapsInesperada: (502, "mapas_resposta"),
+        RotaDoGoogleNaoEncontrada: (404, "rota_nao_encontrada"),
     }.get(type(erro), (502, "mapas_resposta"))
     mensagem = str(erro) if isinstance(erro, ErroDoGoogleMaps) else MENSAGEM_DEPENDENCIA
     return resposta_erro(status, codigo, mensagem)
@@ -216,6 +240,8 @@ def registrar_tratadores(aplicacao: FastAPI) -> None:
     aplicacao.add_exception_handler(HTTPException, tratar_http)
     aplicacao.add_exception_handler(HTTPExceptionDaApi, tratar_http)
     aplicacao.add_exception_handler(RecursoNaoEncontrado, tratar_nao_encontrado)
+    aplicacao.add_exception_handler(CoordenadasAusentes, tratar_coordenadas_ausentes)
+    aplicacao.add_exception_handler(CalculoDeRotaRecusado, tratar_calculo_recusado)
     aplicacao.add_exception_handler(Conflito, tratar_conflito)
     aplicacao.add_exception_handler(NaoAutenticado, tratar_nao_autenticado)
     aplicacao.add_exception_handler(CredenciaisInvalidas, tratar_credenciais_invalidas)

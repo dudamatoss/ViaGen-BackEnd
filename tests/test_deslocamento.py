@@ -1,0 +1,375 @@
+"""Cálculo de deslocamento com cliente falso. Não chama o Google nem abre o banco."""
+
+import asyncio
+import uuid
+from datetime import datetime, timezone
+from decimal import Decimal
+from unittest.mock import AsyncMock
+
+import httpx
+import psycopg
+import pytest
+from fastapi.testclient import TestClient
+
+from app.configuracao import Configuracao
+from app.erros import CalculoDeRotaRecusado, Conflito, CoordenadasAusentes, RecursoNaoEncontrado
+from app.esquemas.deslocamento import PedidoDeTrecho, PedidoDoDia
+from app.esquemas.usuario import UsuarioSaida
+from app.main import criar_aplicacao
+from app.mapas.deslocamento import (
+    Ponto,
+    TrechoMedido,
+    calcular_no_google,
+    ler_rota,
+    montar_rota,
+    ponto_de,
+)
+from app.mapas.erros import PrazoDoGoogleMapsEsgotado, RotaDoGoogleNaoEncontrada
+from app.modelos.lugar import Lugar
+from app.modelos.parada import Parada
+from app.modelos.trajeto import Trajeto
+from app.persistencia import registrar_modelos
+from app.rotas.planejamento import obter_servico_de_deslocamento
+from app.servicos.deslocamento import DeslocamentoServico
+from app.servicos.usuario import UsuarioServico, obter_servico_de_usuario
+from app.tokens import criar_token_de_acesso
+
+registrar_modelos()
+
+_CHAVE = "cole-aqui-a-chave-privada"
+_SEGREDO = "d" * 32
+_CONTA = uuid.UUID("11111111-2222-3333-4444-555555555555")
+_OUTRA = uuid.UUID("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+_VIAGEM = uuid.uuid4()
+_PROPOSTA = uuid.uuid4()
+_DIA = uuid.uuid4()
+_INSTANTE = datetime(2026, 11, 6, 22, 0, tzinfo=timezone.utc)
+
+
+def _configuracao(**alteracoes) -> Configuracao:
+    dados = {
+        "viagen_ambiente": "local",
+        "viagen_banco_host": "localhost",
+        "viagen_banco_porta": 5432,
+        "viagen_banco_nome": "viagen",
+        "viagen_banco_usuario": "usuario_de_teste",
+        "viagen_banco_senha": "segredo-de-teste",
+        "viagen_jwt_segredo": _SEGREDO,
+        "google_maps_api_key": _CHAVE,
+    }
+    dados.update(alteracoes)
+    return Configuracao(_env_file=None, **dados)
+
+
+def _ponto(latitude: str, longitude: str) -> Ponto:
+    return Ponto(Decimal(latitude), Decimal(longitude))
+
+
+def test_monta_os_meios_sem_otimizar_e_sem_a_chave():
+    origem = _ponto("38.71", "-9.13")
+    destino = _ponto("38.72", "-9.14")
+    a_pe, mascara_pe = montar_rota(origem, destino, [], "caminhada", evitar_pedagios=False, partida=None, incluir_linha=True)
+    carro, mascara_carro = montar_rota(origem, destino, [_ponto("38.715", "-9.135")], "carro", evitar_pedagios=True, partida=None, incluir_linha=False)
+    publico, _ = montar_rota(origem, destino, [], "transporte_publico", evitar_pedagios=False, partida="2026-11-06T10:00:00+00:00", incluir_linha=False)
+    bike, _ = montar_rota(origem, destino, [], "bicicleta", evitar_pedagios=False, partida=None, incluir_linha=False)
+
+    assert a_pe["travelMode"] == "WALK"
+    assert "routingPreference" not in a_pe
+    assert "optimizeWaypointOrder" not in a_pe
+    assert "routes.polyline.encodedPolyline" in mascara_pe
+    assert carro["travelMode"] == "DRIVE"
+    assert carro["routingPreference"] == "TRAFFIC_UNAWARE"
+    assert carro["routeModifiers"] == {"avoidTolls": True}
+    assert "polyline" not in mascara_carro
+    assert publico["travelMode"] == "TRANSIT"
+    assert publico["departureTime"] == "2026-11-06T10:00:00+00:00"
+    assert bike["travelMode"] == "BICYCLE"
+    assert _CHAVE not in str(a_pe)
+
+
+def test_leitura_rejeita_rota_vazia_e_medida_ausente():
+    medida = ler_rota(
+        {"routes": [{"legs": [{"distanceMeters": 1200, "duration": "90.6s"}], "polyline": {"encodedPolyline": "abc"}}]},
+        1,
+        True,
+    )
+    assert medida[0].distancia_em_metros == 1200
+    assert medida[0].tempo_em_segundos == 91
+    assert medida[0].polilinha == "abc"
+    with pytest.raises(RotaDoGoogleNaoEncontrada):
+        ler_rota({"routes": []}, 1, False)
+    with pytest.raises(RotaDoGoogleNaoEncontrada):
+        ler_rota({"routes": [{"legs": [{"duration": "10s"}]}]}, 1, False)
+    with pytest.raises(RotaDoGoogleNaoEncontrada):
+        ler_rota({"routes": [{"legs": [{"distanceMeters": 1, "duration": "10s"}]}]}, 2, False)
+
+
+def test_coordenada_invalida_nao_chama_o_google():
+    with pytest.raises(CoordenadasAusentes):
+        ponto_de(None, Decimal("1"))
+    with pytest.raises(CoordenadasAusentes):
+        ponto_de(Decimal("91"), Decimal("0"))
+
+
+def test_falha_de_comunicacao_nao_repete_a_chave(monkeypatch):
+    with pytest.raises(Exception) as ausente:
+        asyncio.run(
+            calcular_no_google(
+                _configuracao(google_maps_api_key=""),
+                _ponto("1", "2"),
+                _ponto("3", "4"),
+                [],
+                "caminhada",
+                evitar_pedagios=False,
+                partida=None,
+                incluir_linha=False,
+            )
+        )
+    assert "ChaveDoGoogleMapsAusente" in type(ausente.value).__name__
+
+    class _Cliente:
+        def __init__(self) -> None:
+            self.pedidos = []
+
+        async def post(self, url, headers=None, json=None):
+            self.pedidos.append((url, headers, json))
+            raise httpx.TimeoutException(_CHAVE)
+
+    cliente = _Cliente()
+    monkeypatch.setattr("app.mapas.deslocamento.obter_cliente", lambda _configuracao: cliente)
+    with pytest.raises(PrazoDoGoogleMapsEsgotado) as erro:
+        asyncio.run(
+            calcular_no_google(
+                _configuracao(),
+                _ponto("1", "2"),
+                _ponto("3", "4"),
+                [],
+                "caminhada",
+                evitar_pedagios=False,
+                partida=None,
+                incluir_linha=False,
+            )
+        )
+
+    assert _CHAVE not in str(erro.value)
+    assert "key=" not in cliente.pedidos[0][0]
+
+
+def _lugar(identificador: uuid.UUID, latitude: str | None, longitude: str | None) -> Lugar:
+    return Lugar(
+        id=identificador,
+        id_google=f"google-{identificador.hex[:8]}",
+        nome_do_lugar="Lugar",
+        tipo_busca="busca_de_texto_no_google",
+        latitude=None if latitude is None else Decimal(latitude),
+        longitude=None if longitude is None else Decimal(longitude),
+        data_consulta=_INSTANTE,
+    )
+
+
+def _parada(ordem: int, lugar: uuid.UUID | None) -> Parada:
+    return Parada(
+        id=uuid.uuid4(),
+        id_do_dia=_DIA,
+        ordem_no_dia=ordem,
+        id_lugar=lugar,
+        nome_da_parada=f"Parada {ordem}",
+        cidade="Lisboa",
+        pais="Portugal",
+    )
+
+
+def _servico() -> tuple[DeslocamentoServico, AsyncMock]:
+    sessao = AsyncMock()
+    servico = DeslocamentoServico(sessao)
+    servico._viagens = AsyncMock()
+    servico._propostas = AsyncMock()
+    servico._dias = AsyncMock()
+    servico._paradas = AsyncMock()
+    servico._lugares = AsyncMock()
+    servico._trajetos = AsyncMock()
+    servico._viagens.pertence_ao_usuario.return_value = True
+    servico._propostas.pertence_a_viagem.return_value = True
+    servico._dias.buscar_da_proposta.return_value = object()
+    servico._trajetos.listar_por_saida.return_value = []
+    servico._trajetos.listar_por_chegada.return_value = []
+    servico._trajetos.listar_por_saidas.return_value = []
+
+    async def completar(linha: Trajeto) -> Trajeto:
+        linha.id = uuid.uuid4()
+        return linha
+
+    servico._trajetos.adicionar.side_effect = completar
+    return servico, sessao
+
+
+def test_trecho_grava_a_medida_e_atualiza_o_existente(monkeypatch):
+    servico, sessao = _servico()
+    lugar_saida = uuid.uuid4()
+    lugar_chegada = uuid.uuid4()
+    saida = _parada(1, lugar_saida)
+    chegada = _parada(2, lugar_chegada)
+    servico._paradas.buscar_do_dia.side_effect = [saida, chegada]
+    servico._lugares.buscar_por_ids.return_value = [
+        _lugar(lugar_saida, "38.71", "-9.13"),
+        _lugar(lugar_chegada, "38.72", "-9.14"),
+    ]
+    existente = Trajeto(id=uuid.uuid4(), id_saida=saida.id, id_chegada=chegada.id, servico="manual")
+    servico._trajetos.listar_por_saida.return_value = [existente]
+
+    async def medir(*_args, **_kwargs):
+        return [TrechoMedido(400, 300, "linha")]
+
+    monkeypatch.setattr("app.servicos.deslocamento.calcular_no_google", medir)
+    pedido = PedidoDeTrecho(id_saida=saida.id, id_chegada=chegada.id, transporte="caminhada")
+    saida_api = asyncio.run(
+        servico.calcular_trecho(_CONTA, _VIAGEM, _PROPOSTA, _DIA, pedido, _configuracao())
+    )
+
+    assert saida_api.distancia_em_metros == 400
+    assert saida_api.tempo_em_segundos == 300
+    assert saida_api.polilinha == "linha"
+    assert existente.transporte == "caminhada"
+    assert existente.servico == "rotas_do_google"
+    assert existente.distancia_em_metros == 400
+    sessao.commit.assert_awaited_once()
+    servico._trajetos.adicionar.assert_not_called()
+
+
+def test_dia_substitui_os_trechos_consecutivos_numa_chamada(monkeypatch):
+    servico, sessao = _servico()
+    lugares = [uuid.uuid4() for _ in range(3)]
+    paradas = [_parada(ordem, lugar) for ordem, lugar in enumerate(lugares, start=1)]
+    servico._paradas.listar.return_value = paradas
+    servico._lugares.buscar_por_ids.return_value = [
+        _lugar(lugar, str(38 + indice / 100), str(-9 - indice / 100)) for indice, lugar in enumerate(lugares)
+    ]
+    antigo = Trajeto(id=uuid.uuid4(), id_saida=paradas[0].id, id_chegada=paradas[2].id, servico="manual")
+    servico._trajetos.listar_por_saidas.return_value = [antigo]
+    chamadas = []
+
+    async def medir(*args, **kwargs):
+        chamadas.append((args, kwargs))
+        return [TrechoMedido(100, 60, None), TrechoMedido(200, 90, None)]
+
+    monkeypatch.setattr("app.servicos.deslocamento.calcular_no_google", medir)
+    pedido = PedidoDoDia(transporte="bicicleta")
+    resultado = asyncio.run(servico.calcular_dia(_CONTA, _VIAGEM, _PROPOSTA, _DIA, pedido, _configuracao()))
+
+    assert [trecho.distancia_em_metros for trecho in resultado.trechos] == [100, 200]
+    assert resultado.trechos[0].polilinha is None
+    assert chamadas[0][1]["incluir_linha"] is False
+    assert chamadas[0][0][4] == "bicicleta"
+    assert len(chamadas[0][0][3]) == 1
+    servico._trajetos.excluir.assert_awaited_once_with(antigo.id)
+    assert servico._trajetos.adicionar.await_count == 2
+    sessao.commit.assert_awaited_once()
+
+
+def test_falha_do_google_nao_grava_e_commit_falho_se_propaga(monkeypatch):
+    servico, sessao = _servico()
+    lugares = [uuid.uuid4(), uuid.uuid4()]
+    paradas = [_parada(1, lugares[0]), _parada(2, lugares[1])]
+    servico._paradas.listar.return_value = paradas
+    servico._lugares.buscar_por_ids.return_value = [
+        _lugar(lugares[0], "1", "2"),
+        _lugar(lugares[1], "3", "4"),
+    ]
+
+    async def falha(*_args, **_kwargs):
+        raise PrazoDoGoogleMapsEsgotado()
+
+    monkeypatch.setattr("app.servicos.deslocamento.calcular_no_google", falha)
+    with pytest.raises(PrazoDoGoogleMapsEsgotado):
+        asyncio.run(servico.calcular_dia(_CONTA, _VIAGEM, _PROPOSTA, _DIA, PedidoDoDia(transporte="carro"), _configuracao()))
+    servico._trajetos.excluir.assert_not_called()
+    sessao.commit.assert_not_called()
+
+    async def mede(*_args, **_kwargs):
+        return [TrechoMedido(10, 10, None)]
+
+    monkeypatch.setattr("app.servicos.deslocamento.calcular_no_google", mede)
+    sessao.commit.side_effect = RuntimeError("falha ao gravar")
+    with pytest.raises(RuntimeError, match="falha ao gravar"):
+        asyncio.run(servico.calcular_dia(_CONTA, _VIAGEM, _PROPOSTA, _DIA, PedidoDoDia(transporte="carro"), _configuracao()))
+
+
+def test_sem_coordenada_e_viagem_alheia_nao_chamam_o_google(monkeypatch):
+    servico, _sessao = _servico()
+    parada = _parada(1, None)
+    servico._paradas.buscar_do_dia.side_effect = [parada, _parada(2, uuid.uuid4())]
+
+    async def proibido(*_args, **_kwargs):
+        raise AssertionError("não deve chamar o google")
+
+    monkeypatch.setattr("app.servicos.deslocamento.calcular_no_google", proibido)
+    pedido = PedidoDeTrecho(id_saida=parada.id, id_chegada=uuid.uuid4(), transporte="carro")
+    with pytest.raises(CoordenadasAusentes):
+        asyncio.run(servico.calcular_trecho(_CONTA, _VIAGEM, _PROPOSTA, _DIA, pedido, _configuracao()))
+
+    servico._viagens.pertence_ao_usuario.return_value = False
+    with pytest.raises(RecursoNaoEncontrado):
+        asyncio.run(servico.calcular_dia(_OUTRA, _VIAGEM, _PROPOSTA, _DIA, PedidoDoDia(transporte="carro"), _configuracao()))
+
+
+def test_paradas_nao_seguidas_recusam_o_calculo(monkeypatch):
+    servico, _sessao = _servico()
+    servico._paradas.buscar_do_dia.side_effect = [_parada(1, uuid.uuid4()), _parada(3, uuid.uuid4())]
+    monkeypatch.setattr("app.servicos.deslocamento.calcular_no_google", AsyncMock())
+    pedido = PedidoDeTrecho(id_saida=uuid.uuid4(), id_chegada=uuid.uuid4(), transporte="caminhada")
+    with pytest.raises(Conflito):
+        asyncio.run(servico.calcular_trecho(_CONTA, _VIAGEM, _PROPOSTA, _DIA, pedido, _configuracao()))
+
+
+def test_dia_curto_e_preferencia_invalida_sao_recusados():
+    servico, _sessao = _servico()
+    servico._paradas.listar.return_value = [_parada(1, uuid.uuid4())]
+    with pytest.raises(CalculoDeRotaRecusado):
+        asyncio.run(servico.calcular_dia(_CONTA, _VIAGEM, _PROPOSTA, _DIA, PedidoDoDia(transporte="carro"), _configuracao()))
+    with pytest.raises(Exception):
+        PedidoDoDia(transporte="caminhada", evitar_pedagios=True)
+    with pytest.raises(Exception):
+        PedidoDoDia(transporte="transporte_publico")
+
+
+def test_endpoint_exige_token(monkeypatch):
+    async def conexao_proibida(**_parametros):
+        raise AssertionError("o teste não deve conectar ao banco")
+
+    monkeypatch.setattr(psycopg.AsyncConnection, "connect", conexao_proibida)
+    aplicacao = criar_aplicacao(_configuracao())
+    servico = AsyncMock()
+    servico.calcular_trecho.side_effect = PrazoDoGoogleMapsEsgotado()
+    aplicacao.dependency_overrides[obter_servico_de_deslocamento] = lambda: servico
+    aplicacao.dependency_overrides[obter_servico_de_usuario] = lambda: _usuarios()
+    caminho = f"/viagens/{_VIAGEM}/propostas/{_PROPOSTA}/dias/{_DIA}/trajetos/trecho"
+    corpo = {"transporte": "caminhada", "id_saida": str(uuid.uuid4()), "id_chegada": str(uuid.uuid4())}
+
+    with TestClient(aplicacao, raise_server_exceptions=False) as cliente:
+        sem_token = cliente.post(caminho, json=corpo)
+        cliente.headers["Authorization"] = f"Bearer {criar_token_de_acesso(_CONTA, _configuracao())}"
+        prazo = cliente.post(caminho, json=corpo)
+
+    assert sem_token.status_code == 401
+    assert prazo.status_code == 504
+    assert _CHAVE not in prazo.text
+
+
+def _usuarios() -> AsyncMock:
+    servico = AsyncMock(spec=UsuarioServico)
+
+    async def conta(identificador: uuid.UUID) -> UsuarioSaida:
+        return UsuarioSaida(
+            id=identificador,
+            nome_completo="Pessoa de exemplo",
+            email="pessoa@exemplo.com",
+            telefone=None,
+            pais_onde_mora=None,
+            caminho_da_foto=None,
+            data_aceite_termos=_INSTANTE,
+            data_criacao=_INSTANTE,
+            data_atualizacao=_INSTANTE,
+        )
+
+    servico.buscar_autenticado.side_effect = conta
+    return servico

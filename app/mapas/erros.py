@@ -43,6 +43,13 @@ class GoogleMapsIndisponivel(ErroDoGoogleMaps):
         super().__init__("A integração com mapas está indisponível.")
 
 
+class RotaDoGoogleNaoEncontrada(ErroDoGoogleMaps):
+    """O provedor não devolveu distância e tempo utilizáveis."""
+
+    def __init__(self) -> None:
+        super().__init__("O Google não encontrou um deslocamento para esses pontos.")
+
+
 class RespostaDoGoogleMapsInesperada(ErroDoGoogleMaps):
     """O status não entra nas falhas conhecidas. A mensagem não repete o corpo."""
 

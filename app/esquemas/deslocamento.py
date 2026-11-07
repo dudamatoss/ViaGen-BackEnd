@@ -1,0 +1,59 @@
+"""Contratos do cálculo de deslocamento. A linha do mapa não entra no banco."""
+
+from typing import Literal
+
+from pydantic import Field, model_validator
+from pydantic_core import PydanticCustomError
+
+from app.esquemas.base import EsquemaCadastro, EsquemaSaida
+from app.esquemas.tipos import Identificador, Instante
+from app.esquemas.trajeto import TrajetoSaida
+
+Transporte = Literal["carro", "caminhada", "bicicleta", "transporte_publico"]
+
+
+class _PedidoDeCalculo(EsquemaCadastro):
+    transporte: Transporte = Field(description="Meio usado na Routes API.")
+    evitar_pedagios: bool = Field(
+        default=False,
+        description="Só vale para carro. Os outros meios recusam o campo verdadeiro.",
+    )
+    partida: Instante | None = Field(
+        default=None,
+        description="Instante com fuso. Obrigatório no transporte público.",
+    )
+
+    @model_validator(mode="after")
+    def _preferencias_do_meio(self) -> "_PedidoDeCalculo":
+        if self.transporte != "carro" and self.evitar_pedagios:
+            raise PydanticCustomError("value_error", "valor inválido")
+        if self.transporte == "transporte_publico" and self.partida is None:
+            raise PydanticCustomError("value_error", "valor inválido")
+        return self
+
+
+class PedidoDeTrecho(_PedidoDeCalculo):
+    """Duas paradas seguidas do mesmo dia."""
+
+    id_saida: Identificador
+    id_chegada: Identificador
+
+
+class PedidoDoDia(_PedidoDeCalculo):
+    """Todas as paradas consecutivas do dia, na ordem já gravada."""
+
+
+class TrechoCalculado(EsquemaSaida):
+    """Medida gravada. A polilinha só volta no cálculo de um trecho e não é persistida."""
+
+    transporte: str
+    distancia_em_metros: int
+    tempo_em_segundos: int
+    polilinha: str | None = None
+    trajeto: TrajetoSaida
+
+
+class CalculoDoDia(EsquemaSaida):
+    """Um item por par de paradas consecutivas, na ordem do dia."""
+
+    trechos: list[TrechoCalculado]

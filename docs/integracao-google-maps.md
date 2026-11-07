@@ -9,8 +9,9 @@ Data: **6 de novembro de 2026**. A etapa 114 preparou a chave, o cliente HTTP e 
 | Exibir o mapa no navegador | [Maps JavaScript API](https://developers.google.com/maps/documentation/javascript/load-maps-js-api) | `ViaGen-FrontEnd`, componente `Mapa` |
 | Pesquisar lugares | [Places API (New), Text Search](https://developers.google.com/maps/documentation/places/web-service/text-search) | `POST /lugares/pesquisa` |
 | Gravar o lugar escolhido | [Places API (New), Place Details](https://developers.google.com/maps/documentation/places/web-service/place-details) | `POST /lugares/selecao` |
+| Medir deslocamento | [Routes API, computeRoutes](https://developers.google.com/maps/documentation/routes/compute_routes) | `POST .../trajetos/trecho` e `POST .../trajetos/calculo` |
 
-Geocoding e Routes continuam fora. A chave do servidor precisa da Places API (New). A chave do navegador continua só com a Maps JavaScript API.
+Geocoding continua fora. A chave do servidor precisa da Places API (New) e da Routes API. A chave do navegador continua só com a Maps JavaScript API.
 
 ## Variáveis
 
@@ -30,7 +31,7 @@ Os exemplos estão em `.env.example` deste repositório e em `.env.example` do f
 2. Ative o faturamento exigido pelo Google Maps Platform.
 3. Crie duas chaves.
 4. Na chave do navegador, ative somente a Maps JavaScript API e restrinja por referenciador HTTP dos endereços locais e do domínio futuro.
-5. Na chave do servidor, restrinja por endereço IP do backend e habilite a Places API (New). Deixe Geocoding e Routes desligadas.
+5. Na chave do servidor, restrinja por endereço IP do backend e habilite a Places API (New) e a Routes API. Deixe Geocoding desligada.
 6. Copie `.env.example` para `.env` em cada repositório e substitua os valores ilustrativos. Não grave a chave em código, documento ou log.
 
 A chave `GOOGLE_MAPS_API_KEY` não é lida pelo frontend. A chave `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` não é lida pelo backend.
@@ -60,6 +61,14 @@ A pesquisa não grava. Avaliação, horário, telefone, site, foto e categoria n
 `POST /lugares/selecao` recebe somente o `id_google`. Se a linha existe, a resposta reutiliza o cadastro e não chama o Google. Se não existe, Place Details lê nome, endereço, componentes e coordenada, grava `tipo_busca` `busca_de_texto_no_google` e devolve `criado` verdadeiro. Código desconhecido no Google responde `404`.
 
 Não há cache. A questão 17 continua sem prazo aprovado, então a linha já gravada não é atualizada nesta etapa.
+
+## Deslocamento
+
+O cálculo usa `computeRoutes`, uma chamada por operação, com a ordem já gravada. Não usa `computeRouteMatrix` e não pede `optimizeWaypointOrder`. A máscara do dia pede distância e duração da rota e de cada trecho. A máscara do trecho único acrescenta a polilinha codificada. Ela volta na resposta e não é gravada: `trajetos` não tem coluna para o desenho.
+
+Os meios aceitos são `carro`, `caminhada`, `bicicleta` e `transporte_publico`. Carro usa `TRAFFIC_UNAWARE` e pode evitar pedágio. Transporte público exige o instante de partida com fuso. Distância fica em metros e tempo em segundos, como as colunas do trajeto.
+
+`POST .../trajetos/trecho` mede duas paradas seguidas e grava ou atualiza esse trajeto. `POST .../trajetos/calculo` mede o dia inteiro e, só depois da resposta válida, substitui os trajetos daquelas paradas num único commit. A consulta do que já foi gravado continua em `GET .../trajetos/{id}` e nas rotas de saída e chegada. A viagem precisa ser da conta do token.
 
 ## Uso do componente
 

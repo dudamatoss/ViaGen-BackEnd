@@ -278,6 +278,8 @@ Não há uma lista única da parada. Há duas consultas, cada uma com no máximo
 | Operação no serviço | Quando a rota existir | Sucesso | Ausência |
 | --- | --- | --- | --- |
 | `cadastrar` | `POST /viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/trajetos` | `201` e `TrajetoSaida` | Parada ausente nesse dia: `404`. Pontas iguais ou fora da ordem seguinte: `409`. Ponta já ligada: `409` |
+| `calcular_trecho` | `POST .../trajetos/trecho` | `200` e `TrechoCalculado` | Sem coordenadas: `422`. Sem rota no Google: `404` com `rota_nao_encontrada` |
+| `calcular_dia` | `POST .../trajetos/calculo` | `200` e `CalculoDoDia` | Menos de duas paradas ou mais de 27: `422`. A gravação só ocorre depois da resposta válida |
 | `buscar` | `GET` no mesmo caminho com `/{id_do_trajeto}` | `200` e `TrajetoSaida` | Trajeto de outro dia: `404` |
 | `listar_por_saida` | `GET .../paradas/{id_saida}/trajeto-de-saida` | `200` e uma lista de até um `TrajetoSaida` | Parada ausente: `404`. Parada sem saída: lista vazia |
 | `listar_por_chegada` | `GET .../paradas/{id_chegada}/trajeto-de-chegada` | `200` e uma lista de até um `TrajetoSaida` | Parada ausente: `404`. Parada sem chegada: lista vazia |

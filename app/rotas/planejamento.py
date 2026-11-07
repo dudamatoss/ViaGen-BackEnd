@@ -5,7 +5,7 @@ alvos. A posse percorre a cadeia no serviço: conta, viagem, proposta, dia,
 parada e trajeto.
 """
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 
 from app.autenticacao import obter_usuario_atual
 from app.erros import MENSAGEM_CONFLITO, MENSAGEM_NAO_AUTENTICADO, MENSAGEM_NAO_ENCONTRADO
@@ -19,6 +19,12 @@ from app.esquemas.dia_roteiro import AtualizacaoDeDiaRoteiro, CadastroDeDiaRotei
 from app.esquemas.parada import AtualizacaoDeParada, CadastroDeParada, ParadaSaida
 from app.esquemas.proposta import AtualizacaoDeProposta, CadastroDeProposta, PropostaDetalhe, PropostaSaida
 from app.esquemas.tipos import Identificador
+from app.esquemas.deslocamento import (
+    CalculoDoDia,
+    PedidoDeTrecho,
+    PedidoDoDia,
+    TrechoCalculado,
+)
 from app.esquemas.trajeto import AtualizacaoDeTrajeto, CadastroDeTrajeto, TrajetoSaida
 from app.esquemas.usuario import UsuarioSaida
 from app.esquemas.viagem import AtualizacaoDeViagem, CadastroDeViagem, ViagemSaida
@@ -28,6 +34,7 @@ from app.servicos.destino import DestinoServico
 from app.servicos.dia_roteiro import DiaRoteiroServico
 from app.servicos.parada import ParadaServico
 from app.servicos.proposta import PropostaServico
+from app.servicos.deslocamento import DeslocamentoServico
 from app.servicos.trajeto import TrajetoServico
 from app.servicos.viagem import ViagemServico
 
@@ -38,6 +45,7 @@ obter_servico_de_proposta = dependencia_do_servico(PropostaServico)
 obter_servico_de_dia = dependencia_do_servico(DiaRoteiroServico)
 obter_servico_de_parada = dependencia_do_servico(ParadaServico)
 obter_servico_de_trajeto = dependencia_do_servico(TrajetoServico)
+obter_servico_de_deslocamento = dependencia_do_servico(DeslocamentoServico)
 
 _EXEMPLO_AUSENTE = {"codigo": "nao_encontrado", "mensagem": MENSAGEM_NAO_ENCONTRADO}
 _EXEMPLO_CONFLITO = {"codigo": "conflito", "mensagem": MENSAGEM_CONFLITO}
@@ -644,6 +652,60 @@ async def cadastrar_trajeto(
     """Liga duas paradas seguidas do dia da viagem do token."""
 
     return await servico.cadastrar(usuario.id, id_da_viagem, id_da_proposta, id_do_dia, dados)
+
+
+@roteador.post(
+    "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/trajetos/trecho",
+    response_model=TrechoCalculado,
+    summary="Calcular o deslocamento entre duas paradas seguidas",
+    responses=_RESPOSTAS_DE_CONFLITO,
+)
+async def calcular_trecho(
+    id_da_viagem: Identificador,
+    id_da_proposta: Identificador,
+    id_do_dia: Identificador,
+    dados: PedidoDeTrecho,
+    pedido: Request,
+    usuario: UsuarioSaida = Depends(obter_usuario_atual),
+    servico: DeslocamentoServico = Depends(obter_servico_de_deslocamento),
+) -> TrechoCalculado:
+    """Mede o par consecutivo e grava ou atualiza o trajeto dessa saída."""
+
+    return await servico.calcular_trecho(
+        usuario.id,
+        id_da_viagem,
+        id_da_proposta,
+        id_do_dia,
+        dados,
+        pedido.app.state.configuracao,
+    )
+
+
+@roteador.post(
+    "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/trajetos/calculo",
+    response_model=CalculoDoDia,
+    summary="Calcular os deslocamentos consecutivos do dia",
+    responses=_RESPOSTAS_DE_CONFLITO,
+)
+async def calcular_dia(
+    id_da_viagem: Identificador,
+    id_da_proposta: Identificador,
+    id_do_dia: Identificador,
+    dados: PedidoDoDia,
+    pedido: Request,
+    usuario: UsuarioSaida = Depends(obter_usuario_atual),
+    servico: DeslocamentoServico = Depends(obter_servico_de_deslocamento),
+) -> CalculoDoDia:
+    """Mede a ordem atual do dia numa chamada e substitui os trajetos desse dia."""
+
+    return await servico.calcular_dia(
+        usuario.id,
+        id_da_viagem,
+        id_da_proposta,
+        id_do_dia,
+        dados,
+        pedido.app.state.configuracao,
+    )
 
 
 @roteador.get(

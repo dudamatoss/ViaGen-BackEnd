@@ -186,7 +186,7 @@ O lugar é um catálogo compartilhado e não tem dono. `id_google` é obrigatór
 
 Latitude e longitude ficam as duas vazias ou as duas preenchidas, dentro dos intervalos do `CHECK`. Uma só coordenada falha na validação e não é completada com zero. A listagem repassa `limite` e `deslocamento` ao repositório, que não oferece outro filtro e ordena por `data_consulta`.
 
-A atualização substitui os dados do catálogo e não avança `data_consulta`. Por isso não há rota de alteração: uma conta autenticada não reescreve o lugar usado por outra. A exclusão de um lugar ainda apontado por viagem, destino ou parada segue o `RESTRICT` do banco: o `flush` deixa subir o erro de integridade e a transação não é confirmada. O serviço não percorre esses relacionamentos. A pesquisa chama o Google e não grava. A seleção grava só quando o `id_google` ainda não existe e não atualiza a linha antiga. As rotas exigem token e não passam o id da conta a este serviço.
+A atualização substitui os dados do catálogo e não avança `data_consulta`. Por isso não há rota de alteração: uma conta autenticada não reescreve o lugar usado por outra. A exclusão de um lugar ainda apontado por viagem, destino ou parada segue o `RESTRICT` do banco: o `flush` deixa subir o erro de integridade e a transação não é confirmada. O serviço não percorre esses relacionamentos. A pesquisa chama o Google e não grava. A seleção grava só quando o `id_google` ainda não existe e não atualiza a linha antiga. O cálculo do deslocamento está em `DeslocamentoServico`, em `app/servicos/deslocamento.py`. As rotas exigem token e não passam o id da conta ao catálogo.
 
 ## Serviço de trajetos
 
