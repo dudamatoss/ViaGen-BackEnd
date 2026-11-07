@@ -25,6 +25,7 @@ from app.esquemas.deslocamento import (
     PedidoDoDia,
     TrechoCalculado,
 )
+from app.esquemas.otimizacao import PropostaDeOrdem
 from app.esquemas.trajeto import AtualizacaoDeTrajeto, CadastroDeTrajeto, TrajetoSaida
 from app.esquemas.usuario import UsuarioSaida
 from app.esquemas.viagem import AtualizacaoDeViagem, CadastroDeViagem, ViagemSaida
@@ -35,6 +36,7 @@ from app.servicos.dia_roteiro import DiaRoteiroServico
 from app.servicos.parada import ParadaServico
 from app.servicos.proposta import PropostaServico
 from app.servicos.deslocamento import DeslocamentoServico
+from app.servicos.otimizacao import OtimizacaoServico
 from app.servicos.trajeto import TrajetoServico
 from app.servicos.viagem import ViagemServico
 
@@ -46,6 +48,7 @@ obter_servico_de_dia = dependencia_do_servico(DiaRoteiroServico)
 obter_servico_de_parada = dependencia_do_servico(ParadaServico)
 obter_servico_de_trajeto = dependencia_do_servico(TrajetoServico)
 obter_servico_de_deslocamento = dependencia_do_servico(DeslocamentoServico)
+obter_servico_de_otimizacao = dependencia_do_servico(OtimizacaoServico)
 
 _EXEMPLO_AUSENTE = {"codigo": "nao_encontrado", "mensagem": MENSAGEM_NAO_ENCONTRADO}
 _EXEMPLO_CONFLITO = {"codigo": "conflito", "mensagem": MENSAGEM_CONFLITO}
@@ -699,6 +702,33 @@ async def calcular_dia(
     """Mede a ordem atual do dia numa chamada e substitui os trajetos desse dia."""
 
     return await servico.calcular_dia(
+        usuario.id,
+        id_da_viagem,
+        id_da_proposta,
+        id_do_dia,
+        dados,
+        pedido.app.state.configuracao,
+    )
+
+
+@roteador.post(
+    "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/otimizacao",
+    response_model=PropostaDeOrdem,
+    summary="Propor a ordem das paradas de um dia",
+    responses=_RESPOSTAS_DE_AUSENCIA,
+)
+async def propor_ordem(
+    id_da_viagem: Identificador,
+    id_da_proposta: Identificador,
+    id_do_dia: Identificador,
+    dados: PedidoDoDia,
+    pedido: Request,
+    usuario: UsuarioSaida = Depends(obter_usuario_atual),
+    servico: OtimizacaoServico = Depends(obter_servico_de_otimizacao),
+) -> PropostaDeOrdem:
+    """Compara a ordem do dia e devolve a sugestão. Não grava parada nem trajeto."""
+
+    return await servico.propor(
         usuario.id,
         id_da_viagem,
         id_da_proposta,

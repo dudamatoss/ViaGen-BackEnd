@@ -25,7 +25,7 @@ Estas questões bloqueiam implementação, modelagem de banco e instalação de 
 13. Qual confiança mínima aceita um Place ID ambíguo?
 14. Horário desconhecido publica com ressalva ou bloqueia a parada?
 15. O modo de transporte padrão é caminhada, transporte público ou carro? A Routes API exige essa escolha.
-16. A ordem das paradas pode ser otimizada pela Routes API?
+16. A ordem das paradas pode ser otimizada pela Routes API? A etapa 117, em 6 de novembro de 2026, devolve uma proposta para um único dia e não grava a ordem. A questão continua aberta: não há otimização entre dias nem uso de `optimizeWaypointOrder` como comportamento do produto.
 17. Por quanto tempo um Place ID e um horário podem ser reutilizados sem nova consulta, dentro dos termos do Google? Esse prazo não foi confirmado na pesquisa.
 
 ## Privacidade e retenção

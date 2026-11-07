@@ -290,6 +290,12 @@ Não há uma lista única da parada. Há duas consultas, cada uma com no máximo
 
 `AtualizacaoDeTrajeto` é parcial. `TrajetoServico.atualizar` grava só `campos_informados`. Campo ausente conserva o valor. Ponta omitida permanece a já gravada e as duas são conferidas de novo no mesmo dia.
 
+## Proposta de ordem
+
+A rota está em `app/rotas/planejamento.py`. O caminho é `POST /viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/otimizacao`. Ela declara `obter_usuario_atual`. O corpo é o mesmo `PedidoDoDia` do cálculo de deslocamento. A resposta é `PropostaDeOrdem`.
+
+A operação lê o dia e devolve a comparação. Não grava parada, trajeto nem confirmação. Não há rota de consulta posterior nem rota de aplicação: a proposta existe na resposta deste pedido. Elo quebrado na cadeia da conta responde `404`. Sem coordenadas, `422`. Dia acima do limite de elementos da matriz, ou horários marcados que se cruzam ou não cabem no deslocamento, `422` com `calculo_recusado`. Ordem atual sem rota no Google, `404` com `rota_nao_encontrada`. Dia com menos de duas paradas responde `200`, com totais nulos e `adequada` verdadeiro. Token ausente ou inválido responde `401`.
+
 ## Lugar
 
 O catálogo não tem dono. `LugarServico` não recebe `id_do_solicitante`. As rotas publicadas ficam em `lugar.py`, declaram `obter_usuario_atual` e usam `obter_servico_de_lugar`. Qualquer conta autenticada lista, consulta e reutiliza o lugar. O vínculo com viagem, destino ou parada só nasce na rota desse recurso, que já confere a posse. Token ausente ou inválido responde `401`.

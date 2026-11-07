@@ -1,6 +1,6 @@
 # Integração inicial com o Google Maps Platform
 
-Data: **6 de novembro de 2026**. A etapa 114 preparou a chave, o cliente HTTP e o componente de mapa. A etapa 115 pesquisa lugares. Não calcula rota e não otimiza roteiro. A decisão D4 continua **recomendada**. As questões 12 a 17 continuam em aberto.
+Data: **6 de novembro de 2026**. A etapa 114 preparou a chave, o cliente HTTP e o componente de mapa. A etapa 115 pesquisa lugares. A etapa 116 mede o deslocamento consecutivo. A etapa 117 propõe a ordem de um dia e não a grava. A decisão D4 continua **recomendada**. D14 continua **adiada**. As questões 12 a 17 continuam em aberto.
 
 ## APIs desta etapa
 
@@ -10,6 +10,7 @@ Data: **6 de novembro de 2026**. A etapa 114 preparou a chave, o cliente HTTP e 
 | Pesquisar lugares | [Places API (New), Text Search](https://developers.google.com/maps/documentation/places/web-service/text-search) | `POST /lugares/pesquisa` |
 | Gravar o lugar escolhido | [Places API (New), Place Details](https://developers.google.com/maps/documentation/places/web-service/place-details) | `POST /lugares/selecao` |
 | Medir deslocamento | [Routes API, computeRoutes](https://developers.google.com/maps/documentation/routes/compute_routes) | `POST .../trajetos/trecho` e `POST .../trajetos/calculo` |
+| Comparar a ordem de um dia | [Routes API, computeRouteMatrix](https://developers.google.com/maps/documentation/routes/compute_route_matrix) | `POST .../dias/{id}/otimizacao` |
 
 Geocoding continua fora. A chave do servidor precisa da Places API (New) e da Routes API. A chave do navegador continua só com a Maps JavaScript API.
 
@@ -64,11 +65,21 @@ Não há cache. A questão 17 continua sem prazo aprovado, então a linha já gr
 
 ## Deslocamento
 
-O cálculo usa `computeRoutes`, uma chamada por operação, com a ordem já gravada. Não usa `computeRouteMatrix` e não pede `optimizeWaypointOrder`. A máscara do dia pede distância e duração da rota e de cada trecho. A máscara do trecho único acrescenta a polilinha codificada. Ela volta na resposta e não é gravada: `trajetos` não tem coluna para o desenho.
+O cálculo usa `computeRoutes`, uma chamada por operação, com a ordem já gravada. Esse cálculo não usa `computeRouteMatrix` e não pede `optimizeWaypointOrder`. A máscara do dia pede distância e duração da rota e de cada trecho. A máscara do trecho único acrescenta a polilinha codificada. Ela volta na resposta e não é gravada: `trajetos` não tem coluna para o desenho.
 
 Os meios aceitos são `carro`, `caminhada`, `bicicleta` e `transporte_publico`. Carro usa `TRAFFIC_UNAWARE` e pode evitar pedágio. Transporte público exige o instante de partida com fuso. Distância fica em metros e tempo em segundos, como as colunas do trajeto.
 
 `POST .../trajetos/trecho` mede duas paradas seguidas e grava ou atualiza esse trajeto. `POST .../trajetos/calculo` mede o dia inteiro e, só depois da resposta válida, substitui os trajetos daquelas paradas num único commit. A consulta do que já foi gravado continua em `GET .../trajetos/{id}` e nas rotas de saída e chegada. A viagem precisa ser da conta do token.
+
+## Proposta de ordem
+
+`POST /viagens/{id}/propostas/{id}/dias/{id}/otimizacao` lê um único dia da viagem de quem pede. A resposta descreve a ordem atual, a ordem sugerida e, quando há medida, os totais e a diferença. A diferença é o total atual menos o total sugerido. Ela não grava parada, trajeto nem confirmação. D14 permanece adiada e a questão 16 permanece aberta. A questão 30 continua sem tabela de confirmação, então não há endpoint para aplicar a ordem.
+
+A chamada é uma `computeRouteMatrix`. A máscara pede `originIndex`, `destinationIndex`, `distanceMeters`, `duration` e `condition`. Carro usa `TRAFFIC_UNAWARE` e pode evitar pedágio. Transporte público exige o instante de partida e aceita até 100 elementos, isto é, 10 paradas. Os outros meios aceitam até 625 elementos, isto é, 25 paradas. Dia com menos de duas paradas não chama o Google. Os totais dessa resposta ficam nulos.
+
+A busca exata vale até 8 paradas. Acima disso, a ordem sai de uma inserção seguida de 2-opt e pode ficar acima do mínimo global. O critério é o menor tempo e, no empate, a menor distância. Horário de início marcado conserva a sequência cronológica. Horários que se cruzam recusam a proposta antes da chamada. Quando o fim e o início permitem medir o vão e o deslocamento não cabe, a proposta também é recusada. Duração só existe quando a parada tem os dois relógios e o fim não precede o início. Horário de funcionamento não está em `lugares`. `horario_visita` não é uma grade. Preferência de estilo, acomodação, interesses e destinos a evitar não vira restrição de ordem. Não há parada de hospedagem para fixar a origem ou o destino.
+
+A matriz não é armazenada. A resposta traz as duas sequências e os totais delas. O preço oficial é por elemento e muda por SKU; a tabela não foi copiada para cá. Um dia de 8 paradas pede 64 elementos numa única chamada. A referência está em [Routes API Usage and Billing](https://developers.google.com/maps/documentation/routes/usage-and-billing).
 
 ## Uso do componente
 

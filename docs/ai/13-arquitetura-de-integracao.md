@@ -145,7 +145,7 @@ O assistente devolve um candidato completo do roteiro alterado, não um diff em 
 
 Nenhuma dessas escritas ocorre na primeira resposta do modelo. A etapa 112 para antes delas: o plano pode ficar `validada`, mas `executada` e `pode_executar` permanecem falsos. A validação do alvo, quando a execução existir, roda antes. Uma falha bloqueante grava aviso com `nao_mostrar` e deixa a proposta vigente intocada. Uma ressalva compatível com `mostrar_com_aviso` só publica se o status `aprovado_com_ressalvas` estiver aceito. A questão 5 ainda não responde se a ressalva pode ser mostrada.
 
-A ordem entre dias e a otimização automática de rotas continuam fora: D14 está adiada e a questão 16 está aberta. O modelo não chama `reordenar` nem apaga parada por conta própria.
+A ordem entre dias continua fora. A etapa 117 só devolve uma proposta dentro de um dia e não grava. D14 segue adiada e a questão 16 segue aberta. O modelo não chama `reordenar` nem apaga parada por conta própria.
 
 ## 6. Estratégia de persistência
 
@@ -218,7 +218,7 @@ app/ia/alteracao.py            existe: plano validado, sem gravação de roteiro
 app/esquemas/geracao_roteiro.py existe: resposta de POST .../geracoes/roteiro
 app/esquemas/assistente.py     existe: pedido e resposta de POST .../assistente
 app/esquemas/alteracao.py      existe: plano e operação planejada, sem coluna nova
-app/mapas/                     existe: cliente, busca de lugar e computeRoutes; sem reordenar paradas
+app/mapas/                     existe: cliente, busca, computeRoutes e computeRouteMatrix; a matriz só propõe ordem e não grava
 app/servicos/                  posse, integridade e gravação dos cadastros manuais
 app/rotas/assistente.py        borda HTTP da geração de rascunho e do turno
 docs/ai/                       estudos, decisões e este plano
@@ -226,7 +226,7 @@ docs/ai/                       estudos, decisões e este plano
 
 As instruções do produto estão em `app/ia/prompts/`. A etapa 109 gravou esse texto como estrutura, sem executar chamada. D1 a D18 continuam sem status **aprovada**. A frase fixa do cliente de verificação não é o prompt do produto. O contrato do candidato fica em `app/ia/prompts/saida.py`, junto dos outros formatos de resposta.
 
-Fora desse conjunto, até decisão nova: LangChain, LangGraph, Agents SDK e banco vetorial. O SDK `openai` 3.45.0 está instalado. A etapa 114 acrescentou `httpx` 0.28.1 em `app/mapas/`. A etapa 115 usa esse cliente na busca textual e no detalhe do lugar escolhido. A etapa 116 usa `computeRoutes` na ordem já gravada. O `httpx2` trazido pelo SDK da OpenAI continua separado.
+Fora desse conjunto, até decisão nova: LangChain, LangGraph, Agents SDK e banco vetorial. O SDK `openai` 3.45.0 está instalado. A etapa 114 acrescentou `httpx` 0.28.1 em `app/mapas/`. A etapa 115 usa esse cliente na busca textual e no detalhe do lugar escolhido. A etapa 116 usa `computeRoutes` na ordem já gravada. A etapa 117 usa `computeRouteMatrix` para propor a ordem de um dia e não a grava. O `httpx2` trazido pelo SDK da OpenAI continua separado.
 
 ## Fluxo de geração implementado
 
