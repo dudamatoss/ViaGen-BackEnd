@@ -226,7 +226,7 @@ docs/ai/                       estudos, decisões e este plano
 
 As instruções do produto estão em `app/ia/prompts/`. A etapa 109 gravou esse texto como estrutura, sem executar chamada. D1 a D18 continuam sem status **aprovada**. A frase fixa do cliente de verificação não é o prompt do produto. O contrato do candidato fica em `app/ia/prompts/saida.py`, junto dos outros formatos de resposta.
 
-Fora desse conjunto, até decisão nova: LangChain, LangGraph, Agents SDK e banco vetorial. O SDK `openai` 3.45.0 está instalado. A etapa 114 acrescentou `httpx` 0.28.1 em `app/mapas/`. A etapa 115 usa esse cliente na busca textual e no detalhe do lugar escolhido. A etapa 116 usa `computeRoutes` na ordem já gravada. A etapa 117 usa `computeRouteMatrix` para propor a ordem de um dia e não a grava. O `httpx2` trazido pelo SDK da OpenAI continua separado.
+Fora desse conjunto, até decisão nova: LangChain, LangGraph, Agents SDK e banco vetorial. O SDK `openai` 3.45.0 está instalado. A etapa 114 acrescentou `httpx` 0.28.1 em `app/mapas/`. A etapa 115 usa esse cliente na busca textual e no detalhe do lugar escolhido. A etapa 116 usa `computeRoutes` na ordem já gravada. A etapa 117 usa `computeRouteMatrix` para propor a ordem de um dia e não a grava. A etapa 118 deixa o assistente pedir uma leitura de Places, Routes ou dessa proposta, e o backend executa no máximo uma leitura por turno, sem gravar. O `httpx2` trazido pelo SDK da OpenAI continua separado.
 
 ## Fluxo de geração implementado
 
@@ -332,7 +332,7 @@ A resposta `201` com `proposta.status_exibicao` `rascunho` e `atual` falso é o 
 
 ## Fluxo de conversa implementado
 
-Data: **4 de novembro de 2026**. O fluxo responde um turno sobre a viagem. Não altera proposta, dia, parada nem trajeto. Não chama ferramenta, mapa nem sumarização. Não transmite a resposta em partes.
+Data: **4 de novembro de 2026**, com a consulta geográfica acrescentada em 6 de novembro de 2026. O fluxo responde um turno sobre a viagem. Não altera proposta, dia, parada nem trajeto. A etapa 118 pode ler Places, Routes ou a proposta de ordem quando o modelo pede essa leitura, e não grava o resultado. Não transmite a resposta em partes.
 
 ### Sequência
 
@@ -345,6 +345,7 @@ Data: **4 de novembro de 2026**. O fluxo responde um turno sobre a viagem. Não 
 7. Fora do banco, `montar_assistente` separa as instruções da entrada. `solicitar_assistente` usa o mesmo cliente de `app/ia/cliente.py`.
 8. Se a forma da resposta passar, outra sessão grava a fala do assistente, a chamada e o fechamento da geração. Se não passar, ou se o provedor falhar, a fala do assistente não é gravada.
 9. Duas mensagens da mesma viagem neste processo esperam a trava da viagem. No banco, a conversa fica travada durante a gravação, e uma ordem repetida tenta a gravação de novo uma vez.
+10. Se `consulta.operacao` não for `nenhuma`, o backend faz uma leitura: pesquisa de até 5 lugares, medida do dia ou proposta de ordem. A fala gravada passa a ser o texto dessa leitura. O texto livre do modelo não chega ao usuário nesse caso. Distância e tempo já gravados no dia respondem a medida sem nova chamada. Transporte público não é medido neste turno, porque falta o instante de partida. A geração de rascunho continua sem essa leitura.
 
 ### Endpoints
 

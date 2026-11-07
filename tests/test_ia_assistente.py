@@ -37,7 +37,9 @@ from app.ia.erros import (
 from app.ia.prompts.alteracao import INSTRUCOES_DE_ALTERACAO
 from app.ia.prompts.assistente import INSTRUCOES_DO_ASSISTENTE
 from app.ia.prompts.comum import INSTRUCOES_GERAIS
+from app.ia.consulta import ResultadoDaConsulta
 from app.ia.prompts.saida import (
+    ConsultaGeografica,
     ParametrosDeAlteracao,
     RespostaEstruturadaInvalida,
     SaidaDeAlteracao,
@@ -836,3 +838,49 @@ def test_interpretacao_invalida_nao_grava_parada(monkeypatch):
     assert memoria.chamadas[1].codigo_erro == "resposta_invalida"
     assert resultado.geracao.id_proposta_gerada is None
     assert len(contexto.proposta.dias[0].paradas) == 2
+
+
+def test_consulta_substitui_lugar_inventado_e_nao_grava(monkeypatch):
+    memoria = _Memoria()
+    _ligar(monkeypatch, memoria)
+    consultas = []
+
+    async def pedir(_configuracao, *, instrucoes, entrada):
+        return UsoDoAssistente(
+            modelo="modelo-de-teste",
+            saida=SaidaDoAssistente(
+                texto="Visite o Restaurante Inventado.",
+                intencao="pergunta",
+                consulta=ConsultaGeografica(
+                    operacao="pesquisar_lugares",
+                    texto="restaurante",
+                    categoria="restaurante",
+                ),
+            ),
+            texto_enviado=1,
+            texto_reusado=0,
+            texto_resposta=1,
+        )
+
+    async def consultar(_configuracao, _contexto, consulta):
+        consultas.append(consulta.operacao)
+        return ResultadoDaConsulta(
+            "Estes lugares vieram da pesquisa e não foram gravados no roteiro:\n1. Casa Real",
+            True,
+        )
+
+    resultado = asyncio.run(
+        AssistenteServico(
+            _fabrica(memoria),
+            _configuracao(),
+            solicitar=pedir,
+            consultar=consultar,
+        ).conversar(_CONTA, _VIAGEM, "Quero restaurantes em Salvador.")
+    )
+
+    assert consultas == ["pesquisar_lugares"]
+    assert resultado.mensagem_do_assistente is not None
+    assert "Casa Real" in resultado.mensagem_do_assistente.texto_da_mensagem
+    assert "Inventado" not in resultado.mensagem_do_assistente.texto_da_mensagem
+    assert "não foi gravada" in resultado.avisos[-1]
+    assert resultado.geracao.id_proposta_gerada is None

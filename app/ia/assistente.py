@@ -1,4 +1,8 @@
-"""Turno do assistente. A espera externa fica fora da sessão e o roteiro não muda."""
+"""Turno do assistente. A espera externa fica fora da sessão e o roteiro não muda.
+
+Uma consulta geográfica pedida na resposta é lida fora do banco e substitui
+o texto livre. Lugar, trajeto e ordem não são gravados.
+"""
 
 import asyncio
 import logging
@@ -27,6 +31,7 @@ from app.ia.alteracao import (
     plano_sem_proposta,
 )
 from app.ia.cliente import UsoDaAlteracao, UsoDoAssistente, solicitar_alteracao, solicitar_assistente
+from app.ia.consulta import aplicar_consulta
 from app.ia.contexto import ContextoServico
 from app.ia.erros import (
     ChaveDaOpenAIAusente,
@@ -101,11 +106,13 @@ class AssistenteServico:
         configuracao: Configuracao,
         solicitar=solicitar_assistente,
         solicitar_alteracao=solicitar_alteracao,
+        consultar=aplicar_consulta,
     ) -> None:
         self._fabrica = fabrica
         self._configuracao = configuracao
         self._solicitar = solicitar
         self._solicitar_alteracao = solicitar_alteracao
+        self._consultar = consultar
 
     async def conversar(
         self,
@@ -146,6 +153,10 @@ class AssistenteServico:
             leitura = None
             if uso.saida.intencao == "alteracao":
                 leitura = await self._ler_pedido(contexto, mensagem, historico)
+            texto_verificado = None
+            if uso.saida.consulta.operacao != "nenhuma":
+                fato = await self._consultar(self._configuracao, contexto, uso.saida.consulta)
+                texto_verificado = fato.texto
             try:
                 turno = await self._responder(
                     id_do_solicitante,
@@ -155,6 +166,7 @@ class AssistenteServico:
                     fala_do_usuario,
                     uso,
                     leitura,
+                    texto_verificado,
                 )
             except RecursoNaoEncontrado:
                 await self._encerrar(
@@ -331,6 +343,7 @@ class AssistenteServico:
         fala_do_usuario: Mensagem,
         uso: UsoDoAssistente,
         leitura: _Leitura | None = None,
+        texto_verificado: str | None = None,
     ) -> TurnoDoAssistenteSaida:
         async with self._fabrica() as sessao:
             if not await ViagemRepository(sessao).pertence_ao_usuario(
@@ -344,9 +357,12 @@ class AssistenteServico:
                 raise RecursoNaoEncontrado()
             agora = _agora()
             mensagens = MensagemRepository(sessao)
-            texto = uso.saida.texto
+            texto = texto_verificado if texto_verificado is not None else uso.saida.texto
             if leitura is not None and leitura.plano.resumo:
                 texto = f"{texto}\n\n{leitura.plano.resumo}"
+            avisos = list(uso.saida.avisos)
+            if texto_verificado is not None:
+                avisos.append("A consulta externa não foi gravada no roteiro.")
             resposta = Mensagem(
                 id_da_conversa=conversa_gravada.id,
                 ordem_da_mensagem=1 + await mensagens.maior_ordem(conversa_gravada.id),
@@ -377,7 +393,7 @@ class AssistenteServico:
                 chamada,
                 list(uso.saida.sugestoes),
                 list(uso.saida.informacoes_ausentes),
-                list(uso.saida.avisos),
+                avisos,
                 None if leitura is None else leitura.plano,
             )
 

@@ -170,6 +170,24 @@ class SaidaDeGeracao(EsquemaSaida):
     avisos: list[_TEXTO] = Field(default_factory=list)
 
 
+class ConsultaGeografica(EsquemaSaida):
+    """Pedido de leitura externa. O modelo não envia coordenada nem identificador."""
+
+    operacao: Literal["nenhuma", "pesquisar_lugares", "medir_deslocamento", "propor_ordem"] = "nenhuma"
+    texto: str | None = Field(default=None, max_length=200)
+    categoria: Literal[
+        "restaurante",
+        "cafeteria",
+        "hospedagem",
+        "ponto_turistico",
+        "atracao",
+        "atividade",
+    ] | None = None
+    numero_do_dia: int | None = Field(default=None, ge=1)
+    ordem_no_dia: int | None = Field(default=None, ge=1)
+    transporte: Literal["carro", "caminhada", "bicicleta", "transporte_publico"] | None = None
+
+
 class SaidaDoAssistente(EsquemaSaida):
     """Resposta de conversa. Não carrega operação de escrita."""
 
@@ -178,6 +196,7 @@ class SaidaDoAssistente(EsquemaSaida):
     informacoes_ausentes: list[_TEXTO] = Field(default_factory=list)
     avisos: list[_TEXTO] = Field(default_factory=list)
     intencao: Literal["pergunta", "sugestao", "alteracao", "esclarecimento"] = "pergunta"
+    consulta: ConsultaGeografica = Field(default_factory=ConsultaGeografica)
 
 
 class ParametrosDeAlteracao(EsquemaSaida):

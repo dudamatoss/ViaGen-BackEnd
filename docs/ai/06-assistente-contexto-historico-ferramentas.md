@@ -75,3 +75,7 @@ LangGraph expressaria esse turno como nós e uma aresta condicional depois da va
 ## Memória entre roteiros
 
 O checkpointer do LangGraph lembra uma thread. Preferências de todas as viagens do usuário são outro dado: vivem no perfil e, no futuro, no banco da aplicação. Não devem ser inferidas em silêncio a partir de conversas antigas sem uma decisão de produto sobre o que pode ser reutilizado.
+
+## Situação em 6 de novembro de 2026
+
+A etapa 118 não abre o loop livre de ferramentas. O modelo declara, no campo `consulta`, no máximo uma leitura: pesquisar lugares, medir o deslocamento de um dia ou propor a ordem. O backend executa essa leitura com os serviços já existentes e grava só o texto verificado. Se o dia já tem distância e tempo no meio pedido, a medida não chama o Google. A geração de rascunho continua sem essa leitura. D14 e a questão 16 continuam sem aprovação, e a ordem sugerida não é gravada.

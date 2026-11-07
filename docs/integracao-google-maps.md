@@ -81,6 +81,12 @@ A busca exata vale até 8 paradas. Acima disso, a ordem sai de uma inserção se
 
 A matriz não é armazenada. A resposta traz as duas sequências e os totais delas. O preço oficial é por elemento e muda por SKU; a tabela não foi copiada para cá. Um dia de 8 paradas pede 64 elementos numa única chamada. A referência está em [Routes API Usage and Billing](https://developers.google.com/maps/documentation/routes/usage-and-billing).
 
+## Leitura pedida pelo assistente
+
+No turno `POST /viagens/{id}/assistente`, o modelo pode pedir uma leitura em `consulta`. O backend executa no máximo uma por turno, fora do prompt, pelos módulos já usados na pesquisa, no deslocamento e na proposta de ordem. A fala gravada, nesse caso, é o texto verificado. Lugar, trajeto e ordem não são gravados.
+
+A pesquisa pede até 5 resultados e, quando a parada de referência tem coordenada, um raio de 2000 metros. A medida do dia reutiliza distância e tempo já gravados no mesmo meio e só chama `computeRoutes` quando esse total não existe. A proposta de ordem chama uma matriz e não grava. Transporte público fica de fora deste turno. Falha ou resposta sem nome utilizável não vira estabelecimento confirmado. O log registra a operação e se houve chamada, sem chave e sem corpo.
+
 ## Uso do componente
 
 O componente é de cliente e não está montado em nenhuma página. Uma tela futura passa as coordenadas:

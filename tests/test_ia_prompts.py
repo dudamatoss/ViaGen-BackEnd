@@ -41,6 +41,7 @@ from app.ia.prompts.roteiro import INSTRUCOES_DE_ROTEIRO
 from app.ia.prompts.saida import (
     AvisoDoCandidato,
     CandidatoDeRoteiro,
+    ConsultaGeografica,
     DeslocamentoCandidato,
     DiaCandidato,
     ParadaCandidata,
@@ -313,6 +314,7 @@ def test_instrucoes_especificas_e_contrato_usam_os_mesmos_campos():
     for classe, instrucoes in (
         (SaidaDeGeracao, INSTRUCOES_DE_ROTEIRO),
         (SaidaDoAssistente, INSTRUCOES_DO_ASSISTENTE),
+        (ConsultaGeografica, INSTRUCOES_DO_ASSISTENTE),
         (SaidaDeAlteracao, INSTRUCOES_DE_ALTERACAO),
         (CandidatoDeRoteiro, DESCRICAO_DO_CANDIDATO),
         (DiaCandidato, DESCRICAO_DO_CANDIDATO),
