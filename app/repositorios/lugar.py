@@ -63,6 +63,17 @@ class LugarRepository:
         resultado = await self._sessao.execute(consulta)
         return resultado.scalar_one_or_none() is not None
 
+    async def ids_google_existentes(self, identificadores: list[str]) -> set[str]:
+        """Códigos já gravados entre os informados. Lista vazia não consulta."""
+
+        if not identificadores:
+            return set()
+        consulta = select(Lugar.id_google).where(
+            Lugar.id_google.in_(list(dict.fromkeys(identificadores)))
+        )
+        resultado = await self._sessao.execute(consulta)
+        return set(resultado.scalars().all())
+
     async def existe_id_google(self, id_google: str) -> bool:
         consulta = select(Lugar.id).where(Lugar.id_google == id_google)
         resultado = await self._sessao.execute(consulta)

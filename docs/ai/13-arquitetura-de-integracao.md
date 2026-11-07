@@ -218,7 +218,7 @@ app/ia/alteracao.py            existe: plano validado, sem gravação de roteiro
 app/esquemas/geracao_roteiro.py existe: resposta de POST .../geracoes/roteiro
 app/esquemas/assistente.py     existe: pedido e resposta de POST .../assistente
 app/esquemas/alteracao.py      existe: plano e operação planejada, sem coluna nova
-app/mapas/                     existe: cliente HTTP e falhas; sem Places e sem Routes
+app/mapas/                     existe: cliente, busca textual e detalhe do lugar escolhido; sem Routes
 app/servicos/                  posse, integridade e gravação dos cadastros manuais
 app/rotas/assistente.py        borda HTTP da geração de rascunho e do turno
 docs/ai/                       estudos, decisões e este plano
@@ -226,7 +226,7 @@ docs/ai/                       estudos, decisões e este plano
 
 As instruções do produto estão em `app/ia/prompts/`. A etapa 109 gravou esse texto como estrutura, sem executar chamada. D1 a D18 continuam sem status **aprovada**. A frase fixa do cliente de verificação não é o prompt do produto. O contrato do candidato fica em `app/ia/prompts/saida.py`, junto dos outros formatos de resposta.
 
-Fora desse conjunto, até decisão nova: LangChain, LangGraph, Agents SDK e banco vetorial. O SDK `openai` 3.45.0 está instalado. A etapa 114 acrescentou `httpx` 0.28.1 em `app/mapas/`. Esse cliente não pesquisa lugar nem calcula rota. O `httpx2` trazido pelo SDK da OpenAI continua separado e não autoriza Places nem Routes.
+Fora desse conjunto, até decisão nova: LangChain, LangGraph, Agents SDK e banco vetorial. O SDK `openai` 3.45.0 está instalado. A etapa 114 acrescentou `httpx` 0.28.1 em `app/mapas/`. A etapa 115 usa esse cliente na busca textual e no detalhe do lugar escolhido. Não calcula rota. O `httpx2` trazido pelo SDK da OpenAI continua separado.
 
 ## Fluxo de geração implementado
 

@@ -180,13 +180,13 @@ Quem pede informa o próprio id, a viagem, a proposta e o dia. Elo quebrado ness
 
 ## Serviço de lugares
 
-`LugarServico` está em `app/servicos/lugar.py`. Os contratos estão em `app/esquemas/lugar.py`.
+`LugarServico` está em `app/servicos/lugar.py`. Os contratos estão em `app/esquemas/lugar.py`. A pesquisa está em `PesquisaLugarServico`, em `app/servicos/pesquisa_lugar.py`.
 
 O lugar é um catálogo compartilhado e não tem dono. `id_google` é obrigatório e único, comparado como foi gravado. Código repetido responde conflito. O tipo de busca aceita `busca_de_texto_no_google` e `geocodificacao`.
 
 Latitude e longitude ficam as duas vazias ou as duas preenchidas, dentro dos intervalos do `CHECK`. Uma só coordenada falha na validação e não é completada com zero. A listagem repassa `limite` e `deslocamento` ao repositório, que não oferece outro filtro e ordena por `data_consulta`.
 
-A atualização substitui os dados do catálogo e não avança `data_consulta`. Por isso não há rota de alteração: uma conta autenticada não reescreve o lugar usado por outra. A exclusão de um lugar ainda apontado por viagem, destino ou parada segue o `RESTRICT` do banco: o `flush` deixa subir o erro de integridade e a transação não é confirmada. O serviço não percorre esses relacionamentos e não chama mapa. As rotas exigem token e não passam o id da conta a este serviço.
+A atualização substitui os dados do catálogo e não avança `data_consulta`. Por isso não há rota de alteração: uma conta autenticada não reescreve o lugar usado por outra. A exclusão de um lugar ainda apontado por viagem, destino ou parada segue o `RESTRICT` do banco: o `flush` deixa subir o erro de integridade e a transação não é confirmada. O serviço não percorre esses relacionamentos. A pesquisa chama o Google e não grava. A seleção grava só quando o `id_google` ainda não existe e não atualiza a linha antiga. As rotas exigem token e não passam o id da conta a este serviço.
 
 ## Serviço de trajetos
 
@@ -313,7 +313,7 @@ O fluxo grava um rascunho com `atual` falso. A proposta vigente não é substitu
 
 ## O que ainda fica de fora
 
-- Proteção das demais rotas. `POST /usuarios` chama `UsuarioServico.cadastrar`, `POST /auth/login` chama `UsuarioServico.autenticar` e `GET /auth/me` chama `obter_usuario_atual`. O perfil, as preferências, os avisos e a configuração da própria conta também declaram essa dependência. Viagem, destino, proposta, dia, parada, trajeto, conversa, mensagem, geração e chamada à IA declaram a mesma dependência e passam o id do token ao serviço. O catálogo em `/lugares` declara a mesma dependência e chama `LugarServico` para cadastro, listagem, consulta e exclusão, sem filtrar pela conta. A alteração do lugar continua sem rota. A exclusão da conta continua sem rota. A alteração e a exclusão de mensagem, geração e chamada à IA continuam sem rota. O aviso de roteiro declara a mesma dependência e passa o id do token ao serviço. O desenho está em [endpoints.md](endpoints.md).
+- Proteção das demais rotas. `POST /usuarios` chama `UsuarioServico.cadastrar`, `POST /auth/login` chama `UsuarioServico.autenticar` e `GET /auth/me` chama `obter_usuario_atual`. O perfil, as preferências, os avisos e a configuração da própria conta também declaram essa dependência. Viagem, destino, proposta, dia, parada, trajeto, conversa, mensagem, geração e chamada à IA declaram a mesma dependência e passam o id do token ao serviço. O catálogo em `/lugares` declara a mesma dependência. `LugarServico` atende cadastro, listagem, consulta e exclusão. `PesquisaLugarServico` atende a pesquisa e a seleção, sem filtrar pela conta. A alteração do lugar continua sem rota. A exclusão da conta continua sem rota. A alteração e a exclusão de mensagem, geração e chamada à IA continuam sem rota. O aviso de roteiro declara a mesma dependência e passa o id do token ao serviço. O desenho está em [endpoints.md](endpoints.md).
 - Troca de senha, refresh token, logout, login social e papéis de acesso. O hash e o token estão em `app/senhas.py`, `app/tokens.py` e `app/autenticacao.py`. `POST /auth/login` chama `UsuarioServico.autenticar`. `GET /auth/me` e os dados da própria conta pedem o token.
 - Execução automática de alteração de roteiro, execução de ferramenta pela IA, geração automática de avisos e envio de notificação. O turno do assistente está em `app/ia/assistente.py` e pode devolver um plano de alteração sem gravar parada. A geração de um rascunho está em `app/ia/orquestrador.py` e não publica a proposta.
 - Alteração de modelo ou `db/esquema.sql` por causa da conta, das preferências, das viagens, dos destinos, das propostas, dos dias, das paradas, dos lugares, dos trajetos, das conversas, das mensagens, das gerações, das chamadas à IA, dos avisos do roteiro, das notificações ou das configurações da conta.

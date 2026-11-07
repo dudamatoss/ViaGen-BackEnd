@@ -15,7 +15,7 @@ Um módulo por domínio, não um arquivo vazio por entidade. Entidades do mesmo 
 | `saude.py` | — | `GET /health` | publicada |
 | `conta.py` | Conta | usuário, preferência, notificação e configuração da conta | cadastro, login, `GET /auth/me` e a própria conta em `/usuarios/{identificador}` |
 | `viagem.py` | Viagem | viagem, destino, proposta, dia, parada e trajeto | publicadas; o trajeto fica no dia da proposta |
-| `lugar.py` | Lugar | catálogo de lugares | `GET` e `POST /lugares`, `GET` e `DELETE /lugares/{identificador}`; exigem token |
+| `lugar.py` | Lugar | catálogo e pesquisa de lugares | `GET` e `POST /lugares`, `POST /lugares/pesquisa`, `POST /lugares/selecao`, `GET` e `DELETE /lugares/{identificador}`; exigem token |
 | `assistente.py` | Assistente | conversa, mensagem, geração, chamada à IA e aviso de roteiro | publicadas; o aviso fica na proposta |
 
 O trajeto liga paradas, então fica com a viagem. O lugar é o catálogo compartilhado e não tem dono. O aviso é resultado da validação do assistente, então fica com o assistente, mesmo apontando para proposta e parada.
@@ -295,6 +295,8 @@ O catálogo não tem dono. `LugarServico` não recebe `id_do_solicitante`. As ro
 | Operação | Método e caminho | Sucesso | Corpo |
 | --- | --- | --- | --- |
 | `cadastrar` | `POST /lugares` | `201` | `CadastroDeLugar` entra, `LugarSaida` sai |
+| `pesquisar` | `POST /lugares/pesquisa` | `200` | `PedidoDePesquisa` entra, lista de `ResultadoDePesquisa` sai. Não grava |
+| `selecionar` | `POST /lugares/selecao` | `200` | `PedidoDeSelecao` entra, `SelecaoDeLugar` sai. Reutiliza `id_google` |
 | `listar` | `GET /lugares` | `200` | lista de `LugarSaida` |
 | `buscar` | `GET /lugares/{identificador}` | `200` | `LugarSaida` |
 | `excluir` | `DELETE /lugares/{identificador}` | `204` | vazio |

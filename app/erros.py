@@ -13,6 +13,15 @@ from fastapi.responses import JSONResponse
 
 from app.banco import ConexaoIndisponivel
 from app.ia.erros import ErroDaOpenAI
+from app.mapas.erros import (
+    ChaveDoGoogleMapsAusente,
+    CredenciaisDoGoogleMapsRecusadas,
+    ErroDoGoogleMaps,
+    GoogleMapsIndisponivel,
+    LimiteDoGoogleMapsExcedido,
+    PrazoDoGoogleMapsEsgotado,
+    RespostaDoGoogleMapsInesperada,
+)
 
 MENSAGEM_ERRO_INTERNO = "Erro interno."
 MENSAGEM_DADOS_INVALIDOS = "Os dados enviados não são válidos."
@@ -177,6 +186,20 @@ async def tratar_integridade(_pedido: Request, erro: Exception) -> JSONResponse:
     return resposta_erro(409, "conflito", MENSAGEM_CONFLITO)
 
 
+async def tratar_mapas(_pedido: Request, erro: Exception) -> JSONResponse:
+    _registro.warning("integracao mapas: %s", type(erro).__name__)
+    status, codigo = {
+        ChaveDoGoogleMapsAusente: (503, "mapas_nao_configurado"),
+        CredenciaisDoGoogleMapsRecusadas: (503, "mapas_recusado"),
+        PrazoDoGoogleMapsEsgotado: (504, "mapas_prazo"),
+        LimiteDoGoogleMapsExcedido: (429, "mapas_limite"),
+        GoogleMapsIndisponivel: (503, "mapas_indisponivel"),
+        RespostaDoGoogleMapsInesperada: (502, "mapas_resposta"),
+    }.get(type(erro), (502, "mapas_resposta"))
+    mensagem = str(erro) if isinstance(erro, ErroDoGoogleMaps) else MENSAGEM_DEPENDENCIA
+    return resposta_erro(status, codigo, mensagem)
+
+
 async def tratar_integracao_ia(_pedido: Request, erro: Exception) -> JSONResponse:
     _registro.warning("integracao ia indisponivel: %s", type(erro).__name__)
     mensagem = str(erro) if isinstance(erro, ErroDaOpenAI) else MENSAGEM_DEPENDENCIA
@@ -202,4 +225,5 @@ def registrar_tratadores(aplicacao: FastAPI) -> None:
     aplicacao.add_exception_handler(psycopg.errors.IntegrityError, tratar_integridade)
     aplicacao.add_exception_handler(IntegrityError, tratar_integridade)
     aplicacao.add_exception_handler(ErroDaOpenAI, tratar_integracao_ia)
+    aplicacao.add_exception_handler(ErroDoGoogleMaps, tratar_mapas)
     aplicacao.add_exception_handler(Exception, tratar_interno)

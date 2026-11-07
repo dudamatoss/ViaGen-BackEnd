@@ -6,19 +6,27 @@ alteração continua sem rota, para uma conta não reescrever o lugar usado
 por outra. A exclusão de lugar referenciado fica com o RESTRICT do banco.
 """
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 
 from app.autenticacao import obter_usuario_atual
 from app.erros import MENSAGEM_NAO_AUTENTICADO
 from app.esquemas.lugar import CadastroDeLugar, LugarSaida
+from app.esquemas.pesquisa_lugar import (
+    PedidoDePesquisa,
+    PedidoDeSelecao,
+    ResultadoDePesquisa,
+    SelecaoDeLugar,
+)
 from app.esquemas.tipos import Identificador
 from app.esquemas.usuario import UsuarioSaida
 from app.rotas.dependencias import Pagina, paginacao
 from app.servicos.base import dependencia_do_servico
 from app.servicos.lugar import LugarServico
+from app.servicos.pesquisa_lugar import PesquisaLugarServico
 
 roteador = APIRouter(tags=["Lugar"])
 obter_servico_de_lugar = dependencia_do_servico(LugarServico)
+obter_servico_de_pesquisa = dependencia_do_servico(PesquisaLugarServico)
 
 _EXEMPLO_CONFLITO = {
     "codigo": "conflito",
@@ -90,6 +98,50 @@ async def cadastrar_lugar(
     del usuario
 
     return await servico.cadastrar(dados)
+
+
+@roteador.post(
+    "/lugares/pesquisa",
+    response_model=list[ResultadoDePesquisa],
+    summary="Pesquisar lugares",
+    responses=_RESPOSTAS_DO_TOKEN,
+)
+async def pesquisar_lugares(
+    dados: PedidoDePesquisa,
+    pedido: Request,
+    usuario: UsuarioSaida = Depends(obter_usuario_atual),
+    servico: PesquisaLugarServico = Depends(obter_servico_de_pesquisa),
+) -> list[ResultadoDePesquisa]:
+    """Consulta o Google e não grava o catálogo. Lista vazia é uma resposta válida."""
+
+    del usuario
+
+    return await servico.pesquisar(pedido.app.state.configuracao, dados)
+
+
+@roteador.post(
+    "/lugares/selecao",
+    response_model=SelecaoDeLugar,
+    summary="Selecionar lugar pesquisado",
+    responses={
+        **_RESPOSTAS_DO_TOKEN,
+        404: {
+            "description": "O Google não reconhece o código informado.",
+            "content": {"application/json": {"example": _EXEMPLO_AUSENTE}},
+        },
+    },
+)
+async def selecionar_lugar(
+    dados: PedidoDeSelecao,
+    pedido: Request,
+    usuario: UsuarioSaida = Depends(obter_usuario_atual),
+    servico: PesquisaLugarServico = Depends(obter_servico_de_pesquisa),
+) -> SelecaoDeLugar:
+    """Grava o lugar escolhido. Se o código já existe, devolve a linha atual sem nova consulta."""
+
+    del usuario
+
+    return await servico.selecionar(dados.id_google, pedido.app.state.configuracao)
 
 
 @roteador.get(

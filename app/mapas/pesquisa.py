@@ -1,0 +1,318 @@
+"""Pesquisa de lugares na Places API (New). Não calcula rota e não grava o catálogo."""
+
+from decimal import Decimal, ROUND_HALF_UP
+from urllib.parse import quote
+
+from app.configuracao import Configuracao
+from app.erros import RecursoNaoEncontrado
+from app.esquemas.lugar import CadastroDeLugar
+from app.esquemas.pesquisa_lugar import FotoDeLugar, PedidoDePesquisa, ResultadoDePesquisa
+from app.mapas.cliente import classificar_falha, obter_cliente
+from app.mapas.erros import RespostaDoGoogleMapsInesperada
+
+_URL_DA_BUSCA = "https://places.googleapis.com/v1/places:searchText"
+_MASCARA_DA_BUSCA = ",".join(
+    (
+        "places.id",
+        "places.displayName",
+        "places.formattedAddress",
+        "places.addressComponents",
+        "places.location",
+        "places.primaryType",
+        "places.primaryTypeDisplayName",
+        "places.rating",
+        "places.userRatingCount",
+        "places.priceLevel",
+        "places.regularOpeningHours",
+        "places.internationalPhoneNumber",
+        "places.websiteUri",
+        "places.photos.name",
+        "places.photos.widthPx",
+        "places.photos.heightPx",
+    )
+)
+_MASCARA_DO_DETALHE = ",".join(
+    (
+        "id",
+        "displayName",
+        "formattedAddress",
+        "addressComponents",
+        "location",
+    )
+)
+_TIPOS = {
+    "restaurante": "restaurant",
+    "cafeteria": "cafe",
+    "hospedagem": "lodging",
+    "ponto_turistico": "tourist_attraction",
+    "atracao": "tourist_attraction",
+    "atividade": "tourist_attraction",
+}
+_ROTULOS = {
+    "restaurante": "restaurante",
+    "cafeteria": "cafeteria",
+    "hospedagem": "hospedagem",
+    "ponto_turistico": "ponto turístico",
+    "atracao": "atração",
+    "atividade": "atividade",
+}
+_PRECOS = frozenset(
+    {
+        "PRICE_LEVEL_FREE",
+        "PRICE_LEVEL_INEXPENSIVE",
+        "PRICE_LEVEL_MODERATE",
+        "PRICE_LEVEL_EXPENSIVE",
+        "PRICE_LEVEL_VERY_EXPENSIVE",
+    }
+)
+_FOTOS_NO_MAXIMO = 5
+_PRECISAO = Decimal("0.000001")
+
+
+def montar_consulta(pedido: PedidoDePesquisa) -> dict[str, object]:
+    """Monta o corpo da busca textual. A chave não entra neste dicionário."""
+
+    texto = pedido.texto or ""
+    destino = pedido.destino or ""
+    if not texto and pedido.categoria:
+        texto = _ROTULOS[pedido.categoria]
+    if destino and destino.casefold() not in texto.casefold():
+        texto = f"{texto} em {destino}".strip() if texto else destino
+    corpo: dict[str, object] = {
+        "textQuery": texto,
+        "pageSize": pedido.limite,
+        "languageCode": "pt-BR",
+    }
+    if pedido.categoria:
+        corpo["includedType"] = _TIPOS[pedido.categoria]
+    if pedido.latitude is not None and pedido.longitude is not None and pedido.raio_metros is not None:
+        corpo["locationBias"] = {
+            "circle": {
+                "center": {
+                    "latitude": float(pedido.latitude),
+                    "longitude": float(pedido.longitude),
+                },
+                "radius": float(pedido.raio_metros),
+            }
+        }
+    return corpo
+
+
+async def pesquisar_no_google(
+    configuracao: Configuracao,
+    pedido: PedidoDePesquisa,
+) -> list[ResultadoDePesquisa]:
+    """Consulta a busca textual. Não grava lugar e não baixa fotografia."""
+
+    cliente = obter_cliente(configuracao)
+    try:
+        resposta = await cliente.post(
+            _URL_DA_BUSCA,
+            headers={"X-Goog-FieldMask": _MASCARA_DA_BUSCA},
+            json=montar_consulta(pedido),
+        )
+        resposta.raise_for_status()
+        corpo = resposta.json()
+    except (TypeError, ValueError):
+        raise RespostaDoGoogleMapsInesperada() from None
+    except Exception as erro:
+        raise classificar_falha(erro) from None
+    return ler_busca(corpo)
+
+
+async def detalhar_lugar(configuracao: Configuracao, id_google: str) -> CadastroDeLugar:
+    """Lê só o que a tabela `lugares` pode guardar. Não pede horário, foto nem avaliação."""
+
+    cliente = obter_cliente(configuracao)
+    endereco = f"https://places.googleapis.com/v1/places/{quote(id_google, safe='')}"
+    try:
+        resposta = await cliente.get(
+            endereco,
+            headers={"X-Goog-FieldMask": _MASCARA_DO_DETALHE},
+        )
+        if resposta.status_code == 404:
+            raise RecursoNaoEncontrado()
+        resposta.raise_for_status()
+        corpo = resposta.json()
+    except RecursoNaoEncontrado:
+        raise
+    except (TypeError, ValueError):
+        raise RespostaDoGoogleMapsInesperada() from None
+    except Exception as erro:
+        raise classificar_falha(erro) from None
+    return _cadastro(corpo, id_google)
+
+
+def ler_busca(corpo: object) -> list[ResultadoDePesquisa]:
+    """Lê a lista devolvida. Lista vazia é resultado válido."""
+
+    if not isinstance(corpo, dict) or not isinstance(corpo.get("places"), list):
+        raise RespostaDoGoogleMapsInesperada()
+    resultados = []
+    for item in corpo["places"]:
+        lugar = _resultado(item)
+        if lugar is not None:
+            resultados.append(lugar)
+    return resultados
+
+
+def _resultado(item: object) -> ResultadoDePesquisa | None:
+    if not isinstance(item, dict):
+        return None
+    identificador = item.get("id")
+    nome = _texto_nomeado(item.get("displayName"))
+    if not isinstance(identificador, str) or not identificador.strip() or nome is None:
+        return None
+    cidade, pais, sigla = _endereco(item.get("addressComponents"))
+    latitude, longitude = _par(item.get("location"))
+    return ResultadoDePesquisa(
+        id_google=identificador.strip(),
+        nome_do_lugar=nome,
+        endereco_completo=_texto(item.get("formattedAddress")),
+        cidade=cidade,
+        pais=pais,
+        sigla_do_pais=sigla,
+        latitude=latitude,
+        longitude=longitude,
+        categoria=_categoria(item),
+        avaliacao=_numero(item.get("rating")),
+        quantidade_de_avaliacoes=_inteiro(item.get("userRatingCount")),
+        faixa_de_preco=_preco(item.get("priceLevel")),
+        horarios=_horarios(item.get("regularOpeningHours")),
+        telefone=_texto(item.get("internationalPhoneNumber")),
+        site=_texto(item.get("websiteUri")),
+        fotografias=_fotos(item.get("photos")),
+    )
+
+
+def _cadastro(item: object, id_esperado: str) -> CadastroDeLugar:
+    if not isinstance(item, dict):
+        raise RespostaDoGoogleMapsInesperada()
+    identificador = item.get("id")
+    nome = _texto_nomeado(item.get("displayName"))
+    if identificador != id_esperado or nome is None:
+        raise RespostaDoGoogleMapsInesperada()
+    cidade, pais, sigla = _endereco(item.get("addressComponents"))
+    latitude, longitude = _par(item.get("location"))
+    return CadastroDeLugar(
+        id_google=id_esperado,
+        nome_do_lugar=nome,
+        endereco_completo=_texto(item.get("formattedAddress")),
+        cidade=cidade,
+        pais=pais,
+        sigla_do_pais=sigla,
+        latitude=latitude,
+        longitude=longitude,
+        tipo_busca="busca_de_texto_no_google",
+    )
+
+
+def _texto(valor: object) -> str | None:
+    if not isinstance(valor, str):
+        return None
+    texto = valor.strip()
+    return texto or None
+
+
+def _texto_nomeado(valor: object) -> str | None:
+    if not isinstance(valor, dict):
+        return None
+    return _texto(valor.get("text"))
+
+
+def _categoria(item: dict[str, object]) -> str | None:
+    exibicao = _texto_nomeado(item.get("primaryTypeDisplayName"))
+    if exibicao is not None:
+        return exibicao
+    return _texto(item.get("primaryType"))
+
+
+def _numero(valor: object) -> float | None:
+    if isinstance(valor, bool) or not isinstance(valor, (int, float)):
+        return None
+    return float(valor)
+
+
+def _inteiro(valor: object) -> int | None:
+    if isinstance(valor, bool) or not isinstance(valor, int):
+        return None
+    return valor
+
+
+def _preco(valor: object) -> str | None:
+    if isinstance(valor, str) and valor in _PRECOS:
+        return valor
+    return None
+
+
+def _horarios(valor: object) -> list[str] | None:
+    if not isinstance(valor, dict) or not isinstance(valor.get("weekdayDescriptions"), list):
+        return None
+    descricoes = [item.strip() for item in valor["weekdayDescriptions"] if isinstance(item, str) and item.strip()]
+    return descricoes or None
+
+
+def _fotos(valor: object) -> list[FotoDeLugar]:
+    if not isinstance(valor, list):
+        return []
+    fotos = []
+    for item in valor:
+        if len(fotos) == _FOTOS_NO_MAXIMO or not isinstance(item, dict):
+            continue
+        referencia = _texto(item.get("name"))
+        if referencia is None:
+            continue
+        fotos.append(
+            FotoDeLugar(
+                referencia=referencia,
+                largura=_inteiro(item.get("widthPx")),
+                altura=_inteiro(item.get("heightPx")),
+            )
+        )
+    return fotos
+
+
+def _endereco(valor: object) -> tuple[str | None, str | None, str | None]:
+    if not isinstance(valor, list):
+        return None, None, None
+    cidade = _componente(valor, ("locality", "postal_town", "administrative_area_level_2"))
+    pais = _componente(valor, ("country",))
+    sigla = None
+    if isinstance(pais, dict):
+        curta = _texto(pais.get("shortText"))
+        if curta is not None and len(curta) == 2:
+            sigla = curta
+    return (
+        _texto(cidade.get("longText")) if isinstance(cidade, dict) else None,
+        _texto(pais.get("longText")) if isinstance(pais, dict) else None,
+        sigla,
+    )
+
+
+def _componente(componentes: list[object], tipos: tuple[str, ...]) -> dict[str, object] | None:
+    for tipo in tipos:
+        for item in componentes:
+            marcados = item.get("types") if isinstance(item, dict) else None
+            if isinstance(marcados, list) and tipo in marcados:
+                return item
+    return None
+
+
+def _par(valor: object) -> tuple[Decimal | None, Decimal | None]:
+    if not isinstance(valor, dict):
+        return None, None
+    latitude = _coordenada(valor.get("latitude"), Decimal(90))
+    longitude = _coordenada(valor.get("longitude"), Decimal(180))
+    if latitude is None or longitude is None:
+        return None, None
+    return latitude, longitude
+
+
+def _coordenada(valor: object, limite: Decimal) -> Decimal | None:
+    numero = _numero(valor)
+    if numero is None:
+        return None
+    quantizado = Decimal(str(numero)).quantize(_PRECISAO, rounding=ROUND_HALF_UP)
+    if quantizado < -limite or quantizado > limite:
+        return None
+    return quantizado

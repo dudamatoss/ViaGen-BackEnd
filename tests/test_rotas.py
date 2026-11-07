@@ -76,6 +76,8 @@ def test_registro_reune_saude_e_os_quatro_dominios():
     assert [(rota.path, rota.methods) for rota in roteador_do_lugar.routes] == [
         ("/lugares", {"GET"}),
         ("/lugares", {"POST"}),
+        ("/lugares/pesquisa", {"POST"}),
+        ("/lugares/selecao", {"POST"}),
         ("/lugares/{identificador}", {"GET"}),
         ("/lugares/{identificador}", {"DELETE"}),
     ]
@@ -233,6 +235,8 @@ def test_aplicacao_publica_saude_cadastro_e_documentacao_local():
         "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/paradas/{id_saida}/trajeto-de-saida",
         "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/paradas/{id_chegada}/trajeto-de-chegada",
         "/lugares",
+        "/lugares/pesquisa",
+        "/lugares/selecao",
         "/lugares/{identificador}",
         "/viagens/{id_da_viagem}/conversa",
         "/viagens/{id_da_viagem}/conversa/{id_da_conversa}",

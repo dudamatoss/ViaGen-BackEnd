@@ -1,6 +1,6 @@
 # Integração com FastAPI, PostgreSQL e Google Maps Platform
 
-Atualização de 6 de novembro de 2026: o cliente em `app/mapas/` lê a chave privada e o prazo. Não pesquisa lugar, não calcula rota e não altera D4. O uso previsto de Places, Geocoding e Routes continua descrito abaixo. A geração de rascunho já existe e está em [13-arquitetura-de-integracao.md](13-arquitetura-de-integracao.md). O ciclo de vida cria o motor assíncrono e o descarta no desligamento. Não há pool de conexões ociosas: E2 e E3 mantêm uma conexão por uso, com `NullPool`.
+Atualização de 6 de novembro de 2026: `app/mapas/pesquisa.py` chama a busca textual e o detalhe do lugar escolhido. Não calcula rota e não altera D4. O uso previsto de Places, Geocoding e Routes continua descrito abaixo. A geração de rascunho já existe e está em [13-arquitetura-de-integracao.md](13-arquitetura-de-integracao.md). O ciclo de vida cria o motor assíncrono e o descarta no desligamento. Não há pool de conexões ociosas: E2 e E3 mantêm uma conexão por uso, com `NullPool`.
 
 ## FastAPI
 
