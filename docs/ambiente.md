@@ -16,7 +16,7 @@ Revisado em 6 de novembro de 2026. A aplicação está em `app/main.py`. A infra
 | PyJWT | 2.15.1 | Assinatura e leitura do token de acesso |
 | pwdlib | 0.3.1, extra `argon2` | Hash Argon2 da senha. O extra instalou o argon2-cffi 25.1.0 |
 | openai | 3.45.0 | Cliente oficial da OpenAI, usado pelo assistente, pela interpretação e pela geração de rascunho. A instalação trouxe o httpx2 2.16.0 |
-| httpx | 0.28.1 | Cliente HTTP de `app/mapas/`. Places, Routes e a matriz de ordem usam esse cliente |
+| httpx | 0.28.1 | Cliente HTTP de `app/mapas/`. Places, o autocomplete de cidades, Routes e a matriz de ordem usam esse cliente |
 
 A justificativa está em E1, E2 e E3 de [ai/10-decisoes-arquiteturais.md](ai/10-decisoes-arquiteturais.md).
 

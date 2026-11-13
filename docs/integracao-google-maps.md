@@ -8,6 +8,7 @@ Data: **6 de novembro de 2026**. A etapa 114 preparou a chave, o cliente HTTP e 
 | --- | --- | --- |
 | Exibir o mapa no navegador | [Maps JavaScript API](https://developers.google.com/maps/documentation/javascript/load-maps-js-api) | `ViaGen-FrontEnd`, componente `Mapa` |
 | Pesquisar lugares | [Places API (New), Text Search](https://developers.google.com/maps/documentation/places/web-service/text-search) | `POST /lugares/pesquisa` |
+| Sugerir cidades | [Places API (New), Autocomplete](https://developers.google.com/maps/documentation/places/web-service/place-autocomplete) | `POST /cidades/pesquisa` |
 | Gravar o lugar escolhido | [Places API (New), Place Details](https://developers.google.com/maps/documentation/places/web-service/place-details) | `POST /lugares/selecao` |
 | Medir deslocamento | [Routes API, computeRoutes](https://developers.google.com/maps/documentation/routes/compute_routes) | `POST .../trajetos/trecho` e `POST .../trajetos/calculo` |
 | Comparar a ordem de um dia | [Routes API, computeRouteMatrix](https://developers.google.com/maps/documentation/routes/compute_route_matrix) | `POST .../dias/{id}/otimizacao` |
@@ -62,6 +63,22 @@ A pesquisa não grava. Avaliação, horário, telefone, site, foto e categoria n
 `POST /lugares/selecao` recebe somente o `id_google`. Se a linha existe, a resposta reutiliza o cadastro e não chama o Google. Se não existe, Place Details lê nome, endereço, componentes e coordenada, grava `tipo_busca` `busca_de_texto_no_google` e devolve `criado` verdadeiro. Código desconhecido no Google responde `404`.
 
 Não há cache. A questão 17 continua sem prazo aprovado, então a linha já gravada não é atualizada nesta etapa.
+
+## Países e cidades
+
+Data: **12 de novembro de 2026**. D4 continua **recomendada**. As questões 12 a 17 continuam em aberto. Esta leitura não aprova D4 e não cria cache de conteúdo do Google.
+
+`POST /paises/pesquisa` exige token. O corpo é `{"termo": "ita"}`. A fonte é local: os 249 códigos ISO 3166-1 alpha-2 oficialmente atribuídos, com o nome em português do Unicode CLDR, locale `pt`. A cópia está em `app/localidades/catalogo_de_paises.py`, datada de 12 de novembro de 2026. Não há tabela e não há chamada ao Google. A comparação ignora maiúsculas e acentos. Nome que começa pelo termo vem antes do nome que apenas o contém. O máximo é 10. Sigla repetida não entra. Termo vazio responde `422`. Lista vazia responde `200` com `[]`.
+
+Cada país devolve `nome` e `sigla`. A sigla é o alpha-2, como `IT`.
+
+`POST /cidades/pesquisa` exige token. O corpo é `{"termo": "Rom", "sigla_do_pais": "IT"}`. A sigla precisa existir na mesma lista; minúsculas são aceitas e seguem maiúsculas no contrato. Sigla desconhecida ou termo vazio responde `422` e não chama o Google.
+
+A chamada é `places:autocomplete`, no cliente `httpx` já usado por `app/mapas/`. O corpo pede `includedPrimaryTypes` `["(cities)"]`, `includedRegionCodes` com o alpha-2 em minúsculas, `languageCode` `pt-BR` e `input` só com o termo. O nome do país não é acrescentado ao texto. A máscara pede o Place ID, o texto completo e o nome principal. O Google devolve no máximo cinco previsões de lugar. Não há `sessionToken` nem cache: a questão 17 continua sem prazo.
+
+Cada cidade devolve `nome`, `id_google` e `texto`. `id_google` é o `placeId`. `texto` é a descrição completa, quando o Google a envia. Previsão sem nome ou sem identificador fica de fora. Identificador repetido fica de fora. Lista vazia responde `200` com `[]`.
+
+Chave ausente responde `503` `mapas_nao_configurado`. Prazo esgotado responde `504` `mapas_prazo`. Indisponibilidade responde `503` `mapas_indisponivel`. Resposta inesperada responde `502` `mapas_resposta`. A chave não entra na resposta nem no log. `POST /lugares/pesquisa` e `POST /lugares/selecao` permanecem a busca e a gravação de estabelecimentos. A Geocoding API continua fora.
 
 ## Deslocamento
 

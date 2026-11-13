@@ -49,6 +49,7 @@ Preços, identificadores de modelo e SKUs mudam. Antes de implementar, reler as 
 
 - Visão da plataforma: https://developers.google.com/maps/documentation
 - Places API (New): https://developers.google.com/maps/documentation/places/web-service/overview
+- Place Autocomplete (New): https://developers.google.com/maps/documentation/places/web-service/place-autocomplete
 - Place Details (New): https://developers.google.com/maps/documentation/places/web-service/place-details
 - Escolha de campos: https://developers.google.com/maps/documentation/places/web-service/choose-fields
 - Campos e SKUs: https://developers.google.com/maps/documentation/places/web-service/data-fields

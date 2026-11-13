@@ -2,7 +2,7 @@
 
 A composição está em `app/rotas/`. `criar_aplicacao`, em `app/main.py`, chama `incluir_rotas`. Cada módulo registra as próprias rotas. O arquivo principal não declara operação.
 
-As operações publicadas são `GET /health`, `POST /usuarios`, `POST /auth/registrar`, `POST /auth/login`, `GET /auth/me`, a própria conta em `/usuarios/{identificador}`, o planejamento em `/viagens` (viagem, destino, proposta, dia, parada e trajeto), o catálogo em `/lugares` e o assistente em `/viagens` (conversa, mensagem, geração, chamada à IA e aviso de roteiro). A saúde não abre sessão e não consulta o banco. O cadastro da conta está em `conta.py` e chama `UsuarioServico.cadastrar`. O login está no mesmo módulo e chama `UsuarioServico.autenticar`. A leitura da conta autenticada, os dados da própria conta, o planejamento, o catálogo e o assistente chamam `obter_usuario_atual`.
+As operações publicadas são `GET /health`, `POST /usuarios`, `POST /auth/registrar`, `POST /auth/login`, `GET /auth/me`, a própria conta em `/usuarios/{identificador}`, o planejamento em `/viagens` (viagem, destino, proposta, dia, parada e trajeto), o catálogo em `/lugares`, a pesquisa de países e cidades em `/paises/pesquisa` e `/cidades/pesquisa`, e o assistente em `/viagens` (conversa, mensagem, geração, chamada à IA e aviso de roteiro). A saúde não abre sessão e não consulta o banco. O cadastro da conta está em `conta.py` e chama `UsuarioServico.cadastrar`. O login está no mesmo módulo e chama `UsuarioServico.autenticar`. A leitura da conta autenticada, os dados da própria conta, o planejamento, o catálogo, a pesquisa de países e cidades e o assistente chamam `obter_usuario_atual`.
 
 Não há prefixo `/v1`. As rotas existentes não usam versão.
 
@@ -16,6 +16,7 @@ Um módulo por domínio, não um arquivo vazio por entidade. Entidades do mesmo 
 | `conta.py` | Conta | usuário, preferência, notificação e configuração da conta | cadastro, login, `GET /auth/me` e a própria conta em `/usuarios/{identificador}` |
 | `viagem.py` | Viagem | viagem, destino, proposta, dia, parada e trajeto | publicadas; o trajeto fica no dia da proposta |
 | `lugar.py` | Lugar | catálogo e pesquisa de lugares | `GET` e `POST /lugares`, `POST /lugares/pesquisa`, `POST /lugares/selecao`, `GET` e `DELETE /lugares/{identificador}`; exigem token |
+| `localidade.py` | Localidade | países e cidades do autocomplete | `POST /paises/pesquisa` e `POST /cidades/pesquisa`; exigem token |
 | `assistente.py` | Assistente | conversa, mensagem, geração, chamada à IA e aviso de roteiro | publicadas; o aviso fica na proposta |
 
 O trajeto liga paradas, então fica com a viagem. O lugar é o catálogo compartilhado e não tem dono. O aviso é resultado da validação do assistente, então fica com o assistente, mesmo apontando para proposta e parada.
@@ -317,6 +318,17 @@ O cadastro não consulta mapa e não liga o lugar a uma viagem, a um destino nem
 A exclusão de um lugar ainda apontado por viagem, destino ou parada segue o `RESTRICT` do banco. `IntegrityError` responde `409` e a transação não é confirmada. O roteador não percorre esses relacionamentos.
 
 Não há `PATCH` nem `PUT`. O texto de `AtualizacaoDeLugar` diz que campo ausente conserva o valor. `LugarServico.atualizar` copia todos os atributos, e o ausente chega como `None`. A alteração também não avança `data_consulta`. `buscar_por_id_google` existe no serviço e não virou filtro da listagem.
+
+## Localidade
+
+As rotas ficam em `localidade.py` e declaram `obter_usuario_atual`. Não há serviço de banco: país lê `app/localidades/paises.py` e cidade chama `app/mapas/cidades.py`. Nenhuma grava.
+
+| Operação | Método e caminho | Sucesso | Corpo |
+| --- | --- | --- | --- |
+| `pesquisar_paises_da_lista` | `POST /paises/pesquisa` | `200` | `PedidoDePesquisaDePais` entra, lista de `PaisSaida` sai |
+| `pesquisar_cidades_do_pais` | `POST /cidades/pesquisa` | `200` | `PedidoDePesquisaDeCidade` entra, lista de `CidadeSaida` sai |
+
+`termo` vazio responde `422`. A sigla de cidade fora da lista ISO também responde `422`, sem chamar o Google. Lista vazia responde `200` com `[]`. País devolve no máximo 10 itens, com `nome` e `sigla`. Cidade devolve `nome`, `id_google` e `texto`. Falha do Google usa os mesmos códigos de `POST /lugares/pesquisa`.
 
 ## Conversa
 

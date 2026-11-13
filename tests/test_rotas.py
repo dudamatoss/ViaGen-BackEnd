@@ -13,6 +13,7 @@ from app.rotas import roteadores, saude
 from app.rotas.assistente import roteador as roteador_do_assistente
 from app.rotas.conta import roteador as roteador_da_conta
 from app.rotas.dependencias import Pagina, paginacao
+from app.rotas.localidade import roteador as roteador_da_localidade
 from app.rotas.lugar import roteador as roteador_do_lugar
 from app.rotas.saude import roteador as roteador_de_saude
 from app.rotas.viagem import roteador as roteador_da_viagem
@@ -43,12 +44,13 @@ def _operacoes(rotas) -> list[tuple[str, set[str]]]:
     return saida
 
 
-def test_registro_reune_saude_e_os_quatro_dominios():
+def test_registro_reune_saude_e_os_dominios():
     assert roteadores == (
         roteador_de_saude,
         roteador_da_conta,
         roteador_da_viagem,
         roteador_do_lugar,
+        roteador_da_localidade,
         roteador_do_assistente,
     )
     assert saude is not None
@@ -253,6 +255,8 @@ def test_aplicacao_publica_saude_cadastro_e_documentacao_local():
         "/lugares/pesquisa",
         "/lugares/selecao",
         "/lugares/{identificador}",
+        "/paises/pesquisa",
+        "/cidades/pesquisa",
         "/viagens/{id_da_viagem}/conversa",
         "/viagens/{id_da_viagem}/conversa/{id_da_conversa}",
         "/viagens/{id_da_viagem}/conversa/{id_da_conversa}/mensagens",

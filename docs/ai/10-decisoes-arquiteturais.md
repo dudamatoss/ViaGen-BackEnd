@@ -27,7 +27,7 @@ O modelo devolve um candidato em Structured Outputs. O usuário só recebe estad
 
 ### D4. Mapas como fonte geográfica
 
-Resolver paradas com Places API (New), usando Geocoding para endereço estático, e estimar deslocamento com Routes API `computeRoutes` por dia, preferindo Place ID. Pedir field mask mínima. Não tratar horário ausente como estabelecimento fechado. A etapa 115 executa a busca textual e o detalhe do lugar escolhido. A etapa 116 mede o deslocamento consecutivo com `computeRoutes` e não reordena paradas. A etapa 117 lê `computeRouteMatrix` para comparar ordens de um dia e não grava o resultado. Não executa Geocoding e não altera este status.
+Resolver paradas com Places API (New), usando Geocoding para endereço estático, e estimar deslocamento com Routes API `computeRoutes` por dia, preferindo Place ID. Pedir field mask mínima. Não tratar horário ausente como estabelecimento fechado. A etapa 115 executa a busca textual e o detalhe do lugar escolhido. A etapa 116 mede o deslocamento consecutivo com `computeRoutes` e não reordena paradas. A etapa 117 lê `computeRouteMatrix` para comparar ordens de um dia e não grava o resultado. Não executa Geocoding e não altera este status. Em 12 de novembro de 2026, `POST /cidades/pesquisa` passou a chamar `places:autocomplete` para sugerir cidades de um país, e `POST /paises/pesquisa` lê uma lista local ISO. As duas não gravam e não mudam este status.
 
 ### D5. Histórico na aplicação
 

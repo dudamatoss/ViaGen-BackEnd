@@ -374,9 +374,16 @@ Os dias aceitam inteiro maior que zero. Vazio e zero mostram erro. O campo desca
 
 ### Pesquisa de países e cidades
 
-`consultarSugestoesPaises` e `consultarSugestoesCidades` respondem `{ disponivel: false, sugestoes: [] }`. Não há lista local nem chamada a `POST /lugares/pesquisa`. Essa rota continua sendo a busca textual de lugares e mistura estabelecimentos, endereços e pontos. Ela não restringe o resultado a um país pelo código ISO.
+Desde 12 de novembro de 2026 o backend publica as duas pesquisas. O frontend ainda não as consome: `consultarSugestoesPaises` e `consultarSugestoesCidades` continuam respondendo `{ disponivel: false, sugestoes: [] }`.
 
-O campo mostra “Sugestões de países indisponíveis nesta etapa.” e a frase equivalente para cidades. Sem sugestão, o formulário não consegue marcar país e cidade como selecionados e a validação impede o envio.
+| Pesquisa | Método | Corpo | Resposta |
+| --- | --- | --- | --- |
+| País | `POST /paises/pesquisa` | `{"termo": "ita"}` | lista de `{"nome": "Itália", "sigla": "IT"}` |
+| Cidade | `POST /cidades/pesquisa` | `{"termo": "Rom", "sigla_do_pais": "IT"}` | lista de `{"nome": "Roma", "id_google": "...", "texto": "Roma, Itália"}` |
+
+As duas exigem o token. País vem da lista local ISO 3166-1 alpha-2, com nome em português. Cidade usa `places:autocomplete`, restrita a `(cities)` e a `includedRegionCodes` da sigla. Termo vazio ou sigla desconhecida responde `422`. Lista vazia responde `200` com `[]`. `POST /lugares/pesquisa` continua sendo a busca de estabelecimentos e não substitui estas rotas.
+
+O campo do planejamento ainda mostra “Sugestões de países indisponíveis nesta etapa.” e a frase equivalente para cidades, porque a tela não foi ligada. Sem essa ligação, o formulário não consegue marcar país e cidade como selecionados.
 
 O componente de autocomplete ignora resposta cujo pedido já foi substituído e só abre a lista quando o texto e o contexto ainda são os da consulta. O contexto enviado à cidade é o nome do país, não um código ISO, porque a seleção não guarda o identificador.
 
@@ -407,7 +414,7 @@ Os testes de destino cobrem o estado inicial, a inclusão, a remoção com nova 
 
 ### Limitações
 
-- Não existe fonte que devolva só países, com ISO 3166-1 alpha-2, nem cidades restritas a esse código.
+- O backend já pesquisa países e cidades. A tela de planejamento ainda não chama essas rotas.
 - País, identificador do país e dias de permanência não são gravados.
 - A seleção da cidade não gera `id_lugar`.
 - Falha no meio da lista pode alterar a ordem persistida na tentativa seguinte.
@@ -417,6 +424,6 @@ Os testes de destino cobrem o estado inicial, a inclusão, a remoção com nova 
 
 Nenhuma foi feita.
 
-1. **Pesquisa de países e cidades.** `POST /lugares/pesquisa` não atende o autocomplete. A proposta, já descrita na inspeção anterior, é uma lista local ISO 3166-1 alpha-2 para países e `places:autocomplete` da Places API (New), com tipos de cidade e `includedRegionCodes`, no cliente `httpx` já usado por `app/mapas/`. Isso não pede tabela nova.
+1. **Pesquisa de países e cidades.** Implementada em 12 de novembro de 2026, sem tabela nova. `POST /paises/pesquisa` lê a lista local. `POST /cidades/pesquisa` chama `places:autocomplete`. O frontend ainda não consome as rotas.
 2. **Persistir país e dias do destino.** `POST /viagens/{id}/destinos` e a tabela `destinos` só guardam `nome_destino`, `ordem_do_destino` e `id_lugar`. Gravar país, código e dias exigiria colunas ou contrato novo, fora das 16 tabelas confirmadas. Não proponho essa mudança sem autorização explícita.
 3. **Ordem depois de falha parcial.** Dá para corrigir no frontend com o `PUT /viagens/{id}/destinos/ordem` já publicado, sem mudar o contrato. Fica para a correção autorizada do formulário.
