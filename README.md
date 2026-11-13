@@ -2,7 +2,7 @@
 
 API do planejamento de viagens. A pessoa autentica a conta, grava a viagem e o roteiro, e pode pedir um rascunho à IA, uma leitura de lugares ou deslocamento, e uma proposta de ordem para um dia. A sugestão externa não substitui o que já está gravado.
 
-O estado abaixo descreve o repositório em 6 de novembro de 2026. Decisões ainda abertas não estão tratadas como aprovadas.
+O estado abaixo descreve o backend em 6 de novembro de 2026. A ligação com o frontend foi revista em 7 de novembro de 2026 (etapa 134). Decisões ainda abertas não estão tratadas como aprovadas.
 
 ## Estado
 
@@ -66,9 +66,11 @@ A integração usa o banco `viagen_auditoria`, criado pela própria suíte, e de
 
 ## Contrato com o frontend
 
-O Next.js em `ViaGen-FrontEnd` ainda não chama esta API. O formulário de planejamento guarda os campos no navegador, em camelCase, e junta vários destinos num texto só. A API espera um destino por requisição, nomes em snake_case e data `AAAA-MM-DD`. Os códigos de faixa (`nao_definido`, `ate_3000` e os demais) coincidem com as opções da tela.
+O Next.js em `ViaGen-FrontEnd` chama esta API pelo servidor, não pelo navegador. O estado atual da ligação está no repositório irmão, em `docs/integracao-frontend.md`. A auditoria inicial (etapa 121) permanece neste repositório, no mesmo caminho, como registro do plano.
 
-Para o navegador em outra origem, `VIAGEN_CORS_ORIGENS` precisa incluir essa origem. O cliente envia `Authorization: Bearer`. O login devolve `token_de_acesso`, `tipo_do_token`, `expira_em` e `usuario`. Não há token de renovação. A página usa `limite` e `deslocamento`. O erro é `{"codigo", "mensagem"}`; a validação acrescenta `campos`. Identificadores são UUID. Recurso de outra conta responde `404`, o mesmo código de recurso inexistente.
+O navegador fala com rotas `/api` do Next.js. O Next.js envia `Authorization: Bearer` e traduz camelCase da tela para snake_case desta API. Destinos entram um por requisição. A data é `AAAA-MM-DD`. Os códigos de faixa (`nao_definido`, `ate_3000` e os demais) coincidem com as opções da tela.
+
+`VIAGEN_CORS_ORIGENS` só importa se o navegador chamar esta API direto. O BFF do Next.js não usa CORS. O login devolve `token_de_acesso`, `tipo_do_token`, `expira_em` e `usuario`. Não há token de renovação. Listas usam `limite` e `deslocamento`. O erro é `{"codigo", "mensagem"}`; a validação acrescenta `campos`. Identificadores são UUID. Recurso de outra conta responde `404`, o mesmo código de recurso inexistente.
 
 ## Produção
 
@@ -90,4 +92,5 @@ Os logs saem em texto, no nível `INFO`, sem senha e sem chave. Uma falha inespe
 - Banco: [docs/database/README.md](docs/database/README.md) e [db/README.md](db/README.md)
 - IA: [docs/ai/README.md](docs/ai/README.md)
 - Mapas: [docs/integracao-google-maps.md](docs/integracao-google-maps.md)
+- Frontend: [docs/integracao-frontend.md](docs/integracao-frontend.md)
 - Decisões em aberto: [docs/ai/12-questoes-em-aberto.md](docs/ai/12-questoes-em-aberto.md)

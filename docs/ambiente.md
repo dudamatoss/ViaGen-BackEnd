@@ -37,11 +37,11 @@ O diretório `.venv` não entra no Git. Para recriar, é preciso um Python 3.12.
 
 Os nomes das variáveis estão em `.env.example`, com valores fictícios. Copie para `.env` na máquina local. O `.env` está no `.gitignore`. A chave do Google Maps e o prazo estão descritos em [integracao-google-maps.md](integracao-google-maps.md).
 
-`VIAGEN_CORS_ORIGENS` lista as origens do navegador, separadas por vírgula. Vazio não envia cabeçalho CORS. O exemplo local aponta para `http://localhost:3000`, a porta usual do Next.js. `*` é recusado. O token continua no cabeçalho `Authorization`; a API não grava cookie de sessão.
+`VIAGEN_CORS_ORIGENS` lista as origens do navegador, separadas por vírgula. Vazio não envia cabeçalho CORS. O exemplo local aponta para `http://localhost:3000`, a porta usual do Next.js. `*` é recusado. O token continua no cabeçalho `Authorization`; a API não grava cookie de sessão. O plano de sessão no Next.js está em [integracao-frontend.md](integracao-frontend.md).
 
 Não há senha do banco neste repositório. A conexão local atual do PostgreSQL não foi alterada.
 
-O token de acesso usa `VIAGEN_JWT_SEGREDO`, `VIAGEN_JWT_ALGORITMO` e `VIAGEN_JWT_MINUTOS`. O algoritmo aceito é `HS256`. O prazo padrão é 30 minutos, no máximo 1440. Em `local`, o segredo pode ficar vazio e a aplicação sobe, mas nenhum token é assinado. Fora de `local`, o segredo é obrigatório e precisa ter pelo menos 32 caracteres. O arquivo de exemplo deixa esse valor vazio.
+O token de acesso usa `VIAGEN_JWT_SEGREDO`, `VIAGEN_JWT_ALGORITMO` e `VIAGEN_JWT_MINUTOS`. O algoritmo aceito é `HS256`. O prazo padrão é 30 minutos, no máximo 1440. Em `local`, o segredo pode ficar vazio e a aplicação sobe, mas nenhum token é assinado: o login responde `500` até o segredo existir no processo. Fora de `local`, o segredo é obrigatório e precisa ter pelo menos 32 caracteres. O arquivo de exemplo deixa esse valor vazio. Depois de preencher, reinicie o Uvicorn. Gere o valor na máquina, por exemplo `python3 -c "import secrets; print(secrets.token_urlsafe(48))"`. Não grave o segredo no Git nem neste documento.
 
 A OpenAI usa `OPENAI_API_KEY`, `OPENAI_MODEL` e `OPENAI_TIMEOUT`. A chave e o modelo nascem vazios. Sem eles, a aplicação sobe e a verificação em `python -m app.ia.verificar` informa a falha, sem chamar a API quando a chave ou o modelo faltam. O prazo padrão é 30 segundos, aceito de 1 a 600. O exemplo versionado não traz chave. O uso do cliente está em [ai/13-arquitetura-de-integracao.md](ai/13-arquitetura-de-integracao.md).
 

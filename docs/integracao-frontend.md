@@ -1,0 +1,422 @@
+# Integração entre o Next.js e a API
+
+Data da auditoria: **7 de novembro de 2026**. Etapa 121.
+
+**Estado em 7 de novembro de 2026 (etapa 134).** O plano abaixo foi executado no frontend nas etapas 122 a 133. Este arquivo permanece como registro da auditoria inicial. O estado atual da ligação, dos cookies e dos fluxos está no repositório irmão `ViaGen-FrontEnd`, em `docs/integracao-frontend.md`. Para o login local funcionar, `VIAGEN_JWT_SEGREDO` precisa ter pelo menos 32 caracteres e o Uvicorn precisa ser reiniciado depois da alteração.
+
+Este documento descreve o que existia nos dois repositórios no momento da auditoria e a ordem para ligá-los. Nenhuma tela estava conectada à API nesta etapa. Os dados simulados do frontend permaneciam. O esquema do banco permanece. Nenhum contrato foi alterado nesta auditoria.
+
+O frontend lido é o repositório irmão `ViaGen-FrontEnd`, em Next.js 16.3.5 com App Router. O backend é este repositório, FastAPI em `app/main.py`. A lista de rotas continua em [architecture/endpoints.md](architecture/endpoints.md). O corpo de erro continua em [validacao-e-erros.md](validacao-e-erros.md). O CORS e o JWT continuam em [ambiente.md](ambiente.md).
+
+## 1. Arquitetura de comunicação
+
+O navegador hoje não chama a API. Não há `fetch`, cliente HTTP, variável de URL da API, middleware de rota nem armazenamento de token. A validação dos formulários é função local, sem Zod e sem React Hook Form. As dependências de produção são só `next`, `react` e `react-dom`.
+
+A API já publica os recursos. Fora `GET /health`, `POST /usuarios`, `POST /auth/registrar` e `POST /auth/login`, toda rota exige `Authorization: Bearer`. O CORS, em `app/main.py`, libera as origens de `VIAGEN_CORS_ORIGENS`, os métodos `GET`, `POST`, `PATCH`, `PUT`, `DELETE` e `OPTIONS`, e os cabeçalhos `Authorization`, `Content-Type` e `Accept`. `allow_credentials` está falso: o navegador não envia cookie para a API. O exemplo local autoriza `http://localhost:3000`.
+
+A comunicação futura fica no frontend, num módulo de servidor do Next.js, sem biblioteca nova. O navegador chama rotas do próprio Next.js. Essas rotas leem um cookie `HttpOnly` e falam com o FastAPI usando `fetch` e o cabeçalho `Authorization`. O JavaScript da página não vê o JWT. A chave `VIAGEN_JWT_SEGREDO` continua só no backend.
+
+```mermaid
+flowchart LR
+    subgraph navegador [Navegador]
+        Tela[Componentes]
+        Estado[Estado da tela]
+    end
+    subgraph next [Next.js]
+        Bff[Rotas de servidor]
+        Cookie[Cookie HttpOnly]
+        Servicos[Serviços por domínio]
+    end
+    subgraph api [FastAPI]
+        Rotas[Rotas autenticadas]
+    end
+    Tela --> Estado
+    Tela --> Bff
+    Bff --> Cookie
+    Bff --> Servicos
+    Servicos --> Rotas
+```
+
+Cada domínio do frontend ganha um serviço que traduz o modelo da tela para o JSON da API e o JSON da API para o modelo da tela. O componente continua responsável pelo formulário, pelo foco e pela mensagem visível. Ele não monta URL, não lê token e não interpreta o corpo cru.
+
+Um cliente único concentra a URL base, o método, o código de sucesso esperado e a leitura do erro. Sucesso sem corpo, como o `204`, devolve vazio. Corpo `null` com `200` permanece nulo: preferência, configuração e conversa usam esse formato quando a linha ainda não existe. Lista é um array JSON, com `limite` e `deslocamento` na query. O erro vira um objeto com `codigo`, `mensagem` e, na validação, `campos`.
+
+`401` com `nao_autenticado` encerra a sessão e devolve o navegador para `/login`. `401` com `credenciais_invalidas` fica na tela de entrada. `404` de recurso de outra conta usa a mesma frase de recurso inexistente; a interface trata como ausência, sem distinguir posse. A API não publica `403` para autorização.
+
+A alternativa de chamar `http://127.0.0.1:8000` direto do componente exigiria o token em memória do JavaScript. Recarregar a página perderia a sessão, porque não há token de renovação. `localStorage` e `sessionStorage` deixariam o JWT legível por qualquer script da página. Essa alternativa fica fora do plano.
+
+## 2. URL base
+
+Em desenvolvimento, a API sobe com:
+
+```bash
+uvicorn app.main:criar_aplicacao --factory --reload
+```
+
+O endereço local é `http://127.0.0.1:8000`. Não há prefixo `/v1`. `/docs` e `/openapi.json` existem com `VIAGEN_AMBIENTE=local`.
+
+| Variável | Onde | Papel |
+| --- | --- | --- |
+| `VIAGEN_API_URL` | servidor do Next.js, fora de `NEXT_PUBLIC_` | Origem da API. Exemplo local: `http://127.0.0.1:8000` |
+| `VIAGEN_CORS_ORIGENS` | `.env` do backend | Origem do navegador. Exemplo: `http://localhost:3000` |
+| `VIAGEN_JWT_SEGREDO` | só o backend | Assina o token. Mínimo de 32 caracteres para o login funcionar |
+| `VIAGEN_JWT_MINUTOS` | backend | Prazo do token. Padrão: 30. Não há renovação |
+| `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` | frontend, já em `.env.example` | Maps JavaScript API no navegador. Só desenha o mapa |
+| `GOOGLE_MAPS_API_KEY` | só o backend | Places, Routes e matriz. Não entra no frontend |
+
+`VIAGEN_API_URL` ainda não existe no Next.js. Ela entra na etapa de infraestrutura, no `.env.local` do frontend, sem valor real commitado.
+
+## 3. Estratégia de autenticação
+
+O login publicado é `POST /auth/login`. O corpo é `CredenciaisDeAcesso`: `email` e `senha`, esta com no mínimo 8 caracteres. O sucesso `200` é `AcessoSaida`:
+
+| Campo | Conteúdo |
+| --- | --- |
+| `token_de_acesso` | JWT HS256 |
+| `tipo_do_token` | `Bearer` |
+| `expira_em` | segundos até expirar |
+| `usuario` | `UsuarioSaida` |
+
+O token leva `sub` com o UUID da conta, `iat` e `exp`. Não leva e-mail nem senha. O backend não grava o token e não oferece logout, renovação, troca de senha nem exclusão da conta.
+
+O cadastro é `POST /auth/registrar` ou `POST /usuarios`. Os dois chamam o mesmo serviço. O corpo é `CadastroDeUsuario` e o sucesso é `201` com `UsuarioSaida`, sem token. A pessoa entra em seguida pelo login.
+
+`GET /auth/me` devolve a conta do token. As páginas privadas usam esse identificador nos caminhos `/usuarios/{identificador}/...`. O UUID do caminho precisa ser o do token; outro UUID responde `404`.
+
+Recomendação, ainda sem implementação:
+
+1. `POST` de login no Next.js recebe o formulário, chama a API e grava `token_de_acesso` num cookie `HttpOnly`, `Secure` fora do ambiente local, `SameSite=Lax` e `Path=/`. O `Max-Age` acompanha `expira_em`. A resposta ao navegador leva só o `usuario`, sem o JWT.
+2. O cadastro chama um dos dois `POST` públicos, envia `data_aceite_termos` no instante em que a caixa é marcada e, em seguida, faz o login para abrir a sessão.
+3. Cada chamada autenticada do servidor lê o cookie e envia `Authorization: Bearer`.
+4. `GET /auth/me` recupera a conta quando a página precisa do perfil. O cabeçalho deixa de nascer com o usuário simulado.
+5. Um `middleware` do Next.js só verifica se o cookie existe em `/perfil`, `/planejar` e `/roteiros`. A validade continua sendo a resposta `401` da API, porque o segredo não vai para o frontend.
+6. `401` `nao_autenticado` apaga o cookie e redireciona para `/login`. `401` `credenciais_invalidas` mostra a frase fixa na entrada. Não há `403` de permissão para tratar.
+7. Sair da conta apaga o cookie no Next.js. Não há endpoint de logout para chamar.
+8. O tema continua em `localStorage`, na chave `viagen-preferencia-tema`. Esse armazenamento não recebe o token.
+
+Hoje `/perfil`, `/planejar` e `/roteiros` são públicos. O cabeçalho inicia com `usuarioAutenticadoMockado` (`id` igual a `usuario-001`) e a saída só zera o estado React. Proteger essas rotas muda o que a pessoa vê antes de entrar. Essa mudança fica para a etapa de sessão, depois da aprovação deste plano.
+
+## 4. Estrutura lida
+
+### Frontend
+
+App Router em `src/app/`. Não há `middleware.ts` nem pasta `src/app/api`.
+
+| Caminho | Papel |
+| --- | --- |
+| `/` | Página inicial institucional |
+| `/login` | Formulário de entrada |
+| `/cadastro` | Formulário de conta |
+| `/planejar` | Formulário único de viagem |
+| `/roteiros` | Lista simulada |
+| `/roteiros/[idRoteiro]` | Capa de um item da lista simulada. `generateStaticParams` usa os mocks |
+| `/perfil` | Seções por `?secao=` |
+| `/sobre`, `/contato`, `/termos`, `/privacidade` | Páginas institucionais |
+
+Componentes reutilizáveis ficam em `src/componentes/interface` (`CampoTexto`, `CampoSelecao`, `Botao`, `Interruptor`). O layout comum é `CabecalhoAplicacao` mais o `ProvedorTema` em `src/app/layout.tsx`. Autenticação visual está em `src/componentes/autenticacao`. Perfil está em `src/componentes/perfil`. Planejamento está em `src/componentes/planejamento-viagem`. Roteiros e o modal do assistente estão em `src/componentes/roteiros`. `Mapa` está em `src/componentes/mapas/Mapa.tsx` e não é usado por nenhuma página.
+
+Os envios que deveriam falar com a API devolvem vazio ou devolvem o próprio formulário:
+
+| Função | Efeito atual |
+| --- | --- |
+| `enviarFormularioLogin` e `enviarFormularioCadastro` | Promessa vazia |
+| `lidarComSalvarAlteracoesPerfil` e as funções de preferência, aviso e aparência | Devolvem o estado local |
+| `lidarComAlterarSenhaPerfil` | Limpa o formulário |
+| `lidarComExcluirConta` | Não faz nada. A tela diz que a exclusão ainda não está disponível |
+| `gerarRoteiroViagem` | Escreve o formulário no `console.info` |
+| `excluirRoteiroViagem` | Remove o item do array em memória |
+| `criarRespostaAssistenteMockada` | Acrescenta a frase fixa no modal |
+
+Dados fixos: `src/dados/usuario-autenticado-mockado.ts` e `src/dados/roteiros-viagem-mockados.ts` (um roteiro, `roteiro-paris-001`).
+
+### Backend
+
+Rotas em `app/rotas/`: `saude.py`, `conta.py`, `dados_da_conta.py`, `planejamento.py`, `lugar.py` e `assistente.py`. Serviço por entidade em `app/servicos/`. Contrato em `app/esquemas/`. Todo corpo herda `ModeloApi`: campo desconhecido responde `422`, texto perde espaços nas pontas.
+
+Códigos estáveis do erro:
+
+| HTTP | `codigo` | Quando |
+| --- | --- | --- |
+| 401 | `nao_autenticado` | Token ausente, inválido, expirado ou conta apagada. Cabeçalho `WWW-Authenticate: Bearer` |
+| 401 | `credenciais_invalidas` | E-mail ou senha do login não conferem |
+| 404 | `nao_encontrado` | Rota, recurso ou conta que não é a do token |
+| 404 | `rota_nao_encontrada` | Google não devolveu rota |
+| 409 | `conflito` | Unicidade ou regra já gravada |
+| 422 | `dados_invalidos` | Corpo ou query fora do contrato. Inclui `campos` |
+| 422 | `coordenadas_ausentes` | Cálculo sem o par de coordenadas |
+| 422 | `calculo_recusado` | Dia ou horário que o cálculo recusa |
+| 429 | `mapas_limite` | Cota do Google |
+| 500 | `erro_interno` | Falha inesperada |
+| 502 | `mapas_resposta` | Resposta inesperada do Google |
+| 503 | `dependencia_indisponivel` | Banco indisponível |
+| 503 | `integracao_indisponivel` | Chave ou modelo ausentes no turno do assistente, antes da chamada. Falha já dentro da geração ou do turno volta no `201`, com a tentativa encerrada |
+| 503 | `mapas_nao_configurado`, `mapas_recusado`, `mapas_indisponivel` | Chave, credencial ou serviço do Google |
+| 504 | `mapas_prazo` | Prazo do Google esgotado |
+
+Paginação, onde a listagem existe: query `limite` de 1 a 100, padrão 20, e `deslocamento` a partir de 0. Fora do intervalo, `422`. A resposta não traz total. Identificadores são UUID. Data de calendário é `AAAA-MM-DD`. Instante é ISO-8601 com fuso, como `2026-11-03T19:00:00Z`. Horário de parada é `HH:MM:SS` sem fuso. Decimal de coordenada viaja como texto. `DELETE` bem-sucedido responde `204` sem corpo.
+
+## 5. Catálogo das rotas publicadas
+
+Leitura `200`, criação `201`, alteração parcial `200`, substituição pontual `PUT` `200`, exclusão `204`. A geração de rascunho e o turno do assistente também respondem `201`.
+
+| Método | Caminho | Entrada | Saída |
+| --- | --- | --- | --- |
+| `GET` | `/health` | — | `{"status":"ok"}` |
+| `POST` | `/auth/registrar` e `/usuarios` | `CadastroDeUsuario` | `UsuarioSaida` |
+| `POST` | `/auth/login` | `CredenciaisDeAcesso` | `AcessoSaida` |
+| `GET` | `/auth/me` | token | `UsuarioSaida` |
+| `GET`, `PATCH` | `/usuarios/{id}` | `AtualizacaoDeUsuario` no `PATCH` | `UsuarioSaida` |
+| `POST`, `GET`, `PATCH`, `DELETE` | `/usuarios/{id}/preferencias` | `CadastroDePreferencia` ou `AtualizacaoDePreferencia` | `PreferenciaSaida` ou `null` no `GET` |
+| `POST`, `GET`, `PATCH`, `DELETE` | `/usuarios/{id}/notificacoes` | interruptores | lista no `GET`; um objeto na escrita |
+| `POST`, `GET`, `PATCH`, `DELETE` | `/usuarios/{id}/configuracao` | `idioma` e `aparencia_da_tela` | `ConfiguracaoSaida` ou `null` no `GET`. O `PATCH` exige os dois campos |
+| `POST`, `GET` | `/usuarios/{id}/viagens` | `CadastroDeViagem` | `ViagemSaida` ou lista |
+| `GET`, `PATCH`, `DELETE` | `/viagens/{viagem}` | `AtualizacaoDeViagem` | `ViagemSaida` |
+| `POST`, `GET` | `/viagens/{viagem}/destinos` | `CadastroDeDestino` | `DestinoSaida` ou lista |
+| `PUT` | `.../destinos/ordem` | `{"ids":[uuid,...]}` | lista |
+| `GET`, `PATCH`, `DELETE` | `.../destinos/{destino}` | `AtualizacaoDeDestino` | `DestinoSaida` |
+| `POST`, `GET` | `.../propostas` | `CadastroDeProposta` | `PropostaSaida` ou lista |
+| `GET` | `.../propostas/atual` | — | `PropostaSaida` ou ausência |
+| `GET` | `.../propostas/{proposta}` e `.../detalhe` | — | `PropostaSaida` ou `PropostaDetalhe` |
+| `PATCH` | `.../propostas/{proposta}` | `AtualizacaoDeProposta` | `PropostaSaida` |
+| `PUT` | `.../propostas/{proposta}/atual` | — | `PropostaSaida` |
+| `DELETE` | `.../propostas/{proposta}` | — | vazio |
+| `POST`, `GET` | `.../dias` | `CadastroDeDiaRoteiro` | `DiaRoteiroSaida` ou lista |
+| `GET`, `PATCH`, `DELETE` | `.../dias/{dia}` | `AtualizacaoDeDiaRoteiro` | `DiaRoteiroSaida` |
+| `POST`, `GET` | `.../paradas` | `CadastroDeParada` | `ParadaSaida` ou lista |
+| `GET`, `PATCH`, `DELETE` | `.../paradas/{parada}` | `AtualizacaoDeParada` | `ParadaSaida` |
+| `POST`, `GET` | `/lugares` | `CadastroDeLugar` | `LugarSaida` ou lista |
+| `POST` | `/lugares/pesquisa` | `PedidoDePesquisa` | lista de `ResultadoDePesquisa`. Não grava |
+| `POST` | `/lugares/selecao` | `{"id_google"}` | `SelecaoDeLugar` |
+| `GET`, `DELETE` | `/lugares/{id}` | — | `LugarSaida` ou vazio. Não há `PATCH` publicado |
+| `POST` | `.../trajetos` | `CadastroDeTrajeto` | `TrajetoSaida` |
+| `POST` | `.../trajetos/trecho` | `PedidoDeTrecho` | `TrechoCalculado` |
+| `POST` | `.../trajetos/calculo` | `PedidoDoDia` | `CalculoDoDia` |
+| `GET`, `PATCH`, `DELETE` | `.../trajetos/{trajeto}` | `AtualizacaoDeTrajeto` | `TrajetoSaida` |
+| `GET` | `.../paradas/{parada}/trajeto-de-saida` e `.../trajeto-de-chegada` | — | lista de no máximo um `TrajetoSaida` |
+| `POST` | `.../dias/{dia}/otimizacao` | `PedidoDoDia` | `PropostaDeOrdem`. Não grava |
+| `POST`, `GET` | `/viagens/{viagem}/conversa` | sem corpo | `ConversaSaida` ou `null` |
+| `GET`, `DELETE` | `.../conversa/{conversa}` | — | `ConversaSaida` ou vazio |
+| `POST`, `GET` | `.../mensagens` | `CadastroDeMensagem` | `MensagemSaida` ou lista |
+| `GET` | `.../mensagens/{mensagem}` | — | `MensagemSaida` |
+| `POST` | `/viagens/{viagem}/assistente` | `{"texto"}`, 1 a 4000 caracteres | `TurnoDoAssistenteSaida` |
+| `POST` | `.../geracoes/roteiro` | sem corpo | `GeracaoDeRoteiroSaida` |
+| `POST`, `GET` | `.../geracoes` | `CadastroDeGeracao` | `GeracaoSaida` ou lista |
+| `GET` | `.../geracoes/{geracao}` | — | `GeracaoSaida` |
+| `POST`, `GET` | `.../chamadas-ia` | contrato da chamada | `ChamadaIASaida` ou lista |
+| `GET` | `.../chamadas-ia/{chamada}` | — | `ChamadaIASaida` |
+| `POST`, `GET` | `.../propostas/{proposta}/avisos` | contrato do aviso | `AvisoRoteiroSaida` ou lista |
+| `GET`, `PATCH`, `DELETE` | `.../avisos/{aviso}` | atualização parcial | `AvisoRoteiroSaida` |
+
+Os caminhos de dia, parada, trajeto e otimização começam em `/viagens/{viagem}/propostas/{proposta}/dias/{dia}`.
+
+## 6. Mapeamento tela e endpoint
+
+Os nomes da coluna “Tela” são os do frontend. A coluna “Estado” descreve o código lido em 7 de novembro de 2026.
+
+| Funcionalidade | Tela | Endpoint | Método | Envio | Resposta | Estado | Incompatibilidade |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Cadastro | `FormularioCadastro` | `/auth/registrar` | `POST` | `nomeCompleto`, `enderecoEmail`, `password`, `confirmacaoSenha`, `aceitouTermos` | `UsuarioSaida` | Validação local. Envio vazio | Campos e o instante dos termos. A confirmação da senha não vai à API. Senha curta passa na tela e cai em `422` |
+| Login | `FormularioLogin` | `/auth/login` | `POST` | `enderecoEmail`, `password` | `AcessoSaida` | Envio vazio. Não guarda token | `email` e `senha`. Mínimo de 8 caracteres só na API |
+| Sessão | `AreaAcoesCabecalho` | `/auth/me` | `GET` | token | `UsuarioSaida` | Mock `usuario-001` em memória | Não há sessão. O id mock não é UUID |
+| Saída | `lidarComSaidaDaConta` | — | — | — | — | Zera o estado do cabeçalho | Não há logout na API. A saída futura só apaga o cookie |
+| Perfil | `SecaoInformacoesPessoais` | `/usuarios/{id}` | `GET`, `PATCH` | nome, e-mail, telefone, país, foto | `UsuarioSaida` | Salva no estado local, a partir do mock | Nomes diferentes. Foto é `blob:` local; a API guarda `caminho_da_foto` |
+| Preferências | `SecaoPreferenciasViagem` | `.../preferencias` | `POST` na primeira linha, depois `PATCH`; `GET` antes | estilo, acomodação, interesses, destinos evitados | `PreferenciaSaida` ou `null` | Salva no estado local | Rótulo na tela, código na resposta. `GET` nulo exige `POST` antes do `PATCH` |
+| Configurações | `SecaoConfiguracoesPerfil` | `.../configuracao` | `GET`, `POST`, `PATCH` | `idioma`, `aparencia` | `ConfiguracaoSaida` ou `null` | Salva no estado e o tema vai ao `localStorage` | `aparencia_da_tela`. O `PATCH` exige os dois. O mock usa `claro` e o tema padrão da interface é `sistema` |
+| Notificações | `SecaoNotificacoesPerfil` | `.../notificacoes` | `GET`, `POST`, `PATCH` | três booleanos | lista no `GET`, objeto na escrita | Salva no estado local | Nomes diferentes. O `GET` é lista, possivelmente vazia |
+| Segurança | `SecaoSegurancaPerfil` | — | — | senha atual, nova senha, confirmação | — | Limpa o formulário e mostra “Senha atualizada.” | Não há rota de troca de senha |
+| Excluir conta | `SecaoExcluirConta` | — | — | — | — | Aviso de que a exclusão não está disponível | Não há rota. Permanece assim |
+| Criar viagem | `FormularioPlanejamentoViagem` | `/usuarios/{id}/viagens` | `POST` | partida, dias, viajantes, data, faixa, atrações, observações | `ViagemSaida` | `console.info` | camelCase contra snake_case. Vários destinos num texto só |
+| Destinos | campo `destinosViagem` | `.../destinos` | `POST` por destino | `nome_destino` e, se houver, `id_lugar` | `DestinoSaida` | O texto não é dividido | Um destino por requisição. País não entra neste contrato |
+| Gerar roteiro | botão do mesmo formulário | `.../geracoes/roteiro` | `POST` | sem corpo, depois da viagem gravada | `GeracaoDeRoteiroSaida` | Não chama a API | A geração lê o que já está no banco e não consulta o Google. O rascunho nasce com `atual` falso |
+| Lista de roteiros | `ConteudoRoteiros` | `/usuarios/{id}/viagens` | `GET` | `limite`, `deslocamento` | lista de `ViagemSaida` | Um mock | O cartão pede nome, país e imagem. A viagem não traz destinos nem país |
+| Abrir roteiro | `/roteiros/[idRoteiro]` | `/viagens/{id}` e `.../propostas/atual` | `GET` | UUID | viagem e proposta | Capa do mock. Página estática | O detalhe não mostra dias nem paradas. `generateStaticParams` só conhece o mock |
+| Excluir roteiro | `DialogoExcluirRoteiro` | `/viagens/{id}` | `DELETE` | — | `204` | Remove do array local | O id mock não é UUID |
+| Dias | — | `.../dias` | `POST`, `GET`, `PATCH`, `DELETE` | número, data, título | `DiaRoteiroSaida` | Sem tela | A data precisa ser `data_inicio + numero_do_dia - 1` |
+| Paradas | — | `.../paradas` | `POST`, `GET`, `PATCH`, `DELETE` | ordem, nome, cidade, país, lugar, horários | `ParadaSaida` | Sem tela | Não há reordenação própria. A ordem vai em `ordem_no_dia` |
+| Pesquisa de lugares | — | `/lugares/pesquisa` e `/lugares/selecao` | `POST` | texto, destino, categoria, coordenadas opcionais; depois `id_google` | resultado e lugar gravado ou reutilizado | Sem tela. `Mapa` só desenha | A chave pública do mapa não pesquisa nem calcula rota |
+| Trajetos | — | `.../trajetos/trecho` e `.../calculo` | `POST` | transporte e, no trecho, as duas paradas | trecho ou dia calculado | Sem tela | Exige coordenadas. Transporte: `carro`, `caminhada`, `bicicleta`, `transporte_publico` |
+| Otimização | — | `.../otimizacao` | `POST` | `PedidoDoDia` | `PropostaDeOrdem` | Sem tela | A resposta não grava a nova ordem |
+| Assistente | `ModalAssistenteRoteiro` | `/viagens/{id}/assistente` | `POST` | `texto` | turno com mensagens, geração, chamada, sugestões e plano | Frase fixa no estado do modal | O id da viagem é UUID. O plano volta com `executada` e `pode_executar` falsos |
+| Histórico | o mesmo modal, estado inicial local | `.../conversa` e `.../mensagens` | `GET` | página | conversa e mensagens | Não lê o banco. A conversa nasce no turno | `quem_escreveu` e `texto_da_mensagem`. Página de 20 |
+
+## 7. Contratos que a adaptação precisa respeitar
+
+A tela permanece em camelCase. O JSON permanece o publicado, em snake_case e em português. A tradução fica no serviço do domínio. Exemplos do primeiro contato:
+
+| Tela | API |
+| --- | --- |
+| `nomeCompleto` | `nome_completo` |
+| `enderecoEmail` | `email` |
+| `password` | `senha` |
+| `numeroTelefone` | `telefone` |
+| `paisResidencia` | `pais_onde_mora` |
+| `urlImagemPerfil` | `caminho_da_foto` |
+| `estiloViagem` | `estilo_de_viagem` |
+| `tipoAcomodacaoPreferida` | `tipo_de_acomodacao` |
+| `interessesViagem` | `interesses` |
+| `destinosEvitados` | `destinos_que_quer_evitar` |
+| `receberAtualizacoesRoteiros` | `avisa_roteiro` |
+| `receberLembretesViagem` | `avisa_viagem` |
+| `receberNovidadesViaGen` | `avisa_novidades` |
+| `aparencia` | `aparencia_da_tela` |
+| `localPartida` | `local_de_partida` |
+| `duracaoViagemEmDias` | `quantidade_de_dias` |
+| `quantidadeViajantes` | `quantidade_de_viajantes` |
+| `dataInicioViagem` | `data_de_inicio` |
+| `orcamentoEstimadoViagem` | `faixa_de_orcamento` |
+| `atracoesTuristicasPreferidas` | `atracoes` |
+| `observacoesPlanejamentoViagem` | `observacoes` |
+| `papel` | `quem_escreveu` |
+| `conteudo` | `texto_da_mensagem` no histórico; `texto` no turno |
+
+A faixa de orçamento já usa os mesmos códigos nos dois lados: `nao_definido`, `ate_3000`, `de_3000_a_5000`, `de_5000_a_8000`, `de_8000_a_12000`, `acima_12000`. A moeda da viagem é `BRL`.
+
+Estilo e acomodação aceitam o rótulo da tela (`Equilibrado`, `Hotel`, `Econômico`) e devolvem o código (`equilibrado`, `hotel`, `economico`). Idioma aceita só `pt-BR`. Aparência aceita `claro`, `escuro` e `sistema`, que a tela já envia. A resposta de preferência e de configuração traz o código. A tela, ao reabrir, traduz o código para o rótulo.
+
+`confirmacaoSenha` e `confirmacaoNovaSenha` ficam na validação do navegador.
+
+`data_aceite_termos` é obrigatório no cadastro e é um instante com fuso. A caixa `aceitouTermos` vira esse instante no serviço, no momento do envio. O campo não é um booleano na API.
+
+Datas do formulário de viagem já estão em `AAAA-MM-DD`, o formato de `Dia`.
+
+Preferência, configuração e conversa: `GET` com `200` e corpo `null` significa linha ausente da própria conta. A primeira gravação é `POST`. A seguinte é `PATCH`. O segundo `POST` responde `409`. Notificação usa lista vazia no lugar de `null`.
+
+O `PATCH` de configuração exige `idioma` e `aparencia_da_tela` juntos. Os outros `PATCH` são parciais: campo ausente conserva o valor; campo desconhecido responde `422`.
+
+Identificadores de caminho e de corpo são UUID. `usuario-001` e `roteiro-paris-001` não passam no conversor.
+
+A imagem de capa da viagem é `link_da_imagem_de_capa`, opcional. O tipo `RoteiroViagem` exige `urlImagemCapa`. País do cartão não existe em `ViagemSaida` nem em `DestinoSaida`. O país da parada existe em `ParadaSaida`, numa tela que ainda não foi feita.
+
+O turno do assistente devolve `conversa`, `mensagem_do_usuario`, `mensagem_do_assistente`, `geracao`, `chamada`, `sugestoes`, `informacoes_ausentes`, `avisos` e `plano`. O modal hoje só conhece `id`, `papel` e `conteudo`. Sugestões da tela são três botões fixos; `sugestoes` da API é uma lista de textos daquela resposta.
+
+## 8. Incompatibilidades que impedem uma ligação direta
+
+1. Não existe cliente HTTP, URL da API nem sessão. Os formulários validam e param.
+2. Os nomes dos campos diferem. Mandar o objeto da tela produz `422` `campo não reconhecido`.
+3. Os identificadores simulados não são UUID. A página de detalhe é gerada estaticamente a partir deles.
+4. O cadastro não envia `data_aceite_termos`. A senha com menos de 8 caracteres só falha na API.
+5. A foto escolhida vira URL local. A API não recebe arquivo.
+6. Troca de senha e exclusão de conta têm tela e não têm rota.
+7. O formulário junta destinos separados por vírgula. Cada destino é um `POST` com um `nome_destino`.
+8. “Gerar meu roteiro” ainda não grava viagem nem destino. `POST .../geracoes/roteiro` não recebe o formulário e não consulta o Google. A proposta gravada fica `rascunho` e `atual` falso.
+9. “Meus roteiros” é uma viagem com capa. A listagem não inclui destino, país nem dias. O detalhe publicado não desenha o dia a dia.
+10. Não há tela de dia, parada, lugar, trajeto nem otimização, embora as rotas existam.
+11. O assistente responde com turno e plano. O plano não executa alteração. Não há rota de confirmação.
+12. A otimização devolve uma comparação e não reordena as paradas.
+13. Preferência, configuração e notificação podem não existir depois do cadastro. A tela mockada sempre mostra uma linha preenchida.
+14. O tema vive no `localStorage`. A aparência da conta vive em `configuracoes`. Os dois podem divergir: o padrão visual é `sistema` e o mock da conta é `claro`.
+15. Recurso de outra conta responde `404`, o mesmo código de recurso ausente. A interface não recebe `403`.
+16. Listas não trazem o total de registros.
+
+Nenhuma dessas diferenças autoriza mudar o contrato publicado nesta etapa. O dicionário do banco e os esquemas em `app/esquemas/` continuam a fonte do JSON. Ajuste de tela, quando for necessário, entra na etapa do domínio correspondente e com a decisão registrada.
+
+## 9. Ordem sugerida
+
+A ordem segue a dependência. Um módulo só começa depois que o anterior já obtém `401`, `404` e `422` de verdade.
+
+1. **Infraestrutura HTTP.** URL no servidor do Next.js, cliente `fetch`, leitura do erro e cookie da sessão ainda vazio. Nenhuma tela muda de dados.
+2. **Autenticação e sessão.** Cadastro, login, `/auth/me`, cookie e proteção de `/perfil`, `/planejar` e `/roteiros`. A saída apaga o cookie.
+3. **Usuários e perfil.** `GET` e `PATCH` da própria conta. A foto continua local até existir decisão de arquivo.
+4. **Preferências, configurações e notificações.** Os três recursos nascem ausentes. A primeira visita cria com `POST` quando a pessoa salva. O tema local e `aparencia_da_tela` passam a ter uma fonte definida na decisão da seção 10.
+5. **Viagens e destinos.** O formulário grava a viagem e um destino por nome. A lista “Meus roteiros” lê as viagens. O cartão usa o que a viagem devolve e, se a decisão permitir, um `GET` dos destinos por viagem.
+6. **Propostas e geração de rascunho.** Depois da viagem gravada, `POST .../geracoes/roteiro`. A tela mostra o rascunho como rascunho, sem marcá-lo como proposta atual.
+7. **Dias e paradas.** Só quando houver tela para o dia a dia. Ligar o endpoint à capa atual não tem onde renderizar parada.
+8. **Lugares.** Pesquisa e seleção atrás do servidor, com a chave privada no backend. O componente `Mapa` continua só com a chave pública e coordenadas já conhecidas.
+9. **Trajetos.** Depois de paradas com coordenadas. O cálculo é rota do backend, não da Maps JavaScript API.
+10. **Assistente e histórico.** `POST .../assistente` no modal e `GET` das mensagens para reabrir a conversa. O plano é exibido como leitura. Botão de aplicar fica de fora enquanto `pode_executar` for falso.
+11. **Otimização.** `POST .../otimizacao` como comparação. Gravar a ordem sugerida continua sem rota e sem aprovação.
+
+Notificações entram no passo 4 porque usam o mesmo prefixo da conta e não dependem de viagem. Otimização fica por último porque depende de dia, parada, coordenada e Google, e o resultado não é persistido.
+
+## 10. Pendências que precisam de decisão
+
+Estas escolhas não foram feitas nesta auditoria.
+
+| Pendência | Por que trava |
+| --- | --- |
+| Adotar o cookie `HttpOnly` no Next.js, como recomenda a seção 3 | Define onde o token mora. O plano recusa `localStorage` |
+| Fonte da aparência: `localStorage`, linha `configuracoes`, ou as duas com uma ordem explícita | As duas já existem e podem divergir |
+| Foto de perfil | A tela escolhe arquivo. A API só tem `caminho_da_foto`. Não há upload |
+| Troca de senha e exclusão da conta | Há tela. O backend registra as duas como fora das rotas publicadas |
+| Vários destinos no mesmo campo | Dividir por vírgula no serviço do Next.js, ou separar os campos na tela |
+| Cartão “Meus roteiros” | Nome e país não vêm em `ViagemSaida`. Um `GET` de destinos por item evita endpoint novo e aumenta o número de chamadas |
+| Tela de dias e paradas | As rotas existem. O detalhe atual só mostra capa, resumo e descrição |
+| Pesquisa de lugar no planejamento | O formulário manda texto livre. A pesquisa pronta não está ligada a nenhum campo |
+| Tema do rascunho gerado | A geração não consulta o Google e não publica a proposta. A pessoa precisa ver que o resultado é rascunho |
+| Executar alteração do assistente | Questão 30. O plano volta com `executada` falso e não há confirmação |
+| Gravar a ordem sugerida | D14 e a questão 16 seguem sem aprovação. A etapa 117 só devolve a comparação |
+| Proteger as rotas privadas | Hoje elas abrem com o usuário simulado. A proteção muda esse comportamento |
+
+Até a aprovação deste plano, o frontend continua com os mocks e a API continua sem cliente.
+
+## 11. Validação do formulário de destinos em 12 de novembro de 2026
+
+Esta seção registra a inspeção da Parte 4. Ela não altera contrato, banco nem serviço. O guia operacional do frontend está em `ViaGen-FrontEnd/docs/integracao-frontend.md`. Os itens 7 e 8 da seção 8 e a pendência “vários destinos no mesmo campo” descrevem a auditoria de 7 de novembro. O formulário atual já separa os destinos em blocos.
+
+### Formulário
+
+`/planejar` abre com um único destino vazio. País, cidade e dias começam vazios. A cidade fica desabilitada até um país ser escolhido na lista. O botão Adicionar destino permanece disponível. Cada bloco tem a própria chave. Adicionar não copia valores. Remover o único destino é recusado. Depois de uma remoção, a numeração visível segue a nova posição e os dados restantes permanecem na chave de cada bloco.
+
+### Dados de cada destino
+
+| Campo da tela | Onde fica | O que o `POST` do destino envia |
+| --- | --- | --- |
+| País selecionado | Estado do bloco. Só o rótulo. O identificador da sugestão é descartado | Não entra |
+| Cidade selecionada | Estado do bloco e `nomeDestino` | `nome_destino` |
+| Dias de permanência | Estado do bloco | Não entra |
+| `idLugar` | Permanece vazio na seleção da cidade | Omitido |
+
+`CadastroDeDestino` continua com `nome_destino` e, se houver, `id_lugar`. A tabela `destinos` não tem país, cidade nem dias. A quantidade de dias da viagem, em `quantidade_de_dias`, é o campo geral da seção “Quando e com quem?”. Ela não é a soma dos dias dos destinos.
+
+Texto digitado sem escolha na lista não vale como país nem como cidade. Trocar o texto do país limpa a cidade e o nome que seria enviado. Escolher de novo o mesmo país conserva a cidade.
+
+Os dias aceitam inteiro maior que zero. Vazio e zero mostram erro. O campo descarta o que não é dígito, então o sinal negativo e as letras não permanecem no valor. O placeholder é “Ex.: 5” e a unidade visível é “dias”.
+
+### Pesquisa de países e cidades
+
+`consultarSugestoesPaises` e `consultarSugestoesCidades` respondem `{ disponivel: false, sugestoes: [] }`. Não há lista local nem chamada a `POST /lugares/pesquisa`. Essa rota continua sendo a busca textual de lugares e mistura estabelecimentos, endereços e pontos. Ela não restringe o resultado a um país pelo código ISO.
+
+O campo mostra “Sugestões de países indisponíveis nesta etapa.” e a frase equivalente para cidades. Sem sugestão, o formulário não consegue marcar país e cidade como selecionados e a validação impede o envio.
+
+O componente de autocomplete ignora resposta cujo pedido já foi substituído e só abre a lista quando o texto e o contexto ainda são os da consulta. O contexto enviado à cidade é o nome do país, não um código ISO, porque a seleção não guarda o identificador.
+
+### Criação da viagem
+
+1. A validação local exige partida, país, cidade e dias de cada destino, duração geral, viajantes e data.
+2. `POST /api/viagens` traduz partida, `quantidade_de_dias`, viajantes, data, faixa, atrações e observações para o snake_case de `POST /usuarios/{id}/viagens`. A moeda segue `BRL`.
+3. Cada destino pendente vai em um `POST /viagens/{id}/destinos`, na ordem da lista. O backend atribui `ordem_do_destino` como o maior número já gravado mais um.
+
+### Falha parcial
+
+Não há transação entre a viagem e os destinos, e o frontend não apaga a viagem para simular rollback. Se a viagem gravar e um destino falhar, a tela não trata o cadastro como completo. A mensagem lista os destinos que falharam e oferece o link da viagem. A tentativa seguinte reutiliza o identificador da viagem e não reenvia os destinos já salvos.
+
+A ordem só permanece igual à da tela quando todos os `POST` daquela tentativa têm sucesso. Se um destino do meio falha e um seguinte grava, o seguinte ocupa o próximo número. Na nova tentativa, o destino que falhou entra no fim. O frontend não chama `PUT /viagens/{id}/destinos/ordem`.
+
+### Testes desta validação
+
+No frontend, em 12 de novembro de 2026:
+
+| Verificação | Resultado |
+| --- | --- |
+| `npm test` | 113 testes passaram, 0 falharam |
+| `tsc --noEmit --incremental false` | Sem erro de tipo |
+| `npm run lint` | Sem aviso |
+| `npm run build` | Concluiu. A rota `/planejar` entrou no build |
+
+Os testes de destino cobrem o estado inicial, a inclusão, a remoção com nova numeração, a limpeza da cidade, a validação dos dias e a ausência de sugestões inventadas. Eles não abrem o componente no navegador e não chamam o Google. Não houve teste ao vivo do formulário, para não gerar custo de API.
+
+### Limitações
+
+- Não existe fonte que devolva só países, com ISO 3166-1 alpha-2, nem cidades restritas a esse código.
+- País, identificador do país e dias de permanência não são gravados.
+- A seleção da cidade não gera `id_lugar`.
+- Falha no meio da lista pode alterar a ordem persistida na tentativa seguinte.
+- Tema, viewport e alinhamento visual não foram conferidos numa sessão de navegador nesta etapa.
+
+### Alteração de backend que precisaria de aprovação
+
+Nenhuma foi feita.
+
+1. **Pesquisa de países e cidades.** `POST /lugares/pesquisa` não atende o autocomplete. A proposta, já descrita na inspeção anterior, é uma lista local ISO 3166-1 alpha-2 para países e `places:autocomplete` da Places API (New), com tipos de cidade e `includedRegionCodes`, no cliente `httpx` já usado por `app/mapas/`. Isso não pede tabela nova.
+2. **Persistir país e dias do destino.** `POST /viagens/{id}/destinos` e a tabela `destinos` só guardam `nome_destino`, `ordem_do_destino` e `id_lugar`. Gravar país, código e dias exigiria colunas ou contrato novo, fora das 16 tabelas confirmadas. Não proponho essa mudança sem autorização explícita.
+3. **Ordem depois de falha parcial.** Dá para corrigir no frontend com o `PUT /viagens/{id}/destinos/ordem` já publicado, sem mudar o contrato. Fica para a correção autorizada do formulário.
