@@ -147,7 +147,7 @@ Média, antes de qualquer uso fora desta máquina:
 Baixa:
 
 - [visao-dos-dominios.mmd](diagrams/visao-dos-dominios.mmd) omite conta detalhada, destinos e mensagens. O diagrama completo cobre essas tabelas. Uma nota no mapa evitaria a leitura de que elas não existem.
-- `db/esquema.sql` cria o banco vazio. Rodá-lo de novo no `viagen` atual falha, porque as tabelas já existem. A forma de migração ainda é a questão 25 de `docs/ai/12-questoes-em-aberto.md`.
+- `db/esquema.sql` cria o banco vazio. Rodá-lo de novo no `viagen` atual falha, porque as tabelas já existem. A forma de migração ainda é a questão 25 de `docs/ai/12-questoes-em-aberto.md`. Em 13 de novembro de 2026, as colunas novas de `destinos` entram pelo script incremental em `db/migracoes/`, sem escolher essa ferramenta.
 
 ## 6. Pendências que exigem decisão
 

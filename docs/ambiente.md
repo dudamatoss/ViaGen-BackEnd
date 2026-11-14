@@ -86,7 +86,7 @@ python -m pytest
 
 ## Limites que continuam
 
-- Não há ferramenta de migração. O esquema entra por `db/esquema.sql` num banco vazio. A questão 25 continua aberta. O ORM não chama `Base.metadata.create_all()`.
+- Não há ferramenta de migração escolhida. O esquema entra por `db/esquema.sql` num banco vazio. Banco já criado recebe o script incremental em `db/migracoes/`. A questão 25 continua aberta. O ORM não chama `Base.metadata.create_all()`.
 - Não há Docker nem arquivo de implantação. O processo de produção previsto é o Uvicorn sem `--reload`, com as variáveis do ambiente.
 - A geração de rascunho não consulta Places nem Routes.
 - A proposta de ordem e a alteração interpretada pelo assistente não são gravadas. D14 e as questões 16 e 30 continuam sem aprovação.

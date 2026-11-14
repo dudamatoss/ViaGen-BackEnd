@@ -117,10 +117,15 @@ Cada destino que a pessoa informou, na ordem em que deve ser considerado.
 | `id` | `uuid` | PK | sim | `gen_random_uuid()` | — |
 | `id_da_viagem` | `uuid` | FK `viagens.id` | sim | — | `ON DELETE CASCADE` |
 | `ordem_do_destino` | `integer` | — | sim | — | `CHECK (ordem_do_destino > 0)`. 1 é o primeiro destino |
-| `nome_destino` | `text` | — | sim | — | texto que a pessoa escreveu |
-| `id_lugar` | `uuid` | FK `lugares.id` | não | — | `ON DELETE RESTRICT` |
+| `nome_destino` | `text` | — | sim | — | texto usado pelos fluxos já publicados. No formulário, é o nome da cidade escolhida. O serviço não copia este campo de `cidade` nem divide o texto |
+| `id_lugar` | `uuid` | FK `lugares.id` | não | — | `ON DELETE RESTRICT`. Lugar interno, quando a parada ou o destino aponta para um estabelecimento já cadastrado. Não recebe Place ID |
+| `pais` | `text` | — | não | — | nome do país selecionado. Nulo nos registros anteriores |
+| `sigla_do_pais` | `char(2)` | — | não | — | ISO 3166-1 alpha-2. `CHECK`: nulo ou duas letras maiúsculas. A aplicação só aceita sigla do catálogo local |
+| `cidade` | `text` | — | não | — | nome da cidade selecionada. Não substitui `nome_destino` |
+| `id_google_cidade` | `text` | — | não | — | Place ID da cidade. Identificador externo. Não é UUID e não referencia `lugares` |
+| `quantidade_de_dias` | `integer` | — | não | — | permanência neste destino. `CHECK`: nulo ou maior que zero. Não substitui `viagens.quantidade_de_dias` nem `propostas.quantidade_de_dias` |
 
-Único `(id_da_viagem, ordem_do_destino)`. Índice em `id_lugar`.
+Único `(id_da_viagem, ordem_do_destino)`. Índice em `id_lugar`. Os cinco campos novos são nulos para não obrigar registros antigos. `id_google_cidade` não entra no lugar de `id_lugar`.
 
 ## `propostas`
 

@@ -2,6 +2,7 @@
 -- Fonte normativa: docs/database/data-dictionary.md
 -- Banco: viagen
 -- Confirmado em 21 de outubro de 2026.
+-- Em 13 de novembro de 2026, destinos ganhou país, cidade e permanência.
 --
 -- Este arquivo cria as 16 tabelas. Não inclui dados de exemplo,
 -- senha, prompt nem corpo de roteiro.
@@ -137,7 +138,18 @@ CREATE TABLE destinos (
     nome_destino text NOT NULL,
     id_lugar uuid
         REFERENCES lugares (id) ON UPDATE NO ACTION ON DELETE RESTRICT,
+    pais text,
+    sigla_do_pais char(2),
+    cidade text,
+    id_google_cidade text,
+    quantidade_de_dias integer,
     CONSTRAINT destinos_ordem CHECK (ordem_do_destino > 0),
+    CONSTRAINT destinos_sigla CHECK (
+        sigla_do_pais IS NULL OR sigla_do_pais ~ '^[A-Z]{2}$'
+    ),
+    CONSTRAINT destinos_dias CHECK (
+        quantidade_de_dias IS NULL OR quantidade_de_dias > 0
+    ),
     CONSTRAINT indice_unico_destino_na_viagem UNIQUE (id_da_viagem, ordem_do_destino)
 );
 

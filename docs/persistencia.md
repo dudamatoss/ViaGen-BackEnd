@@ -77,6 +77,8 @@ O `CHECK` vale no PostgreSQL. O modelo registra o mesmo contrato e não converte
 
 `ordem_do_destino` é `integer` maior que zero. O par `(id_da_viagem, ordem_do_destino)` é único, na restrição `indice_unico_destino_na_viagem`. `nome_destino` é `text` obrigatório. `id_lugar` referencia `lugares.id` com `ON DELETE RESTRICT` e tem o índice `indice_lugar_do_destino`. O par é `Destino.lugar` e `Lugar.destinos`. O lado do lugar usa `passive_deletes="all"`.
 
+`pais`, `cidade` e `id_google_cidade` são `text` opcionais. `sigla_do_pais` é `char(2)` opcional e, quando vem, precisa de duas letras maiúsculas. `quantidade_de_dias` é `integer` opcional e, quando vem, maior que zero. `id_google_cidade` não tem chave estrangeira. Esses campos nasceram em 13 de novembro de 2026 e ficam nulos nas linhas anteriores.
+
 ## Modelo `propostas`
 
 `Proposta` está em `app/modelos/proposta.py`. A tabela já existe. O modelo não a cria.
@@ -183,7 +185,7 @@ O valor `True` permanece só onde o banco faz `SET NULL`: `Mensagem.geracoes`, `
 
 ## Por que o ORM não cria as tabelas
 
-O banco foi criado por `db/esquema.sql`. Esse script tem restrições, índices parciais e regras que `Base.metadata.create_all()` não reproduz. A aplicação não chama `create_all` nem `drop_all`. Também não gera migração. A ferramenta de migração continua em aberto na questão 25.
+O banco foi criado por `db/esquema.sql`. Esse script tem restrições, índices parciais e regras que `Base.metadata.create_all()` não reproduz. A aplicação não chama `create_all` nem `drop_all`. A ferramenta de migração continua em aberto na questão 25. O acréscimo de 13 de novembro de 2026 está em `db/migracoes/` e é aplicado com `psql`, sem Alembic.
 
 ## Testes
 

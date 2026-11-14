@@ -21,6 +21,7 @@ Cada regra diz onde vive: banco, aplicação ou os dois.
 | RN-08 | `ordem_do_destino` é única e começa em 1 | Banco na unicidade. Aplicação no início em 1 e na sequência sem buraco |
 | RN-09 | O texto “Paris, Londres” vira várias linhas. “Washington, D.C.” pode ser partido à toa. `nome_destino` guarda o trecho aceito. A regra de separação ainda está pendente | Aplicação |
 | RN-10 | `resumo_do_roteiro` e `link_da_imagem_de_capa` alimentam o cartão atual. Podem ficar vazios | Banco, colunas nulas |
+| RN-23 | País, sigla, cidade, Place ID da cidade e dias de permanência ficam no destino. A sigla, quando vem, tem duas letras maiúsculas; a aplicação exige o catálogo ISO local. Os dias, quando vêm, são inteiros maiores que zero. O Place ID não é chave de `lugares`. Registro antigo pode deixar esses campos vazios | Banco nos `CHECK` de sigla e de dias. Aplicação no catálogo e na separação do UUID |
 
 ## Proposta, dia e atividade
 

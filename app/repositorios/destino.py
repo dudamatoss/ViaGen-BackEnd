@@ -18,8 +18,9 @@ class DestinoRepository:
 
     A listagem e a busca da viagem filtram `id_da_viagem`. A ordem é
     `ordem_do_destino` e, no empate, `id`. Cada página pede de 1 a
-    `LIMITE_MAXIMO` linhas. `id_lugar` permanece o que veio no objeto:
-    este repositório não grava nem apaga `lugares`.
+    `LIMITE_MAXIMO` linhas. `id_lugar` e `id_google_cidade` permanecem o
+    que veio no objeto: este repositório não grava nem apaga `lugares`
+    e não trata o Place ID como UUID interno.
     """
 
     LIMITE_MAXIMO = 100

@@ -24,7 +24,9 @@ class DestinoServico(Servico):
     A sessão chega pronta. Os repositórios saem dela. Gravação chama
     `concluir` uma vez. Leitura não grava. O lugar, quando vem no pedido,
     precisa já existir. Esta camada não cria lugar, não consulta mapa e
-    não gera roteiro. A ordem usada é `ordem_do_destino`.
+    não gera roteiro. A ordem usada é `ordem_do_destino`. País, cidade,
+    Place ID e permanência são gravados no próprio destino. O Place ID
+    não vira lugar nem ocupa `id_lugar`. O nome não é copiado da cidade.
     """
 
     def __init__(self, sessao: AsyncSession) -> None:
@@ -48,6 +50,11 @@ class DestinoServico(Servico):
             ordem_do_destino=proxima,
             nome_destino=dados.nome_destino,
             id_lugar=dados.id_lugar,
+            pais=dados.pais,
+            sigla_do_pais=dados.sigla_do_pais,
+            cidade=dados.cidade,
+            id_google_cidade=dados.id_google_cidade,
+            quantidade_de_dias=dados.quantidade_de_dias,
         )
         await self._destinos.adicionar(destino)
         await self.concluir()
@@ -199,10 +206,16 @@ def _ja_esta_na_ordem(destinos: list[Destino]) -> bool:
 
 
 def _saida(destino: Destino) -> DestinoSaida:
+    sigla = destino.sigla_do_pais.strip() if destino.sigla_do_pais else None
     return DestinoSaida(
         id=destino.id,
         id_da_viagem=destino.id_da_viagem,
         ordem_do_destino=destino.ordem_do_destino,
         nome_destino=destino.nome_destino,
         id_lugar=destino.id_lugar,
+        pais=destino.pais,
+        sigla_do_pais=sigla or None,
+        cidade=destino.cidade,
+        id_google_cidade=destino.id_google_cidade,
+        quantidade_de_dias=destino.quantidade_de_dias,
     )

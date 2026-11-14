@@ -184,7 +184,11 @@ async def cadastrar_destino(
     usuario: UsuarioSaida = Depends(obter_usuario_atual),
     servico: DestinoServico = Depends(obter_servico_de_destino),
 ) -> DestinoSaida:
-    """Acrescenta o destino no fim da viagem do token."""
+    """Acrescenta o destino no fim da viagem do token.
+
+    O corpo antigo, só com o nome, continua válido. País, sigla, cidade,
+    Place ID e dias entram no mesmo cadastro quando o cliente os envia.
+    """
 
     return await servico.cadastrar(usuario.id, id_da_viagem, dados)
 
@@ -258,7 +262,7 @@ async def atualizar_destino(
     usuario: UsuarioSaida = Depends(obter_usuario_atual),
     servico: DestinoServico = Depends(obter_servico_de_destino),
 ) -> DestinoSaida:
-    """Grava nome e lugar enviados. A posição e a viagem permanecem."""
+    """Grava só os campos enviados. A posição e a viagem permanecem."""
 
     return await servico.atualizar(usuario.id, id_da_viagem, id_do_destino, dados)
 

@@ -204,9 +204,9 @@ Cada viagem tem zero ou mais destinos. O cadastro da viagem não cria destino. A
 | `excluir` | `DELETE` no mesmo caminho | `204` sem corpo | Destino ausente ou de outra viagem: `404`. Os restantes são renumerados a partir de 1 |
 | `reordenar` | `PUT /viagens/{id_da_viagem}/destinos/ordem` | `200` e a lista na nova ordem | Identificador de outra viagem: `404`. Lista incompleta ou repetida: `409` |
 
-A listagem usa a página de 1 a 100, padrão 20, na ordem de `ordem_do_destino`. `id_lugar` é opcional. Quando vem preenchido, o lugar precisa já existir. O serviço não cria lugar e não consulta mapa. O nome é gravado inteiro. Integridade no `flush` responde `409`. Falha inesperada responde `500`.
+A listagem usa a página de 1 a 100, padrão 20, na ordem de `ordem_do_destino`. `id_lugar` é opcional. Quando vem preenchido, o lugar precisa já existir. O serviço não cria lugar e não consulta mapa. O nome é gravado inteiro. País, sigla, cidade, Place ID e dias de permanência entram no mesmo `POST` e saem no `GET` e na listagem. O Place ID não é aceito em `id_lugar`. Integridade no `flush` responde `409`. Falha inesperada responde `500`.
 
-`AtualizacaoDeDestino` é parcial. `DestinoServico.atualizar` grava só `campos_informados`. Nome ou lugar ausente conserva o valor. Nulo no lugar apaga o vínculo. Token ausente ou inválido responde `401`.
+`AtualizacaoDeDestino` é parcial. `DestinoServico.atualizar` grava só `campos_informados`. Campo ausente conserva o valor. Nulo no lugar, no país, na cidade, na sigla, no Place ID ou nos dias apaga esse valor. Nulo no nome é recusado. Token ausente ou inválido responde `401`. O esquema publicado em `/openapi.json` acompanha esses campos.
 
 ## Proposta
 

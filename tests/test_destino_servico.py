@@ -61,6 +61,11 @@ def test_nome_obrigatorio_e_texto_inteiro_no_contrato():
         "ordem_do_destino",
         "nome_destino",
         "id_lugar",
+        "pais",
+        "sigla_do_pais",
+        "cidade",
+        "id_google_cidade",
+        "quantidade_de_dias",
     }
     with pytest.raises(ValidationError):
         _cadastro(nome_destino="  ")
@@ -86,6 +91,10 @@ def test_cadastrar_acrescenta_no_fim_sem_lugar():
         assert gravado.nome_destino == "Paris, Londres"
         assert gravado.ordem_do_destino == 2
         assert gravado.id_lugar is None
+        assert gravado.pais is None
+        assert gravado.cidade is None
+        assert gravado.id_google_cidade is None
+        assert gravado.quantidade_de_dias is None
         assert saida.id_da_viagem == viagem
         lugares.existe.assert_not_called()
         lugares.adicionar.assert_not_called()
@@ -182,6 +191,82 @@ def test_buscar_e_listar_filtram_a_viagem_da_conta():
         with pytest.raises(RecursoNaoEncontrado):
             await servico.listar(pessoa, uuid.uuid4(), limite=10)
         sessao.commit.assert_not_called()
+
+    asyncio.run(executar())
+
+
+def test_cadastrar_grava_pais_cidade_e_nao_cria_lugar():
+    async def executar() -> None:
+        servico, sessao, _viagens, destinos, lugares = _servico()
+        pessoa = uuid.uuid4()
+        viagem = uuid.uuid4()
+
+        async def guardar(destino: Destino) -> Destino:
+            destino.id = uuid.uuid4()
+            return destino
+
+        destinos.adicionar.side_effect = guardar
+        pedido = _cadastro(
+            nome_destino="Roma",
+            pais="Itália",
+            sigla_do_pais="IT",
+            cidade="Roma",
+            id_google_cidade="ChIJpermanencia",
+            quantidade_de_dias=5,
+        )
+        saida = await servico.cadastrar(pessoa, viagem, pedido)
+        gravado = destinos.adicionar.await_args.args[0]
+
+        assert gravado.ordem_do_destino == 1
+        assert gravado.nome_destino == "Roma"
+        assert gravado.pais == "Itália"
+        assert gravado.sigla_do_pais == "IT"
+        assert gravado.cidade == "Roma"
+        assert gravado.id_google_cidade == "ChIJpermanencia"
+        assert gravado.quantidade_de_dias == 5
+        assert gravado.id_lugar is None
+        assert saida.id_google_cidade == "ChIJpermanencia"
+        assert saida.id_lugar is None
+        lugares.existe.assert_not_called()
+        lugares.adicionar.assert_not_called()
+        sessao.commit.assert_awaited_once()
+
+    asyncio.run(executar())
+
+
+def test_atualizar_parcial_conserva_pais_cidade_e_place_id():
+    async def executar() -> None:
+        servico, sessao, _viagens, destinos, lugares = _servico()
+        pessoa = uuid.uuid4()
+        atual = _destino(
+            nome_destino="Roma",
+            pais="Itália",
+            sigla_do_pais="IT",
+            cidade="Roma",
+            id_google_cidade="ChIJpermanencia",
+            quantidade_de_dias=5,
+        )
+        destinos.buscar_da_viagem.return_value = atual
+
+        saida = await servico.atualizar(
+            pessoa,
+            atual.id_da_viagem,
+            atual.id,
+            AtualizacaoDeDestino(quantidade_de_dias=3),
+        )
+
+        assert atual.nome_destino == "Roma"
+        assert atual.pais == "Itália"
+        assert atual.sigla_do_pais == "IT"
+        assert atual.cidade == "Roma"
+        assert atual.id_google_cidade == "ChIJpermanencia"
+        assert atual.id_lugar is None
+        assert atual.quantidade_de_dias == 3
+        assert saida.quantidade_de_dias == 3
+        assert saida.id_google_cidade == "ChIJpermanencia"
+        lugares.existe.assert_not_called()
+        lugares.adicionar.assert_not_called()
+        sessao.commit.assert_awaited_once()
 
     asyncio.run(executar())
 

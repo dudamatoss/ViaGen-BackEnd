@@ -51,17 +51,23 @@ BANCO = "viagen_auditoria"
 RAIZ = Path(__file__).resolve().parents[1]
 
 
+def _aplicar_script(nome: str) -> None:
+    script = (RAIZ / "db" / nome).read_text()
+    with psycopg.connect(dbname=BANCO, autocommit=True) as conexao:
+        with psycopg.ClientCursor(conexao) as cursor:
+            cursor.execute(script)
+
+
 def _garantir_banco() -> None:
     with psycopg.connect(dbname="postgres", autocommit=True) as conexao:
         with conexao.cursor() as cursor:
             cursor.execute("SELECT 1 FROM pg_database WHERE datname = %s", (BANCO,))
-            if cursor.fetchone():
-                return
-        conexao.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(BANCO)))
-    esquema = (RAIZ / "db" / "esquema.sql").read_text()
-    with psycopg.connect(dbname=BANCO, autocommit=True) as conexao:
-        with psycopg.ClientCursor(conexao) as cursor:
-            cursor.execute(esquema)
+            existe = cursor.fetchone() is not None
+        if not existe:
+            conexao.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(BANCO)))
+    if not existe:
+        _aplicar_script("esquema.sql")
+    _aplicar_script("migracoes/2026-11-13-destinos-pais-cidade-permanencia.sql")
 
 
 def _contar_linhas() -> dict[str, int]:

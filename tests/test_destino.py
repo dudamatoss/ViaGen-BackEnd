@@ -1,6 +1,6 @@
 import uuid
 
-from sqlalchemy import CheckConstraint, Integer, UniqueConstraint
+from sqlalchemy import CHAR, CheckConstraint, Integer, UniqueConstraint
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.schema import CreateIndex
@@ -32,6 +32,11 @@ def test_tabela_e_colunas_seguem_o_esquema():
         "ordem_do_destino",
         "nome_destino",
         "id_lugar",
+        "pais",
+        "sigla_do_pais",
+        "cidade",
+        "id_google_cidade",
+        "quantidade_de_dias",
     ]
 
 
@@ -76,13 +81,28 @@ def test_ordem_nome_e_unicidade():
     assert isinstance(_coluna("id_lugar").type, UUID)
     assert _coluna("id_lugar").nullable is True
     assert _padrao("id_lugar") is None
+    assert isinstance(_coluna("pais").type, Text)
+    assert _coluna("pais").nullable is True
+    assert isinstance(_coluna("sigla_do_pais").type, CHAR)
+    assert _coluna("sigla_do_pais").type.length == 2
+    assert _coluna("sigla_do_pais").nullable is True
+    assert isinstance(_coluna("cidade").type, Text)
+    assert _coluna("cidade").nullable is True
+    assert isinstance(_coluna("id_google_cidade").type, Text)
+    assert _coluna("id_google_cidade").nullable is True
+    assert isinstance(_coluna("quantidade_de_dias").type, Integer)
+    assert _coluna("quantidade_de_dias").nullable is True
+    for nome in ("pais", "sigla_do_pais", "cidade", "id_google_cidade", "quantidade_de_dias"):
+        assert _padrao(nome) is None
 
     checks = {
         restricao.name: str(restricao.sqltext)
         for restricao in Destino.__table__.constraints
         if isinstance(restricao, CheckConstraint)
     }
-    assert checks == {"destinos_ordem": "ordem_do_destino > 0"}
+    assert checks["destinos_ordem"] == "ordem_do_destino > 0"
+    assert "sigla_do_pais IS NULL OR sigla_do_pais ~ '^[A-Z]{2}$'" in checks["destinos_sigla"]
+    assert checks["destinos_dias"] == "quantidade_de_dias IS NULL OR quantidade_de_dias > 0"
     unicos = {
         restricao.name: list(restricao.columns.keys())
         for restricao in Destino.__table__.constraints

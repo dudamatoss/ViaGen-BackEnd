@@ -68,6 +68,11 @@ TIPOS = {
     "ordem_do_destino": "integer",
     "nome_destino": "text",
     "id_lugar": "uuid",
+    "pais": "text",
+    "sigla_do_pais": "character(2)",
+    "cidade": "text",
+    "id_google_cidade": "text",
+    "quantidade_de_dias": "integer",
 }
 
 
@@ -109,6 +114,8 @@ def test_mapeamento_confere_com_a_tabela_destinos():
             "destinos_id_da_viagem_fkey",
             "destinos_id_lugar_fkey",
             "destinos_ordem",
+            "destinos_sigla",
+            "destinos_dias",
             "indice_unico_destino_na_viagem",
         }
         assert por_nome["destinos_pkey"] == "PRIMARY KEY (id)"
@@ -121,6 +128,9 @@ def test_mapeamento_confere_com_a_tabela_destinos():
             == "FOREIGN KEY (id_lugar) REFERENCES lugares(id) ON DELETE RESTRICT"
         )
         assert "ordem_do_destino > 0" in por_nome["destinos_ordem"]
+        assert "sigla_do_pais IS NULL" in por_nome["destinos_sigla"]
+        assert "quantidade_de_dias IS NULL" in por_nome["destinos_dias"]
+        assert "quantidade_de_dias > 0" in por_nome["destinos_dias"]
         assert por_nome["indice_unico_destino_na_viagem"] == "UNIQUE (id_da_viagem, ordem_do_destino)"
 
         definicoes = {linha["indexname"]: linha["indexdef"] for linha in indices}

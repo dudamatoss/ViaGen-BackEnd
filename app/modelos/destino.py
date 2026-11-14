@@ -3,6 +3,7 @@
 import uuid
 
 from sqlalchemy import (
+    CHAR,
     CheckConstraint,
     ForeignKeyConstraint,
     Index,
@@ -23,7 +24,9 @@ class Destino(Base):
 
     `id` nasce com `gen_random_uuid()` no banco. Excluir a viagem apaga
     os destinos. `id_lugar` aponta para `lugares` e o banco impede apagar
-    esse lugar enquanto o destino o referencia.
+    esse lugar enquanto o destino o referencia. `id_google_cidade` é o
+    Place ID da cidade e não aponta para `lugares`. País, cidade e a
+    permanência podem ficar vazios nos registros anteriores.
     """
 
     __tablename__ = "destinos"
@@ -44,6 +47,14 @@ class Destino(Base):
             ondelete="RESTRICT",
         ),
         CheckConstraint("ordem_do_destino > 0", name="destinos_ordem"),
+        CheckConstraint(
+            "sigla_do_pais IS NULL OR sigla_do_pais ~ '^[A-Z]{2}$'",
+            name="destinos_sigla",
+        ),
+        CheckConstraint(
+            "quantidade_de_dias IS NULL OR quantidade_de_dias > 0",
+            name="destinos_dias",
+        ),
         UniqueConstraint(
             "id_da_viagem",
             "ordem_do_destino",
@@ -61,6 +72,11 @@ class Destino(Base):
     ordem_do_destino: Mapped[int] = mapped_column(Integer, nullable=False)
     nome_destino: Mapped[str] = mapped_column(Text, nullable=False)
     id_lugar: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    pais: Mapped[str | None] = mapped_column(Text)
+    sigla_do_pais: Mapped[str | None] = mapped_column(CHAR(2))
+    cidade: Mapped[str | None] = mapped_column(Text)
+    id_google_cidade: Mapped[str | None] = mapped_column(Text)
+    quantidade_de_dias: Mapped[int | None] = mapped_column(Integer)
     viagem: Mapped["Viagem"] = relationship(back_populates="destinos")
     lugar: Mapped["Lugar | None"] = relationship(back_populates="destinos")
 

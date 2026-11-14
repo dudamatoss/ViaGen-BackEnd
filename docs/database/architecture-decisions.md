@@ -54,6 +54,10 @@ O identificador público não é sequencial. Datas de evento usam fuso. A data e
 
 O pedido não copia estilo e acomodação. A leitura da geração junta as duas fontes. Mudar o perfil não reescreve versões antigas.
 
+### DB-13. País, cidade e permanência no destino
+
+Autorizada em 13 de novembro de 2026. `destinos` ganha `pais`, `sigla_do_pais`, `cidade`, `id_google_cidade` e `quantidade_de_dias`, todos opcionais, para o formulário gravar cada destino sem obrigar as linhas antigas. Não há tabela nova e `lugares` não recebe cidade fictícia. `id_google_cidade` é o Place ID externo e não substitui `id_lugar`. `nome_destino` continua obrigatório. A duração da viagem e a da proposta permanecem nas tabelas em que já estavam. A questão 25 continua aberta: a mudança entra por script SQL em `db/migracoes/`, sem instalar ferramenta de migração.
+
 ## Rejeitadas para esta proposta
 
 - Tabela de favoritos.

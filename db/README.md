@@ -4,6 +4,19 @@ O esquema confirmado em 21 de outubro de 2026 está em [esquema.sql](esquema.sql
 
 O banco local se chama `viagen`. O servidor desta máquina é um cluster do PostgreSQL 18, no usuário do sistema, em `~/Library/Application Support/ViaGen/pgdata`. A conexão local usa o soquete, sem senha gravada neste repositório.
 
+Para um banco que já tem as 16 tabelas, o acréscimo de país, cidade e permanência em `destinos` entra pelo script incremental. Ele não apaga linhas e pode ser aplicado de novo. A reversão apaga somente essas colunas novas. A questão 25 continua aberta: isto não instala ferramenta de migração.
+
+```bash
+export PATH="$HOME/Documents/bin:$PATH"
+psql -d viagen -f db/migracoes/2026-11-13-destinos-pais-cidade-permanencia.sql
+```
+
+Para desfazer esse acréscimo:
+
+```bash
+psql -d viagen -f db/migracoes/2026-11-13-destinos-pais-cidade-permanencia-reverter.sql
+```
+
 Para aplicar de novo em um banco vazio já criado:
 
 ```bash

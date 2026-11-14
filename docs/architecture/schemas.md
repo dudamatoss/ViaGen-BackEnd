@@ -406,22 +406,34 @@ O módulo é `app/esquemas/destino.py`. Cada destino pertence a uma viagem e pod
 | Campo | No cadastro | Na atualização |
 | --- | --- | --- |
 | `nome_destino` | Obrigatório, sem ficar em branco | Ausente conserva; nulo é recusado |
-| `id_lugar` | Opcional | Ausente conserva; nulo apaga |
+| `id_lugar` | Opcional. Só UUID de `lugares` | Ausente conserva; nulo apaga |
+| `pais` | Opcional. Vazio fica nulo | Ausente conserva; vazio ou nulo apaga |
+| `sigla_do_pais` | Opcional. Duas letras do catálogo ISO local, gravadas em maiúsculas | Ausente conserva; vazio ou nulo apaga |
+| `cidade` | Opcional. Vazio fica nulo | Ausente conserva; vazio ou nulo apaga |
+| `id_google_cidade` | Opcional. Place ID externo, em texto | Ausente conserva; vazio ou nulo apaga |
+| `quantidade_de_dias` | Opcional. Inteiro maior que zero | Ausente conserva; nulo apaga; zero ou negativo é recusado |
 
-O schema só confere o formato do identificador. A existência do lugar, a posse da viagem e a próxima posição ficam no serviço. O contrato não cria lugar e não divide o nome em vários destinos. A coluna de texto não tem teto.
+O schema só confere o formato do identificador interno. Um Place ID em `id_lugar` responde `422`. A existência do lugar, a posse da viagem e a próxima posição ficam no serviço. O contrato não cria lugar, não grava cidade em `lugares` e não divide o nome em vários destinos. `nome_destino` continua sendo o texto dos fluxos já publicados; o serviço não o copia de `cidade`. A coluna de texto não tem teto. Sigla fora do catálogo, dias não positivos e tipo errado respondem `422`.
 
 `ReordenacaoDeDestinos` recebe `ids`, a lista de identificadores da viagem na ordem desejada. Não calcula a sequência. Lista incompleta, repetida ou de outra viagem continua sendo regra do serviço.
 
-A resposta devolve `id`, `id_da_viagem`, `ordem_do_destino`, `nome_destino` e `id_lugar`. Não embute a viagem nem o lugar.
+A resposta devolve `id`, `id_da_viagem`, `ordem_do_destino`, `nome_destino`, `id_lugar`, `pais`, `sigla_do_pais`, `cidade`, `id_google_cidade` e `quantidade_de_dias`. Registro antigo devolve nulo nos cinco últimos. Não embute a viagem nem o lugar.
 
-`DestinoServico.atualizar` grava só `campos_informados`. Nome ou lugar ausente conserva o valor.
+`DestinoServico.atualizar` grava só `campos_informados`. Campo ausente conserva o valor.
 
 ```json
 {
-  "nome_destino": "Paris",
+  "nome_destino": "Roma",
+  "pais": "Itália",
+  "sigla_do_pais": "IT",
+  "cidade": "Roma",
+  "id_google_cidade": "ChIJpermanencia",
+  "quantidade_de_dias": 5,
   "id_lugar": null
 }
 ```
+
+O corpo antigo, só com `nome_destino`, continua válido. Os campos novos omitidos ficam nulos.
 
 ## Propostas
 

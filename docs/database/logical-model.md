@@ -50,8 +50,9 @@ Destinos informados, em ordem.
 
 - FK `id_da_viagem`, obrigatória.
 - `ordem_do_destino` começa em 1 e é única na viagem. 1 é o primeiro destino.
-- `nome_destino` é o texto escrito.
-- `id_lugar` é opcional.
+- `nome_destino` é o texto usado pelos fluxos já publicados. No formulário, corresponde ao nome da cidade escolhida.
+- `id_lugar` é opcional e continua sendo o UUID de `lugares`.
+- `pais`, `sigla_do_pais`, `cidade`, `id_google_cidade` e `quantidade_de_dias` são opcionais. O Place ID da cidade não referencia `lugares`. A permanência é a deste destino, distinta da duração da viagem e da proposta.
 
 Uma viagem publicada precisa de ao menos um destino. O banco não impõe “pelo menos um” com facilidade sem procedimento. A regra fica na aplicação.
 

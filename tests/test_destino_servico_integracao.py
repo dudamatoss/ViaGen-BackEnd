@@ -115,6 +115,11 @@ def test_ordem_lugar_e_isolamento_no_banco_isolado():
                 )
                 assert primeiro.ordem_do_destino == 1
                 assert primeiro.id_lugar is None
+                assert primeiro.pais is None
+                assert primeiro.sigla_do_pais is None
+                assert primeiro.cidade is None
+                assert primeiro.id_google_cidade is None
+                assert primeiro.quantidade_de_dias is None
                 segundo = await servico.cadastrar(
                     dona.id,
                     viagem.id,
@@ -207,6 +212,92 @@ def test_ordem_lugar_e_isolamento_no_banco_isolado():
         finally:
             await limpar_contas(contas_criadas)
             await limpar_lugares(lugares_criados)
+            await motor.dispose()
+
+    asyncio.run(executar())
+
+
+def test_permanencia_e_autorizacao_no_banco_isolado():
+    motor = criar_motor(_configuracao())
+    fabrica = criar_fabrica_de_sessoes(motor)
+
+    async def executar() -> None:
+        contas_criadas: list[uuid.UUID] = []
+        try:
+            async with fabrica() as sessao:
+                contas = UsuarioServico(sessao)
+                dona = await contas.cadastrar(_conta("destino-permanencia@exemplo.com"))
+                outra = await contas.cadastrar(_conta("destino-permanencia-alheia@exemplo.com"))
+                contas_criadas.extend((dona.id, outra.id))
+                viagens = ViagemServico(sessao)
+                viagem = await viagens.cadastrar(dona.id, dona.id, _pedido())
+                servico = DestinoServico(sessao)
+                lugares_antes = (
+                    await sessao.execute(text("SELECT count(*) FROM lugares"))
+                ).scalar_one()
+
+                antigo = await servico.cadastrar(
+                    dona.id,
+                    viagem.id,
+                    CadastroDeDestino(nome_destino="Lisboa"),
+                )
+                completo = await servico.cadastrar(
+                    dona.id,
+                    viagem.id,
+                    CadastroDeDestino(
+                        nome_destino="Roma",
+                        pais="Itália",
+                        sigla_do_pais="it",
+                        cidade="Roma",
+                        id_google_cidade="ChIJpermanencia",
+                        quantidade_de_dias=5,
+                    ),
+                )
+
+                assert antigo.ordem_do_destino == 1
+                assert antigo.cidade is None
+                assert completo.ordem_do_destino == 2
+                assert completo.nome_destino == "Roma"
+                assert completo.pais == "Itália"
+                assert completo.sigla_do_pais == "IT"
+                assert completo.cidade == "Roma"
+                assert completo.id_google_cidade == "ChIJpermanencia"
+                assert completo.quantidade_de_dias == 5
+                assert completo.id_lugar is None
+
+                consultado = await servico.buscar(dona.id, viagem.id, completo.id)
+                assert consultado.id_google_cidade == "ChIJpermanencia"
+                assert consultado.id_lugar is None
+                with pytest.raises(RecursoNaoEncontrado):
+                    await servico.buscar(outra.id, viagem.id, completo.id)
+
+                parcial = await servico.atualizar(
+                    dona.id,
+                    viagem.id,
+                    completo.id,
+                    AtualizacaoDeDestino(quantidade_de_dias=4),
+                )
+                assert parcial.quantidade_de_dias == 4
+                assert parcial.pais == "Itália"
+                assert parcial.cidade == "Roma"
+                assert parcial.id_google_cidade == "ChIJpermanencia"
+                assert parcial.nome_destino == "Roma"
+                assert parcial.ordem_do_destino == 2
+
+                listados = await servico.listar(dona.id, viagem.id, limite=10)
+                assert [item.nome_destino for item in listados] == ["Lisboa", "Roma"]
+                assert [item.ordem_do_destino for item in listados] == [1, 2]
+                assert listados[1].id_google_cidade == "ChIJpermanencia"
+                lugares_depois = (
+                    await sessao.execute(text("SELECT count(*) FROM lugares"))
+                ).scalar_one()
+                assert lugares_depois == lugares_antes
+        finally:
+            async with fabrica() as sessao:
+                contas = UsuarioServico(sessao)
+                for identificador in contas_criadas:
+                    if await contas.existe(identificador, identificador):
+                        await contas.excluir(identificador, identificador)
             await motor.dispose()
 
     asyncio.run(executar())

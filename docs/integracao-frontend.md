@@ -226,9 +226,9 @@ Os nomes da coluna “Tela” são os do frontend. A coluna “Estado” descrev
 | Segurança | `SecaoSegurancaPerfil` | — | — | senha atual, nova senha, confirmação | — | Limpa o formulário e mostra “Senha atualizada.” | Não há rota de troca de senha |
 | Excluir conta | `SecaoExcluirConta` | — | — | — | — | Aviso de que a exclusão não está disponível | Não há rota. Permanece assim |
 | Criar viagem | `FormularioPlanejamentoViagem` | `/usuarios/{id}/viagens` | `POST` | partida, dias, viajantes, data, faixa, atrações, observações | `ViagemSaida` | `console.info` | camelCase contra snake_case. Vários destinos num texto só |
-| Destinos | campo `destinosViagem` | `.../destinos` | `POST` por destino | `nome_destino` e, se houver, `id_lugar` | `DestinoSaida` | O texto não é dividido | Um destino por requisição. País não entra neste contrato |
+| Destinos | campo `destinosViagem` | `.../destinos` | `POST` por destino | `nome_destino` obrigatório. Opcionais: `pais`, `sigla_do_pais`, `cidade`, `id_google_cidade`, `quantidade_de_dias` e `id_lugar` | `DestinoSaida` | O texto não é dividido | Um destino por requisição. O frontend ainda envia só o nome; a seção 12 descreve o contrato já aceito |
 | Gerar roteiro | botão do mesmo formulário | `.../geracoes/roteiro` | `POST` | sem corpo, depois da viagem gravada | `GeracaoDeRoteiroSaida` | Não chama a API | A geração lê o que já está no banco e não consulta o Google. O rascunho nasce com `atual` falso |
-| Lista de roteiros | `ConteudoRoteiros` | `/usuarios/{id}/viagens` | `GET` | `limite`, `deslocamento` | lista de `ViagemSaida` | Um mock | O cartão pede nome, país e imagem. A viagem não traz destinos nem país |
+| Lista de roteiros | `ConteudoRoteiros` | `/usuarios/{id}/viagens` | `GET` | `limite`, `deslocamento` | lista de `ViagemSaida` | Um mock | O cartão pede nome, país e imagem. A viagem não embute destinos. País e dias de cada destino saem em `GET .../destinos` |
 | Abrir roteiro | `/roteiros/[idRoteiro]` | `/viagens/{id}` e `.../propostas/atual` | `GET` | UUID | viagem e proposta | Capa do mock. Página estática | O detalhe não mostra dias nem paradas. `generateStaticParams` só conhece o mock |
 | Excluir roteiro | `DialogoExcluirRoteiro` | `/viagens/{id}` | `DELETE` | — | `204` | Remove do array local | O id mock não é UUID |
 | Dias | — | `.../dias` | `POST`, `GET`, `PATCH`, `DELETE` | número, data, título | `DiaRoteiroSaida` | Sem tela | A data precisa ser `data_inicio + numero_do_dia - 1` |
@@ -351,7 +351,7 @@ Até a aprovação deste plano, o frontend continua com os mocks e a API continu
 
 ## 11. Validação do formulário de destinos em 12 de novembro de 2026
 
-Esta seção registra a inspeção da Parte 4. Ela não altera contrato, banco nem serviço. O guia operacional do frontend está em `ViaGen-FrontEnd/docs/integracao-frontend.md`. Os itens 7 e 8 da seção 8 e a pendência “vários destinos no mesmo campo” descrevem a auditoria de 7 de novembro. O formulário atual já separa os destinos em blocos.
+Esta seção registra a inspeção da Parte 4 em 12 de novembro de 2026. Naquela data o contrato ainda não gravava país, cidade nem dias. A seção 12 descreve o que o backend passou a aceitar em 13 de novembro. O guia operacional do frontend está em `ViaGen-FrontEnd/docs/integracao-frontend.md`. Os itens 7 e 8 da seção 8 e a pendência “vários destinos no mesmo campo” descrevem a auditoria de 7 de novembro. O formulário atual já separa os destinos em blocos.
 
 ### Formulário
 
@@ -415,7 +415,7 @@ Os testes de destino cobrem o estado inicial, a inclusão, a remoção com nova 
 ### Limitações
 
 - O backend já pesquisa países e cidades. A tela de planejamento ainda não chama essas rotas.
-- País, identificador do país e dias de permanência não são gravados.
+- Em 12 de novembro, país, identificador do país e dias de permanência não eram gravados. Desde 13 de novembro o `POST` do destino aceita esses dados; a tela ainda não os envia.
 - A seleção da cidade não gera `id_lugar`.
 - Falha no meio da lista pode alterar a ordem persistida na tentativa seguinte.
 - Tema, viewport e alinhamento visual não foram conferidos numa sessão de navegador nesta etapa.
@@ -425,5 +425,21 @@ Os testes de destino cobrem o estado inicial, a inclusão, a remoção com nova 
 Nenhuma foi feita.
 
 1. **Pesquisa de países e cidades.** Implementada em 12 de novembro de 2026, sem tabela nova. `POST /paises/pesquisa` lê a lista local. `POST /cidades/pesquisa` chama `places:autocomplete`. O frontend ainda não consome as rotas.
-2. **Persistir país e dias do destino.** `POST /viagens/{id}/destinos` e a tabela `destinos` só guardam `nome_destino`, `ordem_do_destino` e `id_lugar`. Gravar país, código e dias exigiria colunas ou contrato novo, fora das 16 tabelas confirmadas. Não proponho essa mudança sem autorização explícita.
+2. **Persistir país e dias do destino.** Autorizado e feito no backend em 13 de novembro de 2026. O contrato está na seção 12. O frontend não foi alterado.
 3. **Ordem depois de falha parcial.** Dá para corrigir no frontend com o `PUT /viagens/{id}/destinos/ordem` já publicado, sem mudar o contrato. Fica para a correção autorizada do formulário.
+
+## 12. Persistência de país, cidade e permanência em 13 de novembro de 2026
+
+O backend grava, em cada destino, os dados que o formulário já coleta. O frontend continua enviando só `nome_destino` até a etapa seguinte ser autorizada. As rotas de pesquisa de países e cidades não mudaram.
+
+| Campo | Tipo | No `POST` e no `PATCH` | Na resposta |
+| --- | --- | --- | --- |
+| `nome_destino` | texto | Obrigatório no cadastro. No `PATCH`, ausente conserva e nulo é recusado | Sempre |
+| `pais` | texto | Opcional. Vazio fica nulo | Nulo se o registro antigo não tiver |
+| `sigla_do_pais` | duas letras | Opcional. Precisa existir no catálogo ISO local e é gravada em maiúsculas | Nulo se não houver |
+| `cidade` | texto | Opcional. Não substitui `nome_destino` | Nulo se não houver |
+| `id_google_cidade` | texto | Place ID externo. Não é UUID e não cria linha em `lugares` | Nulo se não houver |
+| `quantidade_de_dias` | inteiro | Opcional e maior que zero. É a permanência deste destino, não a duração da viagem | Nulo se não houver |
+| `id_lugar` | UUID | Opcional, só quando já existe um lugar interno | Nulo na seleção de cidade |
+
+`POST /viagens/{id}/destinos` continua sendo o cadastro. `GET` no mesmo caminho e `GET .../destinos/{destino}` devolvem os campos. `PATCH` grava só o que veio. A ordem continua sendo calculada pelo backend. `GET /viagens/{id}` não embute a lista.

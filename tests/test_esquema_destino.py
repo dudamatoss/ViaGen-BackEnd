@@ -106,6 +106,87 @@ def test_reordenacao_aceita_identificadores_e_rejeita_texto():
     assert _tipo(erro.value) == "uuid_parsing"
 
 
+def test_cadastro_antigo_continua_valido_e_o_completo_grava_os_campos():
+    antigo = CadastroDeDestino(nome_destino="Paris")
+    assert antigo.pais is None
+    assert antigo.sigla_do_pais is None
+    assert antigo.cidade is None
+    assert antigo.id_google_cidade is None
+    assert antigo.quantidade_de_dias is None
+    assert antigo.id_lugar is None
+
+    completo = CadastroDeDestino.model_validate(
+        {
+            "nome_destino": "  Roma  ",
+            "pais": " Itália ",
+            "sigla_do_pais": " it ",
+            "cidade": " Roma ",
+            "id_google_cidade": " ChIJpermanencia ",
+            "quantidade_de_dias": "5",
+        }
+    )
+    assert completo.nome_destino == "Roma"
+    assert completo.pais == "Itália"
+    assert completo.sigla_do_pais == "IT"
+    assert completo.cidade == "Roma"
+    assert completo.id_google_cidade == "ChIJpermanencia"
+    assert completo.quantidade_de_dias == 5
+    assert completo.id_lugar is None
+
+
+def test_sigla_dias_e_place_id_nao_entram_como_uuid():
+    with pytest.raises(ValidationError) as sigla:
+        CadastroDeDestino.model_validate({"nome_destino": "Roma", "sigla_do_pais": "ITA"})
+    assert _tipo(sigla.value) == "string_pattern_mismatch"
+
+    with pytest.raises(ValidationError) as desconhecida:
+        CadastroDeDestino.model_validate({"nome_destino": "Roma", "sigla_do_pais": "XX"})
+    assert _tipo(desconhecida.value) == "value_error"
+
+    for invalido in (0, -1, True, 1.5):
+        with pytest.raises(ValidationError):
+            CadastroDeDestino.model_validate(
+                {"nome_destino": "Roma", "quantidade_de_dias": invalido}
+            )
+
+    with pytest.raises(ValidationError) as lugar:
+        CadastroDeDestino.model_validate(
+            {"nome_destino": "Roma", "id_lugar": "ChIJpermanencia"}
+        )
+    assert _tipo(lugar.value) == "uuid_parsing"
+
+    pedido = CadastroDeDestino.model_validate(
+        {
+            "nome_destino": "Roma",
+            "id_google_cidade": "ChIJpermanencia",
+            "id_lugar": str(_LUGAR),
+        }
+    )
+    assert pedido.id_google_cidade == "ChIJpermanencia"
+    assert pedido.id_lugar == _LUGAR
+    assert str(pedido.id_lugar) != pedido.id_google_cidade
+
+
+def test_atualizacao_parcial_conserva_o_omitido_e_aceita_apagar():
+    parcial = AtualizacaoDeDestino.model_validate({"cidade": "Florença"})
+    assert parcial.campos_informados() == {"cidade": "Florença"}
+    assert parcial.foi_informado("pais") is False
+    assert parcial.foi_informado("quantidade_de_dias") is False
+
+    apaga = AtualizacaoDeDestino.model_validate(
+        {"sigla_do_pais": None, "quantidade_de_dias": None, "id_google_cidade": ""}
+    )
+    assert apaga.campos_informados() == {
+        "sigla_do_pais": None,
+        "quantidade_de_dias": None,
+        "id_google_cidade": None,
+    }
+
+    with pytest.raises(ValidationError) as dias:
+        AtualizacaoDeDestino.model_validate({"quantidade_de_dias": 0})
+    assert _tipo(dias.value) == "greater_than"
+
+
 def test_saida_serializa_viagem_ordem_e_lugar_opcional():
     assert set(DestinoSaida.model_fields) == {
         "id",
@@ -113,6 +194,11 @@ def test_saida_serializa_viagem_ordem_e_lugar_opcional():
         "ordem_do_destino",
         "nome_destino",
         "id_lugar",
+        "pais",
+        "sigla_do_pais",
+        "cidade",
+        "id_google_cidade",
+        "quantidade_de_dias",
     }
 
     saida = DestinoSaida(
@@ -128,6 +214,11 @@ def test_saida_serializa_viagem_ordem_e_lugar_opcional():
         "ordem_do_destino": 1,
         "nome_destino": "Paris",
         "id_lugar": None,
+        "pais": None,
+        "sigla_do_pais": None,
+        "cidade": None,
+        "id_google_cidade": None,
+        "quantidade_de_dias": None,
     }
 
     com_lugar = DestinoSaida(
@@ -142,3 +233,42 @@ def test_saida_serializa_viagem_ordem_e_lugar_opcional():
     with pytest.raises(ValidationError) as extra:
         DestinoSaida.model_validate({**saida.para_json(), "viagem": {}})
     assert _tipo(extra.value) == "extra_forbidden"
+
+
+def test_openapi_publica_os_campos_do_destino():
+    from app.configuracao import Configuracao
+    from app.main import criar_aplicacao
+
+    documento = criar_aplicacao(
+        Configuracao(
+            _env_file=None,
+            viagen_ambiente="local",
+            viagen_banco_host="localhost",
+            viagen_banco_porta=5432,
+            viagen_banco_nome="viagen",
+            viagen_banco_usuario="usuario_de_teste",
+            viagen_banco_senha="segredo-de-teste",
+        )
+    ).openapi()
+    cadastro = documento["components"]["schemas"]["CadastroDeDestino"]
+    saida = documento["components"]["schemas"]["DestinoSaida"]["properties"]
+    assert cadastro["required"] == ["nome_destino"]
+    assert {
+        "pais",
+        "sigla_do_pais",
+        "cidade",
+        "id_google_cidade",
+        "quantidade_de_dias",
+        "id_lugar",
+    } <= set(cadastro["properties"])
+    assert {
+        "pais",
+        "sigla_do_pais",
+        "cidade",
+        "id_google_cidade",
+        "quantidade_de_dias",
+    } <= set(saida)
+    caminho = documento["paths"]["/viagens/{id_da_viagem}/destinos"]["post"]
+    assert caminho["requestBody"]["content"]["application/json"]["schema"]["$ref"].endswith(
+        "/CadastroDeDestino"
+    )
