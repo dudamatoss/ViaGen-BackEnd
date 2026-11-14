@@ -15,13 +15,14 @@ from app.configuracao import Configuracao
 from app.esquemas.localidade import PedidoDePesquisaDePontoTuristico
 from app.esquemas.usuario import UsuarioSaida
 from app.main import criar_aplicacao
+from app.erros import RecursoNaoEncontrado
 from app.mapas.erros import (
     ChaveDoGoogleMapsAusente,
     GoogleMapsIndisponivel,
     PrazoDoGoogleMapsEsgotado,
     RespostaDoGoogleMapsInesperada,
 )
-from app.mapas.pontos import LIMITE_DE_PONTOS, ler_sugestoes, montar_consulta, pesquisar_pontos
+from app.mapas.pontos import LIMITE_DE_PONTOS, ler_sugestoes, ler_viewport, montar_consulta, pesquisar_pontos
 from app.servicos.usuario import UsuarioServico, obter_servico_de_usuario
 from app.tokens import criar_token_de_acesso
 
@@ -36,6 +37,13 @@ _TIPOS = [
     "historical_landmark",
     "point_of_interest",
 ]
+_RETANGULO = (-23.082705, -43.795449, -22.746054, -43.099081)
+_VIEWPORT = {
+    "viewport": {
+        "low": {"latitude": _RETANGULO[0], "longitude": _RETANGULO[1]},
+        "high": {"latitude": _RETANGULO[2], "longitude": _RETANGULO[3]},
+    }
+}
 
 
 def _configuracao(**alteracoes) -> Configuracao:
@@ -79,10 +87,18 @@ class _Cliente:
         self,
         resposta: _Resposta | Exception,
         por_termo: dict[str, _Resposta] | None = None,
+        detalhe: _Resposta | Exception | None = None,
     ) -> None:
         self.pedidos: list[tuple[str, str, dict[str, str], object]] = []
         self._resposta = resposta
         self._por_termo = por_termo or {}
+        self._detalhe = _Resposta(200, _VIEWPORT) if detalhe is None else detalhe
+
+    async def get(self, url, headers=None):
+        self.pedidos.append(("GET", url, headers or {}, None))
+        if isinstance(self._detalhe, Exception):
+            raise self._detalhe
+        return self._detalhe
 
     async def post(self, url, headers=None, json=None):
         self.pedidos.append(("POST", url, headers or {}, json))
@@ -94,10 +110,19 @@ class _Cliente:
         return self._resposta
 
 
-def _pedido(**alteracoes) -> PedidoDePesquisaDePontoTuristico:
-    dados = {"termo": "Coliseu"}
+def _dados(**alteracoes) -> dict[str, str]:
+    dados = {
+        "termo": "Pão",
+        "sigla_do_pais": "BR",
+        "cidade": "Rio de Janeiro",
+        "id_google_cidade": "ChIJ-rio",
+    }
     dados.update(alteracoes)
-    return PedidoDePesquisaDePontoTuristico(**dados)
+    return dados
+
+
+def _pedido(**alteracoes) -> PedidoDePesquisaDePontoTuristico:
+    return PedidoDePesquisaDePontoTuristico(**_dados(**alteracoes))
 
 
 def _sugestao(
@@ -119,23 +144,28 @@ def _sugestao(
     }
 
 
-def test_autocomplete_pede_tipos_de_visitante_em_portugues():
-    consulta = montar_consulta(_pedido(termo="Col"))
-    com_pais = montar_consulta(_pedido(termo="Coliseu", sigla_do_pais="it"))
+def test_autocomplete_restringe_o_termo_ao_pais_e_a_cidade():
+    consulta = montar_consulta(_pedido(), _RETANGULO)
+    retangulo = consulta["locationRestriction"]["rectangle"]
+    oeste = retangulo["low"]["longitude"]
+    leste = retangulo["high"]["longitude"]
 
-    assert consulta["input"] == "Col"
+    assert consulta["input"] == "Pão"
     assert consulta["languageCode"] == "pt-BR"
     assert consulta["includedPrimaryTypes"] == _TIPOS
-    assert "includedRegionCodes" not in consulta
+    assert consulta["includedRegionCodes"] == ["br"]
+    assert retangulo["low"]["latitude"] == _RETANGULO[0]
+    assert retangulo["high"]["latitude"] == _RETANGULO[2]
+    assert "Rio de Janeiro" not in consulta["input"]
+    assert "São Paulo" not in consulta["input"]
+    assert not oeste <= -46.633 <= leste
+    assert "locationBias" not in consulta
     assert "textQuery" not in consulta
     assert "sessionToken" not in consulta
-    assert com_pais["includedRegionCodes"] == ["it"]
-    assert com_pais["input"] == "Coliseu"
-    assert "Itália" not in str(com_pais["input"])
     assert "(cities)" not in str(consulta)
 
 
-def test_termo_curto_vazio_ou_invalido_nao_monta_consulta():
+def test_termo_curto_vazio_ou_sem_cidade_nao_monta_consulta():
     with pytest.raises(ValidationError):
         _pedido(termo="")
     with pytest.raises(ValidationError):
@@ -149,8 +179,20 @@ def test_termo_curto_vazio_ou_invalido_nao_monta_consulta():
     with pytest.raises(ValidationError):
         _pedido(sigla_do_pais="XX")
     with pytest.raises(ValidationError):
-        _pedido(sigla_do_pais="Itália")
-    assert _pedido(sigla_do_pais="it").sigla_do_pais == "IT"
+        _pedido(sigla_do_pais="Brasil")
+    with pytest.raises(ValidationError):
+        _pedido(cidade=" ")
+    with pytest.raises(ValidationError):
+        _pedido(cidade="...")
+    with pytest.raises(ValidationError):
+        _pedido(id_google_cidade=" ")
+    with pytest.raises(ValidationError):
+        _pedido(id_google_cidade="places/ChIJ-rio")
+    incompleto = _dados()
+    del incompleto["cidade"]
+    with pytest.raises(ValidationError):
+        PedidoDePesquisaDePontoTuristico(**incompleto)
+    assert _pedido(sigla_do_pais="br").sigla_do_pais == "BR"
 
 
 def test_ponto_conhecido_devolve_nome_place_id_cidade_e_pais():
@@ -204,6 +246,48 @@ def test_excesso_repeticao_e_previsao_sem_lugar_ficam_de_fora():
     assert ler_sugestoes({"suggestions": None}) == []
 
 
+def test_cidade_selecionada_exclui_municipio_vizinho_e_nome_parecido():
+    sugestoes = [
+        _sugestao(
+            "ChIJ-niteroi",
+            "Pão e Etc",
+            "Pão e Etc, Icaraí, Niterói - RJ, Brasil",
+            "Rua Ator Paulo Gustavo - Icaraí, Niterói - RJ, Brasil",
+        ),
+        _sugestao(
+            "ChIJ-nova-iguacu",
+            "Cara do Alho",
+            "Cara do Alho, Nova Iguaçu - RJ, Brasil",
+            "Rua Luís Sobral - Maria da Luz, Nova Iguaçu - RJ, Brasil",
+        ),
+        _sugestao(
+            "ChIJ-urca",
+            "Pão de Açúcar",
+            "Pão de Açúcar, Urca, Rio de Janeiro - RJ, Brasil",
+            "Urca, Rio de Janeiro - RJ, Brasil",
+        ),
+        _sugestao(
+            "ChIJ-potengi",
+            "Museu do Potengi",
+            "Museu do Potengi, São Paulo do Potengi, RN, Brasil",
+            "São Paulo do Potengi, RN, Brasil",
+        ),
+        _sugestao(
+            "ChIJ-ipiranga",
+            "Museu do Ipiranga",
+            "Museu do Ipiranga, São Paulo - SP, Brasil",
+            "Rua dos Patriotas - Ipiranga, São Paulo - SP, Brasil",
+        ),
+        _sugestao("ChIJ-sem-endereco", "Mirante", "Mirante", None),
+    ]
+
+    rio = ler_sugestoes({"suggestions": sugestoes}, "Rio de Janeiro")
+    paulo = ler_sugestoes({"suggestions": sugestoes}, "São Paulo")
+
+    assert [ponto.id_google for ponto in rio] == ["ChIJ-urca"]
+    assert [ponto.id_google for ponto in paulo] == ["ChIJ-ipiranga"]
+
+
 def test_local_longo_preenche_so_o_pais_conhecido():
     pontos = ler_sugestoes(
         {
@@ -253,14 +337,38 @@ def test_falha_timeout_e_resposta_invalida_nao_repetem_a_chave(monkeypatch):
     assert isinstance(indisponivel, GoogleMapsIndisponivel)
     assert isinstance(invalida, RespostaDoGoogleMapsInesperada)
     assert _CHAVE not in f"{ausente} {prazo} {indisponivel} {invalida}"
-    corpo = cliente_prazo.pedidos[0][3]
+    corpo = next(item[3] for item in cliente_prazo.pedidos if item[0] == "POST")
+    leitura = next(item for item in cliente_prazo.pedidos if item[0] == "GET")
     assert corpo["includedPrimaryTypes"] == _TIPOS
     assert corpo["languageCode"] == "pt-BR"
-    assert "places:searchText" not in cliente_prazo.pedidos[0][1]
-    assert "places:autocomplete" in cliente_prazo.pedidos[0][1]
+    assert corpo["includedRegionCodes"] == ["br"]
+    assert corpo["input"] == "Pão"
+    assert "Rio de Janeiro" not in corpo["input"]
+    assert "places:searchText" not in next(item[1] for item in cliente_prazo.pedidos if item[0] == "POST")
+    assert "places/ChIJ-rio" in leitura[1]
+    assert leitura[2]["X-Goog-FieldMask"] == "viewport"
     assert _CHAVE not in str(cliente.pedidos[0][2])
     with pytest.raises(RespostaDoGoogleMapsInesperada):
         ler_sugestoes([_CHAVE])
+    with pytest.raises(RespostaDoGoogleMapsInesperada):
+        ler_viewport({})
+
+
+def test_cidade_desconhecida_ou_sem_area_nao_pede_sugestao(monkeypatch):
+    async def executar(detalhe):
+        cliente = _Cliente(_Resposta(200, {"suggestions": [_sugestao("ChIJ-sp", "Pão", "Pão, São Paulo", "São Paulo")]}), detalhe=detalhe)
+        monkeypatch.setattr("app.mapas.pontos.obter_cliente", lambda _configuracao: cliente)
+        with pytest.raises(Exception) as erro:
+            await pesquisar_pontos(_configuracao(), _pedido())
+        return erro.value, cliente
+
+    ausente, cliente_ausente = asyncio.run(executar(_Resposta(404, {})))
+    sem_area, cliente_sem_area = asyncio.run(executar(_Resposta(200, {"viewport": {}})))
+
+    assert isinstance(ausente, RecursoNaoEncontrado)
+    assert isinstance(sem_area, RespostaDoGoogleMapsInesperada)
+    assert [item[0] for item in cliente_ausente.pedidos] == ["GET"]
+    assert [item[0] for item in cliente_sem_area.pedidos] == ["GET"]
 
 
 def test_endpoint_exige_token_e_devolve_o_contrato(monkeypatch):
@@ -272,8 +380,12 @@ def test_endpoint_exige_token_e_devolve_o_contrato(monkeypatch):
             200,
             {
                 "suggestions": [
-                    _sugestao("ChIJ-coliseu", "Coliseu", "Coliseu, Roma, Itália", "Roma, Itália"),
-                    _sugestao("ChIJ-outro", "Coliseu Quadrato", "Coliseu Quadrato, Roma, Itália", "Roma, Itália"),
+                    _sugestao(
+                        "ChIJ-pao",
+                        "Pão de Açúcar",
+                        "Pão de Açúcar, Rio de Janeiro, Brasil",
+                        "Rio de Janeiro, Brasil",
+                    ),
                 ]
             },
         ),
@@ -285,51 +397,44 @@ def test_endpoint_exige_token_e_devolve_o_contrato(monkeypatch):
     aplicacao.dependency_overrides[obter_servico_de_usuario] = lambda: _usuarios()
 
     with TestClient(aplicacao) as cliente:
-        sem_token = cliente.post("/pontos-turisticos/pesquisa", json={"termo": "Coliseu"})
+        sem_token = cliente.post("/pontos-turisticos/pesquisa", json=_dados())
         token = criar_token_de_acesso(_CONTA, _configuracao())
         cliente.headers["Authorization"] = f"Bearer {token}"
-        resposta = cliente.post(
-            "/pontos-turisticos/pesquisa",
-            json={"termo": "Coliseu", "sigla_do_pais": "IT"},
-        )
-        vazio = cliente.post("/pontos-turisticos/pesquisa", json={"termo": "zzzz"})
-        curto = cliente.post("/pontos-turisticos/pesquisa", json={"termo": "a"})
-        invalido = cliente.post("/pontos-turisticos/pesquisa", json={"termo": ".."})
-        sigla = cliente.post(
-            "/pontos-turisticos/pesquisa",
-            json={"termo": "Coliseu", "sigla_do_pais": "XX"},
-        )
+        curto = cliente.post("/pontos-turisticos/pesquisa", json=_dados(termo="a"))
+        vazio_no_campo = cliente.post("/pontos-turisticos/pesquisa", json=_dados(termo=" "))
+        sem_cidade = _dados()
+        del sem_cidade["cidade"]
+        sem_contexto = cliente.post("/pontos-turisticos/pesquisa", json=sem_cidade)
+        resposta = cliente.post("/pontos-turisticos/pesquisa", json=_dados())
+        vazio = cliente.post("/pontos-turisticos/pesquisa", json=_dados(termo="zzzz"))
 
     assert sem_token.status_code == 401
     assert sem_token.json()["codigo"] == "nao_autenticado"
+    assert curto.status_code == 422
+    assert vazio_no_campo.status_code == 422
+    assert sem_contexto.status_code == 422
     assert resposta.status_code == 200
     assert resposta.json() == [
         {
-            "nome": "Coliseu",
-            "id_google": "ChIJ-coliseu",
-            "texto": "Coliseu, Roma, Itália",
-            "local": "Roma, Itália",
-            "cidade": "Roma",
-            "pais": "Itália",
-        },
-        {
-            "nome": "Coliseu Quadrato",
-            "id_google": "ChIJ-outro",
-            "texto": "Coliseu Quadrato, Roma, Itália",
-            "local": "Roma, Itália",
-            "cidade": "Roma",
-            "pais": "Itália",
+            "nome": "Pão de Açúcar",
+            "id_google": "ChIJ-pao",
+            "texto": "Pão de Açúcar, Rio de Janeiro, Brasil",
+            "local": "Rio de Janeiro, Brasil",
+            "cidade": "Rio de Janeiro",
+            "pais": "Brasil",
         },
     ]
     assert vazio.status_code == 200
     assert vazio.json() == []
-    assert curto.status_code == 422
-    assert invalido.status_code == 422
-    assert sigla.status_code == 422
-    assert len(cliente_google.pedidos) == 2
-    assert cliente_google.pedidos[0][3]["includedRegionCodes"] == ["it"]
-    assert cliente_google.pedidos[0][3]["input"] == "Coliseu"
-    assert "includedRegionCodes" not in cliente_google.pedidos[1][3]
+    posts = [item for item in cliente_google.pedidos if item[0] == "POST"]
+    gets = [item for item in cliente_google.pedidos if item[0] == "GET"]
+    assert [item[0] for item in cliente_google.pedidos] == ["GET", "POST", "GET", "POST"]
+    assert len(gets) == 2
+    assert posts[0][3]["input"] == "Pão"
+    assert posts[0][3]["includedRegionCodes"] == ["br"]
+    assert "Rio de Janeiro" not in posts[0][3]["input"]
+    assert posts[1][3]["input"] == "zzzz"
+    assert posts[1][3]["locationRestriction"]["rectangle"]["low"]["longitude"] == _RETANGULO[1]
     assert _CHAVE not in resposta.text
 
 
@@ -348,7 +453,17 @@ def test_falha_do_google_vira_resposta_http(monkeypatch):
     with TestClient(aplicacao) as cliente:
         token = criar_token_de_acesso(_CONTA, _configuracao())
         cliente.headers["Authorization"] = f"Bearer {token}"
-        prazo = cliente.post("/pontos-turisticos/pesquisa", json={"termo": "Coliseu"})
+        prazo = cliente.post("/pontos-turisticos/pesquisa", json=_dados())
+        cliente_google = _Cliente(
+            _Resposta(200, {"suggestions": []}),
+            detalhe=_Resposta(404, {}),
+        )
+        monkeypatch.setattr("app.mapas.pontos.obter_cliente", lambda _configuracao: cliente_google)
+        cidade = cliente.post("/pontos-turisticos/pesquisa", json=_dados())
+
+    assert cidade.status_code == 404
+    assert cidade.json()["codigo"] == "nao_encontrado"
+    assert [item[0] for item in cliente_google.pedidos] == ["GET"]
 
     assert prazo.status_code == 504
     assert prazo.json()["codigo"] == "mapas_prazo"

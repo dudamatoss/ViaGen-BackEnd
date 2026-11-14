@@ -878,7 +878,7 @@ O contrato fica em `app/esquemas/localidade.py`, junto de país e cidade. Não h
 | Pedido | `PedidoDePesquisaDePontoTuristico` |
 | Resposta | `PontoTuristicoSaida` |
 
-`termo` tem de 2 a 120 caracteres e precisa conter letra ou dígito. `sigla_do_pais` é opcional. Quando vem, são duas letras de um país da lista ISO local e o contrato as deixa em maiúsculas. Campo desconhecido é recusado.
+`termo` tem de 2 a 120 caracteres e precisa conter letra ou dígito. `sigla_do_pais`, `cidade` e `id_google_cidade` são obrigatórios. A sigla tem duas letras de um país da lista ISO local, e o contrato a deixa em maiúsculas. `cidade` é o nome escolhido na pesquisa de cidades. `id_google_cidade` é o Place ID dessa cidade, sem barra e sem espaço, com no máximo 300 caracteres. Campo desconhecido é recusado. Termo vazio não consulta o Google.
 
 | Campo | Na resposta |
 | --- | --- |
@@ -891,8 +891,10 @@ A resposta é uma lista de no máximo cinco objetos. Lista vazia é `[]`. O sche
 
 ```json
 {
-  "termo": "Coliseu",
-  "sigla_do_pais": "IT"
+  "termo": "Pão",
+  "sigla_do_pais": "BR",
+  "cidade": "Rio de Janeiro",
+  "id_google_cidade": "ChIJrio"
 }
 ```
 

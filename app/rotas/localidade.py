@@ -90,10 +90,10 @@ async def pesquisar_pontos_turisticos(
     pedido: Request,
     usuario: UsuarioSaida = Depends(obter_usuario_atual),
 ) -> list[PontoTuristicoSaida]:
-    """Consulta sugestões enquanto o termo é digitado. Não grava lugar.
+    """Consulta sugestões do termo dentro do país e da cidade já escolhidos.
 
-    `id_google` é o Place ID. A escolha de um item desta lista não cria linha
-    em `lugares` e não substitui `POST /lugares/pesquisa` nem `POST /lugares/selecao`.
+    Campo vazio não chama o Google. `id_google` da sugestão é o Place ID do
+    ponto. A escolha não cria linha em `lugares`.
     """
 
     del usuario

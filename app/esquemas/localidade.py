@@ -76,38 +76,54 @@ class CidadeSaida(EsquemaSaida):
 
 
 class PedidoDePesquisaDePontoTuristico(EsquemaCadastro):
-    """Termo digitado no autocomplete de ponto turístico. Não cria lugar."""
+    """Termo digitado depois que país e cidade já foram escolhidos. Não cria lugar."""
 
     termo: str = Field(
         min_length=2,
         max_length=120,
-        description="Nome parcial ou completo do ponto turístico. Um caractere não é consultado.",
-        examples=["Coliseu"],
+        description="Trecho do nome do ponto turístico. Campo vazio não é consultado.",
+        examples=["Pão"],
     )
-    sigla_do_pais: str | None = Field(
-        default=None,
+    sigla_do_pais: str = Field(
         min_length=2,
         max_length=2,
-        description="Código ISO 3166-1 alpha-2. Quando vem, restringe as sugestões a esse país.",
-        examples=["IT"],
+        description="Código ISO 3166-1 alpha-2 do país selecionado.",
+        examples=["BR"],
+    )
+    cidade: str = Field(
+        min_length=1,
+        max_length=120,
+        description="Nome da cidade selecionada em POST /cidades/pesquisa.",
+        examples=["Rio de Janeiro"],
+    )
+    id_google_cidade: str = Field(
+        min_length=1,
+        max_length=300,
+        description="Place ID da cidade selecionada. Delimita a área e não é o UUID de lugares.id.",
+        examples=["ChIJrio"],
     )
 
-    @field_validator("termo")
+    @field_validator("termo", "cidade")
     @classmethod
-    def _termo_consultavel(cls, valor: str) -> str:
+    def _texto_consultavel(cls, valor: str) -> str:
         if not any(caractere.isalnum() for caractere in valor):
             raise PydanticCustomError("value_error", "valor inválido")
         return valor
 
     @field_validator("sigla_do_pais")
     @classmethod
-    def _sigla_atribuida(cls, valor: str | None) -> str | None:
-        if valor is None:
-            return None
+    def _sigla_atribuida(cls, valor: str) -> str:
         sigla = valor.upper()
         if not sigla.isalpha() or sigla not in _SIGLAS:
             raise PydanticCustomError("value_error", "valor inválido")
         return sigla
+
+    @field_validator("id_google_cidade")
+    @classmethod
+    def _codigo_da_cidade(cls, valor: str) -> str:
+        if "/" in valor or any(caractere.isspace() for caractere in valor):
+            raise PydanticCustomError("value_error", "valor inválido")
+        return valor
 
 
 class PontoTuristicoSaida(EsquemaSaida):

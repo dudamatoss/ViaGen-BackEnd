@@ -188,7 +188,7 @@ Leitura `200`, criação `201`, alteração parcial `200`, substituição pontua
 | `POST` | `/lugares/pesquisa` | `PedidoDePesquisa` | lista de `ResultadoDePesquisa`. Não grava |
 | `POST` | `/paises/pesquisa` | `{"termo"}` | lista de `PaisSaida`. Não grava |
 | `POST` | `/cidades/pesquisa` | `{"termo", "sigla_do_pais"}` | lista de `CidadeSaida`. Não grava |
-| `POST` | `/pontos-turisticos/pesquisa` | `{"termo"}` e, se houver, `sigla_do_pais` | lista de `PontoTuristicoSaida`. Não grava |
+| `POST` | `/pontos-turisticos/pesquisa` | `termo`, `sigla_do_pais`, `cidade` e `id_google_cidade` | lista de `PontoTuristicoSaida`. Não grava |
 | `POST` | `/lugares/selecao` | `{"id_google"}` | `SelecaoDeLugar` |
 | `GET`, `DELETE` | `/lugares/{id}` | — | `LugarSaida` ou vazio. Não há `PATCH` publicado |
 | `POST` | `.../trajetos` | `CadastroDeTrajeto` | `TrajetoSaida` |
@@ -237,7 +237,7 @@ Os nomes da coluna “Tela” são os do frontend. A coluna “Estado” descrev
 | Dias | — | `.../dias` | `POST`, `GET`, `PATCH`, `DELETE` | número, data, título | `DiaRoteiroSaida` | Sem tela | A data precisa ser `data_inicio + numero_do_dia - 1` |
 | Paradas | — | `.../paradas` | `POST`, `GET`, `PATCH`, `DELETE` | ordem, nome, cidade, país, lugar, horários | `ParadaSaida` | Sem tela | Não há reordenação própria. A ordem vai em `ordem_no_dia` |
 | Pesquisa de lugares | — | `/lugares/pesquisa` e `/lugares/selecao` | `POST` | texto, destino, categoria, coordenadas opcionais; depois `id_google` | resultado e lugar gravado ou reutilizado | Sem tela. `Mapa` só desenha | A chave pública do mapa não pesquisa nem calcula rota |
-| Sugestão de ponto turístico | — | `/pontos-turisticos/pesquisa` | `POST` | `termo` e, se o país já foi escolhido, `sigla_do_pais` | lista com nome, Place ID e localização | Sem tela. O frontend não foi alterado | Não chama `/lugares/selecao`. `id_google` não é `lugares.id` |
+| Sugestão de ponto turístico | — | `/pontos-turisticos/pesquisa` | `POST` | `termo`, país, cidade e o Place ID da cidade | lista com nome, Place ID e localização, só dentro dessa cidade | Sem tela. O frontend não foi alterado | Não chama `/lugares/selecao`. `id_google` não é `lugares.id` |
 | Trajetos | — | `.../trajetos/trecho` e `.../calculo` | `POST` | transporte e, no trecho, as duas paradas | trecho ou dia calculado | Sem tela | Exige coordenadas. Transporte: `carro`, `caminhada`, `bicicleta`, `transporte_publico` |
 | Otimização | — | `.../otimizacao` | `POST` | `PedidoDoDia` | `PropostaDeOrdem` | Sem tela | A resposta não grava a nova ordem |
 | Assistente | `ModalAssistenteRoteiro` | `/viagens/{id}/assistente` | `POST` | `texto` | turno com mensagens, geração, chamada, sugestões e plano | Frase fixa no estado do modal | O id da viagem é UUID. O plano volta com `executada` e `pode_executar` falsos |
@@ -461,13 +461,23 @@ O backend grava, em cada destino, os dados que o formulário já coleta. O front
 
 O backend publica o autocomplete. O frontend não foi alterado e ainda não consome a rota. `POST /paises/pesquisa` e `POST /cidades/pesquisa` permanecem como estão. `POST /lugares/pesquisa` continua a busca textual e não serve para sugerir enquanto a pessoa digita.
 
+O fluxo da tela é o mesmo dos outros autocompletes, com a cidade já escolhida:
+
+1. A pessoa escolhe o país em `POST /paises/pesquisa` e a tela guarda `sigla`.
+2. A pessoa escolhe a cidade em `POST /cidades/pesquisa` e a tela guarda `nome` e `id_google`.
+3. No campo do ponto turístico, cada pausa na digitação envia o termo junto com esse país e essa cidade.
+4. A lista abre debaixo do campo com a resposta. Não há botão de pesquisa nem Enter.
+
+O debounce fica no frontend. Um intervalo curto, como 300 ms depois da última tecla, evita uma consulta por caractere. O backend responde a cada `POST` e não acumula sessão. Com menos de 2 caracteres, a tela não precisa chamar a rota. Se chamar com o campo vazio, a resposta é `422` e o Google não é consultado.
+
 | | |
 | --- | --- |
 | Método e caminho | `POST /pontos-turisticos/pesquisa` |
 | Autenticação | Bearer, o mesmo token das outras rotas autenticadas |
-| Corpo | `termo` obrigatório, de 2 a 120 caracteres, com letra ou dígito. `sigla_do_pais` opcional, alpha-2 da lista ISO |
-| Sucesso | `200` e uma lista de 0 a 5 objetos |
-| Termo vazio, curto, só pontuação, longo, sigla desconhecida ou campo extra | `422` |
+| Corpo | `termo`, `sigla_do_pais`, `cidade` e `id_google_cidade`, todos obrigatórios |
+| Sucesso | `200` e uma lista de 0 a 5 objetos daquela cidade |
+| Termo vazio, curto, só pontuação, longo, sigla desconhecida, cidade vazia, Place ID inválido ou campo extra | `422` |
+| Place ID da cidade desconhecido no Google | `404` `nao_encontrado` |
 | Sem token, token inválido ou expirado | `401` `nao_autenticado` |
 | Chave ausente | `503` `mapas_nao_configurado` |
 | Prazo esgotado | `504` `mapas_prazo` |
@@ -476,25 +486,30 @@ O backend publica o autocomplete. O frontend não foi alterado e ainda não cons
 | Limite de uso do Google | `429` `mapas_limite` |
 | Credencial recusada | `503` `mapas_recusado` |
 
-Pedido:
+Pedido, com Brasil e Rio de Janeiro já selecionados e o termo `Pão`:
 
 ```json
-{ "termo": "Coliseu", "sigla_do_pais": "IT" }
+{
+  "termo": "Pão",
+  "sigla_do_pais": "BR",
+  "cidade": "Rio de Janeiro",
+  "id_google_cidade": "ChIJrio"
+}
 ```
 
-`sigla_do_pais` pode ser omitida. Nesse caso a sugestão não fica restrita a um país.
+`id_google_cidade` é o `id_google` devolvido por `POST /cidades/pesquisa`. O backend lê o viewport dessa cidade e restringe o autocomplete a esse retângulo e ao país. Um estabelecimento de São Paulo ou do Paraná não entra. Se nada no Rio corresponder a `Pão`, a resposta é `[]`.
 
 Resposta:
 
 ```json
 [
   {
-    "nome": "Coliseu",
+    "nome": "Pão de Açúcar",
     "id_google": "ChIJexemplo",
-    "texto": "Coliseu, Roma, Itália",
-    "local": "Roma, Itália",
-    "cidade": "Roma",
-    "pais": "Itália"
+    "texto": "Pão de Açúcar, Rio de Janeiro, Brasil",
+    "local": "Rio de Janeiro, Brasil",
+    "cidade": "Rio de Janeiro",
+    "pais": "Brasil"
   }
 ]
 ```
@@ -510,4 +525,4 @@ Resposta:
 
 Lista vazia é `200` com `[]`. A seleção guarda o objeto escolhido no estado da tela. Esta rota não cria registro. `POST /lugares/selecao` continua sendo o caminho que grava um lugar, e não deve ser chamado só porque uma sugestão foi escolhida.
 
-A consulta pede ao Google os tipos primários `tourist_attraction`, `museum`, `park`, `historical_landmark` e `point_of_interest`, em `pt-BR`. O idioma e o token seguem o padrão de `POST /cidades/pesquisa`. A chave do Google permanece no backend.
+A consulta pede ao Google os tipos primários `tourist_attraction`, `museum`, `park`, `historical_landmark` e `point_of_interest`, em `pt-BR`, dentro do retângulo da cidade e do país. O idioma e o token seguem o padrão de `POST /cidades/pesquisa`. A chave do Google permanece no backend.
