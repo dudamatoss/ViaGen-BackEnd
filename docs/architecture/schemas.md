@@ -23,6 +23,7 @@ Subpacotes por domínio separariam arquivos que os serviços já importam como `
 | Viagens e destinos | `viagem.py`, `destino.py` | `CadastroDeViagem`, `AtualizacaoDeViagem`, `ViagemSaida`, `CadastroDeDestino`, `AtualizacaoDeDestino`, `DestinoSaida` e `ReordenacaoDeDestinos` |
 | Propostas e roteiros | `proposta.py`, `dia_roteiro.py`, `parada.py` | `CadastroDeProposta`, `AtualizacaoDeProposta`, `PropostaSaida`, `PropostaDetalhe`, `CadastroDeDiaRoteiro`, `AtualizacaoDeDiaRoteiro`, `DiaRoteiroSaida`, `CadastroDeParada`, `AtualizacaoDeParada` e `ParadaSaida` |
 | Lugares e trajetos | `lugar.py`, `trajeto.py` | `CadastroDeLugar`, `AtualizacaoDeLugar`, `LugarSaida`, `CadastroDeTrajeto`, `AtualizacaoDeTrajeto` e `TrajetoSaida` |
+| Autocomplete | `localidade.py` | `PedidoDePesquisaDePais`, `PaisSaida`, `PedidoDePesquisaDeCidade`, `CidadeSaida`, `PedidoDePesquisaDePontoTuristico` e `PontoTuristicoSaida` |
 | Conversas e mensagens | `conversa.py`, `mensagem.py` | `ConversaSaida`, `CadastroDeMensagem`, `AtualizacaoDeMensagem` e `MensagemSaida` |
 | Gerações e chamadas de IA | `geracao.py`, `chamada_ia.py` | `CadastroDeGeracao`, `AtualizacaoDeGeracao`, `GeracaoSaida`, `CadastroDeChamadaIA`, `AtualizacaoDeChamadaIA` e `ChamadaIASaida` |
 | Notificações e avisos | `notificacao.py`, `aviso_roteiro.py` | `CadastroDeNotificacao`, `AtualizacaoDeNotificacao`, `NotificacaoSaida`, `CadastroDeAvisoRoteiro`, `AtualizacaoDeAvisoRoteiro` e `AvisoRoteiroSaida` |
@@ -865,6 +866,44 @@ A existência da conta, a segunda linha e a conta alheia ficam em `ConfiguracaoS
 {
   "idioma": "pt-BR",
   "aparencia_da_tela": "Claro"
+}
+```
+
+## Pontos turísticos
+
+O contrato fica em `app/esquemas/localidade.py`, junto de país e cidade. Não há classe de atualização e não há UUID de `lugares`.
+
+| Papel | Classe |
+| --- | --- |
+| Pedido | `PedidoDePesquisaDePontoTuristico` |
+| Resposta | `PontoTuristicoSaida` |
+
+`termo` tem de 2 a 120 caracteres e precisa conter letra ou dígito. `sigla_do_pais` é opcional. Quando vem, são duas letras de um país da lista ISO local e o contrato as deixa em maiúsculas. Campo desconhecido é recusado.
+
+| Campo | Na resposta |
+| --- | --- |
+| `nome`, `id_google` | Sempre. `id_google` é o Place ID |
+| `texto`, `local` | Nulos quando o Google não envia a descrição ou a linha de localização |
+| `cidade` | Preenchida só quando `local` é exatamente cidade e país |
+| `pais` | Preenchido quando o último trecho de `local` está no catálogo, em português |
+
+A resposta é uma lista de no máximo cinco objetos. Lista vazia é `[]`. O schema não chama o Google e não cria lugar.
+
+```json
+{
+  "termo": "Coliseu",
+  "sigla_do_pais": "IT"
+}
+```
+
+```json
+{
+  "nome": "Coliseu",
+  "id_google": "ChIJexemplo",
+  "texto": "Coliseu, Roma, Itália",
+  "local": "Roma, Itália",
+  "cidade": "Roma",
+  "pais": "Itália"
 }
 ```
 

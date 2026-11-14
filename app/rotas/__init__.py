@@ -3,8 +3,9 @@
 As operações publicadas são `GET /health`, o cadastro e o login da conta,
 `GET /auth/me`, a consulta e a alteração da própria conta em
 `/usuarios/{identificador}`, o planejamento em `/viagens` e o catálogo em
-`/lugares`, a pesquisa de países e cidades em `/paises/pesquisa` e
-`/cidades/pesquisa`, e o assistente em `/viagens`. Preferências, avisos, configuração,
+`/lugares`, a pesquisa de países, cidades e pontos turísticos em
+`/paises/pesquisa`, `/cidades/pesquisa` e `/pontos-turisticos/pesquisa`,
+e o assistente em `/viagens`. Preferências, avisos, configuração,
 viagem, destino, proposta, dia, parada, trajeto, conversa, mensagem,
 geração, chamada à IA e aviso de roteiro usam o id do token. A geração de
 rascunho fica em `POST /viagens/{id_da_viagem}/geracoes/roteiro`. O turno

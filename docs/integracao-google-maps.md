@@ -9,6 +9,7 @@ Data: **6 de novembro de 2026**. A etapa 114 preparou a chave, o cliente HTTP e 
 | Exibir o mapa no navegador | [Maps JavaScript API](https://developers.google.com/maps/documentation/javascript/load-maps-js-api) | `ViaGen-FrontEnd`, componente `Mapa` |
 | Pesquisar lugares | [Places API (New), Text Search](https://developers.google.com/maps/documentation/places/web-service/text-search) | `POST /lugares/pesquisa` |
 | Sugerir cidades | [Places API (New), Autocomplete](https://developers.google.com/maps/documentation/places/web-service/place-autocomplete) | `POST /cidades/pesquisa` |
+| Sugerir pontos turísticos | [Places API (New), Autocomplete](https://developers.google.com/maps/documentation/places/web-service/place-autocomplete) | `POST /pontos-turisticos/pesquisa` |
 | Gravar o lugar escolhido | [Places API (New), Place Details](https://developers.google.com/maps/documentation/places/web-service/place-details) | `POST /lugares/selecao` |
 | Medir deslocamento | [Routes API, computeRoutes](https://developers.google.com/maps/documentation/routes/compute_routes) | `POST .../trajetos/trecho` e `POST .../trajetos/calculo` |
 | Comparar a ordem de um dia | [Routes API, computeRouteMatrix](https://developers.google.com/maps/documentation/routes/compute_route_matrix) | `POST .../dias/{id}/otimizacao` |
@@ -43,7 +44,7 @@ A chave `GOOGLE_MAPS_API_KEY` não é lida pelo frontend. A chave `NEXT_PUBLIC_G
 No backend, com o ambiente virtual ativo:
 
 ```bash
-python -m pytest tests/test_configuracao.py tests/test_mapas.py tests/test_pesquisa_lugar.py -q
+python -m pytest tests/test_configuracao.py tests/test_mapas.py tests/test_pesquisa_lugar.py tests/test_pesquisa_localidade.py tests/test_pesquisa_pontos.py -q
 ```
 
 No frontend:
@@ -79,6 +80,20 @@ A chamada é `places:autocomplete`, no cliente `httpx` já usado por `app/mapas/
 Cada cidade devolve `nome`, `id_google` e `texto`. `id_google` é o `placeId`. `texto` é a descrição completa, quando o Google a envia. Previsão sem nome ou sem identificador fica de fora. Identificador repetido fica de fora. Lista vazia responde `200` com `[]`.
 
 Chave ausente responde `503` `mapas_nao_configurado`. Prazo esgotado responde `504` `mapas_prazo`. Indisponibilidade responde `503` `mapas_indisponivel`. Resposta inesperada responde `502` `mapas_resposta`. A chave não entra na resposta nem no log. `POST /lugares/pesquisa` e `POST /lugares/selecao` permanecem a busca e a gravação de estabelecimentos. A Geocoding API continua fora.
+
+## Pontos turísticos
+
+Data: **14 de novembro de 2026**. D4 continua **recomendada**. As questões 12 a 17 continuam em aberto. Esta leitura não aprova D4, não cria cache e não grava `lugares`.
+
+`POST /lugares/pesquisa` continua em `places:searchText`. Essa busca devolve o lugar já encontrado, com endereço, avaliação e foto, e não é o autocomplete de quem ainda está digitando. `POST /pontos-turisticos/pesquisa` é a sugestão.
+
+O corpo é `{"termo": "Coliseu"}`. `sigla_do_pais` é opcional: `{"termo": "Coliseu", "sigla_do_pais": "IT"}`. A sigla, quando vem, precisa existir na lista ISO; minúsculas são aceitas e seguem maiúsculas no contrato. Sigla desconhecida responde `422` e não chama o Google. Termo vazio, de um caractere, só com pontuação, ou acima de 120 caracteres também responde `422` e não chama o Google.
+
+A chamada é `places:autocomplete`, no mesmo cliente `httpx`. O corpo pede `languageCode` `pt-BR`, `input` só com o termo e `includedPrimaryTypes` com cinco tipos: `tourist_attraction`, `museum`, `park`, `historical_landmark` e `point_of_interest`. A API aceita no máximo cinco e exclui o lugar cujo tipo primário não esteja na lista. Por isso a consulta não usa só `tourist_attraction`: museu, parque, marco histórico e local de interesse sem categoria mais específica continuam elegíveis. Igreja, praia, zoológico, monumento, praça e parque nacional ficam de fora quando o tipo primário é outro, porque a sexta entrada seria recusada. Quando a sigla vem, `includedRegionCodes` recebe o alpha-2 em minúsculas. O nome do país não é acrescentado ao texto. A máscara pede o Place ID, o texto completo, o nome principal e a linha de localização. O Google devolve no máximo cinco previsões. A resposta também corta na quinta. Não há `sessionToken`, `includeQueryPredictions` nem cache.
+
+Cada sugestão devolve `nome`, `id_google`, `texto`, `local`, `cidade` e `pais`. `nome` e `id_google` vêm sempre. `id_google` é o `placeId` e não é o UUID de `lugares.id`. `texto` é a descrição completa. `local` é a linha sem o nome do ponto. `cidade` só entra quando essa linha tem exatamente dois trechos e o último é um país do catálogo local, em português e sem distinguir acento. `pais` entra nesse caso e também quando a linha tem mais trechos e o último trecho é um país conhecido. Trecho que não está no catálogo, como `EUA` ou `Lazio`, deixa `pais` nulo. Previsão sem nome ou sem identificador fica de fora. Identificador repetido fica de fora. Previsão de consulta, sem lugar, fica de fora. Lista vazia responde `200` com `[]`.
+
+A rota não grava. Escolher uma sugestão não chama `POST /lugares/selecao` e não cria linha em `lugares`. Os mesmos códigos de falha de `POST /cidades/pesquisa` valem aqui.
 
 ## Deslocamento
 

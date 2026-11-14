@@ -186,6 +186,9 @@ Leitura `200`, criação `201`, alteração parcial `200`, substituição pontua
 | `GET`, `PATCH`, `DELETE` | `.../paradas/{parada}` | `AtualizacaoDeParada` | `ParadaSaida` |
 | `POST`, `GET` | `/lugares` | `CadastroDeLugar` | `LugarSaida` ou lista |
 | `POST` | `/lugares/pesquisa` | `PedidoDePesquisa` | lista de `ResultadoDePesquisa`. Não grava |
+| `POST` | `/paises/pesquisa` | `{"termo"}` | lista de `PaisSaida`. Não grava |
+| `POST` | `/cidades/pesquisa` | `{"termo", "sigla_do_pais"}` | lista de `CidadeSaida`. Não grava |
+| `POST` | `/pontos-turisticos/pesquisa` | `{"termo"}` e, se houver, `sigla_do_pais` | lista de `PontoTuristicoSaida`. Não grava |
 | `POST` | `/lugares/selecao` | `{"id_google"}` | `SelecaoDeLugar` |
 | `GET`, `DELETE` | `/lugares/{id}` | — | `LugarSaida` ou vazio. Não há `PATCH` publicado |
 | `POST` | `.../trajetos` | `CadastroDeTrajeto` | `TrajetoSaida` |
@@ -234,6 +237,7 @@ Os nomes da coluna “Tela” são os do frontend. A coluna “Estado” descrev
 | Dias | — | `.../dias` | `POST`, `GET`, `PATCH`, `DELETE` | número, data, título | `DiaRoteiroSaida` | Sem tela | A data precisa ser `data_inicio + numero_do_dia - 1` |
 | Paradas | — | `.../paradas` | `POST`, `GET`, `PATCH`, `DELETE` | ordem, nome, cidade, país, lugar, horários | `ParadaSaida` | Sem tela | Não há reordenação própria. A ordem vai em `ordem_no_dia` |
 | Pesquisa de lugares | — | `/lugares/pesquisa` e `/lugares/selecao` | `POST` | texto, destino, categoria, coordenadas opcionais; depois `id_google` | resultado e lugar gravado ou reutilizado | Sem tela. `Mapa` só desenha | A chave pública do mapa não pesquisa nem calcula rota |
+| Sugestão de ponto turístico | — | `/pontos-turisticos/pesquisa` | `POST` | `termo` e, se o país já foi escolhido, `sigla_do_pais` | lista com nome, Place ID e localização | Sem tela. O frontend não foi alterado | Não chama `/lugares/selecao`. `id_google` não é `lugares.id` |
 | Trajetos | — | `.../trajetos/trecho` e `.../calculo` | `POST` | transporte e, no trecho, as duas paradas | trecho ou dia calculado | Sem tela | Exige coordenadas. Transporte: `carro`, `caminhada`, `bicicleta`, `transporte_publico` |
 | Otimização | — | `.../otimizacao` | `POST` | `PedidoDoDia` | `PropostaDeOrdem` | Sem tela | A resposta não grava a nova ordem |
 | Assistente | `ModalAssistenteRoteiro` | `/viagens/{id}/assistente` | `POST` | `texto` | turno com mensagens, geração, chamada, sugestões e plano | Frase fixa no estado do modal | O id da viagem é UUID. O plano volta com `executada` e `pode_executar` falsos |
@@ -452,3 +456,58 @@ O backend grava, em cada destino, os dados que o formulário já coleta. O front
 | `id_lugar` | UUID | Opcional, só quando já existe um lugar interno | Nulo na seleção de cidade |
 
 `POST /viagens/{id}/destinos` continua sendo o cadastro. `GET` no mesmo caminho e `GET .../destinos/{destino}` devolvem os campos. `PATCH` grava só o que veio. A ordem continua sendo calculada pelo backend. `GET /viagens/{id}` não embute a lista.
+
+## 13. Sugestões de pontos turísticos em 14 de novembro de 2026
+
+O backend publica o autocomplete. O frontend não foi alterado e ainda não consome a rota. `POST /paises/pesquisa` e `POST /cidades/pesquisa` permanecem como estão. `POST /lugares/pesquisa` continua a busca textual e não serve para sugerir enquanto a pessoa digita.
+
+| | |
+| --- | --- |
+| Método e caminho | `POST /pontos-turisticos/pesquisa` |
+| Autenticação | Bearer, o mesmo token das outras rotas autenticadas |
+| Corpo | `termo` obrigatório, de 2 a 120 caracteres, com letra ou dígito. `sigla_do_pais` opcional, alpha-2 da lista ISO |
+| Sucesso | `200` e uma lista de 0 a 5 objetos |
+| Termo vazio, curto, só pontuação, longo, sigla desconhecida ou campo extra | `422` |
+| Sem token, token inválido ou expirado | `401` `nao_autenticado` |
+| Chave ausente | `503` `mapas_nao_configurado` |
+| Prazo esgotado | `504` `mapas_prazo` |
+| Google indisponível | `503` `mapas_indisponivel` |
+| Resposta inesperada do Google | `502` `mapas_resposta` |
+| Limite de uso do Google | `429` `mapas_limite` |
+| Credencial recusada | `503` `mapas_recusado` |
+
+Pedido:
+
+```json
+{ "termo": "Coliseu", "sigla_do_pais": "IT" }
+```
+
+`sigla_do_pais` pode ser omitida. Nesse caso a sugestão não fica restrita a um país.
+
+Resposta:
+
+```json
+[
+  {
+    "nome": "Coliseu",
+    "id_google": "ChIJexemplo",
+    "texto": "Coliseu, Roma, Itália",
+    "local": "Roma, Itália",
+    "cidade": "Roma",
+    "pais": "Itália"
+  }
+]
+```
+
+| Campo | Obrigatório | Uso na tela |
+| --- | --- | --- |
+| `nome` | sim | Título da sugestão. É o nome do ponto, não o UUID interno |
+| `id_google` | sim | Place ID do Google. Guardar na seleção. Não enviar como `lugares.id` |
+| `texto` | não | Descrição completa. Usar se `local` vier nulo |
+| `local` | não | Linha secundária, em geral cidade e país |
+| `cidade` | não | Preencher só quando a linha é exatamente cidade e país |
+| `pais` | não | País em português, quando o Google o colocou no fim da linha e ele existe no catálogo |
+
+Lista vazia é `200` com `[]`. A seleção guarda o objeto escolhido no estado da tela. Esta rota não cria registro. `POST /lugares/selecao` continua sendo o caminho que grava um lugar, e não deve ser chamado só porque uma sugestão foi escolhida.
+
+A consulta pede ao Google os tipos primários `tourist_attraction`, `museum`, `park`, `historical_landmark` e `point_of_interest`, em `pt-BR`. O idioma e o token seguem o padrão de `POST /cidades/pesquisa`. A chave do Google permanece no backend.

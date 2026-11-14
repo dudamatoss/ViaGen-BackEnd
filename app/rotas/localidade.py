@@ -1,7 +1,7 @@
-"""Pesquisas de país e de cidade para o autocomplete do planejamento.
+"""Pesquisas de país, cidade e ponto turístico para o autocomplete do planejamento.
 
-País sai da lista local. Cidade chama o autocomplete do Google e não grava.
-As duas exigem token para a cota da chave não ficar aberta.
+País sai da lista local. Cidade e ponto turístico chamam o autocomplete do
+Google e não gravam. As três exigem token para a cota da chave não ficar aberta.
 """
 
 from fastapi import APIRouter, Depends, Request
@@ -13,10 +13,13 @@ from app.esquemas.localidade import (
     PaisSaida,
     PedidoDePesquisaDeCidade,
     PedidoDePesquisaDePais,
+    PedidoDePesquisaDePontoTuristico,
+    PontoTuristicoSaida,
 )
 from app.esquemas.usuario import UsuarioSaida
 from app.localidades.paises import pesquisar_paises
 from app.mapas.cidades import pesquisar_cidades
+from app.mapas.pontos import pesquisar_pontos
 
 roteador = APIRouter(tags=["Localidade"])
 
@@ -74,3 +77,25 @@ async def pesquisar_cidades_do_pais(
     del usuario
 
     return await pesquisar_cidades(pedido.app.state.configuracao, dados)
+
+
+@roteador.post(
+    "/pontos-turisticos/pesquisa",
+    response_model=list[PontoTuristicoSaida],
+    summary="Pesquisar pontos turísticos",
+    responses=_RESPOSTAS_DO_TOKEN,
+)
+async def pesquisar_pontos_turisticos(
+    dados: PedidoDePesquisaDePontoTuristico,
+    pedido: Request,
+    usuario: UsuarioSaida = Depends(obter_usuario_atual),
+) -> list[PontoTuristicoSaida]:
+    """Consulta sugestões enquanto o termo é digitado. Não grava lugar.
+
+    `id_google` é o Place ID. A escolha de um item desta lista não cria linha
+    em `lugares` e não substitui `POST /lugares/pesquisa` nem `POST /lugares/selecao`.
+    """
+
+    del usuario
+
+    return await pesquisar_pontos(pedido.app.state.configuracao, dados)

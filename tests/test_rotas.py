@@ -257,6 +257,7 @@ def test_aplicacao_publica_saude_cadastro_e_documentacao_local():
         "/lugares/{identificador}",
         "/paises/pesquisa",
         "/cidades/pesquisa",
+        "/pontos-turisticos/pesquisa",
         "/viagens/{id_da_viagem}/conversa",
         "/viagens/{id_da_viagem}/conversa/{id_da_conversa}",
         "/viagens/{id_da_viagem}/conversa/{id_da_conversa}/mensagens",

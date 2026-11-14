@@ -1,4 +1,7 @@
-"""Contratos da pesquisa de países e de cidades. Nenhum dos dois grava o catálogo."""
+"""Contratos da pesquisa de países, cidades e pontos turísticos.
+
+Nenhum dos três grava o catálogo. `id_google` é o Place ID e não é o UUID de `lugares`.
+"""
 
 from pydantic import Field, field_validator
 from pydantic_core import PydanticCustomError
@@ -69,4 +72,69 @@ class CidadeSaida(EsquemaSaida):
         default=None,
         description="Texto de apresentação, quando o Google envia a descrição completa.",
         examples=["Roma, Itália"],
+    )
+
+
+class PedidoDePesquisaDePontoTuristico(EsquemaCadastro):
+    """Termo digitado no autocomplete de ponto turístico. Não cria lugar."""
+
+    termo: str = Field(
+        min_length=2,
+        max_length=120,
+        description="Nome parcial ou completo do ponto turístico. Um caractere não é consultado.",
+        examples=["Coliseu"],
+    )
+    sigla_do_pais: str | None = Field(
+        default=None,
+        min_length=2,
+        max_length=2,
+        description="Código ISO 3166-1 alpha-2. Quando vem, restringe as sugestões a esse país.",
+        examples=["IT"],
+    )
+
+    @field_validator("termo")
+    @classmethod
+    def _termo_consultavel(cls, valor: str) -> str:
+        if not any(caractere.isalnum() for caractere in valor):
+            raise PydanticCustomError("value_error", "valor inválido")
+        return valor
+
+    @field_validator("sigla_do_pais")
+    @classmethod
+    def _sigla_atribuida(cls, valor: str | None) -> str | None:
+        if valor is None:
+            return None
+        sigla = valor.upper()
+        if not sigla.isalpha() or sigla not in _SIGLAS:
+            raise PydanticCustomError("value_error", "valor inválido")
+        return sigla
+
+
+class PontoTuristicoSaida(EsquemaSaida):
+    """Sugestão de ponto turístico. A seleção deste objeto não grava `lugares`."""
+
+    nome: str = Field(description="Nome do estabelecimento ou ponto turístico.", examples=["Coliseu"])
+    id_google: str = Field(
+        description="Place ID devolvido pelo Google. Não é o UUID de lugares.id.",
+        examples=["ChIJexemplo"],
+    )
+    texto: str | None = Field(
+        default=None,
+        description="Descrição completa, quando o Google a envia.",
+        examples=["Coliseu, Roma, Itália"],
+    )
+    local: str | None = Field(
+        default=None,
+        description="Linha de localização, sem o nome do ponto.",
+        examples=["Roma, Itália"],
+    )
+    cidade: str | None = Field(
+        default=None,
+        description="Cidade, quando a linha de localização é só cidade e país.",
+        examples=["Roma"],
+    )
+    pais: str | None = Field(
+        default=None,
+        description="País em português, quando o último trecho da localização está no catálogo ISO.",
+        examples=["Itália"],
     )

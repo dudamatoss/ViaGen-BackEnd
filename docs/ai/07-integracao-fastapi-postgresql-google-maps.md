@@ -1,6 +1,6 @@
 # Integração com FastAPI, PostgreSQL e Google Maps Platform
 
-Atualização de 12 de novembro de 2026: `app/mapas/cidades.py` chama `places:autocomplete` para cidades de um país. `app/mapas/pesquisa.py` continua na busca textual e no detalhe do lugar escolhido. Não calcula rota e não altera D4. O uso previsto de Places, Geocoding e Routes continua descrito abaixo. A geração de rascunho já existe e está em [13-arquitetura-de-integracao.md](13-arquitetura-de-integracao.md). O ciclo de vida cria o motor assíncrono e o descarta no desligamento. Não há pool de conexões ociosas: E2 e E3 mantêm uma conexão por uso, com `NullPool`.
+Atualização de 14 de novembro de 2026: `app/mapas/pontos.py` chama `places:autocomplete` para sugerir pontos turísticos e não grava. `app/mapas/cidades.py` continua no autocomplete de cidades de um país. `app/mapas/pesquisa.py` continua na busca textual e no detalhe do lugar escolhido. Não calcula rota e não altera D4. O uso previsto de Places, Geocoding e Routes continua descrito abaixo. A geração de rascunho já existe e está em [13-arquitetura-de-integracao.md](13-arquitetura-de-integracao.md). O ciclo de vida cria o motor assíncrono e o descarta no desligamento. Não há pool de conexões ociosas: E2 e E3 mantêm uma conexão por uso, com `NullPool`.
 
 ## FastAPI
 
