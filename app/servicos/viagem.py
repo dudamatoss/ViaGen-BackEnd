@@ -84,6 +84,12 @@ class ViagemServico(Servico):
             return _saida(viagem)
         for campo, valor in alteracoes.items():
             setattr(viagem, campo, valor)
+        if (
+            dados.foi_informado("faixa_de_orcamento")
+            and viagem.faixa_de_orcamento != "personalizado"
+            and not dados.foi_informado("orcamento_por_pessoa")
+        ):
+            viagem.orcamento_por_pessoa = None
         viagem.data_atualizacao = datetime.now(timezone.utc)
         await self._viagens.atualizar(viagem)
         await self.concluir()
@@ -141,6 +147,7 @@ def _aplicar(viagem: Viagem, dados: CadastroDeViagem | AtualizacaoDeViagem) -> N
     viagem.quantidade_de_viajantes = dados.quantidade_de_viajantes
     viagem.data_de_inicio = dados.data_de_inicio
     viagem.faixa_de_orcamento = dados.faixa_de_orcamento
+    viagem.orcamento_por_pessoa = dados.orcamento_por_pessoa
     viagem.moeda = dados.moeda
     viagem.atracoes = dados.atracoes
     viagem.observacoes = dados.observacoes
@@ -158,6 +165,7 @@ def _saida(viagem: Viagem) -> ViagemSaida:
         quantidade_de_viajantes=viagem.quantidade_de_viajantes,
         data_de_inicio=viagem.data_de_inicio,
         faixa_de_orcamento=viagem.faixa_de_orcamento,
+        orcamento_por_pessoa=viagem.orcamento_por_pessoa,
         moeda=viagem.moeda,
         atracoes=viagem.atracoes,
         observacoes=viagem.observacoes,

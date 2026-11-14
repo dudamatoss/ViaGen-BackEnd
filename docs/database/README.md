@@ -4,7 +4,7 @@ Modelo lógico do PostgreSQL do ViaGen. O esquema executável está em [`db/esqu
 
 Data do levantamento: 19 de outubro de 2026. Esquema físico confirmado em 21 de outubro de 2026.
 
-As decisões DB-01 a DB-12 estão **aprovadas** para este desenho. As pendências de produto em [architecture-decisions.md](architecture-decisions.md) continuam em aberto. As decisões de IA continuam sem aprovação.
+As decisões DB-01 a DB-12 estão **aprovadas** para este desenho. DB-13 e DB-14 registram acréscimos posteriores de colunas, sem tabela nova. As pendências de produto em [architecture-decisions.md](architecture-decisions.md) continuam em aberto. As decisões de IA continuam sem aprovação.
 
 Tabelas, colunas, índices e códigos do ViaGen estão em português e são curtos. O dicionário explica o que cada coluna guarda. Os tipos `uuid`, `text`, `timestamptz` e os demais permanecem como o PostgreSQL os nomeia. Marcas de serviço, como o identificador de um modelo, também não são traduzidas.
 

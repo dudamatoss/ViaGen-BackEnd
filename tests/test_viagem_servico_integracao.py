@@ -4,6 +4,7 @@ import asyncio
 import os
 import uuid
 from datetime import date, datetime, timezone
+from decimal import Decimal
 
 import pytest
 from sqlalchemy import text
@@ -157,6 +158,127 @@ def test_faixa_isolamento_e_ausencia_de_filhos_no_banco_isolado():
                 await servico.excluir(dona.id, salva.id)
                 with pytest.raises(RecursoNaoEncontrado):
                     await servico.buscar(dona.id, salva.id)
+
+                antiga = (
+                    await sessao.execute(
+                        text(
+                            "INSERT INTO viagens ("
+                            "id_do_usuario, local_de_partida, quantidade_de_dias, "
+                            "quantidade_de_viajantes, data_de_inicio, faixa_de_orcamento"
+                            ") VALUES ("
+                            ":dono, 'Casa', 2, 1, '2026-11-01', 'ate_3000'"
+                            ") RETURNING id"
+                        ),
+                        {"dono": dona.id},
+                    )
+                ).scalar_one()
+                lida = await servico.buscar(dona.id, antiga)
+                assert lida.faixa_de_orcamento == "ate_3000"
+                assert lida.orcamento_por_pessoa is None
+                with pytest.raises(RecursoNaoEncontrado):
+                    await servico.buscar(outra.id, antiga)
+                await servico.excluir(dona.id, antiga)
+        finally:
+            async with fabrica() as sessao:
+                await limpar(UsuarioServico(sessao), criadas)
+            await motor.dispose()
+
+    asyncio.run(executar())
+
+
+def test_orcamento_personalizado_persiste_e_respeita_o_dono():
+    motor = criar_motor(_configuracao())
+    fabrica = criar_fabrica_de_sessoes(motor)
+
+    async def limpar(contas: UsuarioServico, identificadores: list[uuid.UUID]) -> None:
+        for identificador in identificadores:
+            if await contas.existe(identificador, identificador):
+                await contas.excluir(identificador, identificador)
+
+    async def executar() -> None:
+        criadas: list[uuid.UUID] = []
+        try:
+            async with fabrica() as sessao:
+                contas = UsuarioServico(sessao)
+                dona = await contas.cadastrar(_conta("orcamento-dona@exemplo.com"))
+                outra = await contas.cadastrar(_conta("orcamento-outra@exemplo.com"))
+                criadas.extend((dona.id, outra.id))
+                servico = ViagemServico(sessao)
+                pedido = CadastroDeViagem(
+                    local_de_partida="São Paulo",
+                    quantidade_de_dias=4,
+                    quantidade_de_viajantes=2,
+                    data_de_inicio=date(2026, 12, 1),
+                    faixa_de_orcamento="personalizado",
+                    orcamento_por_pessoa="1999.99",
+                )
+
+                salva = await servico.cadastrar(dona.id, dona.id, pedido)
+                assert salva.faixa_de_orcamento == "personalizado"
+                assert salva.orcamento_por_pessoa == Decimal("1999.99")
+                assert salva.moeda == "BRL"
+
+                linha = (
+                    await sessao.execute(
+                        text(
+                            "SELECT faixa_de_orcamento, orcamento_por_pessoa, moeda "
+                            "FROM viagens WHERE id = :id"
+                        ),
+                        {"id": salva.id},
+                    )
+                ).one()
+                assert linha[0] == "personalizado"
+                assert linha[1] == Decimal("1999.99")
+                assert linha[2] == "BRL"
+
+                lida = await servico.buscar(dona.id, salva.id)
+                assert lida.orcamento_por_pessoa == Decimal("1999.99")
+                assert lida.para_json()["orcamento_por_pessoa"] == "1999.99"
+                with pytest.raises(RecursoNaoEncontrado):
+                    await servico.buscar(outra.id, salva.id)
+
+                faixa = await servico.cadastrar(
+                    dona.id,
+                    dona.id,
+                    CadastroDeViagem(
+                        local_de_partida="São Paulo",
+                        quantidade_de_dias=4,
+                        quantidade_de_viajantes=2,
+                        data_de_inicio=date(2026, 12, 1),
+                        faixa_de_orcamento="ate_1000",
+                    ),
+                )
+                assert faixa.faixa_de_orcamento == "ate_1000"
+                assert faixa.orcamento_por_pessoa is None
+
+                atualizada = await servico.atualizar(
+                    dona.id,
+                    salva.id,
+                    AtualizacaoDeViagem(
+                        faixa_de_orcamento="personalizado",
+                        orcamento_por_pessoa="2500.10",
+                    ),
+                )
+                assert atualizada.orcamento_por_pessoa == Decimal("2500.10")
+                with pytest.raises(RecursoNaoEncontrado):
+                    await servico.atualizar(
+                        outra.id,
+                        salva.id,
+                        AtualizacaoDeViagem(
+                            faixa_de_orcamento="personalizado",
+                            orcamento_por_pessoa="10.00",
+                        ),
+                    )
+                preservada = await servico.buscar(dona.id, salva.id)
+                assert preservada.orcamento_por_pessoa == Decimal("2500.10")
+
+                sem_valor = await servico.atualizar(
+                    dona.id,
+                    salva.id,
+                    AtualizacaoDeViagem(faixa_de_orcamento="acima_10000"),
+                )
+                assert sem_valor.faixa_de_orcamento == "acima_10000"
+                assert sem_valor.orcamento_por_pessoa is None
         finally:
             async with fabrica() as sessao:
                 await limpar(UsuarioServico(sessao), criadas)

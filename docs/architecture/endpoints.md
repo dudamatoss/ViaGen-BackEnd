@@ -185,7 +185,7 @@ Cada conta tem zero ou mais viagens. O cadastro não cria destino, proposta, ger
 
 A listagem usa a página já definida: padrão de 20 linhas, de 1 a 100, deslocamento a partir de 0, ordem de `data_criacao` decrescente. Fora do intervalo, `422`.
 
-`faixa_de_orcamento` aceita o código do `CHECK` ou o rótulo do dicionário, como `ate_3000` e `até 3.000`. O valor gravado e devolvido é o código. A moeda deste contrato é `BRL`. Data, quantidade e faixa fora do contrato respondem `422`. Integridade no `flush` responde `409`. Falha inesperada responde `500`.
+`faixa_de_orcamento` aceita o código do `CHECK` ou o rótulo do dicionário, como `ate_3000`, `até 3.000`, `ate_1000` e `personalizado`. O valor gravado e devolvido é o código. `orcamento_por_pessoa` volta no mesmo JSON: nulo nas faixas predefinidas e texto decimal quando a faixa é `personalizado`. A moeda deste contrato é `BRL`. O valor é por pessoa. Data, quantidade, faixa e valor fora do contrato respondem `422`. Integridade no `flush` responde `409`. Falha inesperada responde `500`.
 
 `AtualizacaoDeViagem` é parcial. `ViagemServico.atualizar` grava só `campos_informados`. Campo ausente conserva o valor. A moeda omitida permanece a já gravada, que neste contrato é `BRL`. Lugar de partida informado e inexistente responde `404`. Token ausente ou inválido responde `401`.
 

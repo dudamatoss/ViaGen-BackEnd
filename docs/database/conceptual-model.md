@@ -56,7 +56,7 @@ Interesses e cidades evitadas são texto livre, separados por vírgula na dica d
 
 As preferências do perfil não são copiadas para dentro de cada viagem. A geração futura lê o perfil corrente. A questão 20 de `docs/ai/12` continua aberta: o banco não infere preferência a partir de viagens antigas.
 
-O orçamento do pedido é uma faixa, não um valor. Não há coluna de preço de voo ou hotel.
+O orçamento do pedido é uma faixa por pessoa. Quando a pessoa escolhe um valor próprio, esse valor fica em `orcamento_por_pessoa` e não substitui a faixa por um total da viagem. Não há coluna de preço de voo ou hotel.
 
 ## Assistente e geração
 

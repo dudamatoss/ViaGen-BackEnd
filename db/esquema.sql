@@ -110,6 +110,7 @@ CREATE TABLE viagens (
     resumo_do_roteiro text,
     data_criacao timestamptz NOT NULL DEFAULT now(),
     data_atualizacao timestamptz NOT NULL DEFAULT now(),
+    orcamento_por_pessoa numeric(12, 2),
     CONSTRAINT viagens_dias CHECK (quantidade_de_dias > 0),
     CONSTRAINT viagens_viajantes CHECK (quantidade_de_viajantes > 0),
     CONSTRAINT viagens_faixa CHECK (
@@ -119,7 +120,24 @@ CREATE TABLE viagens (
             'de_3000_a_5000',
             'de_5000_a_8000',
             'de_8000_a_12000',
-            'acima_12000'
+            'acima_12000',
+            'ate_1000',
+            'de_1000_a_2500',
+            'de_2500_a_5000',
+            'de_5000_a_10000',
+            'acima_10000',
+            'personalizado'
+        )
+    ),
+    CONSTRAINT viagens_orcamento CHECK (
+        (
+            faixa_de_orcamento = 'personalizado'
+            AND orcamento_por_pessoa IS NOT NULL
+            AND orcamento_por_pessoa > 0
+        )
+        OR (
+            faixa_de_orcamento <> 'personalizado'
+            AND orcamento_por_pessoa IS NULL
         )
     )
 );

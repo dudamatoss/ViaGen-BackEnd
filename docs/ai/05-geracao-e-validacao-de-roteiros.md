@@ -10,7 +10,7 @@ O assistente mockado do frontend responde que vai considerar a alteração sem n
 
 ## Candidato
 
-O gerador recebe somente o necessário para a viagem: partida, destinos, dias, viajantes, data de início, faixa de orçamento, atrações pedidas, observações e preferências relevantes do perfil. Não precisa receber e-mail, telefone nem identificadores internos.
+O gerador recebe somente o necessário para a viagem: partida, destinos, dias, viajantes, data de início, faixa de orçamento, atrações pedidas, observações e preferências relevantes do perfil. Não precisa receber e-mail, telefone nem identificadores internos. Desde 14 de novembro de 2026 o pedido também pode ter `orcamento_por_pessoa`. Esse valor ainda não entra no recorte enviado ao modelo; o candidato continua repetindo só o código de `faixa_de_orcamento`.
 
 A resposta do gerador usa `responses.parse` ou `text.format` estrito, com objeto raiz. Forma recomendada do candidato, ainda sem virar tabela:
 

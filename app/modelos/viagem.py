@@ -2,6 +2,7 @@
 
 import uuid
 from datetime import date, datetime
+from decimal import Decimal
 
 from sqlalchemy import (
     CHAR,
@@ -10,6 +11,7 @@ from sqlalchemy import (
     ForeignKeyConstraint,
     Index,
     Integer,
+    Numeric,
     PrimaryKeyConstraint,
     Text,
     text,
@@ -51,8 +53,18 @@ class Viagem(Base):
         CheckConstraint(
             "faixa_de_orcamento IN ("
             "'nao_definido', 'ate_3000', 'de_3000_a_5000', "
-            "'de_5000_a_8000', 'de_8000_a_12000', 'acima_12000')",
+            "'de_5000_a_8000', 'de_8000_a_12000', 'acima_12000', "
+            "'ate_1000', 'de_1000_a_2500', 'de_2500_a_5000', "
+            "'de_5000_a_10000', 'acima_10000', 'personalizado')",
             name="viagens_faixa",
+        ),
+        CheckConstraint(
+            "(faixa_de_orcamento = 'personalizado' "
+            "AND orcamento_por_pessoa IS NOT NULL "
+            "AND orcamento_por_pessoa > 0) "
+            "OR (faixa_de_orcamento <> 'personalizado' "
+            "AND orcamento_por_pessoa IS NULL)",
+            name="viagens_orcamento",
         ),
         Index(
             "indice_viagens_do_usuario_por_data",
@@ -89,6 +101,7 @@ class Viagem(Base):
         nullable=False,
         server_default=text("now()"),
     )
+    orcamento_por_pessoa: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
     usuario: Mapped["Usuario"] = relationship(back_populates="viagens")
     lugar_partida: Mapped["Lugar | None"] = relationship(back_populates="viagens")
     destinos: Mapped[list["Destino"]] = relationship(

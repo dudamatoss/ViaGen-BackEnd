@@ -82,7 +82,7 @@ A origem de cada item está em [requirements-matrix.md](requirements-matrix.md).
 | RF-V04 | Lista, detalhe e exclusão | Atendido na estrutura | Identificador estável e exclusão física em cascata |
 | RF-V05 | Roteiro por dia | Atendido na estrutura | `dias_roteiro` e `paradas` existem. A página de detalhe ainda não mostra os dias |
 | RF-V06 | Versões do roteiro | Atendido | `propostas`, com no máximo uma `atual` |
-| RF-V07 | Faixa de orçamento | Parcialmente atendido | Os seis códigos da tela estão no `CHECK`. A moeda `BRL` foi inferida dos rótulos em reais |
+| RF-V07 | Faixa de orçamento | Parcialmente atendido na auditoria de 21 de outubro | Os seis códigos daquela tela estão no `CHECK`. Em 14 de novembro de 2026, DB-14 acrescentou as faixas novas, `personalizado` e `orcamento_por_pessoa`. A moeda do pedido é `BRL` |
 | RF-V08 | Voos, hospedagem e preço | Pendente de confirmação | A home promete. O formulário e a proposta de agosto não confirmam. Não há tabela, e isso está coerente com a decisão atual |
 | RF-V09 | Roteiros populares da home | Atendido | Conteúdo fixo da interface. Não precisa de tabela |
 | RF-G01 | Parada em um lugar | Atendido na estrutura | Nome, cidade, país e horário local. Lugar do Google é opcional |
@@ -147,14 +147,14 @@ Média, antes de qualquer uso fora desta máquina:
 Baixa:
 
 - [visao-dos-dominios.mmd](diagrams/visao-dos-dominios.mmd) omite conta detalhada, destinos e mensagens. O diagrama completo cobre essas tabelas. Uma nota no mapa evitaria a leitura de que elas não existem.
-- `db/esquema.sql` cria o banco vazio. Rodá-lo de novo no `viagen` atual falha, porque as tabelas já existem. A forma de migração ainda é a questão 25 de `docs/ai/12-questoes-em-aberto.md`. Em 13 de novembro de 2026, as colunas novas de `destinos` entram pelo script incremental em `db/migracoes/`, sem escolher essa ferramenta.
+- `db/esquema.sql` cria o banco vazio. Rodá-lo de novo no `viagen` atual falha, porque as tabelas já existem. A forma de migração ainda é a questão 25 de `docs/ai/12-questoes-em-aberto.md`. Em 13 de novembro de 2026, as colunas novas de `destinos` entram pelo script incremental em `db/migracoes/`, sem escolher essa ferramenta. Em 14 de novembro de 2026, `orcamento_por_pessoa` entra pelo mesmo tipo de script.
 
 ## 6. Pendências que exigem decisão
 
 Continuam abertas em [architecture-decisions.md](architecture-decisions.md) e em `docs/ai/12-questoes-em-aberto.md`. Nenhuma foi fechada nesta auditoria.
 
 1. Vários destinos continuam um roteiro só?
-2. A moeda permanece `BRL`?
+2. A moeda da viagem permanece `BRL`. Confirmado para o orçamento do pedido em DB-14, em 14 de novembro de 2026.
 3. Proposta com ressalva pode ser a que aparece na lista? O banco já permite.
 4. Geração incompleta aparece na lista?
 5. O assistente pode mudar destino e data, ou só dias e paradas?

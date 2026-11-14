@@ -370,11 +370,12 @@ O módulo é `app/esquemas/viagem.py`. O pedido é a linha de `viagens`. Destino
 | `quantidade_de_dias` | Inteiro maior que zero | Ausente conserva; nulo e zero são recusados |
 | `quantidade_de_viajantes` | Inteiro maior que zero | Ausente conserva; nulo e zero são recusados |
 | `data_de_inicio` | Data de calendário, sem hora | Ausente conserva; nulo é recusado |
-| `faixa_de_orcamento` | Código do `CHECK` ou rótulo do dicionário | Ausente conserva; nulo é recusado |
+| `faixa_de_orcamento` | Código do `CHECK` ou rótulo do dicionário | Ausente conserva; nulo é recusado. Trocar para uma faixa predefinida apaga `orcamento_por_pessoa` se o valor não vier no mesmo pedido |
+| `orcamento_por_pessoa` | Opcional. Texto decimal em reais por pessoa. Obrigatório quando a faixa é `personalizado`; nas outras faixas só pode vir nulo ou ausente | Ausente conserva, exceto quando a faixa informada não é `personalizado`: nesse caso o valor gravado é apagado. Valor sem a faixa no mesmo pedido é recusado |
 | `moeda` | `BRL` quando vem omitida | Ausente permanece `BRL`; outro código é recusado |
 | `atracoes`, `observacoes`, `link_da_imagem_de_capa`, `resumo_do_roteiro` | Opcionais. Vazio fica nulo | Ausente conserva; vazio ou nulo apaga |
 
-Os códigos da faixa são `nao_definido`, `ate_3000`, `de_3000_a_5000`, `de_5000_a_8000`, `de_8000_a_12000` e `acima_12000`. Os rótulos do dicionário, como `até 3.000` e `Ainda não defini`, viram esses códigos. As colunas de texto não têm teto. `moeda` é `char(3)`; a questão de outra moeda continua em aberto, e este contrato só aceita `BRL`.
+Os códigos antigos da faixa são `nao_definido`, `ate_3000`, `de_3000_a_5000`, `de_5000_a_8000`, `de_8000_a_12000` e `acima_12000`. Os códigos novos, por pessoa, são `ate_1000`, `de_1000_a_2500`, `de_2500_a_5000`, `de_5000_a_10000`, `acima_10000` e `personalizado`. Os rótulos do dicionário, como `até 3.000` e `Até R$ 1.000 por pessoa`, viram esses códigos. Uma faixa predefinida não recebe valor monetário. `personalizado` exige `orcamento_por_pessoa`, texto decimal maior que zero, com no máximo duas casas e doze dígitos no total, por exemplo `"1999.90"`. Número solto com ponto, como `10.5`, é recusado para não perder precisão. O valor é por pessoa e não é multiplicado por `quantidade_de_viajantes`. As colunas de texto não têm teto. `moeda` é `char(3)`; este contrato só aceita `BRL`.
 
 `ViagemServico.atualizar` grava só `campos_informados`. Campo ausente conserva o valor. A moeda omitida permanece `BRL`.
 

@@ -58,6 +58,10 @@ O pedido não copia estilo e acomodação. A leitura da geração junta as duas 
 
 Autorizada em 13 de novembro de 2026. `destinos` ganha `pais`, `sigla_do_pais`, `cidade`, `id_google_cidade` e `quantidade_de_dias`, todos opcionais, para o formulário gravar cada destino sem obrigar as linhas antigas. Não há tabela nova e `lugares` não recebe cidade fictícia. `id_google_cidade` é o Place ID externo e não substitui `id_lugar`. `nome_destino` continua obrigatório. A duração da viagem e a da proposta permanecem nas tabelas em que já estavam. A questão 25 continua aberta: a mudança entra por script SQL em `db/migracoes/`, sem instalar ferramenta de migração.
 
+### DB-14. Orçamento por pessoa
+
+Autorizada em 14 de novembro de 2026. `viagens` ganha `orcamento_por_pessoa numeric(12, 2)`, opcional. A faixa predefinida continua um código em `faixa_de_orcamento`, sem valor monetário inventado para representá-la. `personalizado` guarda o valor exato informado, em reais, por pessoa, na moeda já usada pelo contrato, `BRL`. Esse valor não é o total da viagem e não é multiplicado pela quantidade de viajantes. Os códigos antigos permanecem no `CHECK`. As faixas novas da tela, `ate_1000`, `de_1000_a_2500`, `de_2500_a_5000`, `de_5000_a_10000` e `acima_10000`, entram na mesma lista. A questão 25 continua aberta: a mudança entra por script SQL em `db/migracoes/`, sem instalar ferramenta de migração. O recorte enviado ao modelo continua com o código da faixa; o valor exato ainda não entra nesse recorte.
+
 ## Rejeitadas para esta proposta
 
 - Tabela de favoritos.
@@ -71,7 +75,7 @@ Autorizada em 13 de novembro de 2026. `destinos` ganha `pais`, `sigla_do_pais`, 
 ## Pendências que mudam o desenho se a revisão divergir
 
 1. Vários destinos continuam um roteiro só? O modelo assume que sim.
-2. A moeda permanece `BRL`?
+2. A moeda da viagem permanece `BRL`. DB-14, em 14 de novembro de 2026, confirmou esse código para o orçamento do pedido. Outra moeda continua fora deste contrato.
 3. Versão com ressalva pode ser corrente?
 4. A geração incompleta aparece na lista?
 5. O assistente pode mudar destino e data da viagem, ou só dias e atividades?

@@ -9,6 +9,7 @@ from pydantic import Field, ValidationError, field_validator, model_validator
 from pydantic_core import PydanticCustomError
 
 from app.esquemas.base import EsquemaSaida
+from app.esquemas.viagem import CODIGOS_DE_FAIXA as _FAIXAS
 from app.ia.prompts.comum import (
     ALTERAR_ROTEIRO,
     CONVERSAR,
@@ -26,16 +27,6 @@ OPERACOES = (
     "adaptar_preferencias",
 )
 
-_FAIXAS = frozenset(
-    {
-        "nao_definido",
-        "ate_3000",
-        "de_3000_a_5000",
-        "de_5000_a_8000",
-        "de_8000_a_12000",
-        "acima_12000",
-    }
-)
 _MOEDA = re.compile(r"^[A-Z]{3}$")
 _TEXTO = Annotated[str, Field(min_length=1)]
 _ORDEM = Annotated[int, Field(ge=1)]

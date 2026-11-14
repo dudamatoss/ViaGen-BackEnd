@@ -1,6 +1,7 @@
 import asyncio
 import uuid
 from datetime import date, datetime, timezone
+from decimal import Decimal
 from unittest.mock import AsyncMock
 
 import pytest
@@ -106,6 +107,7 @@ def test_saida_traz_o_pedido_sem_destino_nem_proposta():
         "quantidade_de_viajantes",
         "data_de_inicio",
         "faixa_de_orcamento",
+        "orcamento_por_pessoa",
         "moeda",
         "atracoes",
         "observacoes",
@@ -130,6 +132,7 @@ def test_cadastrar_grava_o_codigo_da_faixa_para_a_propria_conta():
 
         assert gravada.id_do_usuario == pessoa
         assert gravada.faixa_de_orcamento == "ate_3000"
+        assert gravada.orcamento_por_pessoa is None
         assert gravada.moeda == "BRL"
         assert saida.local_de_partida == "São Paulo"
         assert saida.id_do_usuario == pessoa
@@ -334,6 +337,82 @@ def test_excluir_a_propria_grava_e_a_alheia_nao_apaga():
         assert viagens.excluir.await_count == 1
         assert sessao.commit.await_count == 1
         sessao.rollback.assert_not_called()
+
+    asyncio.run(executar())
+
+
+def test_personalizado_grava_e_devolve_o_valor_por_pessoa():
+    async def executar() -> None:
+        servico, sessao, _usuarios, viagens = _servico()
+        pessoa = uuid.uuid4()
+
+        async def guardar(viagem: Viagem) -> Viagem:
+            return _completar(viagem)
+
+        viagens.adicionar.side_effect = guardar
+        pedido = _cadastro(
+            faixa_de_orcamento="personalizado",
+            orcamento_por_pessoa="2500.55",
+        )
+        saida = await servico.cadastrar(pessoa, pessoa, pedido)
+        gravada = viagens.adicionar.await_args.args[0]
+
+        assert gravada.faixa_de_orcamento == "personalizado"
+        assert gravada.orcamento_por_pessoa == Decimal("2500.55")
+        assert gravada.quantidade_de_viajantes == 2
+        assert saida.orcamento_por_pessoa == Decimal("2500.55")
+        assert saida.para_json()["orcamento_por_pessoa"] == "2500.55"
+        sessao.commit.assert_awaited_once()
+
+        with pytest.raises(RecursoNaoEncontrado):
+            await servico.cadastrar(uuid.uuid4(), pessoa, pedido)
+        assert viagens.adicionar.await_count == 1
+
+    asyncio.run(executar())
+
+
+def test_trocar_para_faixa_predefinida_apaga_o_valor_personalizado():
+    async def executar() -> None:
+        servico, _sessao, _usuarios, viagens = _servico()
+        atual = _viagem(
+            faixa_de_orcamento="personalizado",
+            orcamento_por_pessoa=Decimal("2500.55"),
+        )
+        viagens.buscar_do_usuario.return_value = atual
+
+        saida = await servico.atualizar(
+            atual.id_do_usuario,
+            atual.id,
+            AtualizacaoDeViagem(faixa_de_orcamento="ate_1000"),
+        )
+
+        assert atual.faixa_de_orcamento == "ate_1000"
+        assert atual.orcamento_por_pessoa is None
+        assert saida.orcamento_por_pessoa is None
+
+        atual.faixa_de_orcamento = "personalizado"
+        atual.orcamento_por_pessoa = Decimal("2500.55")
+        await servico.atualizar(
+            atual.id_do_usuario,
+            atual.id,
+            AtualizacaoDeViagem(
+                faixa_de_orcamento="personalizado",
+                orcamento_por_pessoa="2600.00",
+            ),
+        )
+        assert atual.orcamento_por_pessoa == Decimal("2600.00")
+
+        viagens.buscar_do_usuario.return_value = None
+        with pytest.raises(RecursoNaoEncontrado):
+            await servico.atualizar(
+                uuid.uuid4(),
+                atual.id,
+                AtualizacaoDeViagem(
+                    faixa_de_orcamento="personalizado",
+                    orcamento_por_pessoa="10.00",
+                ),
+            )
+        assert atual.orcamento_por_pessoa == Decimal("2600.00")
 
     asyncio.run(executar())
 

@@ -65,7 +65,7 @@ O `CHECK` vale no PostgreSQL. O modelo registra o mesmo contrato e não converte
 
 `id_lugar_partida` referencia `lugares.id` com `ON DELETE RESTRICT`. O par é `Viagem.lugar_partida` e `Lugar.viagens`. O lado do lugar usa `passive_deletes="all"`.
 
-`quantidade_de_dias` e `quantidade_de_viajantes` são `integer` maiores que zero. `data_de_inicio` é `date`. `faixa_de_orcamento` aceita `nao_definido`, `ate_3000`, `de_3000_a_5000`, `de_5000_a_8000`, `de_8000_a_12000` e `acima_12000`. `moeda` é `char(3)`, padrão `BRL`. O PostgreSQL grava esse padrão como `'BRL'::bpchar`.
+`quantidade_de_dias` e `quantidade_de_viajantes` são `integer` maiores que zero. `data_de_inicio` é `date`. `faixa_de_orcamento` aceita os seis códigos antigos, `ate_1000`, `de_1000_a_2500`, `de_2500_a_5000`, `de_5000_a_10000`, `acima_10000` e `personalizado`. `orcamento_por_pessoa` é `numeric(12, 2)`, nulo nas faixas predefinidas e obrigatório quando a faixa é `personalizado`. O valor é por pessoa, na moeda da viagem, e não é o total. `moeda` é `char(3)`, padrão `BRL`. O PostgreSQL grava esse padrão como `'BRL'::bpchar`.
 
 `atracoes`, `observacoes`, `link_da_imagem_de_capa` e `resumo_do_roteiro` são textos opcionais. `data_criacao` e `data_atualizacao` usam `now()` só na inserção. Não há gatilho. Os índices são `indice_viagens_do_usuario_por_data`, em `(id_do_usuario, data_criacao DESC)`, e `indice_lugar_de_partida`.
 
@@ -185,7 +185,7 @@ O valor `True` permanece só onde o banco faz `SET NULL`: `Mensagem.geracoes`, `
 
 ## Por que o ORM não cria as tabelas
 
-O banco foi criado por `db/esquema.sql`. Esse script tem restrições, índices parciais e regras que `Base.metadata.create_all()` não reproduz. A aplicação não chama `create_all` nem `drop_all`. A ferramenta de migração continua em aberto na questão 25. O acréscimo de 13 de novembro de 2026 está em `db/migracoes/` e é aplicado com `psql`, sem Alembic.
+O banco foi criado por `db/esquema.sql`. Esse script tem restrições, índices parciais e regras que `Base.metadata.create_all()` não reproduz. A aplicação não chama `create_all` nem `drop_all`. A ferramenta de migração continua em aberto na questão 25. Os acréscimos de 13 e 14 de novembro de 2026 estão em `db/migracoes/` e são aplicados com `psql`, sem Alembic.
 
 ## Testes
 

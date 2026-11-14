@@ -7,13 +7,11 @@ são apagadas ao fim de cada teste.
 
 import os
 import uuid
-from pathlib import Path
 
 import psycopg
 import pytest
 from fastapi import Request
 from fastapi.testclient import TestClient
-from psycopg import sql
 from sqlalchemy import inspect
 
 from app.configuracao import Configuracao
@@ -28,7 +26,6 @@ from app.persistencia import Base, registrar_modelos
 from app.rotas.assistente import obter_assistente
 
 BANCO = "viagen_auditoria"
-RAIZ = Path(__file__).resolve().parents[1]
 PREFIXO = "fluxo119-"
 _SEGREDO = "e" * 32
 _CHAVE_MAPAS = "chave-de-teste-que-nao-sai"
@@ -36,16 +33,9 @@ _CHAVE_OPENAI = "sk-teste-que-nao-sai"
 
 
 def _garantir_banco() -> None:
-    with psycopg.connect(dbname="postgres", autocommit=True) as conexao:
-        with conexao.cursor() as cursor:
-            cursor.execute("SELECT 1 FROM pg_database WHERE datname = %s", (BANCO,))
-            if cursor.fetchone():
-                return
-        conexao.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(BANCO)))
-    esquema = (RAIZ / "db" / "esquema.sql").read_text()
-    with psycopg.connect(dbname=BANCO, autocommit=True) as conexao:
-        with psycopg.ClientCursor(conexao) as cursor:
-            cursor.execute(esquema)
+    from tests.test_auditoria_persistencia import _garantir_banco as garantir
+
+    garantir()
 
 
 def _limpar() -> None:

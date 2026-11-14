@@ -1,5 +1,6 @@
 import uuid
 from datetime import date, datetime, timezone
+from decimal import Decimal
 
 import pytest
 from pydantic import ValidationError
@@ -46,6 +47,7 @@ def test_cadastro_aceita_pedido_valido_e_opcionais():
     assert pedido.quantidade_de_viajantes == 2
     assert pedido.data_de_inicio == date(2026, 12, 1)
     assert pedido.faixa_de_orcamento == "ate_3000"
+    assert pedido.orcamento_por_pessoa is None
     assert pedido.moeda == "BRL"
     assert pedido.atracoes == "museus"
     assert pedido.observacoes is None
@@ -190,6 +192,7 @@ def test_saida_serializa_o_pedido_e_o_dono():
         "quantidade_de_viajantes",
         "data_de_inicio",
         "faixa_de_orcamento",
+        "orcamento_por_pessoa",
         "moeda",
         "atracoes",
         "observacoes",
@@ -208,6 +211,7 @@ def test_saida_serializa_o_pedido_e_o_dono():
         quantidade_de_viajantes=2,
         data_de_inicio=date(2026, 12, 1),
         faixa_de_orcamento="ate_3000",
+        orcamento_por_pessoa=None,
         moeda="BRL",
         atracoes="museus",
         observacoes=None,
@@ -226,6 +230,7 @@ def test_saida_serializa_o_pedido_e_o_dono():
         "quantidade_de_viajantes": 2,
         "data_de_inicio": "2026-12-01",
         "faixa_de_orcamento": "ate_3000",
+        "orcamento_por_pessoa": None,
         "moeda": "BRL",
         "atracoes": "museus",
         "observacoes": None,
@@ -238,3 +243,103 @@ def test_saida_serializa_o_pedido_e_o_dono():
     with pytest.raises(ValidationError) as extra:
         ViagemSaida.model_validate({**saida.para_json(), "destinos": []})
     assert _tipo(extra.value) == "extra_forbidden"
+
+
+def test_faixa_predefinida_nova_nao_recebe_valor_inventado():
+    pedido = CadastroDeViagem.model_validate(
+        _pedido(faixa_de_orcamento="R$ 2.500 a R$ 5.000 por pessoa")
+    )
+    assert pedido.faixa_de_orcamento == "de_2500_a_5000"
+    assert pedido.orcamento_por_pessoa is None
+    assert pedido.moeda == "BRL"
+
+    antiga = CadastroDeViagem.model_validate(_pedido(faixa_de_orcamento="ate_3000"))
+    assert antiga.faixa_de_orcamento == "ate_3000"
+    assert antiga.orcamento_por_pessoa is None
+
+
+def test_personalizado_grava_o_valor_por_pessoa_com_duas_casas():
+    pedido = CadastroDeViagem.model_validate(
+        _pedido(faixa_de_orcamento="personalizado", orcamento_por_pessoa="1999.9")
+    )
+    assert pedido.faixa_de_orcamento == "personalizado"
+    assert pedido.orcamento_por_pessoa == Decimal("1999.90")
+
+    inteiro = CadastroDeViagem.model_validate(
+        _pedido(faixa_de_orcamento="Personalizado", orcamento_por_pessoa=1500)
+    )
+    assert inteiro.orcamento_por_pessoa == Decimal("1500.00")
+
+    saida = ViagemSaida(
+        id=_VIAGEM,
+        id_do_usuario=_DONO,
+        local_de_partida="São Paulo",
+        id_lugar_partida=None,
+        quantidade_de_dias=4,
+        quantidade_de_viajantes=2,
+        data_de_inicio=date(2026, 12, 1),
+        faixa_de_orcamento=pedido.faixa_de_orcamento,
+        orcamento_por_pessoa=pedido.orcamento_por_pessoa,
+        moeda=pedido.moeda,
+        atracoes=None,
+        observacoes=None,
+        link_da_imagem_de_capa=None,
+        resumo_do_roteiro=None,
+        data_criacao=_INSTANTE,
+        data_atualizacao=_INSTANTE,
+    )
+    assert saida.para_json()["faixa_de_orcamento"] == "personalizado"
+    assert saida.para_json()["orcamento_por_pessoa"] == "1999.90"
+    assert saida.para_json()["moeda"] == "BRL"
+
+
+def test_rejeita_valor_invalido_zero_negativo_e_faixa_misturada():
+    with pytest.raises(ValidationError) as negativo:
+        CadastroDeViagem.model_validate(
+            _pedido(faixa_de_orcamento="personalizado", orcamento_por_pessoa="-1.00")
+        )
+    assert _tipo(negativo.value) == "greater_than"
+
+    with pytest.raises(ValidationError) as zero:
+        CadastroDeViagem.model_validate(
+            _pedido(faixa_de_orcamento="personalizado", orcamento_por_pessoa="0.00")
+        )
+    assert _tipo(zero.value) == "greater_than"
+
+    with pytest.raises(ValidationError) as casas:
+        CadastroDeViagem.model_validate(
+            _pedido(faixa_de_orcamento="personalizado", orcamento_por_pessoa="10.999")
+        )
+    assert _tipo(casas.value) == "decimal_max_places"
+
+    with pytest.raises(ValidationError) as texto:
+        CadastroDeViagem.model_validate(
+            _pedido(faixa_de_orcamento="personalizado", orcamento_por_pessoa="1.500,50")
+        )
+    assert _tipo(texto.value) == "decimal_parsing"
+
+    with pytest.raises(ValidationError) as flutuante:
+        CadastroDeViagem.model_validate(
+            _pedido(faixa_de_orcamento="personalizado", orcamento_por_pessoa=10.5)
+        )
+    assert _tipo(flutuante.value) == "decimal_type"
+
+    with pytest.raises(ValidationError) as ausente:
+        CadastroDeViagem.model_validate(_pedido(faixa_de_orcamento="personalizado"))
+    assert _tipo(ausente.value) == "missing"
+
+    with pytest.raises(ValidationError) as mistura:
+        CadastroDeViagem.model_validate(
+            _pedido(faixa_de_orcamento="ate_1000", orcamento_por_pessoa="1000.00")
+        )
+    assert _tipo(mistura.value) == "value_error"
+
+    with pytest.raises(ValidationError) as so_valor:
+        AtualizacaoDeViagem.model_validate({"orcamento_por_pessoa": "80.00"})
+    assert _tipo(so_valor.value) == "value_error"
+
+    troca = AtualizacaoDeViagem.model_validate(
+        {"faixa_de_orcamento": "personalizado", "orcamento_por_pessoa": "80.10"}
+    )
+    assert troca.campos_informados()["orcamento_por_pessoa"] == Decimal("80.10")
+    assert troca.campos_informados()["faixa_de_orcamento"] == "personalizado"

@@ -78,6 +78,7 @@ TIPOS = {
     "resumo_do_roteiro": "text",
     "data_criacao": "timestamp with time zone",
     "data_atualizacao": "timestamp with time zone",
+    "orcamento_por_pessoa": "numeric(12,2)",
 }
 
 FAIXAS = (
@@ -87,6 +88,12 @@ FAIXAS = (
     "de_5000_a_8000",
     "de_8000_a_12000",
     "acima_12000",
+    "ate_1000",
+    "de_1000_a_2500",
+    "de_2500_a_5000",
+    "de_5000_a_10000",
+    "acima_10000",
+    "personalizado",
 )
 
 
@@ -139,6 +146,7 @@ def test_mapeamento_confere_com_a_tabela_viagens():
             "viagens_dias",
             "viagens_viajantes",
             "viagens_faixa",
+            "viagens_orcamento",
         }
         assert por_nome["viagens_pkey"] == "PRIMARY KEY (id)"
         assert (
@@ -153,6 +161,7 @@ def test_mapeamento_confere_com_a_tabela_viagens():
         assert "quantidade_de_viajantes > 0" in por_nome["viagens_viajantes"]
         for codigo in FAIXAS:
             assert f"'{codigo}'" in por_nome["viagens_faixa"]
+        assert "orcamento_por_pessoa" in por_nome["viagens_orcamento"]
 
         definicoes = {linha["indexname"]: linha["indexdef"] for linha in indices}
         assert set(definicoes) == {

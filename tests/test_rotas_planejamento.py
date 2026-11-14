@@ -82,6 +82,7 @@ def _viagem(identificador: uuid.UUID = _CONTA) -> ViagemSaida:
         quantidade_de_viajantes=2,
         data_de_inicio=_DIA_INICIO,
         faixa_de_orcamento="ate_3000",
+        orcamento_por_pessoa=None,
         moeda="BRL",
         atracoes="museus",
         observacoes="sem escada",

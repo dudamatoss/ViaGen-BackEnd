@@ -38,9 +38,9 @@ Uma linha por usuário. `idioma` padrão `pt-BR`. `aparencia_da_tela` padrão `s
 
 Pedido estável de um usuário. O roteiro dia a dia não mora aqui. Mora nas versões.
 
-Obrigatórios: usuário, `local_de_partida`, `quantidade_de_dias`, `quantidade_de_viajantes`, `data_de_inicio`, `faixa_de_orcamento` e `moeda`. A moeda padrão `BRL` segue os rótulos em reais e continua pendente de confirmação.
+Obrigatórios: usuário, `local_de_partida`, `quantidade_de_dias`, `quantidade_de_viajantes`, `data_de_inicio`, `faixa_de_orcamento` e `moeda`. A moeda do pedido é `BRL`.
 
-Opcionais: `id_lugar_partida`, `atracoes`, `observacoes`, `link_da_imagem_de_capa` e `resumo_do_roteiro`.
+Opcionais: `id_lugar_partida`, `atracoes`, `observacoes`, `link_da_imagem_de_capa`, `resumo_do_roteiro` e `orcamento_por_pessoa`. Este último só é preenchido quando a faixa é `personalizado` e guarda o valor por pessoa, não o total da viagem.
 
 Apagar o usuário apaga as viagens. Apagar a viagem apaga destinos, versões, conversa e tentativas de geração.
 

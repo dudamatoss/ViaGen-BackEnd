@@ -13,7 +13,7 @@ Códigos gravados, iguais aos valores estáveis da interface quando ela os defin
 | `estilo_de_viagem` | `relaxante`, `equilibrado`, `aventureiro`, `cultural`, `luxo`, `economico` | Relaxante, Equilibrado, Aventureiro, Cultural, Luxo, Econômico |
 | `tipo_de_acomodacao` | `hotel`, `hostel`, `apartamento`, `pousada`, `resort` | Hotel, Hostel, Apartamento, Pousada, Resort |
 | `aparencia_da_tela` | `claro`, `escuro`, `sistema` | Claro, Escuro, Sistema |
-| `faixa_de_orcamento` | `nao_definido`, `ate_3000`, `de_3000_a_5000`, `de_5000_a_8000`, `de_8000_a_12000`, `acima_12000` | Ainda não defini, até 3.000, 3.000 a 5.000, 5.000 a 8.000, 8.000 a 12.000, acima de 12.000 |
+| `faixa_de_orcamento` | `nao_definido`, `ate_3000`, `de_3000_a_5000`, `de_5000_a_8000`, `de_8000_a_12000`, `acima_12000`, `ate_1000`, `de_1000_a_2500`, `de_2500_a_5000`, `de_5000_a_10000`, `acima_10000`, `personalizado` | Ainda não defini, até 3.000, 3.000 a 5.000, 5.000 a 8.000, 8.000 a 12.000, acima de 12.000, Até R$ 1.000 por pessoa, R$ 1.000 a R$ 2.500 por pessoa, R$ 2.500 a R$ 5.000 por pessoa, R$ 5.000 a R$ 10.000 por pessoa, Acima de R$ 10.000 por pessoa, Personalizado |
 
 `hostel` e `resort` permanecem assim porque são as palavras da tela.
 
@@ -95,18 +95,19 @@ O pedido feito no formulário de planejamento: de onde sai, quantos dias, quanta
 | `quantidade_de_dias` | `integer` | — | sim | — | `CHECK (quantidade_de_dias > 0)` |
 | `quantidade_de_viajantes` | `integer` | — | sim | — | `CHECK (quantidade_de_viajantes > 0)` |
 | `data_de_inicio` | `date` | — | sim | — | dia de início, sem hora |
-| `faixa_de_orcamento` | `text` | — | sim | — | `CHECK` na lista de faixas |
-| `moeda` | `char(3)` | — | sim | `BRL` | código de três letras. `BRL` é inferido dos rótulos em reais |
+| `faixa_de_orcamento` | `text` | — | sim | — | `CHECK` na lista de faixas. Os seis primeiros códigos continuam válidos nos registros antigos |
+| `moeda` | `char(3)` | — | sim | `BRL` | código de três letras. `BRL` é a moeda deste contrato |
 | `atracoes` | `text` | — | não | — | — |
 | `observacoes` | `text` | — | não | — | observações livres do formulário |
 | `link_da_imagem_de_capa` | `text` | — | não | — | imagem do cartão na lista de roteiros |
 | `resumo_do_roteiro` | `text` | — | não | — | texto curto do cartão |
 | `data_criacao` | `timestamptz` | — | sim | `now()` | momento em que o pedido foi gravado |
 | `data_atualizacao` | `timestamptz` | — | sim | `now()` | momento da última alteração do pedido |
+| `orcamento_por_pessoa` | `numeric(12, 2)` | — | não | — | valor em reais por pessoa. Obrigatório só quando `faixa_de_orcamento` é `personalizado`. Nas outras faixas fica nulo. Não é o total da viagem. A coluna foi acrescentada no fim da tabela para não reordenar as linhas já gravadas |
 
 Índice `indice_viagens_do_usuario_por_data` em `(id_do_usuario, data_criacao DESC)` para a lista. Índice `indice_lugar_de_partida` em `id_lugar_partida`.
 
-`date` foi escolhido porque o formulário pede um dia, não um instante. `char(3)` fixa a moeda. `BRL` é o código ISO, não um nome de coluna.
+`date` foi escolhido porque o formulário pede um dia, não um instante. `char(3)` fixa a moeda. `BRL` é o código ISO, não um nome de coluna. `numeric(12, 2)` guarda o valor personalizado com duas casas decimais, sem converter a faixa predefinida num número. O `CHECK` `viagens_orcamento` exige o valor quando a faixa é `personalizado` e exige nulo nas demais. Registro antigo, com uma das seis faixas originais e valor nulo, continua válido.
 
 ## `destinos`
 

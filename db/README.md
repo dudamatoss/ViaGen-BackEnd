@@ -17,6 +17,18 @@ Para desfazer esse acréscimo:
 psql -d viagen -f db/migracoes/2026-11-13-destinos-pais-cidade-permanencia-reverter.sql
 ```
 
+O orçamento por pessoa entra pelo script de 14 de novembro de 2026. Ele acrescenta `orcamento_por_pessoa`, amplia a lista de faixas e não apaga linhas. Pode ser aplicado de novo. A reversão recusa o comando se alguma linha tiver faixa nova ou valor gravado.
+
+```bash
+psql -d viagen -f db/migracoes/2026-11-14-viagens-orcamento-por-pessoa.sql
+```
+
+Para desfazer esse acréscimo, só quando não houver valor personalizado nem faixa nova:
+
+```bash
+psql -d viagen -f db/migracoes/2026-11-14-viagens-orcamento-por-pessoa-reverter.sql
+```
+
 Para aplicar de novo em um banco vazio já criado:
 
 ```bash

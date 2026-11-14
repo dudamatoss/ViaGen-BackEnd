@@ -16,7 +16,8 @@ Cada regra diz onde vive: banco, aplicação ou os dois.
 | --- | --- | --- |
 | RN-04 | Quantidade de dias e quantidade de viajantes são inteiros maiores que zero | Banco, `CHECK` |
 | RN-05 | Data de início é obrigatória | Banco, `NOT NULL` |
-| RN-06 | A faixa de orçamento pertence à lista do formulário | Banco, `CHECK` |
+| RN-06 | A faixa de orçamento pertence à lista gravada: as seis faixas antigas, as cinco faixas novas por pessoa e `personalizado` | Banco, `CHECK` |
+| RN-44 | `orcamento_por_pessoa` é o valor em reais por pessoa. É obrigatório e maior que zero quando a faixa é `personalizado`. Nas outras faixas fica nulo. Não representa o total da viagem e a aplicação não o multiplica pelos viajantes. Mais de duas casas decimais é recusado antes de gravar | Banco no `CHECK` e no `numeric(12, 2)`. Aplicação na escala, no zero, no negativo e na coerência com a faixa |
 | RN-07 | Há ao menos um destino antes de publicar versão | Aplicação |
 | RN-08 | `ordem_do_destino` é única e começa em 1 | Banco na unicidade. Aplicação no início em 1 e na sequência sem buraco |
 | RN-09 | O texto “Paris, Londres” vira várias linhas. “Washington, D.C.” pode ser partido à toa. `nome_destino` guarda o trecho aceito. A regra de separação ainda está pendente | Aplicação |
@@ -38,7 +39,7 @@ Cada regra diz onde vive: banco, aplicação ou os dois.
 | RN-19 | Horários do mesmo dia não se sobrepõem | Aplicação |
 | RN-20 | Se os dois horários existem e a atividade não cruza a meia-noite, o fim é posterior ao início. Travessia da meia-noite está pendente, então o banco não compara os horários | Aplicação |
 | RN-21 | Atrações pedidas aparecem no roteiro ou a proposta traz um aviso `mostrar_com_aviso` dizendo que não couberam | Aplicação |
-| RN-22 | Faixa `nao_definido` não ganha valor monetário apresentado como fato | Aplicação. Não há coluna de preço |
+| RN-22 | Faixa que não é `personalizado`, inclusive `nao_definido`, não ganha valor monetário inventado. O valor personalizado é só o que a pessoa informou por pessoa | Aplicação e `CHECK` `viagens_orcamento` |
 
 ## Lugar e trajeto
 

@@ -1,7 +1,7 @@
 import uuid
 from datetime import date, datetime
 
-from sqlalchemy import CHAR, CheckConstraint, Date, Integer
+from sqlalchemy import CHAR, CheckConstraint, Date, Integer, Numeric
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.dialects.postgresql import TIMESTAMP, UUID
 from sqlalchemy.schema import CreateIndex
@@ -18,6 +18,12 @@ FAIXAS = (
     "de_5000_a_8000",
     "de_8000_a_12000",
     "acima_12000",
+    "ate_1000",
+    "de_1000_a_2500",
+    "de_2500_a_5000",
+    "de_5000_a_10000",
+    "acima_10000",
+    "personalizado",
 )
 
 
@@ -52,6 +58,7 @@ def test_tabela_e_colunas_seguem_o_esquema():
         "resumo_do_roteiro",
         "data_criacao",
         "data_atualizacao",
+        "orcamento_por_pessoa",
     ]
 
 
@@ -108,6 +115,11 @@ def test_campos_obrigatorios_opcionais_e_padroes():
     assert _coluna("moeda").type.length == 3
     assert _coluna("moeda").nullable is False
     assert _padrao("moeda") == "'BRL'"
+    assert isinstance(_coluna("orcamento_por_pessoa").type, Numeric)
+    assert _coluna("orcamento_por_pessoa").type.precision == 12
+    assert _coluna("orcamento_por_pessoa").type.scale == 2
+    assert _coluna("orcamento_por_pessoa").nullable is True
+    assert _padrao("orcamento_por_pessoa") is None
     for nome in ("atracoes", "observacoes", "link_da_imagem_de_capa", "resumo_do_roteiro"):
         assert isinstance(_coluna(nome).type, Text)
         assert _coluna(nome).nullable is True
@@ -124,6 +136,9 @@ def test_checks_e_indices():
     assert checks["viagens_viajantes"] == "quantidade_de_viajantes > 0"
     for codigo in FAIXAS:
         assert f"'{codigo}'" in checks["viagens_faixa"]
+    assert "orcamento_por_pessoa IS NOT NULL" in checks["viagens_orcamento"]
+    assert "orcamento_por_pessoa IS NULL" in checks["viagens_orcamento"]
+    assert "orcamento_por_pessoa > 0" in checks["viagens_orcamento"]
 
     indices = {indice.name: indice for indice in Viagem.__table__.indexes}
     assert set(indices) == {

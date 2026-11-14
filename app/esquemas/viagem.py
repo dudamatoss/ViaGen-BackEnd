@@ -1,11 +1,16 @@
 """Contratos da viagem.
 
 O banco grava o código da faixa. O rótulo listado no dicionário entra
-neste contrato e sai como esse código. O dono chega pelo serviço.
-Destino, proposta, conversa e geração ficam fora daqui.
+neste contrato e sai como esse código. `orcamento_por_pessoa` só existe
+quando a faixa é `personalizado`: é o valor em reais por pessoa, não o
+total da viagem. O dono chega pelo serviço. Destino, proposta, conversa
+e geração ficam fora daqui.
 """
 
-from pydantic import Field, field_validator
+from decimal import Decimal
+from typing import Annotated
+
+from pydantic import AfterValidator, BeforeValidator, Field, field_validator, model_validator
 from pydantic_core import PydanticCustomError
 
 from app.esquemas.base import EsquemaAtualizacao, EsquemaCadastro, EsquemaSaida
@@ -24,7 +29,21 @@ _FAIXAS = {
     "8.000 a 12.000": "de_8000_a_12000",
     "acima_12000": "acima_12000",
     "acima de 12.000": "acima_12000",
+    "ate_1000": "ate_1000",
+    "Até R$ 1.000 por pessoa": "ate_1000",
+    "de_1000_a_2500": "de_1000_a_2500",
+    "R$ 1.000 a R$ 2.500 por pessoa": "de_1000_a_2500",
+    "de_2500_a_5000": "de_2500_a_5000",
+    "R$ 2.500 a R$ 5.000 por pessoa": "de_2500_a_5000",
+    "de_5000_a_10000": "de_5000_a_10000",
+    "R$ 5.000 a R$ 10.000 por pessoa": "de_5000_a_10000",
+    "acima_10000": "acima_10000",
+    "Acima de R$ 10.000 por pessoa": "acima_10000",
+    "personalizado": "personalizado",
+    "Personalizado": "personalizado",
 }
+CODIGOS_DE_FAIXA = frozenset(_FAIXAS.values())
+_PERSONALIZADO = "personalizado"
 
 
 def _recusar_nulo(valor: object, codigo: str) -> object:
@@ -52,6 +71,59 @@ def _moeda(valor: object) -> object:
     raise PydanticCustomError("literal_error", "valor não permitido")
 
 
+def _preparar_valor(valor: object) -> object:
+    if valor is None:
+        return None
+    if isinstance(valor, str):
+        return valor.strip()
+    if isinstance(valor, bool) or not isinstance(valor, (int, Decimal)):
+        raise PydanticCustomError("decimal_type", "tipo inválido")
+    return valor
+
+
+def _canonizar_valor(valor: Decimal | None) -> Decimal | None:
+    if valor is None:
+        return None
+    if not valor.is_finite():
+        raise PydanticCustomError("decimal_type", "tipo inválido")
+    expoente = valor.as_tuple().exponent
+    if not isinstance(expoente, int) or expoente < -2:
+        raise PydanticCustomError("decimal_max_places", "valor fora do limite")
+    canonico = valor.quantize(Decimal("0.01"))
+    if len(canonico.as_tuple().digits) > 12:
+        raise PydanticCustomError("decimal_max_digits", "valor fora do limite")
+    return canonico
+
+
+OrcamentoPorPessoa = Annotated[
+    Decimal | None,
+    BeforeValidator(_preparar_valor),
+    AfterValidator(_canonizar_valor),
+    Field(
+        gt=0,
+        max_digits=12,
+        decimal_places=2,
+        description=(
+            "Valor em reais por pessoa, em numeric(12, 2). "
+            "Obrigatório quando a faixa é personalizado. "
+            "Nas outras faixas fica nulo. Não é o total da viagem. "
+            "No JSON, chega e sai como texto."
+        ),
+        examples=["1500.50"],
+    ),
+]
+
+
+def _conferir_orcamento(faixa: str | None, valor: Decimal | None, faixa_informada: bool) -> None:
+    if not faixa_informada:
+        return
+    personalizado = faixa == _PERSONALIZADO
+    if personalizado and valor is None:
+        raise PydanticCustomError("missing", "campo obrigatório")
+    if not personalizado and valor is not None:
+        raise PydanticCustomError("value_error", "valor inválido")
+
+
 class CadastroDeViagem(EsquemaCadastro):
     """Viagem que a pessoa abre. O dono vem do serviço, não deste corpo."""
 
@@ -74,9 +146,13 @@ class CadastroDeViagem(EsquemaCadastro):
     )
     data_de_inicio: Dia = Field(description="Dia de início, sem hora.")
     faixa_de_orcamento: str = Field(
-        description="Faixa gravada. Aceita o código do CHECK ou o rótulo do dicionário.",
+        description=(
+            "Faixa gravada. Aceita o código do CHECK ou o rótulo do dicionário. "
+            "personalizado exige orcamento_por_pessoa."
+        ),
         examples=["ate_3000"],
     )
+    orcamento_por_pessoa: OrcamentoPorPessoa = None
     moeda: str = Field(
         default="BRL",
         min_length=3,
@@ -115,6 +191,11 @@ class CadastroDeViagem(EsquemaCadastro):
     def _restringir_moeda(cls, valor: object) -> object:
         return _moeda(valor)
 
+    @model_validator(mode="after")
+    def _orcamento_coerente(self) -> "CadastroDeViagem":
+        _conferir_orcamento(self.faixa_de_orcamento, self.orcamento_por_pessoa, True)
+        return self
+
 
 class AtualizacaoDeViagem(EsquemaAtualizacao):
     """Pedido editável. Campo ausente conserva; nulo só entra se a coluna aceita."""
@@ -145,9 +226,13 @@ class AtualizacaoDeViagem(EsquemaAtualizacao):
     )
     faixa_de_orcamento: str | None = Field(
         default=None,
-        description="Faixa gravada. Nulo não substitui a gravada.",
+        description=(
+            "Faixa gravada. Nulo não substitui a gravada. "
+            "personalizado, no mesmo pedido, exige orcamento_por_pessoa."
+        ),
         examples=["ate_3000"],
     )
+    orcamento_por_pessoa: OrcamentoPorPessoa = None
     moeda: str = Field(
         default="BRL",
         min_length=3,
@@ -199,6 +284,15 @@ class AtualizacaoDeViagem(EsquemaAtualizacao):
     def _moeda_informada(cls, valor: object) -> object:
         return _moeda(valor)
 
+    @model_validator(mode="after")
+    def _orcamento_coerente(self) -> "AtualizacaoDeViagem":
+        faixa_informada = "faixa_de_orcamento" in self.model_fields_set
+        valor_informado = "orcamento_por_pessoa" in self.model_fields_set
+        if valor_informado and not faixa_informada:
+            raise PydanticCustomError("value_error", "valor inválido")
+        _conferir_orcamento(self.faixa_de_orcamento, self.orcamento_por_pessoa, faixa_informada)
+        return self
+
 
 class ViagemSaida(EsquemaSaida):
     """Pedido devolvido. Sem destino, proposta, conversa nem geração."""
@@ -211,6 +305,10 @@ class ViagemSaida(EsquemaSaida):
     quantidade_de_viajantes: int
     data_de_inicio: Dia
     faixa_de_orcamento: str
+    orcamento_por_pessoa: Decimal | None = Field(
+        description="Valor em reais por pessoa. Nulo quando a faixa não é personalizado.",
+        examples=["1500.50"],
+    )
     moeda: str
     atracoes: str | None
     observacoes: str | None

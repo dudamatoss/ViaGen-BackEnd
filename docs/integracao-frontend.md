@@ -264,12 +264,21 @@ A tela permanece em camelCase. O JSON permanece o publicado, em snake_case e em 
 | `quantidadeViajantes` | `quantidade_de_viajantes` |
 | `dataInicioViagem` | `data_de_inicio` |
 | `orcamentoEstimadoViagem` | `faixa_de_orcamento` |
+| `valorOrcamentoPersonalizado` | `orcamento_por_pessoa`, só quando a faixa enviada é `personalizado` |
 | `atracoesTuristicasPreferidas` | `atracoes` |
 | `observacoesPlanejamentoViagem` | `observacoes` |
 | `papel` | `quem_escreveu` |
 | `conteudo` | `texto_da_mensagem` no histórico; `texto` no turno |
 
-A faixa de orçamento já usa os mesmos códigos nos dois lados: `nao_definido`, `ate_3000`, `de_3000_a_5000`, `de_5000_a_8000`, `de_8000_a_12000`, `acima_12000`. A moeda da viagem é `BRL`.
+A faixa antiga usa os códigos `nao_definido`, `ate_3000`, `de_3000_a_5000`, `de_5000_a_8000`, `de_8000_a_12000` e `acima_12000`. A tela nova também envia `ate_1000`, `de_1000_a_2500`, `de_2500_a_5000`, `de_5000_a_10000`, `acima_10000` e `personalizado`. A moeda da viagem é `BRL`.
+
+O valor personalizado ainda não sai do frontend. `valorOrcamentoPersonalizado` fica no formulário como dígitos de centavos e `cadastrarPlanejamentoViagem` bloqueia a gravação com a mensagem de opção ainda não gravável. A API, desde 14 de novembro de 2026, já aceita o valor. A adequação da tela, que não entra nesta etapa do backend, é:
+
+1. Tratar `ate_1000`, `de_1000_a_2500`, `de_2500_a_5000`, `de_5000_a_10000` e `acima_10000` como faixas graváveis. Não enviar `orcamento_por_pessoa` nesses casos.
+2. Quando a opção for `personalizado` e os centavos forem válidos, enviar `faixa_de_orcamento: "personalizado"` e `orcamento_por_pessoa` como texto decimal em reais, com ponto e duas casas. Os dígitos de centavos são divididos por 100: `"150050"` vira `"1500.50"`. Não enviar o inteiro de centavos nem um número JSON com ponto flutuante.
+3. Não multiplicar esse valor por `quantidadeViajantes`. Ele é por pessoa.
+4. Na leitura, aceitar `orcamento_por_pessoa` como texto ou `null`. Se `faixa_de_orcamento` for `personalizado`, mostrar esse valor. Se for um código antigo, continuar usando `ROTULOS_FAIXAS_ORCAMENTO_GRAVADAS`.
+5. Retirar o bloqueio `orcamentoAindaNaoGravavel` dessas opções. Zero, negativo e texto inválido continuam rejeitados, agora também pela API com `422`.
 
 Estilo e acomodação aceitam o rótulo da tela (`Equilibrado`, `Hotel`, `Econômico`) e devolvem o código (`equilibrado`, `hotel`, `economico`). Idioma aceita só `pt-BR`. Aparência aceita `claro`, `escuro` e `sistema`, que a tela já envia. A resposta de preferência e de configuração traz o código. A tela, ao reabrir, traduz o código para o rótulo.
 
