@@ -11,6 +11,7 @@ TAMANHO_MINIMO_DO_SEGREDO_JWT = 32
 PRAZO_PADRAO_OPENAI = 30.0
 PRAZO_MINIMO_OPENAI = 1.0
 PRAZO_MAXIMO_OPENAI = 600.0
+PRAZO_MINIMO_DA_GERACAO = 180.0
 PRAZO_PADRAO_MAPAS = 10.0
 PRAZO_MINIMO_MAPAS = 1.0
 PRAZO_MAXIMO_MAPAS = 60.0
@@ -107,6 +108,21 @@ class Configuracao(BaseSettings):
 
 def carregar_configuracao() -> Configuracao:
     return Configuracao()
+
+
+def prazo_da_geracao(configuracao: Configuracao) -> float:
+    """Prazo da geração de roteiro.
+
+    O padrão de 30 segundos vale para a verificação curta e para o assistente.
+    O candidato de vários dias, no modelo configurado, passa desse prazo antes
+    de devolver o objeto. A geração usa o maior entre o prazo configurado e
+    180 segundos, sem ultrapassar o teto de 600.
+    """
+
+    return min(
+        PRAZO_MAXIMO_OPENAI,
+        max(float(configuracao.openai_timeout), PRAZO_MINIMO_DA_GERACAO),
+    )
 
 
 def _origens_cors(valor: object) -> list[str]:

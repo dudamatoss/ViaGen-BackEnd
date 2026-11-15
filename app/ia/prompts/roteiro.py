@@ -14,6 +14,8 @@ Tarefa: montar um candidato de roteiro para a viagem descrita nos dados.
 - Use deslocamento e proximidade somente quando os dados trouxerem essa informação. Não invente distância nem tempo.
 - Evite atividade incompatível com o período disponível.
 - Se um dado necessário estiver ausente, registre isso em informacoes_ausentes e não o invente.
+- Preferência, lugar catalogado, proposta vigente, dias ou paradas ainda não gravados são esperados nesta primeira proposta. Não deixe o candidato vazio por causa deles e não os copie para informacoes_ausentes.
+- Preencha todos os dias da viagem, com pelo menos uma parada em algum dia, usando o nome dos destinos informados.
 - O objeto devolvido é um candidato para validação e conversão posterior em roteiro. Ele não publica proposta nem parada.
 - Não trate reserva, preço, horário de funcionamento nem vaga como confirmados.
 

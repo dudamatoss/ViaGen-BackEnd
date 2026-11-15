@@ -258,7 +258,7 @@ O contrato está em `app/esquemas/geracao_roteiro.py`. A rota não usa `dependen
 
 ### Solicitação ao modelo
 
-`OPENAI_MODEL` escolhe o modelo. Vazio recusa a chamada com `modelo_ausente`. `OPENAI_API_KEY` vazia recusa com `chave_ausente`. O prazo é `OPENAI_TIMEOUT`, de 1 a 600 segundos, padrão 30, aplicado no cliente. A chamada é `responses.parse`, com `text_format` `SaidaDeGeracao`, `store` falso e `max_output_tokens` 8192. Esse 8192 é teto técnico para perceber truncamento. Não é teto de custo. Não há `temperature` nem esforço de raciocínio. `custo_dolar` fica nulo.
+`OPENAI_MODEL` escolhe o modelo. Vazio recusa a chamada com `modelo_ausente`. `OPENAI_API_KEY` vazia recusa com `chave_ausente`. `OPENAI_TIMEOUT` continua o prazo do cliente, de 1 a 600 segundos, padrão 30, usado pela verificação curta e pelo assistente. A geração de roteiro pede `responses.parse` com o prazo da própria chamada: o maior valor entre `OPENAI_TIMEOUT` e 180 segundos, limitado a 600. Uma viagem de vários dias em `gpt-5-nano` ultrapassa 30 segundos antes de devolver o objeto. A chamada usa `text_format` `SaidaDeGeracao`, `store` falso e `max_output_tokens` 24576. O teto anterior de 8192 fazia o modelo de raciocínio devolver a resposta incompleta, sem objeto gravável. 24576 continua teto técnico para perceber truncamento. Não é teto de custo. Não há `temperature` nem esforço de raciocínio. `custo_dolar` fica nulo. `chamadas_ia.data_inicio` marca o começo da espera e `data_fim` o retorno.
 
 ### Resposta
 
@@ -274,7 +274,7 @@ A resposta do modelo é entrada não confiável. A forma recusa JSON incompleto,
 
 | Código | Quando |
 | --- | --- |
-| `resposta_incompleta` | Há `informacoes_ausentes`, não há dia, ou nenhuma parada |
+| `resposta_incompleta` | Não há dia, ou nenhuma parada. Uma lista de `informacoes_ausentes` acompanha o rascunho nos avisos da resposta e não descarta um candidato completo |
 | `dias_divergentes` | A quantidade ou os números dos dias não são 1..N da viagem |
 | `datas_divergentes` | Início, término ou a data de um dia fogem do período |
 | `viajantes_divergentes` | A quantidade difere da viagem |

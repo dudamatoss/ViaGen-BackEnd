@@ -409,8 +409,17 @@ def _saida_raiz(**raiz) -> SaidaDeGeracao:
     return saida.model_copy(update=raiz)
 
 
-def test_ausencia_declarada_bloqueia(monkeypatch):
-    _recusar(monkeypatch, _saida_raiz(informacoes_ausentes=["datas"]), "resposta_incompleta")
+def test_ausencia_declarada_acompanha_o_rascunho_completo(monkeypatch):
+    memoria = _Memoria()
+    _pedidos, _chamadas, _pedir = _ligar(monkeypatch, memoria)
+
+    async def pedir(_configuracao, *, instrucoes, entrada):
+        return _uso(_saida_raiz(informacoes_ausentes=["datas"]))
+
+    resultado = _gerar(_servico(memoria, pedir))
+    assert resultado.geracao.status_geracao == "concluida"
+    assert resultado.proposta is not None
+    assert "datas" in resultado.avisos
 
 
 def test_dia_sem_parada_bloqueia(monkeypatch):
@@ -674,7 +683,7 @@ def test_cliente_pede_schema_sem_guardar_e_separa_instrucoes(_cliente_de_geracao
     assert chamada["store"] is False
     assert chamada["text_format"] is SaidaDeGeracao
     assert chamada["max_output_tokens"] == LIMITE_DE_SAIDA_DA_GERACAO
-    assert "timeout" not in chamada
+    assert chamada["timeout"] == 180.0
     assert uso.texto_enviado == 11
     assert uso.texto_reusado == 2
     assert uso.texto_resposta == 7

@@ -1,6 +1,7 @@
 """Geração de um rascunho de roteiro. A espera externa fica fora da sessão."""
 
 import logging
+import time
 import uuid
 from datetime import datetime, timezone
 
@@ -88,6 +89,8 @@ class GeracaoDeRoteiroServico:
         if geracao_id is None or contexto is None:
             raise RecursoNaoEncontrado()
         pedido = montar_geracao(contexto)
+        inicio = _agora()
+        relogio = time.perf_counter()
         try:
             uso = await self._solicitar(
                 self._configuracao,
@@ -95,7 +98,11 @@ class GeracaoDeRoteiroServico:
                 entrada=_entrada(pedido),
             )
         except ErroDaOpenAI as erro:
-            return await self._encerrar_provedor(id_da_viagem, geracao_id, erro)
+            _registro.warning(
+                "chamada de geracao segundos=%.1f",
+                time.perf_counter() - relogio,
+            )
+            return await self._encerrar_provedor(id_da_viagem, geracao_id, erro, inicio)
         except RespostaEstruturadaInvalida:
             return await self._encerrar(
                 id_da_viagem,
@@ -105,11 +112,18 @@ class GeracaoDeRoteiroServico:
                 "recusada",
                 None,
                 "resposta_invalida",
+                inicio,
             )
         try:
             validar_candidato(contexto, uso.saida)
         except CandidatoRejeitado as erro:
-            _registro.warning("candidato recusado codigo=%s", erro.codigo)
+            _registro.warning(
+                "candidato recusado codigo=%s dias=%s paradas=%s ausencias=%s",
+                erro.codigo,
+                len(uso.saida.candidato.dias),
+                sum(len(dia.paradas) for dia in uso.saida.candidato.dias),
+                len(uso.saida.informacoes_ausentes),
+            )
             return await self._encerrar(
                 id_da_viagem,
                 geracao_id,
@@ -118,9 +132,21 @@ class GeracaoDeRoteiroServico:
                 "recusada",
                 uso,
                 erro.codigo,
+                inicio,
             )
+        _registro.info(
+            "chamada de geracao segundos=%.1f",
+            time.perf_counter() - relogio,
+        )
         try:
-            return await self._gravar(id_do_solicitante, id_da_viagem, geracao_id, contexto, uso)
+            return await self._gravar(
+                id_do_solicitante,
+                id_da_viagem,
+                geracao_id,
+                contexto,
+                uso,
+                inicio,
+            )
         except RecursoNaoEncontrado:
             await self._encerrar(
                 id_da_viagem,
@@ -130,6 +156,7 @@ class GeracaoDeRoteiroServico:
                 "falhou",
                 uso,
                 "viagem_indisponivel",
+                inicio,
             )
             raise
         except (IntegrityError, OperationalError):
@@ -142,6 +169,7 @@ class GeracaoDeRoteiroServico:
                 "concluida",
                 uso,
                 None,
+                inicio,
             )
 
     async def _abrir(
@@ -171,6 +199,7 @@ class GeracaoDeRoteiroServico:
         id_da_geracao: uuid.UUID,
         contexto: ContextoDaViagem,
         uso: UsoDaGeracao,
+        inicio: datetime,
     ) -> GeracaoDeRoteiroSaida:
         async with self._fabrica() as sessao:
             if not await ViagemRepository(sessao).pertence_ao_usuario(
@@ -200,7 +229,7 @@ class GeracaoDeRoteiroServico:
             )
             await propostas.adicionar(proposta)
             dias, paradas = await _dias_e_paradas(sessao, proposta, contexto, uso.saida)
-            chamada = _chamada(geracao.id, "concluida", None, uso)
+            chamada = _chamada(geracao.id, "concluida", None, uso, inicio)
             await ChamadaIARepository(sessao).adicionar(chamada)
             geracao.status_geracao = "concluida"
             geracao.id_proposta_gerada = proposta.id
@@ -210,6 +239,7 @@ class GeracaoDeRoteiroServico:
             await sessao.commit()
             avisos = list(uso.saida.avisos)
             avisos.extend(aviso.mensagem for aviso in uso.saida.candidato.avisos)
+            avisos.extend(uso.saida.informacoes_ausentes)
             return _resultado(
                 geracao,
                 chamada,
@@ -224,6 +254,7 @@ class GeracaoDeRoteiroServico:
         id_da_viagem: uuid.UUID,
         id_da_geracao: uuid.UUID,
         erro: ErroDaOpenAI,
+        inicio: datetime,
     ) -> GeracaoDeRoteiroSaida:
         codigo = _CODIGOS.get(type(erro), "resposta_inesperada")
         resultado = "recusada" if isinstance(
@@ -239,6 +270,7 @@ class GeracaoDeRoteiroServico:
             resultado,
             erro,
             codigo,
+            inicio,
         )
 
     async def _encerrar(
@@ -250,6 +282,7 @@ class GeracaoDeRoteiroServico:
         resultado: str,
         origem: UsoDaGeracao | ErroDaOpenAI | None,
         codigo_da_chamada: str | None,
+        inicio: datetime,
     ) -> GeracaoDeRoteiroSaida:
         async with self._fabrica() as sessao:
             geracao = await GeracaoRepository(sessao).buscar_da_viagem(
@@ -263,7 +296,7 @@ class GeracaoDeRoteiroServico:
             geracao.id_proposta_gerada = None
             geracao.data_fim = _agora()
             await GeracaoRepository(sessao).atualizar(geracao)
-            chamada = _chamada(geracao.id, resultado, codigo_da_chamada, origem)
+            chamada = _chamada(geracao.id, resultado, codigo_da_chamada, origem, inicio)
             await ChamadaIARepository(sessao).adicionar(chamada)
             await sessao.commit()
             return _resultado(geracao, chamada, None, [])
@@ -295,10 +328,10 @@ def _chamada(
     resultado: str,
     codigo: str | None,
     origem: UsoDaGeracao | ErroDaOpenAI | None,
+    inicio: datetime,
 ) -> ChamadaIA:
     modelo = _modelo(origem)
     enviado, reusado, recebido = _contagens(origem)
-    agora = _agora()
     return ChamadaIA(
         id_geracao=id_da_geracao,
         ordem_da_chamada=1,
@@ -313,8 +346,8 @@ def _chamada(
         texto_resposta=recebido,
         custo_dolar=None,
         codigo_erro=codigo,
-        data_inicio=agora,
-        data_fim=agora,
+        data_inicio=inicio,
+        data_fim=_agora(),
     )
 
 

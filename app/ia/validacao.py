@@ -18,11 +18,9 @@ class CandidatoRejeitado(Exception):
 def validar_candidato(contexto: ContextoDaViagem, saida: SaidaDeGeracao) -> None:
     """Confere fidelidade ao pedido. Não altera o candidato e não publica."""
 
-    if saida.informacoes_ausentes or not saida.candidato.dias:
-        raise CandidatoRejeitado("resposta_incompleta")
     candidato = saida.candidato
     viagem = contexto.viagem
-    if not any(dia.paradas for dia in candidato.dias):
+    if not candidato.dias or not any(dia.paradas for dia in candidato.dias):
         raise CandidatoRejeitado("resposta_incompleta")
     if (
         candidato.quantidade_de_dias != viagem.quantidade_de_dias

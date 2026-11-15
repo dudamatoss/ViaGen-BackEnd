@@ -15,7 +15,7 @@ from openai import (
     RateLimitError,
 )
 
-from app.configuracao import Configuracao
+from app.configuracao import Configuracao, prazo_da_geracao
 from app.ia.erros import (
     ChaveDaOpenAIAusente,
     CredenciaisDaOpenAIInvalidas,
@@ -40,7 +40,7 @@ from app.ia.prompts.saida import (
 _registro = logging.getLogger("viagen.ia")
 _ENTRADA_DE_VERIFICACAO = "Responda apenas ok."
 _LIMITE_DE_SAIDA = 16
-LIMITE_DE_SAIDA_DA_GERACAO = 8192
+LIMITE_DE_SAIDA_DA_GERACAO = 24576
 LIMITE_DE_SAIDA_DO_ASSISTENTE = 2048
 LIMITE_DE_SAIDA_DA_ALTERACAO = 8192
 
@@ -171,6 +171,7 @@ async def solicitar_geracao(
         formato=SaidaDeGeracao,
         ler=ler_resposta_de_geracao,
         limite=LIMITE_DE_SAIDA_DA_GERACAO,
+        prazo=prazo_da_geracao(configuracao),
     )
     return UsoDaGeracao(
         modelo=modelo,
@@ -261,6 +262,7 @@ async def _pedir(
     formato: type[SaidaDeGeracao] | type[SaidaDoAssistente] | type[SaidaDeAlteracao],
     ler,
     limite: int,
+    prazo: float | None = None,
 ):
     if not configuracao.openai_api_key:
         raise ChaveDaOpenAIAusente()
@@ -268,20 +270,30 @@ async def _pedir(
         raise ModeloDaOpenAIAusente()
     cliente = obter_cliente(configuracao)
     try:
-        resposta = await cliente.responses.parse(
-            model=configuracao.openai_model,
-            instructions=instrucoes,
-            input=entrada,
-            text_format=formato,
-            store=False,
-            max_output_tokens=limite,
-        )
+        pedido: dict[str, object] = {
+            "model": configuracao.openai_model,
+            "instructions": instrucoes,
+            "input": entrada,
+            "text_format": formato,
+            "store": False,
+            "max_output_tokens": limite,
+        }
+        if prazo is not None:
+            pedido["timeout"] = prazo
+        resposta = await cliente.responses.parse(**pedido)
     except ErroDaOpenAI:
         raise
     except Exception as erro:
         raise _classificar(erro) from None
     uso = _uso(resposta)
     if getattr(resposta, "status", None) not in (None, "completed"):
+        detalhes = getattr(getattr(resposta, "incomplete_details", None), "reason", None)
+        _registro.warning(
+            "resposta incompleta status=%s motivo=%s tokens_saida=%s",
+            getattr(resposta, "status", None),
+            detalhes,
+            uso[3],
+        )
         incompleta = RespostaDaOpenAIIncompleta()
         incompleta.modelo = uso[0]
         incompleta.texto_enviado = uso[1]
