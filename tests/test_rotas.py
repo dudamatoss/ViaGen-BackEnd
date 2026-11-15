@@ -11,6 +11,7 @@ from app.main import criar_aplicacao
 from app.persistencia import obter_sessao
 from app.rotas import roteadores, saude
 from app.rotas.assistente import roteador as roteador_do_assistente
+from app.rotas.confirmacao import roteador as roteador_da_confirmacao
 from app.rotas.conta import roteador as roteador_da_conta
 from app.rotas.dependencias import Pagina, paginacao
 from app.rotas.localidade import roteador as roteador_da_localidade
@@ -52,6 +53,7 @@ def test_registro_reune_saude_e_os_dominios():
         roteador_do_lugar,
         roteador_da_localidade,
         roteador_do_assistente,
+        roteador_da_confirmacao,
     )
     assert saude is not None
     assert [rota.path for rota in roteador_de_saude.routes] == ["/health"]
@@ -263,6 +265,9 @@ def test_aplicacao_publica_saude_cadastro_e_documentacao_local():
         "/viagens/{id_da_viagem}/conversa/{id_da_conversa}/mensagens",
         "/viagens/{id_da_viagem}/conversa/{id_da_conversa}/mensagens/{id_da_mensagem}",
         "/viagens/{id_da_viagem}/assistente",
+        "/viagens/{id_da_viagem}/confirmacoes",
+        "/viagens/{id_da_viagem}/confirmacoes/{id_da_confirmacao}/execucao",
+        "/viagens/{id_da_viagem}/confirmacoes/{id_da_confirmacao}/cancelamento",
         "/viagens/{id_da_viagem}/geracoes",
         "/viagens/{id_da_viagem}/geracoes/roteiro",
         "/viagens/{id_da_viagem}/geracoes/{id_da_geracao}",

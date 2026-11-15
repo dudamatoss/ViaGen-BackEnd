@@ -106,6 +106,13 @@ class Conflito(Exception):
         super().__init__(mensagem)
 
 
+class ExecucaoRecusada(Exception):
+    """A confirmação não pode alterar o roteiro. A mensagem é fixa e segura."""
+
+    def __init__(self, mensagem: str) -> None:
+        super().__init__(mensagem)
+
+
 class NaoAutenticado(Exception):
     """O token não identifica a conta. A resposta não leva o token nem a senha."""
 
@@ -194,6 +201,10 @@ async def tratar_conflito(_pedido: Request, _erro: Exception) -> JSONResponse:
     return resposta_erro(409, "conflito", MENSAGEM_CONFLITO)
 
 
+async def tratar_execucao_recusada(_pedido: Request, erro: Exception) -> JSONResponse:
+    return resposta_erro(409, "execucao_recusada", str(erro))
+
+
 async def tratar_nao_autenticado(_pedido: Request, _erro: Exception) -> JSONResponse:
     resposta = resposta_erro(401, "nao_autenticado", MENSAGEM_NAO_AUTENTICADO)
     resposta.headers["WWW-Authenticate"] = "Bearer"
@@ -243,6 +254,7 @@ def registrar_tratadores(aplicacao: FastAPI) -> None:
     aplicacao.add_exception_handler(CoordenadasAusentes, tratar_coordenadas_ausentes)
     aplicacao.add_exception_handler(CalculoDeRotaRecusado, tratar_calculo_recusado)
     aplicacao.add_exception_handler(Conflito, tratar_conflito)
+    aplicacao.add_exception_handler(ExecucaoRecusada, tratar_execucao_recusada)
     aplicacao.add_exception_handler(NaoAutenticado, tratar_nao_autenticado)
     aplicacao.add_exception_handler(CredenciaisInvalidas, tratar_credenciais_invalidas)
     aplicacao.add_exception_handler(ConexaoIndisponivel, tratar_dependencia)

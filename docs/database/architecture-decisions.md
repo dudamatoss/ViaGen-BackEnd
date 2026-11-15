@@ -70,6 +70,10 @@ A seleção de pontos turísticos ganha a tabela `pontos_destino`, filha de `des
 
 A questão 25 continua aberta. A mudança entra por script SQL em `db/migracoes/`, sem instalar ferramenta de migração. Esta decisão não autoriza ler esses campos na geração nem executar alteração do assistente.
 
+### DB-16. Confirmação de uso único da alteração do assistente
+
+Autorizada em 15 de novembro de 2026. A tabela `confirmacoes` guarda uma linha por plano validado que o backend sabe executar. O cliente devolve só o `id`. A operação fica em colunas, sem JSON. Não há prazo: a linha permanece `pendente` até ser executada ou cancelada, e a execução recusa se o resumo `estado` do roteiro não confere mais. Confirmar aplica a operação e marca `executada` no mesmo `commit`. Cancelar marca `cancelada` e não muda parada. Falha de escrita desfaz o roteiro e deixa a linha `pendente`. `adaptar_preferencias` não ganha linha. Dia e parada citados na operação não são chave estrangeira: se sumirem, a execução recusa. A questão 25 continua aberta. A mudança entra por `db/migracoes/2026-11-15-confirmacoes-de-alteracao.sql`.
+
 ## Rejeitadas para esta proposta
 
 - Tabela de favoritos.
@@ -90,6 +94,6 @@ A questão 25 continua aberta. A mudança entra por script SQL em `db/migracoes/
 6. Qual meio de transporte padrão gravar em `transporte`?
 7. Logs de custo sobrevivem anonimizados à exclusão da conta? Hoje a cascata os apaga junto com o pedido.
 8. O PDF `Proposta_PDS_Eduarda (3).pdf` pode conter requisitos que este modelo não viu.
-9. A execução de uma alteração do assistente precisa de uma linha de confirmação de uso único? Em 4 de novembro de 2026 a etapa 113 parou porque as 16 tabelas não guardam o plano aprovado, o estado do roteiro nem a passagem de pendente para executada. A descrição está em [ai/13-arquitetura-de-integracao.md](../ai/13-arquitetura-de-integracao.md). Não há tabela nova enquanto esta pendência não for decidida.
+9. A execução de uma alteração do assistente precisa de uma linha de confirmação de uso único? Respondida em 15 de novembro de 2026, em DB-16: sim. A tabela é `confirmacoes`. Não há prazo de expiração.
 
 O esquema em `db/esquema.sql` executa este desenho, inclusive as premissas das pendências. Uma resposta diferente a uma pendência exige decisão nova antes de alterar tabelas.

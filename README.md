@@ -11,8 +11,8 @@ O estado abaixo descreve o backend em 6 de novembro de 2026. A ligação com o f
 | Conta, login e JWT | Concluída para o token de acesso. Não há renovação nem exclusão da conta |
 | Viagem, destino, proposta, dia, parada, lugar e trajeto | Concluída nas rotas publicadas |
 | Places, Routes e proposta de ordem de um dia | Concluída como leitura. A ordem sugerida não é gravada |
-| Assistente e geração de rascunho | Parcial. A alteração interpretada não é executada. A geração não consulta o Google |
-| Publicação do roteiro e otimização automática | Pendente. D4, D14 e as questões 16 e 30 continuam sem aprovação |
+| Assistente e geração de rascunho | Parcial. A alteração executável espera confirmação e então grava. A geração não consulta o Google |
+| Publicação do roteiro e otimização automática | Pendente. D4, D14 e a questão 16 continuam sem aprovação |
 | Migração e implantação | Pendente. O esquema entra por `db/esquema.sql`. Não há Docker |
 
 ## Tecnologias
@@ -27,7 +27,7 @@ Python 3.12, FastAPI, Uvicorn, SQLAlchemy assíncrono, PostgreSQL com psycopg 3,
 | `app/esquemas/` | Contratos de entrada e saída |
 | `app/servicos/` | Regras e transação |
 | `app/repositorios/` | Acesso a uma tabela |
-| `app/modelos/` | Mapeamento das 16 tabelas |
+| `app/modelos/` | Mapeamento das 18 tabelas |
 | `app/ia/` | Contexto, prompts, assistente, alteração e geração |
 | `app/mapas/` | Places, Routes e a matriz de ordem |
 | `db/esquema.sql` | Esquema físico |

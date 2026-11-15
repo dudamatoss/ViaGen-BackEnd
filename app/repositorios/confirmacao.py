@@ -1,0 +1,54 @@
+"""Acesso à tabela `confirmacoes`. Não abre sessão e não grava a transação."""
+
+import uuid
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.modelos.confirmacao import Confirmacao
+
+
+class ConfirmacaoRepository:
+    """Consultas e gravações pendentes de `Confirmacao`.
+
+    A sessão chega pronta. Os métodos não chamam `commit` nem `rollback`.
+    `bloquear` trava a linha para a execução não acontecer duas vezes.
+    """
+
+    def __init__(self, sessao: AsyncSession) -> None:
+        self._sessao = sessao
+
+    async def adicionar(self, confirmacao: Confirmacao) -> Confirmacao:
+        self._sessao.add(confirmacao)
+        await self._sessao.flush()
+        return confirmacao
+
+    async def atualizar(self, confirmacao: Confirmacao) -> Confirmacao:
+        await self._sessao.flush()
+        return confirmacao
+
+    async def bloquear(self, identificador: uuid.UUID) -> Confirmacao | None:
+        consulta = (
+            select(Confirmacao)
+            .where(Confirmacao.id == identificador)
+            .with_for_update()
+        )
+        resultado = await self._sessao.execute(consulta)
+        return resultado.scalar_one_or_none()
+
+    async def listar_pendentes(
+        self,
+        id_da_viagem: uuid.UUID,
+        id_do_usuario: uuid.UUID,
+    ) -> list[Confirmacao]:
+        consulta = (
+            select(Confirmacao)
+            .where(
+                Confirmacao.id_da_viagem == id_da_viagem,
+                Confirmacao.id_do_usuario == id_do_usuario,
+                Confirmacao.situacao == "pendente",
+            )
+            .order_by(Confirmacao.data_criacao, Confirmacao.id)
+        )
+        resultado = await self._sessao.execute(consulta)
+        return list(resultado.scalars().all())

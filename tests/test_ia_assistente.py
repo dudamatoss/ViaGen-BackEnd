@@ -780,7 +780,8 @@ def test_alteracao_validada_nao_grava_roteiro(monkeypatch):
     assert resultado.plano is not None
     assert resultado.plano.situacao == "validada"
     assert resultado.plano.executada is False
-    assert resultado.plano.pode_executar is False
+    assert resultado.plano.pode_executar is True
+    assert resultado.plano.id_da_confirmacao is not None
     assert resultado.plano.exige_confirmacao is True
     assert resultado.plano.operacoes[0].tipo == "adicionar_parada"
     assert resultado.mensagem_do_assistente is not None

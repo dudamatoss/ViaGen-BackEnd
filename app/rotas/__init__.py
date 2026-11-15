@@ -16,6 +16,7 @@ exige o token e não tem dono. Não há prefixo `/v1`.
 from fastapi import FastAPI
 
 from app.rotas.assistente import roteador as roteador_do_assistente
+from app.rotas.confirmacao import roteador as roteador_da_confirmacao
 from app.rotas.conta import roteador as roteador_da_conta
 from app.rotas.localidade import roteador as roteador_da_localidade
 from app.rotas.lugar import roteador as roteador_do_lugar
@@ -30,6 +31,7 @@ roteadores = (
     roteador_do_lugar,
     roteador_da_localidade,
     roteador_do_assistente,
+    roteador_da_confirmacao,
 )
 
 

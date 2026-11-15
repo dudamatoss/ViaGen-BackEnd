@@ -57,6 +57,7 @@ from app.repositorios.conversa import ConversaRepository
 from app.repositorios.geracao import GeracaoRepository
 from app.repositorios.mensagem import MensagemRepository
 from app.repositorios.viagem import ViagemRepository
+from app.servicos.confirmacao_de_alteracao import gravar_plano
 
 _registro = logging.getLogger("viagen.ia")
 JANELA_DE_MENSAGENS = 20
@@ -97,7 +98,8 @@ class AssistenteServico:
     trava neste processo e pela conversa travada no banco, para duas
     mensagens simultâneas não ocuparem a mesma ordem. A fala do usuário é
     gravada antes da consulta. A fala do assistente só entra quando a
-    resposta passou na forma. Nenhuma proposta, parada ou trajeto muda.
+    resposta passou na forma. Uma alteração validada grava a confirmação
+    pendente. O roteiro só muda quando essa confirmação é aprovada.
     """
 
     def __init__(
@@ -165,6 +167,7 @@ class AssistenteServico:
                     geracao,
                     fala_do_usuario,
                     uso,
+                    contexto,
                     leitura,
                     texto_verificado,
                 )
@@ -345,6 +348,7 @@ class AssistenteServico:
         geracao: Geracao,
         fala_do_usuario: Mensagem,
         uso: UsoDoAssistente,
+        contexto,
         leitura: _Leitura | None = None,
         texto_verificado: str | None = None,
     ) -> TurnoDoAssistenteSaida:
@@ -387,6 +391,16 @@ class AssistenteServico:
             await GeracaoRepository(sessao).atualizar(gravada)
             conversa_gravada.data_atualizacao = agora
             await ConversaRepository(sessao).atualizar(conversa_gravada)
+            plano = None if leitura is None else leitura.plano
+            if plano is not None:
+                plano = await gravar_plano(
+                    sessao,
+                    id_do_solicitante,
+                    id_da_viagem,
+                    gravada.id,
+                    contexto,
+                    plano,
+                )
             await sessao.commit()
             return _turno(
                 conversa_gravada,
@@ -397,7 +411,7 @@ class AssistenteServico:
                 list(uso.saida.sugestoes),
                 list(uso.saida.informacoes_ausentes),
                 avisos,
-                None if leitura is None else leitura.plano,
+                plano,
             )
 
     async def _encerrar_provedor(

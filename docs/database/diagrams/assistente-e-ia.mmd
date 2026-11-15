@@ -3,6 +3,10 @@
 %% texto_enviado_para_ia, texto_reusado e texto_resposta sao contagens integer.
 %% Nao guardam o texto. ViaGen -> IA, parte reaproveitada, IA -> ViaGen.
 erDiagram
+    VIAGENS ||--o{ CONFIRMACOES : aprova
+    PROPOSTAS ||--o{ CONFIRMACOES : recebe
+    GERACOES |o--o{ CONFIRMACOES : apresenta
+    USUARIOS ||--o{ CONFIRMACOES : pede
     VIAGENS ||--o| CONVERSAS : conversa
     CONVERSAS ||--o{ MENSAGENS : contem
     VIAGENS ||--o{ GERACOES : tenta
@@ -67,6 +71,19 @@ erDiagram
         text codigo_erro
         timestamptz data_inicio
         timestamptz data_fim
+    }
+    CONFIRMACOES {
+        uuid id PK
+        uuid id_do_usuario FK
+        uuid id_da_viagem FK
+        uuid id_proposta FK
+        uuid id_geracao FK
+        text situacao
+        text tipo
+        text estado
+        timestamptz data_criacao
+        timestamptz data_execucao
+        timestamptz data_cancelamento
     }
     AVISOS_ROTEIRO {
         uuid id PK

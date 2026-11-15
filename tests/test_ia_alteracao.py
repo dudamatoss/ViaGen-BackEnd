@@ -6,7 +6,6 @@ import uuid
 from datetime import date, time
 
 import pytest
-from pydantic import ValidationError
 
 from app.configuracao import Configuracao
 from app.esquemas.alteracao import OperacaoPlanejada, PlanoDeAlteracao
@@ -331,15 +330,16 @@ def test_resposta_estruturada_invalida_nao_cria_operacao():
         ler_resposta_de_alteracao(json.dumps(corpo))
     with pytest.raises(RespostaEstruturadaInvalida):
         ler_resposta_de_alteracao(json.dumps({**corpo, "operacao": "apagar_viagem"}))
-    with pytest.raises(ValidationError):
-        PlanoDeAlteracao(
-            classificacao="alteracao",
-            situacao="validada",
-            executada=True,
-            pode_executar=False,
-            exige_confirmacao=True,
-            resumo="Não executa.",
-        )
+    plano = PlanoDeAlteracao(
+        classificacao="alteracao",
+        situacao="validada",
+        executada=True,
+        pode_executar=False,
+        exige_confirmacao=True,
+        resumo="A execução fica no serviço, não neste objeto solto.",
+    )
+    assert plano.executada is True
+    assert plano.operacoes == []
 
 
 def test_plano_aceita_conjunto_e_candidato_sem_publicar():

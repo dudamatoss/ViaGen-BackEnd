@@ -464,8 +464,8 @@ Nome parecido com mais de uma parada, lugar parecido com mais de um cadastro, di
 | --- | --- |
 | `classificacao` | `pergunta`, `sugestao`, `alteracao` ou `esclarecimento` |
 | `situacao` | `ausente`, `interpretada` ou `validada` |
-| `executada` | sempre falso |
-| `pode_executar` | sempre falso |
+| `executada` | falso na interpretação; verdadeiro só depois da execução confirmada |
+| `pode_executar` | verdadeiro só quando a linha pendente em `confirmacoes` foi gravada |
 | `exige_confirmacao` | verdadeiro só quando `situacao` é `validada` |
 | `referencia_de_confirmacao` | texto da operação validada, para uma confirmação futura saber qual é |
 | `operacoes` | zero ou uma operação nesta etapa; a lista comporta um conjunto |
@@ -508,9 +508,17 @@ A questão 26 continua aberta para o tamanho da janela. A questão 4 continua ab
 
 A suíte usa cliente falso. Não chama a OpenAI.
 
-## Execução da alteração ainda bloqueada
+## Execução da alteração
 
-Data: **4 de novembro de 2026**. A etapa 113 pediu a execução controlada do plano. Ela não foi codificada. O esquema de 21 de outubro de 2026 não guarda uma confirmação de uso único, então não há como executar com a integridade pedida. `db/esquema.sql` permanece com as 16 tabelas.
+Data: **15 de novembro de 2026**. A questão 30 foi respondida e DB-16 criou `confirmacoes`. Não há prazo de expiração. O plano validado e executável é gravado ao apresentar o turno. `pode_executar` fica verdadeiro e `id_da_confirmacao` volta na resposta. `POST /viagens/{id}/confirmacoes/{id}/execucao` lê a operação da linha, trava essa linha e só então grava. O corpo não escolhe a operação. `POST .../cancelamento` marca `cancelada` e não muda o roteiro.
+
+Uma segunda execução encontra `executada` e não grava de novo. Confirmação cancelada também não grava. Outra conta ou outra viagem recebe `404`. Se a proposta deixou de ser a vigente, ou se o resumo `estado` do roteiro mudou, a resposta é `409` e a linha continua `pendente`. Falha no meio da escrita desfaz parada, trajeto e a mudança de situação.
+
+As operações executáveis são `adicionar_parada`, `remover_atividade`, `substituir_lugar`, `alterar_horarios`, `reorganizar_sequencia` e `transferir_entre_dias`. `adaptar_preferencias` continua fora: seria um roteiro inteiro, recusado em DB-03 e DB-06. Editar descrição, criar período livre ou ajustar o ritmo do dia não existem no plano da etapa 112 e não foram acrescentados. Lugar novo só é ligado quando o identificador já está no catálogo. Sem isso, a parada fica sem lugar. Nenhuma coordenada é inventada.
+
+Trajeto que deixa de ligar a ordem atual do dia afetado sai na mesma transação, exceto em `alterar_horarios`. O recálculo usa `DeslocamentoServico` depois do commit. Se o Google ou as coordenadas falharem, a alteração permanece e a resposta diz que o cálculo pode ser tentado de novo.
+
+O texto abaixo, de 4 de novembro de 2026, registra por que um token sem linha não bastava. A coluna `data_expiracao` não entrou: a decisão foi não ter prazo.
 
 O plano validado existe só na resposta HTTP e no resumo acrescentado à fala. `referencia_de_confirmacao` é um texto como `adicionar_parada:2:2`. Ele não identifica o usuário, a proposta nem o conteúdo completo da operação. `mensagens.texto_da_mensagem` é a fala exibida, por DB-07. `chamadas_ia` guarda contagem de tokens, não o corpo. `geracoes` não tem coluna para a operação nem para o estado do roteiro, e `id_proposta_gerada` é único por proposta. `avisos_roteiro` registra achado de validação, com `conferencia` e `decisao` fechados. `propostas`, `dias_roteiro` e `paradas` não têm coluna de versão: a proposta só tem `data_criacao`. DB-06 recusa JSONB de negócio, então o plano não cabe numa coluna JSON.
 
@@ -518,11 +526,11 @@ Um token assinado, sem linha no banco, também não basta. Ele prova o conteúdo
 
 A operação `adaptar_preferencias` continua fora da execução. O candidato é conferido e descartado. Guardá-lo seria o roteiro inteiro em JSON, recusado em DB-03 e DB-06. Ajustar título ou outra informação solta do dia também não entra: o plano da etapa 112 não tem essa operação.
 
-Enquanto a tabela não for aprovada, `POST /viagens/{id_da_viagem}/assistente` continua só interpretando. “sim”, “pode fazer” e “confirmo” não escolhem operação e não gravam parada. Não há endpoint de execução. Um booleano de confirmação não seria aceito.
+`POST /viagens/{id_da_viagem}/assistente` continua só interpretando. “sim”, “pode fazer” e “confirmo” não escolhem operação e não gravam parada. A execução é o endpoint da confirmação, que não aceita a operação no corpo.
 
-### O que a tabela precisa guardar
+### Proposta de 4 de novembro, substituída em 15 de novembro
 
-A proposta abaixo espera aprovação. Ela não está em `db/esquema.sql`.
+O desenho vigente está na seção “Execução da alteração”. A tabela abaixo era a proposta daquela data. A situação passou a aceitar `cancelada` e não inclui `expirada`. `data_expiracao` não foi criada. A tabela real está em `db/esquema.sql`.
 
 Uma linha por plano validado, no momento em que o assistente o apresenta. O cliente devolveria só o `id` dessa linha, no caminho da própria viagem. O servidor leria a operação da linha, não do corpo. A execução trancaria a linha, recusaria outra conta, outra viagem, proposta que deixou de ser a vigente, prazo vencido e estado diferente. A escrita do roteiro e a mudança para `executada` seriam o mesmo `commit`. Falha desfaz os dois. A segunda chamada encontra a linha já executada e não grava de novo.
 

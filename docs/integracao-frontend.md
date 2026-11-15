@@ -240,7 +240,8 @@ Os nomes da coluna “Tela” são os do frontend. A coluna “Estado” descrev
 | Sugestão de ponto turístico | — | `/pontos-turisticos/pesquisa` | `POST` | `termo`, país, cidade e o Place ID da cidade | lista com nome, Place ID e localização, só dentro dessa cidade | Sem tela. O frontend não foi alterado | Não chama `/lugares/selecao`. `id_google` não é `lugares.id` |
 | Trajetos | `ControlesDeslocamentoDoDia` | `.../trajetos/calculo` e `.../otimizacao` | `POST` | corpo vazio | trechos ou proposta de ordem | O dia mostra a modalidade da viagem, sem seletor | O meio vem de `viagens.meio_de_locomocao`. A tela não pede transporte nem pedágio de novo |
 | Otimização | — | `.../otimizacao` | `POST` | `PedidoDoDia` | `PropostaDeOrdem` | Sem tela | A resposta não grava a nova ordem |
-| Assistente | `ModalAssistenteRoteiro` | `/viagens/{id}/assistente` | `POST` | `texto` | turno com mensagens, geração, chamada, sugestões e plano | Frase fixa no estado do modal | O id da viagem é UUID. O plano volta com `executada` e `pode_executar` falsos |
+| Assistente | `ConversaAssistenteRoteiro` | `/viagens/{id}/assistente` | `POST` | `texto` | turno com mensagens, geração, chamada, sugestões e plano | Frase fixa no estado do chat | Plano executável volta com `id_da_confirmacao`. A execução é outra rota |
+| Confirmação | `CartaoPlanoDoAssistente` | `/viagens/{id}/confirmacoes/{id}/execucao` | `POST` | vazio | plano executado e estado dos deslocamentos | Botões desabilitados durante o pedido | O corpo não escolhe a operação. Cancelar usa `.../cancelamento` |
 | Histórico | o mesmo modal, estado inicial local | `.../conversa` e `.../mensagens` | `GET` | página | conversa e mensagens | Não lê o banco. A conversa nasce no turno | `quem_escreveu` e `texto_da_mensagem`. Página de 20 |
 
 ## 7. Contratos que a adaptação precisa respeitar
@@ -336,7 +337,7 @@ A ordem segue a dependência. Um módulo só começa depois que o anterior já o
 7. **Dias e paradas.** Só quando houver tela para o dia a dia. Ligar o endpoint à capa atual não tem onde renderizar parada.
 8. **Lugares.** Pesquisa e seleção atrás do servidor, com a chave privada no backend. O componente `Mapa` continua só com a chave pública e coordenadas já conhecidas.
 9. **Trajetos.** Depois de paradas com coordenadas. O cálculo é rota do backend, não da Maps JavaScript API.
-10. **Assistente e histórico.** `POST .../assistente` no modal e `GET` das mensagens para reabrir a conversa. O plano é exibido como leitura. Botão de aplicar fica de fora enquanto `pode_executar` for falso.
+10. **Assistente e histórico.** `POST .../assistente` no chat e `GET` das mensagens para reabrir a conversa. Plano com `pode_executar` mostra Confirmar e Cancelar. A execução não recarrega a página inteira: a tela pede de novo a viagem gravada.
 11. **Otimização.** `POST .../otimizacao` como comparação. Gravar a ordem sugerida continua sem rota e sem aprovação.
 
 Notificações entram no passo 4 porque usam o mesmo prefixo da conta e não dependem de viagem. Otimização fica por último porque depende de dia, parada, coordenada e Google, e o resultado não é persistido.
@@ -356,7 +357,7 @@ Estas escolhas não foram feitas nesta auditoria.
 | Tela de dias e paradas | As rotas existem. O detalhe atual só mostra capa, resumo e descrição |
 | Pesquisa de lugar no planejamento | O formulário manda texto livre. A pesquisa pronta não está ligada a nenhum campo |
 | Tema do rascunho gerado | A geração não consulta o Google e não publica a proposta. A pessoa precisa ver que o resultado é rascunho |
-| Executar alteração do assistente | Questão 30. O plano volta com `executada` falso e não há confirmação |
+| Executar alteração do assistente | Feito em 15 de novembro de 2026. A confirmação fica em `confirmacoes` e o botão só aparece quando `pode_executar` é verdadeiro |
 | Gravar a ordem sugerida | D14 e a questão 16 seguem sem aprovação. A etapa 117 só devolve a comparação |
 | Proteger as rotas privadas | Hoje elas abrem com o usuário simulado. A proteção muda esse comportamento |
 

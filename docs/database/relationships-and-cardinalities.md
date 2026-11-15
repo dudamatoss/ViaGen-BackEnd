@@ -18,7 +18,11 @@ A cardinalidade abaixo é a do modelo lógico. Onde a aplicação é mais estrit
 | `paradas` | `lugares` | 0..N para 0..1 | O nome da parada permanece sem código do Google | `RESTRICT` |
 | `paradas` | `trajetos` como saída | 1 para 0..1 | A última do dia não tem saída | `id_saida` único |
 | `paradas` | `trajetos` como chegada | 1 para 0..1 | A primeira do dia não tem chegada | `id_chegada` único |
+| `viagens` | `confirmacoes` | 1 para 0..N | Uma linha por plano que pode ser executado | `estado` recusa roteiro desatualizado |
 | `viagens` | `conversas` | 1 para 0..1 | Nasce ao abrir o assistente | `id_da_viagem` único |
+| `propostas` | `confirmacoes` | 1 para 0..N | A execução exige que a proposta continue vigente | — |
+| `usuarios` | `confirmacoes` | 1 para 0..N | Outra conta não lê a linha | — |
+| `geracoes` | `confirmacoes` | 0..1 para 0..N | O turno que apresentou o plano | `SET NULL` se a geração sumir |
 | `conversas` | `mensagens` | 1 para 0..N | A mensagem inicial da interface pode ser a primeira linha | `ordem_da_mensagem` ordena |
 | `viagens` | `geracoes` | 1 para 0..N | A tentativa precede a versão | Estado próprio |
 | `geracoes` | `mensagens` | 0..N para 0..1 | Só o ajuste do assistente aponta mensagem | `SET NULL` se a mensagem sumir |

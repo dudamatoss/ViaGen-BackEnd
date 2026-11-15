@@ -1,0 +1,351 @@
+"""Executa ou cancela uma confirmação pendente. A IA não escreve no banco."""
+
+import logging
+import uuid
+from datetime import datetime, timezone
+
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.configuracao import Configuracao
+from app.erros import (
+    CalculoDeRotaRecusado,
+    CoordenadasAusentes,
+    ExecucaoRecusada,
+    RecursoNaoEncontrado,
+)
+from app.esquemas.confirmacao import ResultadoDaExecucao
+from app.esquemas.deslocamento import PedidoDoDia
+from app.ia.validacao import _compativel, _normalizar
+from app.modelos.mensagem import Mensagem
+from app.modelos.parada import Parada
+from app.repositorios.confirmacao import ConfirmacaoRepository
+from app.repositorios.conversa import ConversaRepository
+from app.repositorios.destino import DestinoRepository
+from app.repositorios.dia_roteiro import DiaRoteiroRepository
+from app.repositorios.lugar import LugarRepository
+from app.repositorios.mensagem import MensagemRepository
+from app.repositorios.parada import ParadaRepository
+from app.repositorios.proposta import PropostaRepository
+from app.repositorios.trajeto import TrajetoRepository
+from app.repositorios.viagem import ViagemRepository
+from app.servicos.aplicar_alteracao import (
+    MENSAGEM_CANCELADA,
+    MENSAGEM_CIDADE,
+    MENSAGEM_INVALIDA,
+    MENSAGEM_JA_EXECUTADA,
+    MENSAGEM_LUGAR,
+    MENSAGEM_ORDEM,
+    MENSAGEM_PROPOSTA,
+    MENSAGEM_ROTEIRO_MUDOU,
+    DiaAlvo,
+    ParadaAlvo,
+    aplicar,
+)
+from app.servicos.confirmacao_de_alteracao import operacao_da_linha, plano_da_linha
+from app.servicos.deslocamento import DeslocamentoServico
+from app.servicos.estado_do_roteiro import estado_do_roteiro
+
+_registro = logging.getLogger(__name__)
+_CALCULO_INDISPONIVEL = (
+    "Os deslocamentos afetados foram retirados. O cálculo pode ser tentado de novo."
+)
+
+
+class ExecucaoDeAlteracao:
+    """Confirma ou cancela a linha gravada. O corpo do pedido não escolhe a operação."""
+
+    def __init__(
+        self,
+        fabrica: async_sessionmaker[AsyncSession],
+        configuracao: Configuracao,
+        calcular=None,
+    ) -> None:
+        self._fabrica = fabrica
+        self._configuracao = configuracao
+        self._calcular = calcular
+
+    async def listar_pendentes(
+        self,
+        id_do_usuario: uuid.UUID,
+        id_da_viagem: uuid.UUID,
+    ) -> list:
+        async with self._fabrica() as sessao:
+            if not await ViagemRepository(sessao).pertence_ao_usuario(id_da_viagem, id_do_usuario):
+                raise RecursoNaoEncontrado()
+            linhas = await ConfirmacaoRepository(sessao).listar_pendentes(
+                id_da_viagem,
+                id_do_usuario,
+            )
+            return [plano_da_linha(linha, executada=False) for linha in linhas]
+
+    async def cancelar(
+        self,
+        id_do_usuario: uuid.UUID,
+        id_da_viagem: uuid.UUID,
+        id_da_confirmacao: uuid.UUID,
+    ) -> ResultadoDaExecucao:
+        async with self._fabrica() as sessao:
+            linha = await self._linha_pendente(sessao, id_do_usuario, id_da_viagem, id_da_confirmacao)
+            agora = datetime.now(timezone.utc)
+            linha.situacao = "cancelada"
+            linha.data_cancelamento = agora
+            mensagem = f"{linha.explicacao} A alteração foi cancelada. O roteiro não mudou."
+            await self._registrar_fala(sessao, id_da_viagem, mensagem, agora)
+            await ConfirmacaoRepository(sessao).atualizar(linha)
+            await sessao.commit()
+            plano = plano_da_linha(linha, executada=False)
+            plano = plano.model_copy(update={"pode_executar": False, "resumo": mensagem})
+            return ResultadoDaExecucao(
+                plano=plano,
+                deslocamentos="preservados",
+                mensagem=mensagem,
+            )
+
+    async def confirmar(
+        self,
+        id_do_usuario: uuid.UUID,
+        id_da_viagem: uuid.UUID,
+        id_da_confirmacao: uuid.UUID,
+    ) -> ResultadoDaExecucao:
+        async with self._fabrica() as sessao:
+            linha = await self._linha_pendente(sessao, id_do_usuario, id_da_viagem, id_da_confirmacao)
+            proposta = await PropostaRepository(sessao).buscar_atual(id_da_viagem)
+            if proposta is None or proposta.id != linha.id_proposta or not proposta.atual:
+                raise ExecucaoRecusada(MENSAGEM_PROPOSTA)
+            dias_orm = await _paginar(
+                DiaRoteiroRepository(sessao).listar,
+                linha.id_proposta,
+            )
+            paradas_orm = await ParadaRepository(sessao).listar_dos_dias([dia.id for dia in dias_orm])
+            alvos = _alvos(dias_orm, paradas_orm)
+            if estado_do_roteiro(proposta.id, alvos) != linha.estado:
+                raise ExecucaoRecusada(MENSAGEM_ROTEIRO_MUDOU)
+            operacao = operacao_da_linha(linha)
+            if operacao.tipo in {"adicionar_parada", "substituir_lugar"}:
+                viagem = await ViagemRepository(sessao).buscar_do_usuario(id_da_viagem, id_do_usuario)
+                destinos = await _paginar(DestinoRepository(sessao).listar, id_da_viagem)
+                if viagem is None or not _cidade_permitida(operacao.cidade or "", viagem, destinos):
+                    raise ExecucaoRecusada(MENSAGEM_CIDADE)
+            if operacao.id_do_lugar is not None and not await LugarRepository(sessao).existe(
+                operacao.id_do_lugar
+            ):
+                raise ExecucaoRecusada(MENSAGEM_LUGAR)
+            try:
+                efeito = aplicar(operacao, alvos)
+                if efeito.retirar_trajetos:
+                    await self._retirar_trajetos(sessao, paradas_orm, efeito.afetados)
+                await self._sincronizar(sessao, paradas_orm, efeito)
+            except IntegrityError:
+                raise ExecucaoRecusada(MENSAGEM_ORDEM) from None
+            agora = datetime.now(timezone.utc)
+            linha.situacao = "executada"
+            linha.data_execucao = agora
+            mensagem = f"{linha.explicacao} A alteração foi aplicada ao roteiro."
+            await self._registrar_fala(sessao, id_da_viagem, mensagem, agora)
+            await ConfirmacaoRepository(sessao).atualizar(linha)
+            try:
+                await sessao.commit()
+            except IntegrityError:
+                raise ExecucaoRecusada(MENSAGEM_ORDEM) from None
+            plano = plano_da_linha(linha, executada=True)
+            ids_para_medir = [
+                dia.id
+                for dia in efeito.dias
+                if dia.id in efeito.afetados and len(dia.paradas) >= 2
+            ]
+            retirar = efeito.retirar_trajetos
+            id_proposta = linha.id_proposta
+        deslocamentos, aviso = await self._medir(
+            id_do_usuario,
+            id_da_viagem,
+            id_proposta,
+            ids_para_medir,
+            retirar,
+        )
+        if aviso:
+            mensagem = f"{mensagem} {aviso}"
+        return ResultadoDaExecucao(plano=plano, deslocamentos=deslocamentos, mensagem=mensagem)
+
+    async def _linha_pendente(self, sessao, id_do_usuario, id_da_viagem, id_da_confirmacao):
+        if not await ViagemRepository(sessao).pertence_ao_usuario(id_da_viagem, id_do_usuario):
+            raise RecursoNaoEncontrado()
+        linha = await ConfirmacaoRepository(sessao).bloquear(id_da_confirmacao)
+        if (
+            linha is None
+            or linha.id_da_viagem != id_da_viagem
+            or linha.id_do_usuario != id_do_usuario
+        ):
+            raise RecursoNaoEncontrado()
+        if linha.situacao == "executada":
+            raise ExecucaoRecusada(MENSAGEM_JA_EXECUTADA)
+        if linha.situacao == "cancelada":
+            raise ExecucaoRecusada(MENSAGEM_CANCELADA)
+        if linha.situacao != "pendente":
+            raise ExecucaoRecusada(MENSAGEM_INVALIDA)
+        return linha
+
+    async def _retirar_trajetos(self, sessao, paradas, dias_afetados) -> None:
+        ids = [parada.id for parada in paradas if parada.id_do_dia in dias_afetados]
+        if not ids:
+            return
+        repositorio = TrajetoRepository(sessao)
+        encontrados = await repositorio.listar_por_saidas(ids)
+        for identificador in ids:
+            encontrados.extend(await repositorio.listar_por_chegada(identificador))
+        vistos = set()
+        for trajeto in encontrados:
+            if trajeto.id in vistos:
+                continue
+            vistos.add(trajeto.id)
+            await repositorio.excluir(trajeto.id)
+
+    async def _sincronizar(self, sessao, paradas_orm, efeito) -> None:
+        desejadas = {
+            parada.id: parada
+            for dia in efeito.dias
+            if dia.id in efeito.afetados
+            for parada in dia.paradas
+        }
+        repositorio = ParadaRepository(sessao)
+        removidas = [
+            parada
+            for parada in paradas_orm
+            if parada.id_do_dia in efeito.afetados and parada.id not in desejadas
+        ]
+        for parada in removidas:
+            await repositorio.excluir(parada.id)
+        restantes = [parada for parada in paradas_orm if parada not in removidas]
+        for indice, parada in enumerate(restantes, start=1):
+            if parada.id in desejadas or parada.id_do_dia in efeito.afetados:
+                parada.ordem_no_dia = 1000 + indice
+        await sessao.flush()
+        for parada in restantes:
+            alvo = desejadas.get(parada.id)
+            if alvo is None:
+                continue
+            parada.id_do_dia = alvo.id_do_dia
+            parada.ordem_no_dia = alvo.ordem_no_dia
+            parada.nome_da_parada = alvo.nome_da_parada
+            parada.cidade = alvo.cidade
+            parada.pais = alvo.pais
+            parada.id_lugar = alvo.id_lugar
+            parada.hora_de_inicio = alvo.hora_de_inicio
+            parada.hora_de_fim = alvo.hora_de_fim
+        await sessao.flush()
+        existentes = {parada.id for parada in restantes}
+        for alvo in desejadas.values():
+            if alvo.id in existentes:
+                continue
+            await repositorio.adicionar(
+                Parada(
+                    id=alvo.id,
+                    id_do_dia=alvo.id_do_dia,
+                    ordem_no_dia=alvo.ordem_no_dia,
+                    nome_da_parada=alvo.nome_da_parada,
+                    cidade=alvo.cidade,
+                    pais=alvo.pais,
+                    id_lugar=alvo.id_lugar,
+                    hora_de_inicio=alvo.hora_de_inicio,
+                    hora_de_fim=alvo.hora_de_fim,
+                    horario_visita=alvo.horario_visita,
+                    comentario=alvo.comentario,
+                )
+            )
+
+    async def _registrar_fala(self, sessao, id_da_viagem, texto, agora) -> None:
+        conversa = await ConversaRepository(sessao).bloquear_da_viagem(id_da_viagem)
+        if conversa is None:
+            return
+        mensagens = MensagemRepository(sessao)
+        await mensagens.adicionar(
+            Mensagem(
+                id_da_conversa=conversa.id,
+                ordem_da_mensagem=1 + await mensagens.maior_ordem(conversa.id),
+                quem_escreveu="assistente",
+                texto_da_mensagem=texto,
+                data_envio=agora,
+            )
+        )
+        conversa.data_atualizacao = agora
+        await ConversaRepository(sessao).atualizar(conversa)
+
+    async def _medir(self, id_do_usuario, id_da_viagem, id_proposta, dias, retirar):
+        if not retirar:
+            return "preservados", "Os horários mudaram. Os deslocamentos deste dia continuam válidos."
+        if not dias:
+            return "removidos", _CALCULO_INDISPONIVEL
+        try:
+            for id_do_dia in dias:
+                await self._medir_dia(id_do_usuario, id_da_viagem, id_proposta, id_do_dia)
+        except (CalculoDeRotaRecusado, CoordenadasAusentes) as erro:
+            return "removidos", str(erro)
+        except Exception:
+            _registro.warning("recalculo de deslocamento indisponivel")
+            return "removidos", _CALCULO_INDISPONIVEL
+        return "calculados", "Os deslocamentos afetados foram calculados de novo."
+
+    async def _medir_dia(self, id_do_usuario, id_da_viagem, id_proposta, id_do_dia) -> None:
+        if self._calcular is not None:
+            await self._calcular(id_do_usuario, id_da_viagem, id_proposta, id_do_dia)
+            return
+        async with self._fabrica() as sessao:
+            await DeslocamentoServico(sessao).calcular_dia(
+                id_do_usuario,
+                id_da_viagem,
+                id_proposta,
+                id_do_dia,
+                PedidoDoDia(),
+                self._configuracao,
+            )
+
+
+def _alvos(dias_orm, paradas_orm) -> list[DiaAlvo]:
+    por_dia: dict[uuid.UUID, list] = {}
+    for parada in paradas_orm:
+        por_dia.setdefault(parada.id_do_dia, []).append(
+            ParadaAlvo(
+                id=parada.id,
+                id_do_dia=parada.id_do_dia,
+                ordem_no_dia=parada.ordem_no_dia,
+                nome_da_parada=parada.nome_da_parada,
+                cidade=parada.cidade,
+                pais=parada.pais,
+                id_lugar=parada.id_lugar,
+                hora_de_inicio=parada.hora_de_inicio,
+                hora_de_fim=parada.hora_de_fim,
+                horario_visita=parada.horario_visita,
+                comentario=parada.comentario,
+            )
+        )
+    return [
+        DiaAlvo(
+            id=dia.id,
+            numero_do_dia=dia.numero_do_dia,
+            data_dia=dia.data_dia,
+            paradas=por_dia.get(dia.id, []),
+        )
+        for dia in dias_orm
+    ]
+
+
+def _cidade_permitida(cidade: str, viagem, destinos) -> bool:
+    nomes = {_normalizar(viagem.local_de_partida)}
+    for destino in destinos:
+        nomes.add(_normalizar(destino.nome_destino))
+        if destino.cidade:
+            nomes.add(_normalizar(destino.cidade))
+    nomes.discard("")
+    alvo = _normalizar(cidade)
+    return any(_compativel(alvo, nome) for nome in nomes)
+
+
+async def _paginar(listar, identificador):
+    itens = []
+    deslocamento = 0
+    while True:
+        pagina = await listar(identificador, limite=100, deslocamento=deslocamento)
+        itens.extend(pagina)
+        if len(pagina) < 100:
+            return itens
+        deslocamento += 100

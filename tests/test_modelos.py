@@ -24,6 +24,7 @@ TABELAS = {
     "geracoes",
     "chamadas_ia",
     "avisos_roteiro",
+    "confirmacoes",
 }
 
 
@@ -36,7 +37,7 @@ def test_os_modelos_configuram_os_mapeadores():
 
     assert [aviso.category for aviso in avisos] == []
     assert set(Base.metadata.tables) == TABELAS
-    assert len(Base.registry.mappers) == 17
+    assert len(Base.registry.mappers) == 18
 
 
 def test_relacionamentos_formam_pares_sem_exclusao_no_orm():

@@ -229,11 +229,13 @@ async def conversar_com_assistente(
     usuario: UsuarioSaida = Depends(obter_usuario_atual),
     servico: AssistenteServico = Depends(obter_assistente),
 ) -> TurnoDoAssistenteSaida:
-    """Responde o turno da viagem do token. Não altera o roteiro.
+    """Responde o turno da viagem do token.
 
-    Se o modelo pedir pesquisa, deslocamento ou ordem, o texto publicado é o
-    da leitura verificada. Essa leitura não grava lugar, parada nem trajeto.
-    O histórico já publicado continua em `GET` da conversa e das mensagens.
+    Uma alteração validada volta com a confirmação pendente. O roteiro não
+    muda neste pedido. Se o modelo pedir pesquisa, deslocamento ou ordem, o
+    texto publicado é o da leitura verificada. Essa leitura não grava lugar,
+    parada nem trajeto. O histórico já publicado continua em `GET` da
+    conversa e das mensagens.
     """
 
     return await servico.conversar(usuario.id, id_da_viagem, dados.texto)

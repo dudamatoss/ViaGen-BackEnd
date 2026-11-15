@@ -1,8 +1,7 @@
 """Plano de alteração devolvido ao cliente.
 
-Os campos saem do backend depois da leitura da resposta. Nenhum deles é
-gravado em parada, dia, proposta ou trajeto. `executada` não pode ser
-verdadeiro: esta etapa não aplica a operação.
+Os campos saem do backend depois da leitura da resposta. A interpretação
+não grava parada. `executada` só fica verdadeiro no endpoint de confirmação.
 """
 
 import uuid
@@ -58,15 +57,16 @@ class OperacaoPlanejada(EsquemaSaida):
 class PlanoDeAlteracao(EsquemaSaida):
     """Leitura do turno. A lista pode reunir operações relacionadas.
 
-    Esta etapa preenche no máximo uma. `pode_executar` e `executada`
-    permanecem falsos mesmo quando a validação aceita o plano.
+    A interpretação preenche no máximo uma operação. `pode_executar`
+    só fica verdadeiro depois que a confirmação pendente foi gravada.
     """
 
     classificacao: Literal["pergunta", "sugestao", "alteracao", "esclarecimento"]
     situacao: Literal["ausente", "interpretada", "validada"]
-    executada: Literal[False] = False
-    pode_executar: Literal[False] = False
+    executada: bool = False
+    pode_executar: bool = False
     exige_confirmacao: bool
+    id_da_confirmacao: uuid.UUID | None = None
     referencia_de_confirmacao: str | None = None
     resumo: str
     codigo: str | None = None

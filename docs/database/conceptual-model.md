@@ -12,7 +12,7 @@ O ViaGen guarda a conta do viajante, o pedido de viagem, as versões do roteiro 
 | Assistente e IA | Conversa visível, pedido de geração, chamada de modelo e achados | 5 |
 | Favoritos | Sem persistência | 0 |
 
-São 17 tabelas. A décima sétima, `pontos_destino`, guarda a seleção do questionário e não entra no catálogo de lugares. Atividades pertencem ao roteiro e também se ligam a lugares. O diagrama de geolocalização repete essa ponte de propósito, sem criar outra entidade.
+São 18 tabelas. `confirmacoes`, autorizada em DB-16, guarda o plano do assistente até a confirmação. `pontos_destino` guarda a seleção do questionário e não entra no catálogo de lugares. Atividades pertencem ao roteiro e também se ligam a lugares. O diagrama de geolocalização repete essa ponte de propósito, sem criar outra entidade.
 
 ## Por que viagem e versão são coisas diferentes
 

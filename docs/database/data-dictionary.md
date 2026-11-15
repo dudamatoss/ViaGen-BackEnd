@@ -338,3 +338,42 @@ Cada problema ou aviso encontrado antes de mostrar o roteiro. Um problema escond
 `formato` confere a forma do roteiro. `coerencia_com_o_pedido` confere se ele respeita o que foi pedido. `lugar`, `horario` e `trajeto` conferem mapa, funcionamento e deslocamento.
 
 Um resultado `nao_mostrar` impede `aprovado`. Um resultado só `mostrar_com_aviso` permite `aprovado_com_ressalvas`. Essa combinação é da aplicação. O banco guarda o fato.
+
+## `confirmacoes`
+
+Uma alteração do assistente que já foi validada e ainda pode ser confirmada uma única vez. O cliente devolve o `id`. A operação fica nestas colunas. Não há JSON do roteiro e não há prazo.
+
+| Coluna | Tipo | Chave | Obrigatório | Padrão | Restrição |
+| --- | --- | --- | --- | --- | --- |
+| `id` | `uuid` | PK | sim | `gen_random_uuid()` | o identificador que a tela devolve |
+| `id_do_usuario` | `uuid` | FK `usuarios.id` | sim | — | `ON DELETE CASCADE` |
+| `id_da_viagem` | `uuid` | FK `viagens.id` | sim | — | `ON DELETE CASCADE` |
+| `id_proposta` | `uuid` | FK `propostas.id` | sim | — | proposta vigente no momento do plano. `ON DELETE CASCADE` |
+| `id_geracao` | `uuid` | FK `geracoes.id` | não | — | turno que apresentou o plano. `ON DELETE SET NULL` |
+| `situacao` | `text` | — | sim | `pendente` | `pendente`, `executada` ou `cancelada` |
+| `tipo` | `text` | — | sim | — | as seis operações executáveis do plano |
+| `entidade` | `text` | — | sim | — | `parada` ou `dia` |
+| `referencia` | `text` | — | sim | — | texto curto da operação, como `adicionar_parada:2:2` |
+| `id_do_dia` | `uuid` | — | não | — | dia resolvido pelo backend. Não é chave estrangeira |
+| `id_da_parada` | `uuid` | — | não | — | parada resolvida pelo backend. Não é chave estrangeira |
+| `id_do_lugar` | `uuid` | — | não | — | lugar já existente no catálogo. Não é chave estrangeira |
+| `numero_do_dia` | `integer` | — | não | — | `CHECK (> 0)` quando não nulo |
+| `numero_do_dia_destino` | `integer` | — | não | — | `CHECK (> 0)` quando não nulo |
+| `ordem_no_dia` | `integer` | — | não | — | `CHECK (> 0)` quando não nulo |
+| `ordem_no_dia_destino` | `integer` | — | não | — | `CHECK (> 0)` quando não nulo |
+| `nome_da_parada` | `text` | — | não | — | nome resolvido |
+| `nome_novo` | `text` | — | não | — | nome pedido na substituição |
+| `cidade` | `text` | — | não | — | cidade já conferida com a viagem |
+| `pais` | `text` | — | não | — | — |
+| `hora_de_inicio` | `time` | — | não | — | relógio sem fuso |
+| `hora_de_fim` | `time` | — | não | — | relógio sem fuso |
+| `duracao_em_minutos` | `integer` | — | não | — | `CHECK (>= 0)` quando não nulo |
+| `nova_ordem` | `text` | — | não | — | ordens separadas por vírgula, como `3,1,2`. Não é JSON |
+| `explicacao` | `text` | — | sim | — | frase que a pessoa lê |
+| `justificativa` | `text` | — | sim | `''` | recorte curto do pedido |
+| `estado` | `text` | — | sim | — | resumo do roteiro na hora do plano. Se mudar, a execução recusa |
+| `data_criacao` | `timestamptz` | — | sim | `now()` | quando o plano foi apresentado |
+| `data_execucao` | `timestamptz` | — | não | — | preenchida só quando `situacao` é `executada` |
+| `data_cancelamento` | `timestamptz` | — | não | — | preenchida só quando `situacao` é `cancelada` |
+
+Índice parcial em `(id_da_viagem, data_criacao)` para `pendente`. A situação e as datas são conferidas juntas: pendente não tem data de execução nem de cancelamento.

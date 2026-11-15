@@ -308,7 +308,7 @@ O fluxo grava um rascunho com `atual` falso. A proposta vigente não é substitu
 
 ## Assistente conversacional
 
-`AssistenteServico` está em `app/ia/assistente.py`. A rota `POST /viagens/{id_da_viagem}/assistente` usa a fábrica de sessões da aplicação. O corpo traz só o texto, até 4000 caracteres. A conversa da viagem é reutilizada ou criada. As últimas 20 mensagens entram no pedido. A fala do assistente só é gravada quando a resposta tem a forma esperada. Se essa resposta classifica o turno como alteração, `app/ia/alteracao.py` monta o plano e o backend o valida. O roteiro não muda. A execução desse plano não tem serviço: a questão 30 ainda pede uma tabela de confirmação de uso único. O histórico continua nos `GET` já publicados da conversa e das mensagens. O detalhe está em [ai/13-arquitetura-de-integracao.md](../ai/13-arquitetura-de-integracao.md).
+`AssistenteServico` está em `app/ia/assistente.py`. A rota `POST /viagens/{id_da_viagem}/assistente` usa a fábrica de sessões da aplicação. O corpo traz só o texto, até 4000 caracteres. A conversa da viagem é reutilizada ou criada. As últimas 20 mensagens entram no pedido. A fala do assistente só é gravada quando a resposta tem a forma esperada. Se essa resposta classifica o turno como alteração, `app/ia/alteracao.py` monta o plano e o backend o valida. Operação executável grava `confirmacoes` e o roteiro continua igual. `ExecucaoDeAlteracao` aplica ou cancela essa linha. O histórico continua nos `GET` já publicados da conversa e das mensagens. O detalhe está em [ai/13-arquitetura-de-integracao.md](../ai/13-arquitetura-de-integracao.md).
 
 ## O que o próximo serviço precisa trazer
 

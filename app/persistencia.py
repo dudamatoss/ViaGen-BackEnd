@@ -33,6 +33,7 @@ def registrar_modelos() -> None:
     from app.modelos import aviso_roteiro as _aviso_roteiro
     from app.modelos import chamada_ia as _chamada_ia
     from app.modelos import configuracao as _configuracao
+    from app.modelos import confirmacao as _confirmacao
     from app.modelos import conversa as _conversa
     from app.modelos import destino as _destino
     from app.modelos import dia_roteiro as _dia_roteiro
@@ -82,6 +83,8 @@ def registrar_modelos() -> None:
         raise RuntimeError("o modelo ChamadaIA deixou de apontar para chamadas_ia")
     if _aviso_roteiro.AvisoRoteiro.__tablename__ != "avisos_roteiro":
         raise RuntimeError("o modelo AvisoRoteiro deixou de apontar para avisos_roteiro")
+    if _confirmacao.Confirmacao.__tablename__ != "confirmacoes":
+        raise RuntimeError("o modelo Confirmacao deixou de apontar para confirmacoes")
 
 
 def url_do_banco(configuracao: Configuracao) -> URL:
