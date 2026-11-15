@@ -5,24 +5,31 @@ import uuid
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.configuracao import Configuracao
-from app.erros import CalculoDeRotaRecusado, CoordenadasAusentes, RecursoNaoEncontrado
+from app.erros import CalculoDeRotaRecusado, RecursoNaoEncontrado
 from app.esquemas.deslocamento import PedidoDoDia
 from app.esquemas.otimizacao import ParadaNaOrdem, PropostaDeOrdem
-from app.mapas.deslocamento import Ponto, ponto_de
+from app.mapas.deslocamento import Ponto
 from app.mapas.matriz import calcular_matriz_no_google
 from app.mapas.ordem import Atividade, OrdemEscolhida, escolher_ordem, horarios_se_cruzam
 from app.modelos.parada import Parada
+from app.repositorios.destino import DestinoRepository
 from app.repositorios.dia_roteiro import DiaRoteiroRepository
 from app.repositorios.lugar import LugarRepository
 from app.repositorios.parada import ParadaRepository
+from app.repositorios.ponto_destino import PontoDestinoRepository
 from app.repositorios.preferencia import PreferenciaRepository
 from app.repositorios.proposta import PropostaRepository
 from app.repositorios.viagem import ViagemRepository
 from app.servicos.base import Servico
+from app.servicos.identificacao_de_parada import IdentificacaoDeParada
+from app.servicos.locomocao_da_viagem import partida_do_transporte_publico, transporte_da_viagem
 
 
 class OtimizacaoServico(Servico):
-    """Lê um dia e devolve a comparação. A sessão não recebe commit daqui."""
+    """Lê um dia e devolve a comparação. A ordem e os trajetos não são gravados.
+
+    A identificação de um lugar pode gravar coordenada e o vínculo da parada.
+    """
 
     def __init__(self, sessao: AsyncSession) -> None:
         super().__init__(sessao)
@@ -31,6 +38,8 @@ class OtimizacaoServico(Servico):
         self._dias = self.na_sessao(DiaRoteiroRepository)
         self._paradas = self.na_sessao(ParadaRepository)
         self._lugares = self.na_sessao(LugarRepository)
+        self._destinos = self.na_sessao(DestinoRepository)
+        self._pontos_destino = self.na_sessao(PontoDestinoRepository)
         self._preferencias = self.na_sessao(PreferenciaRepository)
 
     async def propor(
@@ -42,6 +51,7 @@ class OtimizacaoServico(Servico):
         pedido: PedidoDoDia,
         configuracao: Configuracao,
     ) -> PropostaDeOrdem:
+        _pedido_ignorado(pedido)
         await self._dia_da_conta(id_do_solicitante, id_da_viagem, id_da_proposta, id_do_dia)
         preferencia = await self._preferencias.buscar_por_usuario(id_do_solicitante)
         paradas = await self._paradas_do_dia(id_do_dia)
@@ -50,13 +60,20 @@ class OtimizacaoServico(Servico):
         atividades = [_atividade(parada) for parada in paradas]
         if horarios_se_cruzam(atividades):
             raise CalculoDeRotaRecusado("Os horários definidos não cabem numa sequência.")
-        pontos = await self._pontos(paradas)
+        transporte, partida = await self._preferencia(
+            id_do_solicitante,
+            id_da_viagem,
+            id_da_proposta,
+            id_do_dia,
+            paradas,
+        )
+        pontos = await self._pontos(id_da_viagem, paradas, configuracao)
         matriz = await calcular_matriz_no_google(
             configuracao,
             pontos,
-            pedido.transporte,
-            evitar_pedagios=pedido.evitar_pedagios,
-            partida=pedido.partida.isoformat() if pedido.partida else None,
+            transporte,
+            evitar_pedagios=False,
+            partida=partida,
         )
         escolha = escolher_ordem(atividades, matriz, preferencia)
         return _resposta(paradas, escolha)
@@ -87,21 +104,49 @@ class OtimizacaoServico(Servico):
                 return paradas
             deslocamento += limite
 
-    async def _pontos(self, paradas: list[Parada]) -> list[Ponto]:
-        identificadores = [parada.id_lugar for parada in paradas if parada.id_lugar is not None]
-        if len(identificadores) != len(paradas):
-            raise CoordenadasAusentes()
-        lugares = {
-            lugar.id: lugar
-            for lugar in await self._lugares.buscar_por_ids(list(dict.fromkeys(identificadores)))
-        }
-        pontos = []
-        for parada in paradas:
-            lugar = lugares.get(parada.id_lugar) if parada.id_lugar is not None else None
-            if lugar is None:
-                raise CoordenadasAusentes()
-            pontos.append(ponto_de(lugar.latitude, lugar.longitude))
-        return pontos
+    async def _preferencia(
+        self,
+        id_do_solicitante: uuid.UUID,
+        id_da_viagem: uuid.UUID,
+        id_da_proposta: uuid.UUID,
+        id_do_dia: uuid.UUID,
+        paradas: list[Parada],
+    ) -> tuple[str, str | None]:
+        viagem = await self._viagens.buscar_do_usuario(id_da_viagem, id_do_solicitante)
+        if viagem is None:
+            raise RecursoNaoEncontrado()
+        transporte = transporte_da_viagem(viagem.meio_de_locomocao)
+        if transporte != "transporte_publico":
+            return transporte, None
+        dia = await self._dias.buscar_da_proposta(id_do_dia, id_da_proposta)
+        if dia is None:
+            raise RecursoNaoEncontrado()
+        hora = next(
+            (parada.hora_de_inicio for parada in paradas if parada.hora_de_inicio is not None),
+            None,
+        )
+        return transporte, partida_do_transporte_publico(dia.data_dia, hora)
+
+    async def _pontos(
+        self,
+        id_da_viagem: uuid.UUID,
+        paradas: list[Parada],
+        configuracao: Configuracao,
+    ) -> list[Ponto]:
+        return await IdentificacaoDeParada(
+            self._sessao,
+            self._lugares,
+            self._paradas,
+            self._destinos,
+            self._pontos_destino,
+            configuracao,
+        ).pontos(id_da_viagem, paradas)
+
+
+def _pedido_ignorado(pedido: PedidoDoDia) -> None:
+    """O corpo não escolhe meio, pedágio nem partida. Esses dados vêm da viagem."""
+
+    _ = (pedido.transporte, pedido.evitar_pedagios, pedido.partida)
 
 
 def _atividade(parada: Parada) -> Atividade:

@@ -1,0 +1,218 @@
+"""Escolhe um lugar já devolvido pelo Google sem inventar coordenada.
+
+A geração do roteiro não passa por aqui. O cálculo usa estas regras
+quando a parada ainda não tem o par de coordenadas.
+"""
+
+import unicodedata
+from decimal import Decimal
+
+from app.esquemas.lugar import CadastroDeLugar
+from app.esquemas.pesquisa_lugar import ResultadoDePesquisa
+from app.modelos.destino import Destino
+from app.modelos.parada import Parada
+from app.modelos.ponto_destino import PontoDestino
+
+Retangulo = tuple[float, float, float, float]
+
+
+class EscolhaAmbiguo:
+    """Mais de um Place ID combina com a parada. Nenhum deles é escolhido."""
+
+
+AMBIGUO = EscolhaAmbiguo()
+
+
+def normalizar(texto: str | None) -> str:
+    if not texto:
+        return ""
+    decomposto = unicodedata.normalize("NFKD", texto)
+    sem_acento = "".join(letra for letra in decomposto if not unicodedata.combining(letra))
+    return " ".join(sem_acento.casefold().split())
+
+
+def compativel(esquerda: str | None, direita: str | None) -> bool:
+    """Nome ou cidade iguais, ou um contido no outro quando os dois são específicos."""
+
+    primeira = normalizar(esquerda)
+    segunda = normalizar(direita)
+    if not primeira or not segunda:
+        return False
+    if primeira == segunda:
+        return True
+    menor, maior = sorted((primeira, segunda), key=len)
+    return len(menor) >= 4 and menor in maior
+
+
+def menciona_cidade(texto: str | None, cidade: str) -> bool:
+    """Reconhece a cidade num trecho do endereço, sem pegar outro município."""
+
+    if not texto:
+        return False
+    esperada = normalizar(cidade)
+    if not esperada:
+        return False
+    for parte in texto.split(","):
+        trecho = normalizar(parte)
+        if trecho == esperada or trecho.startswith(f"{esperada} - "):
+            return True
+    return False
+
+
+def dentro_do_retangulo(latitude: Decimal, longitude: Decimal, retangulo: Retangulo) -> bool:
+    sul, oeste, norte, leste = retangulo
+    lat = float(latitude)
+    lng = float(longitude)
+    if lat < sul or lat > norte:
+        return False
+    if oeste <= leste:
+        return oeste <= lng <= leste
+    return lng >= oeste or lng <= leste
+
+
+def destino_da_parada(parada: Parada, destinos: list[Destino]) -> Destino | EscolhaAmbiguo | None:
+    """Destino cuja cidade combina com a parada. Cidades diferentes ficam de fora."""
+
+    compativeis = []
+    for destino in destinos:
+        nomes = [destino.cidade or "", destino.nome_destino]
+        if not any(compativel(nome, parada.cidade) for nome in nomes):
+            continue
+        if destino.pais and parada.pais and not compativel(destino.pais, parada.pais):
+            continue
+        compativeis.append(destino)
+    if not compativeis:
+        return None
+    identificadores = {destino.id_google_cidade for destino in compativeis if destino.id_google_cidade}
+    if len(compativeis) == 1 or len(identificadores) <= 1:
+        return compativeis[0]
+    return AMBIGUO
+
+
+def ponto_da_parada(
+    parada: Parada,
+    pontos: list[PontoDestino],
+    destinos: dict[object, Destino],
+) -> PontoDestino | EscolhaAmbiguo | None:
+    """Place ID escolhido no destino quando nome e cidade combinam uma vez."""
+
+    achados: list[PontoDestino] = []
+    for ponto in pontos:
+        destino = destinos.get(ponto.id_do_destino)
+        if destino is None:
+            continue
+        if destino_da_parada(parada, [destino]) is None:
+            continue
+        cidade = ponto.cidade or destino.cidade or destino.nome_destino
+        if cidade and not compativel(cidade, parada.cidade) and not compativel(
+            destino.nome_destino,
+            parada.cidade,
+        ):
+            continue
+        if ponto.pais and parada.pais and not compativel(ponto.pais, parada.pais):
+            continue
+        if not compativel(ponto.nome, parada.nome_da_parada):
+            continue
+        achados.append(ponto)
+    identificadores = {ponto.id_google for ponto in achados}
+    if len(identificadores) == 1:
+        return achados[0]
+    if identificadores:
+        return AMBIGUO
+    return None
+
+
+def lugar_aceito(
+    *,
+    nome: str,
+    endereco: str | None,
+    cidade: str | None,
+    pais: str | None,
+    latitude: Decimal | None,
+    longitude: Decimal | None,
+    parada: Parada,
+    retangulo: Retangulo | None,
+    exigir_nome: bool,
+) -> bool:
+    """Coordenada só entra se o lugar estiver na cidade da parada."""
+
+    if latitude is None or longitude is None:
+        return False
+    if exigir_nome and not compativel(nome, parada.nome_da_parada):
+        return False
+    if pais and parada.pais and not compativel(pais, parada.pais):
+        return False
+    if retangulo is not None:
+        return dentro_do_retangulo(latitude, longitude, retangulo)
+    return (
+        menciona_cidade(endereco, parada.cidade)
+        or menciona_cidade(cidade, parada.cidade)
+        or compativel(cidade, parada.cidade)
+    )
+
+
+def resultado_unico(
+    resultados: list[ResultadoDePesquisa],
+    parada: Parada,
+    retangulo: Retangulo | None,
+) -> ResultadoDePesquisa | None:
+    """Um único Place ID dentro da cidade. Vários ou nenhum não viram escolha."""
+
+    aceitos = [
+        resultado
+        for resultado in resultados
+        if lugar_aceito(
+            nome=resultado.nome_do_lugar,
+            endereco=resultado.endereco_completo,
+            cidade=resultado.cidade,
+            pais=resultado.pais,
+            latitude=resultado.latitude,
+            longitude=resultado.longitude,
+            parada=parada,
+            retangulo=retangulo,
+            exigir_nome=True,
+        )
+    ]
+    identificadores = {resultado.id_google for resultado in aceitos}
+    if len(identificadores) == 1:
+        return aceitos[0]
+    return None
+
+
+def cadastro_aceito(
+    dados: CadastroDeLugar,
+    parada: Parada,
+    retangulo: Retangulo | None,
+) -> bool:
+    """O Place Details já traz o identificador. O nome não precisa repetir o da parada."""
+
+    return lugar_aceito(
+        nome=dados.nome_do_lugar,
+        endereco=dados.endereco_completo,
+        cidade=dados.cidade,
+        pais=dados.pais,
+        latitude=dados.latitude,
+        longitude=dados.longitude,
+        parada=parada,
+        retangulo=retangulo,
+        exigir_nome=False,
+    )
+
+
+def mensagem_de_paradas_sem_lugar(nomes: list[str]) -> str:
+    unicos = list(dict.fromkeys(nome for nome in nomes if nome))
+    if not unicos:
+        return (
+            "Não foi possível identificar o local de uma parada com segurança. "
+            "O cálculo não foi feito e nenhuma coordenada foi inventada."
+        )
+    if len(unicos) == 1:
+        return (
+            f"Não foi possível identificar o local da parada {unicos[0]} com segurança. "
+            "O cálculo não foi feito para esse local e nenhuma coordenada foi inventada."
+        )
+    texto = "; ".join(unicos)
+    return (
+        f"Não foi possível identificar com segurança as paradas: {texto}. "
+        "O cálculo não foi feito para esses locais e nenhuma coordenada foi inventada."
+    )

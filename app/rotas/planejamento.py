@@ -730,7 +730,7 @@ async def propor_ordem(
     usuario: UsuarioSaida = Depends(obter_usuario_atual),
     servico: OtimizacaoServico = Depends(obter_servico_de_otimizacao),
 ) -> PropostaDeOrdem:
-    """Compara a ordem do dia e devolve a sugestão. Não grava parada nem trajeto."""
+    """Compara a ordem do dia e devolve a sugestão. Não altera a ordem nem grava trajeto."""
 
     return await servico.propor(
         usuario.id,

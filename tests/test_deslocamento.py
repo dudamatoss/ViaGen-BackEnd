@@ -2,7 +2,7 @@
 
 import asyncio
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from unittest.mock import AsyncMock
 
@@ -179,6 +179,16 @@ def _parada(ordem: int, lugar: uuid.UUID | None) -> Parada:
     )
 
 
+class _Viagem:
+    def __init__(self, meio: str | None = "carro") -> None:
+        self.meio_de_locomocao = meio
+
+
+class _Dia:
+    data_dia = date(2026, 11, 6)
+    numero_do_dia = 1
+
+
 def _servico() -> tuple[DeslocamentoServico, AsyncMock]:
     sessao = AsyncMock()
     servico = DeslocamentoServico(sessao)
@@ -187,10 +197,17 @@ def _servico() -> tuple[DeslocamentoServico, AsyncMock]:
     servico._dias = AsyncMock()
     servico._paradas = AsyncMock()
     servico._lugares = AsyncMock()
+    servico._destinos = AsyncMock()
+    servico._pontos_destino = AsyncMock()
     servico._trajetos = AsyncMock()
     servico._viagens.pertence_ao_usuario.return_value = True
+    servico._viagens.buscar_do_usuario.return_value = _Viagem()
     servico._propostas.pertence_a_viagem.return_value = True
-    servico._dias.buscar_da_proposta.return_value = object()
+    servico._dias.buscar_da_proposta.return_value = _Dia()
+    servico._lugares.buscar_por_ids.return_value = []
+    servico._lugares.buscar_por_id_google.return_value = None
+    servico._destinos.listar.return_value = []
+    servico._pontos_destino.listar_dos_destinos.return_value = []
     servico._trajetos.listar_por_saida.return_value = []
     servico._trajetos.listar_por_chegada.return_value = []
     servico._trajetos.listar_por_saidas.return_value = []
@@ -209,6 +226,7 @@ def test_trecho_grava_a_medida_e_atualiza_o_existente(monkeypatch):
     lugar_chegada = uuid.uuid4()
     saida = _parada(1, lugar_saida)
     chegada = _parada(2, lugar_chegada)
+    servico._viagens.buscar_do_usuario.return_value = _Viagem("a_pe")
     servico._paradas.buscar_do_dia.side_effect = [saida, chegada]
     servico._lugares.buscar_por_ids.return_value = [
         _lugar(lugar_saida, "38.71", "-9.13"),
@@ -240,6 +258,7 @@ def test_dia_substitui_os_trechos_consecutivos_numa_chamada(monkeypatch):
     servico, sessao = _servico()
     lugares = [uuid.uuid4() for _ in range(3)]
     paradas = [_parada(ordem, lugar) for ordem, lugar in enumerate(lugares, start=1)]
+    servico._viagens.buscar_do_usuario.return_value = _Viagem("bicicleta")
     servico._paradas.listar.return_value = paradas
     servico._lugares.buscar_por_ids.return_value = [
         _lugar(lugar, str(38 + indice / 100), str(-9 - indice / 100)) for indice, lugar in enumerate(lugares)
@@ -303,6 +322,11 @@ def test_sem_coordenada_e_viagem_alheia_nao_chamam_o_google(monkeypatch):
         raise AssertionError("não deve chamar o google")
 
     monkeypatch.setattr("app.servicos.deslocamento.calcular_no_google", proibido)
+
+    async def sem_lugar(*_args, **_kwargs):
+        return []
+
+    monkeypatch.setattr("app.servicos.identificacao_de_parada.pesquisar_no_google", sem_lugar)
     pedido = PedidoDeTrecho(id_saida=parada.id, id_chegada=uuid.uuid4(), transporte="carro")
     with pytest.raises(CoordenadasAusentes):
         asyncio.run(servico.calcular_trecho(_CONTA, _VIAGEM, _PROPOSTA, _DIA, pedido, _configuracao()))

@@ -99,15 +99,30 @@ A rota não grava. Escolher uma sugestão não chama `POST /lugares/selecao` e n
 
 O cálculo usa `computeRoutes`, uma chamada por operação, com a ordem já gravada. Esse cálculo não usa `computeRouteMatrix` e não pede `optimizeWaypointOrder`. A máscara do dia pede distância e duração da rota e de cada trecho. A máscara do trecho único acrescenta a polilinha codificada. Ela volta na resposta e não é gravada: `trajetos` não tem coluna para o desenho.
 
-Os meios aceitos são `carro`, `caminhada`, `bicicleta` e `transporte_publico`. Carro usa `TRAFFIC_UNAWARE` e pode evitar pedágio. Transporte público exige o instante de partida com fuso. Distância fica em metros e tempo em segundos, como as colunas do trajeto.
+Os meios enviados à Routes API são `carro`, `caminhada`, `bicicleta` e `transporte_publico`. Quem escolhe é `viagens.meio_de_locomocao`, como a seção seguinte descreve. Carro usa `TRAFFIC_UNAWARE`. Distância fica em metros e tempo em segundos, como as colunas do trajeto.
 
-`POST .../trajetos/trecho` mede duas paradas seguidas e grava ou atualiza esse trajeto. `POST .../trajetos/calculo` mede o dia inteiro e, só depois da resposta válida, substitui os trajetos daquelas paradas num único commit. A consulta do que já foi gravado continua em `GET .../trajetos/{id}` e nas rotas de saída e chegada. A viagem precisa ser da conta do token.
+`POST .../trajetos/trecho` mede duas paradas seguidas e grava ou atualiza esse trajeto. `POST .../trajetos/calculo` mede o dia inteiro e, só depois da resposta válida, substitui os trajetos daquelas paradas. A consulta do que já foi gravado continua em `GET .../trajetos/{id}` e nas rotas de saída e chegada. A viagem precisa ser da conta do token.
+
+## Coordenadas e meio da viagem
+
+Data: **15 de novembro de 2026**. O cálculo e a proposta de ordem leem `viagens.meio_de_locomocao`. O corpo pode ir vazio. `transporte`, `evitar_pedagios` e `partida` enviados no pedido não escolhem o cálculo.
+
+| Código da viagem | Routes API |
+| --- | --- |
+| `carro` | `DRIVE` |
+| `a_pe` | `WALK` |
+| `bicicleta` | `BICYCLE` |
+| `transporte_publico` | `TRANSIT` |
+
+`aplicativo_ou_taxi`, `moto`, `indeciso` e valor ausente respondem `422` com `calculo_recusado`. O cálculo não troca esses meios por carro. Evitar pedágio não é gravado no questionário e o cálculo não liga essa opção. No transporte público, a partida é o primeiro horário de início do dia, ou 09:00 UTC quando nenhuma parada tem horário, porque a viagem não guarda fuso.
+
+Parada que já tem lugar com latitude e longitude usa esse par e não chama o Google de novo. Sem coordenada, a identificação usa o Place ID do ponto escolhido no destino, ou uma busca textual, e só grava quando o resultado fica na cidade da parada. O retângulo vem do Place ID da cidade, quando ele existe. Resultado de outra cidade, mais de um Place ID compatível ou coordenada ausente não entram no cálculo: a resposta nomeia a parada e não inventa ponto, distância nem duração. Lugar e vínculo identificados são gravados antes da Routes API, para uma nova tentativa não repetir a consulta que já deu certo. A ordem das paradas não muda nessa gravação. A geração do roteiro não faz essa identificação.
 
 ## Proposta de ordem
 
-`POST /viagens/{id}/propostas/{id}/dias/{id}/otimizacao` lê um único dia da viagem de quem pede. A resposta descreve a ordem atual, a ordem sugerida e, quando há medida, os totais e a diferença. A diferença é o total atual menos o total sugerido. Ela não grava parada, trajeto nem confirmação. D14 permanece adiada e a questão 16 permanece aberta. A questão 30 continua sem tabela de confirmação, então não há endpoint para aplicar a ordem.
+`POST /viagens/{id}/propostas/{id}/dias/{id}/otimizacao` lê um único dia da viagem de quem pede. A resposta descreve a ordem atual, a ordem sugerida e, quando há medida, os totais e a diferença. A diferença é o total atual menos o total sugerido. Ela não altera `ordem_no_dia`, não grava trajeto e não grava confirmação. Pode gravar o lugar e a coordenada quando a identificação da parada for única e da mesma cidade. D14 permanece adiada e a questão 16 permanece aberta. A questão 30 continua sem tabela de confirmação, então não há endpoint para aplicar a ordem.
 
-A chamada é uma `computeRouteMatrix`. A máscara pede `originIndex`, `destinationIndex`, `distanceMeters`, `duration` e `condition`. Carro usa `TRAFFIC_UNAWARE` e pode evitar pedágio. Transporte público exige o instante de partida e aceita até 100 elementos, isto é, 10 paradas. Os outros meios aceitam até 625 elementos, isto é, 25 paradas. Dia com menos de duas paradas não chama o Google. Os totais dessa resposta ficam nulos.
+A chamada é uma `computeRouteMatrix`. A máscara pede `originIndex`, `destinationIndex`, `distanceMeters`, `duration` e `condition`. O meio é o da viagem. Carro usa `TRAFFIC_UNAWARE`. Evitar pedágio fica desligado, porque a viagem não grava essa preferência. Transporte público usa a partida descrita acima e aceita até 100 elementos, isto é, 10 paradas. Os outros meios aceitam até 625 elementos, isto é, 25 paradas. Dia com menos de duas paradas não chama o Google. Os totais dessa resposta ficam nulos.
 
 A busca exata vale até 8 paradas. Acima disso, a ordem sai de uma inserção seguida de 2-opt e pode ficar acima do mínimo global. O critério é o menor tempo e, no empate, a menor distância. Horário de início marcado conserva a sequência cronológica. Horários que se cruzam recusam a proposta antes da chamada. Quando o fim e o início permitem medir o vão e o deslocamento não cabe, a proposta também é recusada. Duração só existe quando a parada tem os dois relógios e o fim não precede o início. Horário de funcionamento não está em `lugares`. `horario_visita` não é uma grade. Preferência de estilo, acomodação, interesses e destinos a evitar não vira restrição de ordem. Não há parada de hospedagem para fixar a origem ou o destino.
 

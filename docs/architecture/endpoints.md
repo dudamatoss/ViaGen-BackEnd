@@ -281,7 +281,7 @@ Não há uma lista única da parada. Há duas consultas, cada uma com no máximo
 | --- | --- | --- | --- |
 | `cadastrar` | `POST /viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/trajetos` | `201` e `TrajetoSaida` | Parada ausente nesse dia: `404`. Pontas iguais ou fora da ordem seguinte: `409`. Ponta já ligada: `409` |
 | `calcular_trecho` | `POST .../trajetos/trecho` | `200` e `TrechoCalculado` | Sem coordenadas: `422`. Sem rota no Google: `404` com `rota_nao_encontrada` |
-| `calcular_dia` | `POST .../trajetos/calculo` | `200` e `CalculoDoDia` | Menos de duas paradas ou mais de 27: `422`. A gravação só ocorre depois da resposta válida |
+| `calcular_dia` | `POST .../trajetos/calculo` | `200` e `CalculoDoDia` | Menos de duas paradas, mais de 27 ou meio da viagem sem rota: `422`. O corpo pode ir vazio. O meio vem de `viagens.meio_de_locomocao` |
 | `buscar` | `GET` no mesmo caminho com `/{id_do_trajeto}` | `200` e `TrajetoSaida` | Trajeto de outro dia: `404` |
 | `listar_por_saida` | `GET .../paradas/{id_saida}/trajeto-de-saida` | `200` e uma lista de até um `TrajetoSaida` | Parada ausente: `404`. Parada sem saída: lista vazia |
 | `listar_por_chegada` | `GET .../paradas/{id_chegada}/trajeto-de-chegada` | `200` e uma lista de até um `TrajetoSaida` | Parada ausente: `404`. Parada sem chegada: lista vazia |
@@ -296,7 +296,7 @@ Não há uma lista única da parada. Há duas consultas, cada uma com no máximo
 
 A rota está em `app/rotas/planejamento.py`. O caminho é `POST /viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/otimizacao`. Ela declara `obter_usuario_atual`. O corpo é o mesmo `PedidoDoDia` do cálculo de deslocamento. A resposta é `PropostaDeOrdem`.
 
-A operação lê o dia e devolve a comparação. Não grava parada, trajeto nem confirmação. Não há rota de consulta posterior nem rota de aplicação: a proposta existe na resposta deste pedido. Elo quebrado na cadeia da conta responde `404`. Sem coordenadas, `422`. Dia acima do limite de elementos da matriz, ou horários marcados que se cruzam ou não cabem no deslocamento, `422` com `calculo_recusado`. Ordem atual sem rota no Google, `404` com `rota_nao_encontrada`. Dia com menos de duas paradas responde `200`, com totais nulos e `adequada` verdadeiro. Token ausente ou inválido responde `401`.
+A operação lê o dia e devolve a comparação. Não altera a ordem, não grava trajeto e não grava confirmação. Pode gravar lugar e coordenada da parada quando a identificação for segura. Não há rota de consulta posterior nem rota de aplicação: a proposta existe na resposta deste pedido. Elo quebrado na cadeia da conta responde `404`. Sem identificação segura do local, `422` com `coordenadas_ausentes` e o nome da parada. Dia acima do limite de elementos da matriz, meio sem rota, ou horários marcados que se cruzam ou não cabem no deslocamento, `422` com `calculo_recusado`. Ordem atual sem rota no Google, `404` com `rota_nao_encontrada`. Dia com menos de duas paradas responde `200`, com totais nulos e `adequada` verdadeiro. Token ausente ou inválido responde `401`.
 
 ## Lugar
 

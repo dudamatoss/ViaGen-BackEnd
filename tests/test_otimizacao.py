@@ -2,7 +2,7 @@
 
 import asyncio
 import uuid
-from datetime import datetime, time, timezone
+from datetime import date, datetime, time, timezone
 from decimal import Decimal
 from unittest.mock import AsyncMock
 
@@ -320,6 +320,16 @@ def _parada(ordem: int, lugar: uuid.UUID | None, inicio: time | None = None, fim
     )
 
 
+class _Viagem:
+    def __init__(self, meio: str | None = "carro") -> None:
+        self.meio_de_locomocao = meio
+
+
+class _Dia:
+    data_dia = date(2026, 11, 6)
+    numero_do_dia = 1
+
+
 def _servico() -> tuple[OtimizacaoServico, AsyncMock]:
     sessao = AsyncMock()
     servico = OtimizacaoServico(sessao)
@@ -328,10 +338,17 @@ def _servico() -> tuple[OtimizacaoServico, AsyncMock]:
     servico._dias = AsyncMock()
     servico._paradas = AsyncMock()
     servico._lugares = AsyncMock()
+    servico._destinos = AsyncMock()
+    servico._pontos_destino = AsyncMock()
     servico._preferencias = AsyncMock()
     servico._viagens.pertence_ao_usuario.return_value = True
+    servico._viagens.buscar_do_usuario.return_value = _Viagem()
     servico._propostas.pertence_a_viagem.return_value = True
-    servico._dias.buscar_da_proposta.return_value = object()
+    servico._dias.buscar_da_proposta.return_value = _Dia()
+    servico._lugares.buscar_por_ids.return_value = []
+    servico._lugares.buscar_por_id_google.return_value = None
+    servico._destinos.listar.return_value = []
+    servico._pontos_destino.listar_dos_destinos.return_value = []
     servico._preferencias.buscar_por_usuario.return_value = None
     return servico, sessao
 
@@ -382,6 +399,15 @@ def test_sem_coordenada_e_viagem_alheia_nao_chamam_o_google(monkeypatch):
         raise AssertionError("não deve chamar o google")
 
     monkeypatch.setattr("app.servicos.otimizacao.calcular_matriz_no_google", proibido)
+
+    async def sem_busca(*_args, **_kwargs):
+        return []
+
+    async def sem_detalhe(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr("app.servicos.identificacao_de_parada.pesquisar_no_google", sem_busca)
+    monkeypatch.setattr("app.servicos.identificacao_de_parada.detalhar_lugar", sem_detalhe)
     with pytest.raises(CoordenadasAusentes):
         asyncio.run(servico.propor(_CONTA, _VIAGEM, _PROPOSTA, _DIA, PedidoDoDia(transporte="carro"), _configuracao()))
 
@@ -402,6 +428,7 @@ def test_sem_coordenada_e_viagem_alheia_nao_chamam_o_google(monkeypatch):
 def test_proposta_nao_grava_e_informa_a_reducao(monkeypatch):
     servico, sessao = _servico()
     paradas = _preparar_dia(servico)
+    servico._viagens.buscar_do_usuario.return_value = _Viagem("bicicleta")
     ordens = [parada.ordem_no_dia for parada in paradas]
     chamadas = []
 
@@ -476,6 +503,7 @@ def test_falha_de_rota_e_de_horario_nao_gravam(monkeypatch):
 def test_preferencia_da_conta_nao_troca_o_atalho(monkeypatch):
     servico, _sessao = _servico()
     _preparar_dia(servico)
+    servico._viagens.buscar_do_usuario.return_value = _Viagem("a_pe")
     servico._preferencias.buscar_por_usuario.return_value = Preferencia(
         id_do_usuario=_CONTA,
         estilo_de_viagem="economico",

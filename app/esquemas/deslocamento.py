@@ -13,18 +13,23 @@ Transporte = Literal["carro", "caminhada", "bicicleta", "transporte_publico"]
 
 
 class _PedidoDeCalculo(EsquemaCadastro):
-    transporte: Transporte = Field(description="Meio usado na Routes API.")
+    transporte: Transporte | None = Field(
+        default=None,
+        description="Ignorado. O meio usado na Routes API é o de viagens.meio_de_locomocao.",
+    )
     evitar_pedagios: bool = Field(
         default=False,
-        description="Só vale para carro. Os outros meios recusam o campo verdadeiro.",
+        description="Ignorado. A viagem não grava preferência de pedágio e o cálculo não liga essa opção.",
     )
     partida: Instante | None = Field(
         default=None,
-        description="Instante com fuso. Obrigatório no transporte público.",
+        description="Ignorado no transporte público: a partida sai da data do dia.",
     )
 
     @model_validator(mode="after")
     def _preferencias_do_meio(self) -> "_PedidoDeCalculo":
+        if self.transporte is None:
+            return self
         if self.transporte != "carro" and self.evitar_pedagios:
             raise PydanticCustomError("value_error", "valor inválido")
         if self.transporte == "transporte_publico" and self.partida is None:
