@@ -63,9 +63,9 @@ A ordem segura é: autorizar e carregar o recorte, registrar a `Geracao` como `p
 
 ### Montagem de contexto
 
-`ContextoServico`, em `app/ia/contexto.py`, lê a viagem de quem pede e devolve `ContextoDaViagem`. O recorte traz preferências, viagem, destinos, a proposta vigente, dias, paradas, lugares ligados, deslocamentos e avisos dessa proposta. A janela do histórico da conversa continua na questão 26 e não entra neste objeto.
+`ContextoServico`, em `app/ia/contexto.py`, lê a viagem de quem pede e devolve `ContextoDaViagem`. O recorte traz preferências, viagem, destinos, pontos escolhidos, a proposta vigente, dias, paradas, lugares ligados, deslocamentos e avisos dessa proposta. A janela do histórico da conversa continua na questão 26 e não entra neste objeto.
 
-Ficam de fora e-mail, telefone, senha, hash, foto, `id_do_usuario` e chave. Também ficam de fora `id_google`, tipo e data da consulta do lugar, e o identificador da chamada no aviso. O detalhe dos campos e das ausências está na seção Serviço de contexto.
+Ficam de fora e-mail, telefone, senha, hash, foto, `id_do_usuario` e chave. Também ficam de fora a chave `id_google`, o tipo e a data da consulta do lugar, e o identificador da chamada no aviso. O Place ID escolhido no questionário entra como `place_id` ou `place_id_da_cidade`. O detalhe dos campos e das ausências está na seção Serviço de contexto.
 
 ### Validação
 
@@ -236,8 +236,8 @@ Data: **4 de novembro de 2026**. O fluxo pede um candidato e, se a forma e a via
 
 1. `POST /viagens/{id_da_viagem}/geracoes/roteiro` exige o token. O corpo é ignorado. O dono é o id do token.
 2. Uma sessão curta monta o contexto com `ContextoServico.montar`. Viagem de outra conta responde `404` antes de criar geração e antes de chamar o modelo.
-3. Sem destino, a geração fica `bloqueada`, com `codigo_erro` `contexto_insuficiente`. Não há chamada.
-4. Com destino, a viagem é travada na transação. Se já houver geração `planejamento_inicial` em `pendente` ou `em_andamento` com `data_inicio` dentro do prazo da geração, o `POST` devolve essa tentativa, com `201`, sem nova chamada e sem nova proposta. Uma tentativa ainda aberta e mais antiga que o prazo passa a `falhou`, com `tentativa_interrompida`, e o pedido novo segue. Uma geração `concluida`, `bloqueada` ou `falhou` não impede outro `POST`. Sem tentativa no prazo, a geração nasce `em_andamento`, `origem` `planejamento_inicial`, e a sessão é encerrada.
+3. Sem destino, a geração fica `bloqueada`, com `codigo_erro` `contexto_insuficiente`. Não há chamada. Se algum destino tem permanência e a soma informada não fecha com a duração da viagem, o código é `permanencia_incoerente`, também sem chamada.
+4. Com destino e permanência coerente, a viagem é travada na transação. Se já houver geração `planejamento_inicial` em `pendente` ou `em_andamento` com `data_inicio` dentro do prazo da geração, o `POST` devolve essa tentativa, com `201`, sem nova chamada e sem nova proposta. Uma tentativa ainda aberta e mais antiga que o prazo passa a `falhou`, com `tentativa_interrompida`, e o pedido novo segue. Uma geração `concluida`, `bloqueada` ou `falhou` não impede outro `POST`. Sem tentativa no prazo, a geração nasce `em_andamento`, `origem` `planejamento_inicial`, e a sessão é encerrada.
 5. Fora do banco, `montar_geracao` separa as instruções da entrada. `solicitar_geracao` usa o cliente único de `app/ia/cliente.py`. A espera continua dentro da requisição. As questões 7 e 23 seguem abertas: não há fila.
 6. A resposta passa por `ler_resposta_de_geracao` e por `validar_candidato`.
 7. Só então uma segunda sessão grava proposta, dias, paradas, a chamada e o fechamento da geração, num único `commit`.
@@ -266,7 +266,7 @@ O contrato está em `app/esquemas/geracao_roteiro.py`. A rota não usa `dependen
 
 A proposta, quando existe, tem `status_exibicao` `rascunho` e `atual` falso. O número é o maior já gravado na viagem, mais um. A proposta vigente permanece `atual`.
 
-Cada dia grava `numero_do_dia`, `data_dia` e `titulo_do_dia`. Cada parada grava ordem, nome, cidade, país, horários e comentário. `horario_visita` fica `ainda_nao_verificado`. `id_lugar` só é preenchido quando um único lugar do contexto autorizado coincide em nome, cidade e país, sem acento e sem diferença de maiúsculas. Nome contido no outro também coincide quando o lado menor tem ao menos quatro caracteres. Ambiguidade ou ausência deixam `id_lugar` nulo. O fluxo não cria lugar e não grava `trajetos`: o padrão `rotas_do_google` afirmaria um cálculo que não ocorreu.
+Cada dia grava `numero_do_dia`, `data_dia` e `titulo_do_dia`. Cada parada grava ordem, nome, cidade, país, horários e comentário. `horario_visita` fica `ainda_nao_verificado`. `id_lugar` só é preenchido quando um único lugar do contexto autorizado coincide em nome, cidade e país, sem acento e sem diferença de maiúsculas. Esse lugar pode ser o já ligado à viagem ou um ponto do questionário cujo Place ID já exista no catálogo. Nome contido no outro também coincide quando o lado menor tem ao menos quatro caracteres. Ambiguidade ou ausência deixam `id_lugar` nulo. O Place ID não vira UUID e não cria linha em `lugares`. O fluxo não grava `trajetos`: o padrão `rotas_do_google` afirmaria um cálculo que não ocorreu.
 
 ### Validações
 
@@ -282,6 +282,8 @@ A resposta do modelo é entrada não confiável. A forma recusa JSON incompleto,
 | `orcamento_divergente` | A faixa difere da viagem, inclusive `nao_definido` |
 | `destino_ausente` | Algum destino da viagem não aparece numa cidade de parada |
 | `destino_extra` | Uma cidade de parada não cabe nos destinos nem na partida |
+| `permanencia_divergente` | A permanência de todos os destinos fecha a viagem e uma parada cai fora dos dias daquela cidade |
+| `ponto_omitido` | Um ponto escolhido não aparece no destino certo e não há aviso `ponto_nao_incluido` com o nome do ponto |
 | `horarios_sobrepostos` | No mesmo dia, duas janelas com início e fim se cruzam |
 
 Horários que apenas se encostam passam. Janela de duração zero passa. Horário só de início ou só de fim não é completado. A validação não reordena parada e não reescreve cidade.
@@ -306,6 +308,7 @@ Os cadastros de `PropostaServico`, `DiaRoteiroServico` e `ParadaServico` não s�
 | Prazo, limite, credencial ou provedor | `falhou` | `falhou` |
 | Gravação do rascunho falhou | `falhou`, código `falha_de_gravacao` | `concluida`, porque o modelo respondeu |
 | Contexto sem destino | `bloqueada`, código `contexto_insuficiente` | não há chamada |
+| Permanência informada não fecha a duração | `bloqueada`, código `permanencia_incoerente` | não há chamada |
 | Já existe tentativa inicial no prazo | a mesma geração, ainda `pendente` ou `em_andamento` | não há chamada |
 | Tentativa inicial aberta além do prazo | a antiga fica `falhou`, código `tentativa_interrompida`; a nova segue o desfecho dela | a chamada é da tentativa nova |
 | A viagem deixa de pertencer à conta antes da gravação | `falhou`, código `viagem_indisponivel`, e a rota responde `404` | `falhou` |
@@ -577,13 +580,13 @@ A proposta lida por `montar` é a linha `atual` com status `aprovado` ou `aprova
 
 | Grupo | Colunas usadas | O que não existe na tabela |
 | --- | --- | --- |
-| Preferências | `estilo_de_viagem`, `tipo_de_acomodacao`, `interesses`, `destinos_que_quer_evitar` | Preferência de transporte. O meio fica em `trajetos.transporte` |
-| Viagem | partida, lugar de partida, dias, viajantes, início, faixa, moeda, atrações, observações, resumo | Título. `data_de_termino` é calculada: início mais a duração, menos um dia |
-| Destino | ordem e nome. Cidade, país, sigla e coordenadas vêm do lugar ligado | Região |
+| Preferências | `estilo_de_viagem`, `tipo_de_acomodacao`, `interesses`, `destinos_que_quer_evitar` | Meio de locomoção. Ele está em `viagens.meio_de_locomocao`. Evitar pedágio não é gravado |
+| Viagem | partida, lugar de partida, dias, viajantes, início, faixa, `orcamento_por_pessoa`, `meio_de_locomocao`, moeda, atrações, observações, resumo | Título. `data_de_termino` é calculada: início mais a duração, menos um dia |
+| Destino | ordem, nome, país, sigla, cidade, Place ID da cidade como `place_id_da_cidade`, permanência e pontos escolhidos. Coordenada só vem de um lugar do catálogo já ligado | Região |
 | Proposta vigente | número, status, `atual`, início, duração, término calculado | — |
 | Dia | número, data e título | — |
 | Parada | ordem, nome, cidade, país, horários, situação do horário e comentário. `duracao_em_minutos` só quando o fim é igual ou posterior ao início | Coluna de duração |
-| Lugar | nome, endereço, cidade, país, sigla e coordenadas | `id_google`, tipo da busca e data da consulta |
+| Lugar | nome, endereço, cidade, país, sigla e coordenadas. Se o Place ID de um ponto já existir no catálogo, essas coordenadas acompanham o ponto | a chave `id_google`, tipo da busca e data da consulta |
 | Deslocamento | transporte, distância e tempo, da parada de saída para outra parada desta proposta | Serviço e data do cálculo |
 | Aviso | conferência, decisão, problema, mensagem e parada, quando ela é desta proposta | `id_chamada` |
 
@@ -672,7 +675,7 @@ O candidato completo descrito na seção 5 continua sendo o objeto que o orquest
 
 A entrada comum é `ContextoDaViagem`. Conversa e alteração também recebem o texto do usuário e, se houver, uma lista de `Fala` com `quem_escreveu` em `usuario` ou `assistente`.
 
-Antes de serializar, o contexto passa de novo pelo contrato. Identificadores internos saem: `id`, chaves `id_*` e a referência da ausência. O deslocamento passa a apontar o dia e a ordem da chegada. E-mail, telefone, senha, hash, `id_do_usuario` e `id_google` não fazem parte do contrato e não são acrescentados.
+Antes de serializar, o contexto passa de novo pelo contrato. Identificadores internos saem: `id`, chaves `id_*` e a referência da ausência. O deslocamento passa a apontar o dia e a ordem da chegada. E-mail, telefone, senha, hash e `id_do_usuario` não fazem parte do contrato. A chave `id_google` também não entra. O Place ID do questionário permanece, com os nomes `place_id` e `place_id_da_cidade`.
 
 A saída que o modelo deve produzir é um objeto JSON, separado do envelope do backend:
 
@@ -699,7 +702,7 @@ O envelope montado pelo backend é `ResultadoDeGeracao`, `ResultadoDoAssistente`
 5. Geração sem dias e sem lacuna declarada é recusada. Alteração sem os parâmetros da operação e sem lacuna declarada também. Lacuna declarada em `informacoes_ausentes` identifica a resposta incompleta e não a torna gravável.
 6. A forma aceita devolve o envelope acima. Ela não cria `AvisoRoteiro`, não muda proposta e não equivale às camadas de [05-geracao-e-validacao-de-roteiros.md](05-geracao-e-validacao-de-roteiros.md).
 
-A quantidade de dias, os destinos e o encaixe no orçamento ainda não são conferidos contra a viagem. Essa conferência continua na validação futura.
+A forma não compara o candidato com a viagem. Essa comparação está em `validar_candidato`: duração, datas, viajantes, moeda, faixa, destinos, permanência quando todos os dias por destino foram informados, pontos escolhidos e sobreposição de horários.
 
 `RespostaEstruturadaInvalida` e `EntradaDePromptInvalida` têm mensagem fixa. Nenhuma das duas é `ErroDaOpenAI` e nenhuma vira `503` por esse motivo. Não há rota que as levante.
 

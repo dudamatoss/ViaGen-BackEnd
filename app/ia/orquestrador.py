@@ -30,7 +30,12 @@ from app.ia.erros import (
 from app.ia.prompts.comum import PedidoPreparado
 from app.ia.prompts.roteiro import montar_geracao
 from app.ia.prompts.saida import RespostaEstruturadaInvalida, SaidaDeGeracao
-from app.ia.validacao import CandidatoRejeitado, lugar_da_parada, validar_candidato
+from app.ia.validacao import (
+    CandidatoRejeitado,
+    lugar_da_parada,
+    permanencia_incoerente,
+    validar_candidato,
+)
 from app.modelos.chamada_ia import ChamadaIA
 from app.modelos.dia_roteiro import DiaRoteiro
 from app.modelos.geracao import Geracao
@@ -181,12 +186,13 @@ class GeracaoDeRoteiroServico:
             contexto = await ContextoServico(sessao).montar(id_do_solicitante, id_da_viagem)
             agora = _agora()
             if not contexto.destinos:
-                geracao = _geracao(id_da_viagem, "bloqueada", agora)
-                geracao.codigo_erro = "contexto_insuficiente"
-                geracao.data_fim = agora
-                await GeracaoRepository(sessao).adicionar(geracao)
-                await sessao.commit()
-                return None, None, _resultado(geracao, None, None, [])
+                return None, None, await _bloquear(sessao, id_da_viagem, agora, "contexto_insuficiente")
+            if permanencia_incoerente(contexto):
+                return (
+                    None,
+                    None,
+                    await _bloquear(sessao, id_da_viagem, agora, "permanencia_incoerente"),
+                )
             viagem = ViagemRepository(sessao)
             if await viagem.bloquear(id_da_viagem) is None:
                 raise RecursoNaoEncontrado()
@@ -382,6 +388,15 @@ def _contagens(
         getattr(origem, "texto_reusado", None),
         getattr(origem, "texto_resposta", None),
     )
+
+
+async def _bloquear(sessao, id_da_viagem: uuid.UUID, agora: datetime, codigo: str):
+    geracao = _geracao(id_da_viagem, "bloqueada", agora)
+    geracao.codigo_erro = codigo
+    geracao.data_fim = agora
+    await GeracaoRepository(sessao).adicionar(geracao)
+    await sessao.commit()
+    return _resultado(geracao, None, None, [])
 
 
 async def _dias_e_paradas(

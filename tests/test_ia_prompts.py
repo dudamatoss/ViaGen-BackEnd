@@ -13,6 +13,7 @@ from app.ia.contexto import (
     ContextoDaViagem,
     DeslocamentoDoContexto,
     DestinoDoContexto,
+    PontoDoContexto,
     DiaDoContexto,
     LugarDoContexto,
     ParadaDoContexto,
@@ -617,6 +618,117 @@ def test_esquema_rejeita_campo_desconhecido_e_marcacao_de_validade():
             informacoes_ausentes=[],
             avisos=[],
         )
+
+
+def test_geracao_recebe_o_questionario_e_nao_inventa_pedagio():
+    rio = DestinoDoContexto(
+        id=uuid.uuid4(),
+        ordem_do_destino=1,
+        nome_destino="Rio de Janeiro",
+        pais="Brasil",
+        sigla_do_pais="BR",
+        cidade="Rio de Janeiro",
+        place_id_da_cidade="ChIJrio",
+        quantidade_de_dias=3,
+        pontos=[
+            PontoDoContexto(
+                ordem=1,
+                nome="Cristo Redentor",
+                place_id="ChIJcristo",
+                cidade="Rio de Janeiro",
+                pais="Brasil",
+            )
+        ],
+    )
+    paulo = DestinoDoContexto(
+        id=uuid.uuid4(),
+        ordem_do_destino=2,
+        nome_destino="São Paulo",
+        pais="Brasil",
+        sigla_do_pais="BR",
+        cidade="São Paulo",
+        place_id_da_cidade="ChIJsp",
+        quantidade_de_dias=4,
+        pontos=[
+            PontoDoContexto(
+                ordem=1,
+                nome="MASP",
+                place_id="ChIJmasp",
+                cidade="São Paulo",
+                pais="Brasil",
+            )
+        ],
+    )
+    contexto = ContextoDaViagem(
+        preferencias=PreferenciasDoContexto(
+            estilo_de_viagem="cultural",
+            tipo_de_acomodacao=None,
+            interesses="museus",
+            destinos_que_quer_evitar=None,
+        ),
+        viagem=ViagemDoContexto(
+            id=_VIAGEM,
+            local_de_partida="Niterói",
+            lugar_de_partida=None,
+            quantidade_de_dias=7,
+            quantidade_de_viajantes=1,
+            data_de_inicio=date(2026, 12, 1),
+            data_de_termino=date(2026, 12, 7),
+            faixa_de_orcamento="personalizado",
+            orcamento_por_pessoa=Decimal("350.00"),
+            meio_de_locomocao="carro",
+            moeda="BRL",
+            atracoes="mirante",
+            observacoes="ritmo calmo",
+            resumo_do_roteiro=None,
+        ),
+        destinos=[rio, paulo],
+        proposta=None,
+        ausencias=[],
+    )
+    dados = dados_do_contexto(contexto)
+    texto = json.dumps(dados, ensure_ascii=False)
+    pedido = montar_geracao(contexto)
+    instrucoes = pedido.instrucoes
+
+    assert dados["viagem"]["orcamento_por_pessoa"] == "350.00"
+    assert dados["viagem"]["quantidade_de_viajantes"] == 1
+    assert dados["viagem"]["meio_de_locomocao"] == "carro"
+    assert "evitar_pedagios" not in json.dumps(dados)
+    assert dados["destinos"][0]["quantidade_de_dias"] == 3
+    assert dados["destinos"][1]["quantidade_de_dias"] == 4
+    assert dados["destinos"][0]["pontos"][0]["place_id"] == "ChIJcristo"
+    assert dados["destinos"][1]["pontos"][0]["nome"] == "MASP"
+    assert "ChIJcristo" in texto
+    assert "350.00" in texto
+    for codigo in (
+        "carro",
+        "a_pe",
+        "bicicleta",
+        "transporte_publico",
+        "aplicativo_ou_taxi",
+        "moto",
+        "indeciso",
+    ):
+        assert codigo in instrucoes
+    assert "por pessoa" in instrucoes
+    assert "não o total da viagem" in instrucoes
+    assert "ponto_nao_incluido" in instrucoes
+    assert "Não há preferência gravada de evitar pedágio" in instrucoes
+    assert "ponto_nao_incluido" not in INSTRUCOES_DO_ASSISTENTE
+    for codigo in (
+        "carro",
+        "a_pe",
+        "bicicleta",
+        "transporte_publico",
+        "aplicativo_ou_taxi",
+        "moto",
+        "indeciso",
+    ):
+        outro = contexto.model_copy(
+            update={"viagem": contexto.viagem.model_copy(update={"meio_de_locomocao": codigo})}
+        )
+        assert dados_do_contexto(outro)["viagem"]["meio_de_locomocao"] == codigo
 
 
 def test_modulos_nao_chamam_o_provedor():

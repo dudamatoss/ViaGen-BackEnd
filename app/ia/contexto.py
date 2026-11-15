@@ -1,10 +1,11 @@
 """Contexto de uma viagem para uso futuro da IA. Não chama modelo nem grava."""
 
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, time, timedelta
 from decimal import Decimal
 
+from pydantic import Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.erros import RecursoNaoEncontrado
@@ -14,6 +15,7 @@ from app.modelos.destino import Destino
 from app.modelos.dia_roteiro import DiaRoteiro
 from app.modelos.lugar import Lugar
 from app.modelos.parada import Parada
+from app.modelos.ponto_destino import PontoDestino
 from app.modelos.preferencia import Preferencia
 from app.modelos.proposta import Proposta
 from app.modelos.trajeto import Trajeto
@@ -24,6 +26,7 @@ from app.repositorios.dia_roteiro import DiaRoteiroRepository
 from app.repositorios.geracao import GeracaoRepository
 from app.repositorios.lugar import LugarRepository
 from app.repositorios.parada import ParadaRepository
+from app.repositorios.ponto_destino import PontoDestinoRepository
 from app.repositorios.preferencia import PreferenciaRepository
 from app.repositorios.proposta import PropostaRepository
 from app.repositorios.trajeto import TrajetoRepository
@@ -73,13 +76,32 @@ class LugarDoContexto(EsquemaSaida):
     longitude: Decimal | None
 
 
+class PontoDoContexto(EsquemaSaida):
+    """Ponto escolhido no questionário. O Place ID não é UUID de `lugares`."""
+
+    ordem: int
+    nome: str
+    place_id: str
+    texto: str | None = None
+    local: str | None = None
+    cidade: str | None = None
+    pais: str | None = None
+    lugar: LugarDoContexto | None = None
+
+
 class DestinoDoContexto(EsquemaSaida):
-    """Destino da viagem, na ordem gravada. País e cidade vêm do lugar, quando há."""
+    """Destino da viagem, na ordem gravada. País e cidade vêm da linha ou do lugar."""
 
     id: uuid.UUID
     ordem_do_destino: int
     nome_destino: str
-    lugar: LugarDoContexto | None
+    pais: str | None = None
+    sigla_do_pais: str | None = None
+    cidade: str | None = None
+    place_id_da_cidade: str | None = None
+    quantidade_de_dias: int | None = None
+    pontos: list[PontoDoContexto] = Field(default_factory=list)
+    lugar: LugarDoContexto | None = None
 
 
 class DeslocamentoDoContexto(EsquemaSaida):
@@ -155,6 +177,8 @@ class ViagemDoContexto(EsquemaSaida):
     data_de_inicio: date
     data_de_termino: date
     faixa_de_orcamento: str
+    orcamento_por_pessoa: Decimal | None = None
+    meio_de_locomocao: str | None = None
     moeda: str
     atracoes: str | None
     observacoes: str | None
@@ -184,6 +208,8 @@ class Recorte:
     lugares: list[Lugar]
     trajetos: list[Trajeto]
     avisos: list[AvisoRoteiro]
+    pontos: list[PontoDestino] = field(default_factory=list)
+    lugares_dos_pontos: list[Lugar] = field(default_factory=list)
 
 
 def _termino(inicio: date, quantidade_de_dias: int) -> date:
@@ -246,7 +272,7 @@ def organizar_contexto(
         LUGAR_DE_PARTIDA_AUSENTE,
         None,
     )
-    destinos = _destinos(recorte.destinos, viagem.id, lugares, ausencias)
+    destinos = _destinos(recorte, lugares, ausencias)
     proposta = _proposta(
         recorte,
         lugares,
@@ -264,6 +290,8 @@ def organizar_contexto(
             data_de_inicio=viagem.data_de_inicio,
             data_de_termino=_termino(viagem.data_de_inicio, viagem.quantidade_de_dias),
             faixa_de_orcamento=viagem.faixa_de_orcamento,
+            orcamento_por_pessoa=viagem.orcamento_por_pessoa,
+            meio_de_locomocao=viagem.meio_de_locomocao,
             moeda=viagem.moeda,
             atracoes=viagem.atracoes,
             observacoes=viagem.observacoes,
@@ -305,23 +333,44 @@ def _lugar_ligado(
 
 
 def _destinos(
-    linhas: list[Destino],
-    id_da_viagem: uuid.UUID,
+    recorte: Recorte,
     lugares: dict[uuid.UUID, LugarDoContexto],
     ausencias: list[Ausencia],
 ) -> list[DestinoDoContexto]:
-    proprios = [destino for destino in linhas if destino.id_da_viagem == id_da_viagem]
+    proprios = [
+        destino for destino in recorte.destinos if destino.id_da_viagem == recorte.viagem.id
+    ]
     proprios.sort(key=lambda destino: (destino.ordem_do_destino, destino.id))
     if not proprios:
         ausencias.append(Ausencia(codigo=DESTINOS_AUSENTES))
         return []
+    ids = {destino.id for destino in proprios}
+    por_destino: dict[uuid.UUID, list[PontoDestino]] = {destino.id: [] for destino in proprios}
+    for ponto in recorte.pontos:
+        if ponto.id_do_destino in ids:
+            por_destino[ponto.id_do_destino].append(ponto)
+    por_place = {
+        lugar.id_google: _lugar(lugar)
+        for lugar in recorte.lugares_dos_pontos
+        if lugar.id_google
+    }
     saida = []
     for destino in proprios:
+        selecionados = sorted(
+            por_destino[destino.id],
+            key=lambda ponto: (ponto.ordem, ponto.id),
+        )
         saida.append(
             DestinoDoContexto(
                 id=destino.id,
                 ordem_do_destino=destino.ordem_do_destino,
                 nome_destino=destino.nome_destino,
+                pais=destino.pais,
+                sigla_do_pais=_sigla(destino.sigla_do_pais),
+                cidade=destino.cidade,
+                place_id_da_cidade=destino.id_google_cidade,
+                quantidade_de_dias=destino.quantidade_de_dias,
+                pontos=[_ponto(ponto, por_place) for ponto in selecionados],
                 lugar=_lugar_ligado(
                     destino.id_lugar,
                     lugares,
@@ -332,6 +381,22 @@ def _destinos(
             )
         )
     return saida
+
+
+def _ponto(
+    ponto: PontoDestino,
+    por_place: dict[str, LugarDoContexto],
+) -> PontoDoContexto:
+    return PontoDoContexto(
+        ordem=ponto.ordem,
+        nome=ponto.nome,
+        place_id=ponto.id_google,
+        texto=ponto.texto,
+        local=ponto.local,
+        cidade=ponto.cidade,
+        pais=ponto.pais,
+        lugar=por_place.get(ponto.id_google),
+    )
 
 
 def _rascunho(proposta: Proposta | None, id_da_viagem: uuid.UUID) -> Proposta | None:
@@ -500,6 +565,7 @@ class ContextoServico(Servico):
         self._viagens = self.na_sessao(ViagemRepository)
         self._preferencias = self.na_sessao(PreferenciaRepository)
         self._destinos = self.na_sessao(DestinoRepository)
+        self._pontos = self.na_sessao(PontoDestinoRepository)
         self._propostas = self.na_sessao(PropostaRepository)
         self._dias = self.na_sessao(DiaRoteiroRepository)
         self._paradas = self.na_sessao(ParadaRepository)
@@ -543,6 +609,7 @@ class ContextoServico(Servico):
             for destino in await self._paginar(self._destinos, id_da_viagem)
             if destino.id_da_viagem == id_da_viagem
         ]
+        pontos, lugares_dos_pontos = await self._pontos_da_viagem(destinos)
         proposta = _vigente(await self._propostas.buscar_atual(id_da_viagem), id_da_viagem)
         dias: list[DiaRoteiro] = []
         paradas: list[Parada] = []
@@ -568,6 +635,8 @@ class ContextoServico(Servico):
             lugares=lugares,
             trajetos=trajetos,
             avisos=avisos,
+            pontos=pontos,
+            lugares_dos_pontos=lugares_dos_pontos,
         )
 
     async def _anexar_rascunho(self, recorte: Recorte) -> Recorte:
@@ -602,7 +671,24 @@ class ContextoServico(Servico):
             lugares=lugares,
             trajetos=trajetos,
             avisos=avisos,
+            pontos=recorte.pontos,
+            lugares_dos_pontos=recorte.lugares_dos_pontos,
         )
+
+    async def _pontos_da_viagem(
+        self,
+        destinos: list[Destino],
+    ) -> tuple[list[PontoDestino], list[Lugar]]:
+        ids = [destino.id for destino in destinos]
+        pontos = [
+            ponto
+            for ponto in await self._pontos.listar_dos_destinos(ids)
+            if ponto.id_do_destino in set(ids)
+        ]
+        lugares = await self._lugares.buscar_por_ids_google(
+            [ponto.id_google for ponto in pontos]
+        )
+        return pontos, lugares
 
     async def _miolo(
         self,

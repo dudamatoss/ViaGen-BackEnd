@@ -27,12 +27,14 @@ from app.modelos.destino import Destino
 from app.modelos.dia_roteiro import DiaRoteiro
 from app.modelos.lugar import Lugar
 from app.modelos.parada import Parada
+from app.modelos.ponto_destino import PontoDestino
 from app.modelos.preferencia import Preferencia
 from app.modelos.proposta import Proposta
 from app.modelos.trajeto import Trajeto
 from app.modelos.viagem import Viagem
 from app.persistencia import Base, registrar_modelos
 from app.repositorios.lugar import LugarRepository
+from app.repositorios.ponto_destino import PontoDestinoRepository
 from app.repositorios.parada import ParadaRepository
 from app.repositorios.trajeto import TrajetoRepository
 
@@ -183,6 +185,7 @@ def _servico() -> ContextoServico:
         "_viagens",
         "_preferencias",
         "_destinos",
+        "_pontos",
         "_propostas",
         "_dias",
         "_paradas",
@@ -196,6 +199,8 @@ def _servico() -> ContextoServico:
     servico._viagens.buscar_do_usuario.return_value = None
     servico._preferencias.buscar_por_usuario.return_value = None
     servico._destinos.listar.return_value = []
+    servico._pontos.listar_dos_destinos.return_value = []
+    servico._lugares.buscar_por_ids_google.return_value = []
     servico._propostas.buscar_atual.return_value = None
     servico._dias.listar.return_value = []
     servico._paradas.listar_dos_dias.return_value = []
@@ -522,7 +527,79 @@ def test_listas_vazias_nao_consultam_o_banco():
     async def vazio():
         assert await ParadaRepository(sessao).listar_dos_dias([]) == []
         assert await LugarRepository(sessao).buscar_por_ids([]) == []
+        assert await LugarRepository(sessao).buscar_por_ids_google([]) == []
+        assert await PontoDestinoRepository(sessao).listar_dos_destinos([]) == []
         assert await TrajetoRepository(sessao).listar_por_saidas([]) == []
 
     asyncio.run(vazio())
     sessao.execute.assert_not_called()
+
+
+def test_questionario_entra_no_contexto_sem_inventar_pedagio():
+    servico = _servico()
+    viagem = _viagem(
+        quantidade_de_dias=7,
+        quantidade_de_viajantes=1,
+        faixa_de_orcamento="personalizado",
+        orcamento_por_pessoa=Decimal("350.00"),
+        meio_de_locomocao="carro",
+        local_de_partida="Niterói",
+    )
+    destino = _destino(
+        viagem,
+        nome_destino="Rio de Janeiro",
+        pais="Brasil",
+        sigla_do_pais="BR",
+        cidade="Rio de Janeiro",
+        id_google_cidade="ChIJrio",
+        quantidade_de_dias=7,
+    )
+    cristo = PontoDestino(
+        id=uuid.uuid4(),
+        id_do_destino=destino.id,
+        ordem=1,
+        nome="Cristo Redentor",
+        id_google="ChIJcristo",
+        cidade="Rio de Janeiro",
+        pais="Brasil",
+    )
+    pao = PontoDestino(
+        id=uuid.uuid4(),
+        id_do_destino=destino.id,
+        ordem=2,
+        nome="Pão de Açúcar",
+        id_google="ChIJpao",
+        cidade="Rio de Janeiro",
+        pais="Brasil",
+    )
+    catalogo = _lugar(
+        nome_do_lugar="Cristo Redentor",
+        cidade="Rio de Janeiro",
+        pais="Brasil",
+        id_google="ChIJcristo",
+        latitude=Decimal("-22.9519"),
+        longitude=Decimal("-43.2105"),
+    )
+    servico._viagens.buscar_do_usuario.return_value = viagem
+    servico._destinos.listar.return_value = [destino]
+    servico._pontos.listar_dos_destinos.return_value = [pao, cristo]
+    servico._lugares.buscar_por_ids_google.return_value = [catalogo]
+
+    contexto = asyncio.run(servico.montar(_CONTA, viagem.id))
+
+    assert contexto.viagem.meio_de_locomocao == "carro"
+    assert contexto.viagem.orcamento_por_pessoa == Decimal("350.00")
+    assert contexto.viagem.quantidade_de_viajantes == 1
+    assert not hasattr(contexto.viagem, "evitar_pedagios")
+    rio = contexto.destinos[0]
+    assert rio.pais == "Brasil"
+    assert rio.sigla_do_pais == "BR"
+    assert rio.cidade == "Rio de Janeiro"
+    assert rio.place_id_da_cidade == "ChIJrio"
+    assert rio.quantidade_de_dias == 7
+    assert [ponto.nome for ponto in rio.pontos] == ["Cristo Redentor", "Pão de Açúcar"]
+    assert [ponto.place_id for ponto in rio.pontos] == ["ChIJcristo", "ChIJpao"]
+    assert rio.pontos[0].lugar.latitude == Decimal("-22.9519")
+    assert rio.pontos[1].lugar is None
+    servico._pontos.listar_dos_destinos.assert_awaited_once()
+    servico._sessao.commit.assert_not_called()

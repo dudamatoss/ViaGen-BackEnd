@@ -533,12 +533,12 @@ O botão manual pode continuar chamando a mesma rota. O fluxo novo não precisa 
 
 1. `POST /usuarios/{id}/viagens` grava o questionário: partida, dias, viajantes, data, faixa, `orcamento_por_pessoa` quando a faixa for `personalizado`, `meio_de_locomocao` quando houver escolha, atrações e observações.
 2. `POST /viagens/{id}/destinos`, um destino por requisição, com país, cidade, permanência, Place ID da cidade e os pontos turísticos escolhidos para aquele destino.
-3. `POST /viagens/{id}/geracoes/roteiro`, sem corpo, logo depois dos destinos. A geração lê o que está no banco. Sem destino, a resposta vem `bloqueada` com `contexto_insuficiente` e não chama o modelo.
+3. `POST /viagens/{id}/geracoes/roteiro`, sem corpo, logo depois dos destinos. A geração lê o que está no banco: país, cidade, permanência, pontos, meio de locomoção e orçamento por pessoa. Sem destino, a resposta vem `bloqueada` com `contexto_insuficiente` e não chama o modelo. Permanência informada cuja soma não fecha a duração volta `bloqueada` com `permanencia_incoerente`. Evitar pedágio não é lido, porque não é gravado.
 4. A resposta `201` traz `geracao.status_geracao`. `concluida` inclui `proposta` e `dias`. `falhou` e `bloqueada` trazem `codigo_erro` e não publicam proposta. `em_andamento` significa que já existe uma tentativa dentro do prazo: usar o `id` devolvido e consultar `GET /viagens/{id}/geracoes/{id_da_geracao}` ou a lista `GET /viagens/{id}/geracoes`. Não disparar outro `POST` enquanto esse estado durar.
 5. A proposta gerada fica `rascunho` e `atual` falso. A tela mostra esse rascunho pelo id da resposta, não por `GET .../propostas/atual`.
 6. Depois de `falhou` ou `bloqueada`, um novo `POST .../geracoes/roteiro` é a nova tentativa. Uma tentativa que ficou `em_andamento` além do prazo da geração passa a `falhou` com `tentativa_interrompida` quando a próxima começa.
 7. A conversa continua uma por viagem. `GET /viagens/{id}/conversa` devolve `null` até o primeiro turno. `POST /viagens/{id}/assistente` cria a conversa se ela não existir. Não há mensagem inicial inventada.
-8. No turno, o assistente lê destinos, datas, viajantes, orçamento, preferências, atrações e, se não houver proposta vigente, os dias e as paradas do rascunho. O plano de alteração continua sem execução.
+8. No turno, o assistente lê o mesmo contexto, agora com permanência, pontos, meio de locomoção e orçamento por pessoa, e, se não houver proposta vigente, os dias e as paradas do rascunho. As instruções do assistente não mudaram. O plano de alteração continua sem execução.
 
 A requisição de geração permanece aberta até o modelo responder. As questões 7 e 23 continuam sem decidir uma fila. O acompanhamento por `GET` serve para a segunda chamada e para retomar a tela com o id já conhecido.
 

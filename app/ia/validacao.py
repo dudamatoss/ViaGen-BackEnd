@@ -3,8 +3,8 @@
 import unicodedata
 from datetime import time, timedelta
 
-from app.ia.contexto import ContextoDaViagem
-from app.ia.prompts.saida import DiaCandidato, ParadaCandidata, SaidaDeGeracao
+from app.ia.contexto import ContextoDaViagem, DestinoDoContexto
+from app.ia.prompts.saida import AvisoDoCandidato, DiaCandidato, ParadaCandidata, SaidaDeGeracao
 
 
 class CandidatoRejeitado(Exception):
@@ -50,6 +50,8 @@ def validar_candidato(contexto: ContextoDaViagem, saida: SaidaDeGeracao) -> None
     if not contexto.destinos:
         raise CandidatoRejeitado("destino_ausente")
     _conferir_destinos(contexto, candidato.dias)
+    _conferir_permanencia(contexto, candidato.dias)
+    _conferir_pontos(contexto, candidato.dias, candidato.avisos)
 
 
 def _sobrepoe(dia: DiaCandidato) -> bool:
@@ -67,6 +69,114 @@ def _sobrepoe(dia: DiaCandidato) -> bool:
     return False
 
 
+def permanencia_incoerente(contexto: ContextoDaViagem) -> bool:
+    """A soma informada não cabe na viagem. Ausência de permanência não entra aqui."""
+
+    informados = [
+        destino.quantidade_de_dias
+        for destino in contexto.destinos
+        if destino.quantidade_de_dias is not None
+    ]
+    if not informados:
+        return False
+    total = contexto.viagem.quantidade_de_dias
+    if any(destino.quantidade_de_dias is None for destino in contexto.destinos):
+        return sum(informados) > total
+    return sum(informados) != total
+
+
+def dias_por_destino(contexto: ContextoDaViagem) -> dict[int, DestinoDoContexto] | None:
+    """Dias consecutivos de cada destino, na ordem gravada, quando a soma fecha."""
+
+    if permanencia_incoerente(contexto):
+        return None
+    destinos = sorted(contexto.destinos, key=lambda destino: (destino.ordem_do_destino, destino.id))
+    if not destinos or any(destino.quantidade_de_dias is None for destino in destinos):
+        return None
+    numero = 1
+    mapa: dict[int, DestinoDoContexto] = {}
+    for destino in destinos:
+        for _ in range(destino.quantidade_de_dias or 0):
+            mapa[numero] = destino
+            numero += 1
+    if numero - 1 != contexto.viagem.quantidade_de_dias:
+        return None
+    return mapa
+
+
+def _conferir_permanencia(contexto: ContextoDaViagem, dias: list[DiaCandidato]) -> None:
+    mapa = dias_por_destino(contexto)
+    if mapa is None:
+        return
+    for dia in dias:
+        destino = mapa[dia.numero_do_dia]
+        for parada in dia.paradas:
+            if not _cidade_do_destino(parada.cidade, destino):
+                raise CandidatoRejeitado("permanencia_divergente")
+
+
+def _conferir_pontos(
+    contexto: ContextoDaViagem,
+    dias: list[DiaCandidato],
+    avisos: list[AvisoDoCandidato],
+) -> None:
+    mapa = dias_por_destino(contexto)
+    for destino in contexto.destinos:
+        for ponto in destino.pontos:
+            if _ponto_incluido(ponto.nome, destino, dias, mapa):
+                continue
+            if not _ponto_justificado(ponto.nome, avisos):
+                raise CandidatoRejeitado("ponto_omitido")
+
+
+def _ponto_incluido(
+    nome: str,
+    destino: DestinoDoContexto,
+    dias: list[DiaCandidato],
+    mapa: dict[int, DestinoDoContexto] | None,
+) -> bool:
+    for dia in dias:
+        if mapa is not None and mapa.get(dia.numero_do_dia) is not destino:
+            continue
+        for parada in dia.paradas:
+            if _compativel(_normalizar(parada.nome_da_parada), _normalizar(nome)) and _cidade_do_destino(
+                parada.cidade, destino
+            ):
+                return True
+    return False
+
+
+def _ponto_justificado(nome: str, avisos: list[AvisoDoCandidato]) -> bool:
+    procurado = _normalizar(nome)
+    if not procurado:
+        return False
+    for aviso in avisos:
+        if _normalizar(aviso.problema) != "ponto_nao_incluido":
+            continue
+        if procurado in _normalizar(aviso.mensagem):
+            return True
+    return False
+
+
+def _cidade_do_destino(cidade: str, destino: DestinoDoContexto) -> bool:
+    return any(
+        _compativel(_normalizar(cidade), nome) for nome in _nomes_do_destino(destino)
+    )
+
+
+def _nomes_do_destino(destino: DestinoDoContexto) -> set[str]:
+    nomes = {_normalizar(destino.nome_destino)}
+    if destino.cidade:
+        nomes.add(_normalizar(destino.cidade))
+    if destino.lugar is not None and destino.lugar.cidade:
+        nomes.add(_normalizar(destino.lugar.cidade))
+    for ponto in destino.pontos:
+        if ponto.cidade:
+            nomes.add(_normalizar(ponto.cidade))
+    nomes.discard("")
+    return nomes
+
+
 def _conferir_destinos(contexto: ContextoDaViagem, dias: list[DiaCandidato]) -> None:
     permitidas = _cidades_permitidas(contexto)
     vistas: set[str] = set()
@@ -77,9 +187,7 @@ def _conferir_destinos(contexto: ContextoDaViagem, dias: list[DiaCandidato]) -> 
                 raise CandidatoRejeitado("destino_extra")
             vistas.add(cidade)
     for destino in contexto.destinos:
-        nomes = {_normalizar(destino.nome_destino)}
-        if destino.lugar is not None and destino.lugar.cidade:
-            nomes.add(_normalizar(destino.lugar.cidade))
+        nomes = _nomes_do_destino(destino)
         if not any(_compativel(vista, nome) for vista in vistas for nome in nomes):
             raise CandidatoRejeitado("destino_ausente")
 
@@ -92,9 +200,7 @@ def _cidades_permitidas(contexto: ContextoDaViagem) -> set[str]:
             nomes.add(_normalizar(partida.cidade))
         nomes.add(_normalizar(partida.nome_do_lugar))
     for destino in contexto.destinos:
-        nomes.add(_normalizar(destino.nome_destino))
-        if destino.lugar is not None and destino.lugar.cidade:
-            nomes.add(_normalizar(destino.lugar.cidade))
+        nomes.update(_nomes_do_destino(destino))
     nomes.discard("")
     return nomes
 
@@ -128,6 +234,34 @@ def lugar_da_parada(contexto: ContextoDaViagem, parada: ParadaCandidata):
         achados.append(lugar.id)
     if len(achados) == 1:
         return achados[0]
+    if achados:
+        return None
+    por_ponto = []
+    for destino in contexto.destinos:
+        for ponto in destino.pontos:
+            if ponto.lugar is None:
+                continue
+            if not _compativel(
+                _normalizar(ponto.nome),
+                _normalizar(parada.nome_da_parada),
+            ) and not _compativel(
+                _normalizar(ponto.lugar.nome_do_lugar),
+                _normalizar(parada.nome_da_parada),
+            ):
+                continue
+            if ponto.lugar.cidade and not _compativel(
+                _normalizar(ponto.lugar.cidade),
+                _normalizar(parada.cidade),
+            ):
+                continue
+            if ponto.lugar.pais and not _compativel(
+                _normalizar(ponto.lugar.pais),
+                _normalizar(parada.pais),
+            ):
+                continue
+            por_ponto.append(ponto.lugar.id)
+    if len(set(por_ponto)) == 1:
+        return por_ponto[0]
     return None
 
 
@@ -139,6 +273,9 @@ def _lugares(contexto: ContextoDaViagem):
     for destino in contexto.destinos:
         if destino.lugar is not None:
             vistos.append(destino.lugar)
+        for ponto in destino.pontos:
+            if ponto.lugar is not None:
+                vistos.append(ponto.lugar)
     if contexto.proposta is not None:
         for dia in contexto.proposta.dias:
             for parada in dia.paradas:

@@ -3,6 +3,7 @@
 import asyncio
 import uuid
 from datetime import date, datetime, time, timedelta, timezone
+from decimal import Decimal
 from types import SimpleNamespace
 
 import httpx2
@@ -24,6 +25,7 @@ from app.ia.contexto import (
     ContextoDaViagem,
     DestinoDoContexto,
     LugarDoContexto,
+    PontoDoContexto,
     ViagemDoContexto,
 )
 from app.ia.erros import (
@@ -36,7 +38,12 @@ from app.ia.erros import (
 from app.ia.orquestrador import GeracaoDeRoteiroServico
 from app.ia.prompts.comum import INSTRUCOES_GERAIS
 from app.ia.prompts.saida import ParadaCandidata, RespostaEstruturadaInvalida, SaidaDeGeracao
-from app.ia.validacao import CandidatoRejeitado, lugar_da_parada, validar_candidato
+from app.ia.validacao import (
+    CandidatoRejeitado,
+    lugar_da_parada,
+    permanencia_incoerente,
+    validar_candidato,
+)
 from app.main import criar_aplicacao
 from app.modelos.chamada_ia import ChamadaIA
 from app.modelos.dia_roteiro import DiaRoteiro
@@ -939,3 +946,227 @@ def test_geracao_concluida_nao_bloqueia_outro_pedido(monkeypatch):
     assert segunda.proposta is not None
     assert primeira.proposta.id != segunda.proposta.id
     assert primeira.geracao.id != segunda.geracao.id
+
+
+def test_permanencia_e_pontos_respeitam_a_cidade_de_cada_dia():
+    rio, paulo = _destinos_do_questionario()
+    contexto = _contexto().model_copy(
+        update={
+            "viagem": _contexto().viagem.model_copy(
+                update={
+                    "quantidade_de_dias": 7,
+                    "quantidade_de_viajantes": 1,
+                    "data_de_termino": date(2026, 12, 7),
+                    "faixa_de_orcamento": "personalizado",
+                    "orcamento_por_pessoa": Decimal("350.00"),
+                    "meio_de_locomocao": "carro",
+                    "local_de_partida": "Niterói",
+                }
+            ),
+            "destinos": [rio, paulo],
+        }
+    )
+    validar_candidato(contexto, _saida_de_sete_dias())
+    misturado = _saida_de_sete_dias()
+    misturado.candidato.dias[0].paradas[0].cidade = "São Paulo"
+    misturado.candidato.dias[0].paradas[0].nome_da_parada = "MASP"
+    with pytest.raises(CandidatoRejeitado) as troca:
+        validar_candidato(contexto, misturado)
+    assert troca.value.codigo == "permanencia_divergente"
+
+    sem_cristo = _saida_de_sete_dias()
+    sem_cristo.candidato.dias[0].paradas[0].nome_da_parada = "Praia de Copacabana"
+    with pytest.raises(CandidatoRejeitado) as omissao:
+        validar_candidato(contexto, sem_cristo)
+    assert omissao.value.codigo == "ponto_omitido"
+
+
+def test_ponto_omitido_passa_quando_o_aviso_cita_o_nome():
+    rio, paulo = _destinos_do_questionario()
+    contexto = _contexto().model_copy(
+        update={
+            "viagem": _contexto().viagem.model_copy(
+                update={
+                    "quantidade_de_dias": 7,
+                    "quantidade_de_viajantes": 1,
+                    "data_de_termino": date(2026, 12, 7),
+                    "faixa_de_orcamento": "personalizado",
+                    "orcamento_por_pessoa": Decimal("350.00"),
+                    "local_de_partida": "Niterói",
+                }
+            ),
+            "destinos": [rio, paulo],
+        }
+    )
+    corpo = _saida_de_sete_dias().model_dump()
+    corpo["candidato"]["dias"][0]["paradas"][0]["nome_da_parada"] = "Praia de Copacabana"
+    corpo["candidato"]["avisos"] = [
+        {
+            "problema": "ponto_nao_incluido",
+            "mensagem": "Cristo Redentor não coube no tempo do destino.",
+        }
+    ]
+    validar_candidato(contexto, SaidaDeGeracao.model_validate(corpo))
+
+
+def test_viagem_antiga_e_dado_incompleto_continuam_validos():
+    antiga = _contexto()
+    assert antiga.viagem.meio_de_locomocao is None
+    assert antiga.viagem.orcamento_por_pessoa is None
+    assert antiga.destinos[0].quantidade_de_dias is None
+    assert antiga.destinos[0].place_id_da_cidade is None
+    assert antiga.destinos[0].pontos == []
+    assert permanencia_incoerente(antiga) is False
+    validar_candidato(antiga, _saida())
+
+    incompleta = _contexto("Rio de Janeiro")
+    incompleta.destinos[0].pais = None
+    incompleta.destinos[0].cidade = None
+    incompleta.destinos[0].place_id_da_cidade = None
+    assert permanencia_incoerente(incompleta) is False
+    validar_candidato(incompleta, _saida(paradas=[_parada(cidade="Rio de Janeiro", pais="Brasil")]))
+
+    exagerada = incompleta.model_copy(deep=True)
+    exagerada.destinos[0].quantidade_de_dias = 8
+    assert permanencia_incoerente(exagerada) is True
+
+
+def test_permanencia_incoerente_nao_chama_o_modelo(monkeypatch):
+    memoria = _Memoria()
+    rio, _paulo = _destinos_do_questionario()
+    rio.quantidade_de_dias = 8
+    contexto = _contexto().model_copy(
+        update={
+            "viagem": _contexto().viagem.model_copy(update={"quantidade_de_dias": 7}),
+            "destinos": [rio],
+        }
+    )
+    _pedidos, chamadas, pedir = _ligar(monkeypatch, memoria, contexto)
+
+    resultado = _gerar(_servico(memoria, pedir))
+
+    assert chamadas == []
+    assert resultado.geracao.status_geracao == "bloqueada"
+    assert resultado.geracao.codigo_erro == "permanencia_incoerente"
+    assert resultado.proposta is None
+
+
+def test_lugar_do_ponto_so_liga_catalogo_existente():
+    catalogo = LugarDoContexto(
+        id=uuid.uuid4(),
+        nome_do_lugar="Farol da Barra",
+        endereco_completo=None,
+        cidade="Salvador",
+        pais="Brasil",
+        sigla_do_pais="BR",
+        latitude=Decimal("-13.0104"),
+        longitude=Decimal("-38.5326"),
+    )
+    ponto = PontoDoContexto(
+        ordem=1,
+        nome="Farol da Barra",
+        place_id="ChIJfarol",
+        cidade="Salvador",
+        pais="Brasil",
+        lugar=catalogo,
+    )
+    contexto = _contexto()
+    contexto.destinos[0].pontos = [ponto]
+    parada = _saida(
+        paradas=[_parada(nome_da_parada="Farol da Barra", cidade="Salvador", pais="Brasil")]
+    ).candidato.dias[0].paradas[0]
+    assert lugar_da_parada(contexto, parada) == catalogo.id
+
+    contexto.destinos[0].pontos = [ponto.model_copy(update={"lugar": None})]
+    assert lugar_da_parada(contexto, parada) is None
+
+
+def _destinos_do_questionario():
+    rio = DestinoDoContexto(
+        id=uuid.uuid4(),
+        ordem_do_destino=1,
+        nome_destino="Rio de Janeiro",
+        pais="Brasil",
+        sigla_do_pais="BR",
+        cidade="Rio de Janeiro",
+        place_id_da_cidade="ChIJrio",
+        quantidade_de_dias=3,
+        pontos=[
+            PontoDoContexto(
+                ordem=1,
+                nome="Cristo Redentor",
+                place_id="ChIJcristo",
+                cidade="Rio de Janeiro",
+                pais="Brasil",
+            ),
+            PontoDoContexto(
+                ordem=2,
+                nome="Pão de Açúcar",
+                place_id="ChIJpao",
+                cidade="Rio de Janeiro",
+                pais="Brasil",
+            ),
+        ],
+    )
+    paulo = DestinoDoContexto(
+        id=uuid.uuid4(),
+        ordem_do_destino=2,
+        nome_destino="São Paulo",
+        pais="Brasil",
+        sigla_do_pais="BR",
+        cidade="São Paulo",
+        place_id_da_cidade="ChIJsp",
+        quantidade_de_dias=4,
+        pontos=[
+            PontoDoContexto(
+                ordem=1,
+                nome="MASP",
+                place_id="ChIJmasp",
+                cidade="São Paulo",
+                pais="Brasil",
+            )
+        ],
+    )
+    return rio, paulo
+
+
+def _saida_de_sete_dias() -> SaidaDeGeracao:
+    dias = []
+    for numero in range(1, 8):
+        rio = numero <= 3
+        dias.append(
+            {
+                "numero_do_dia": numero,
+                "data_dia": date(2026, 12, numero).isoformat(),
+                "titulo_do_dia": "Rio" if rio else "São Paulo",
+                "paradas": [
+                    {
+                        "ordem_no_dia": 1,
+                        "nome_da_parada": "Cristo Redentor" if numero == 1 else "Pão de Açúcar" if numero == 2 else "MASP" if numero == 4 else "Centro",
+                        "cidade": "Rio de Janeiro" if rio else "São Paulo",
+                        "pais": "Brasil",
+                        "hora_de_inicio": "09:00:00",
+                        "hora_de_fim": "11:00:00",
+                        "comentario": None,
+                        "deslocamento": None,
+                    }
+                ],
+            }
+        )
+    return SaidaDeGeracao.model_validate(
+        {
+            "texto": "Resumo para validação.",
+            "candidato": {
+                "quantidade_de_dias": 7,
+                "quantidade_de_viajantes": 1,
+                "data_de_inicio": "2026-12-01",
+                "data_de_termino": "2026-12-07",
+                "moeda": "BRL",
+                "faixa_de_orcamento": "personalizado",
+                "dias": dias,
+                "avisos": [],
+            },
+            "informacoes_ausentes": [],
+            "avisos": [],
+        }
+    )

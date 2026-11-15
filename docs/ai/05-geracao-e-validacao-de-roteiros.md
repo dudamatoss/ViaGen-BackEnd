@@ -10,7 +10,7 @@ O assistente mockado do frontend responde que vai considerar a alteração sem n
 
 ## Candidato
 
-O gerador recebe somente o necessário para a viagem: partida, destinos, dias, viajantes, data de início, faixa de orçamento, atrações pedidas, observações e preferências relevantes do perfil. Não precisa receber e-mail, telefone nem identificadores internos. Desde 14 de novembro de 2026 o pedido também pode ter `orcamento_por_pessoa`. Esse valor ainda não entra no recorte enviado ao modelo; o candidato continua repetindo só o código de `faixa_de_orcamento`.
+O gerador recebe o que a viagem já tem gravado: partida, destinos na ordem, país, sigla, cidade, permanência de cada destino, pontos escolhidos, dias, viajantes, data de início, faixa de orçamento, `orcamento_por_pessoa` quando existir, meio de locomoção, atrações pedidas, observações e preferências relevantes do perfil. Não recebe e-mail, telefone nem UUID interno. Desde 15 de novembro de 2026, `orcamento_por_pessoa` entra no recorte como valor por pessoa, sem ser multiplicado pelos viajantes. O candidato continua repetindo só o código de `faixa_de_orcamento`. O Place ID da cidade e o de cada ponto vão como `place_id_da_cidade` e `place_id`. A chave `id_google` e os UUID internos continuam fora do texto. Evitar pedágio não é gravado e não entra como preferência.
 
 A resposta do gerador usa `responses.parse` ou `text.format` estrito, com objeto raiz. Forma recomendada do candidato, ainda sem virar tabela:
 
@@ -39,9 +39,12 @@ Código determinístico, sem modelo e sem mapa:
 - os destinos pedidos aparecem e nenhum destino extra foi introduzido sem estar nas observações
 - a quantidade de viajantes permanece a do pedido
 - se o orçamento é “ainda não defini”, o candidato não inventa um total como se fosse fato
-- atrações pedidas aparecem ou o candidato traz uma ressalva explícita dizendo que não couberam
+- atrações escolhidas no questionário aparecem no destino e nos dias daquela cidade, ou o candidato traz um aviso com problema `ponto_nao_incluido` e o nome do ponto
+- quando todos os destinos têm permanência e a soma é a duração da viagem, cada parada fica nos dias daquela cidade; soma diferente bloqueia a geração antes da chamada, com `permanencia_incoerente`
 - horários de um mesmo dia não se sobrepõem
 - toda parada tem cidade e país
+
+A conferência atual compara o nome da parada com o ponto e a cidade do destino. Ela não consulta a Places API e não cria linha em `lugares`.
 
 Falha nesta camada é bloqueante e pode ir para reparo com a lista de erros.
 
