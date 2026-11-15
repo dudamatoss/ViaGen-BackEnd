@@ -443,6 +443,55 @@ def test_rascunho_nao_e_proposta_vigente():
     assert PROPOSTA_VIGENTE_AUSENTE in {item.codigo for item in contexto.ausencias}
 
 
+def test_conversa_inclui_o_rascunho_gerado():
+    viagem = _viagem()
+    proposta = _proposta(viagem, atual=False, status_exibicao="rascunho")
+    dia = _dia(proposta, numero_do_dia=2, titulo_do_dia="Segundo")
+    parada = _parada(dia, nome_da_parada="Pão de Açúcar")
+    contexto = organizar_contexto(
+        Recorte(
+            viagem=viagem,
+            preferencia=None,
+            destinos=[],
+            proposta=proposta,
+            dias=[dia],
+            paradas=[parada],
+            lugares=[],
+            trajetos=[],
+            avisos=[],
+        ),
+        incluir_rascunho=True,
+    )
+
+    assert contexto.proposta is not None
+    assert contexto.proposta.atual is False
+    assert contexto.proposta.status_exibicao == "rascunho"
+    assert contexto.proposta.dias[0].numero_do_dia == 2
+    assert contexto.proposta.dias[0].paradas[0].nome_da_parada == "Pão de Açúcar"
+    assert PROPOSTA_VIGENTE_AUSENTE not in {item.codigo for item in contexto.ausencias}
+
+
+def test_bloqueio_continua_fora_mesmo_na_conversa():
+    viagem = _viagem()
+    contexto = organizar_contexto(
+        Recorte(
+            viagem=viagem,
+            preferencia=None,
+            destinos=[],
+            proposta=_proposta(viagem, atual=False, status_exibicao="bloqueado"),
+            dias=[],
+            paradas=[],
+            lugares=[],
+            trajetos=[],
+            avisos=[],
+        ),
+        incluir_rascunho=True,
+    )
+
+    assert contexto.proposta is None
+    assert PROPOSTA_VIGENTE_AUSENTE in {item.codigo for item in contexto.ausencias}
+
+
 def test_retorno_nao_carrega_objeto_do_orm():
     viagem = _viagem()
     contexto = organizar_contexto(

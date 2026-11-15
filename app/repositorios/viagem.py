@@ -67,6 +67,13 @@ class ViagemRepository:
         resultado = await self._sessao.execute(consulta)
         return resultado.scalar_one_or_none() is not None
 
+    async def bloquear(self, identificador: uuid.UUID) -> Viagem | None:
+        """Trava a linha da viagem até o fim da transação de quem chamou."""
+
+        consulta = select(Viagem).where(Viagem.id == identificador).with_for_update()
+        resultado = await self._sessao.execute(consulta)
+        return resultado.scalar_one_or_none()
+
     async def pertence_ao_usuario(
         self,
         identificador: uuid.UUID,

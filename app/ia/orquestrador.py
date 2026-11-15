@@ -3,12 +3,12 @@
 import logging
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.configuracao import Configuracao
+from app.configuracao import Configuracao, prazo_da_geracao
 from app.erros import RecursoNaoEncontrado
 from app.esquemas.chamada_ia import ChamadaIASaida
 from app.esquemas.geracao import GeracaoSaida
@@ -187,6 +187,18 @@ class GeracaoDeRoteiroServico:
                 await GeracaoRepository(sessao).adicionar(geracao)
                 await sessao.commit()
                 return None, None, _resultado(geracao, None, None, [])
+            viagem = ViagemRepository(sessao)
+            if await viagem.bloquear(id_da_viagem) is None:
+                raise RecursoNaoEncontrado()
+            prazo = timedelta(seconds=prazo_da_geracao(self._configuracao))
+            aberta = await GeracaoRepository(sessao).planejamento_em_curso(
+                id_da_viagem,
+                desde=agora - prazo,
+                agora=agora,
+            )
+            if aberta is not None:
+                await sessao.commit()
+                return None, None, _resultado(aberta, None, None, [])
             geracao = _geracao(id_da_viagem, "em_andamento", agora)
             await GeracaoRepository(sessao).adicionar(geracao)
             await sessao.commit()

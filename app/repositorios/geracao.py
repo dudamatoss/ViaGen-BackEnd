@@ -1,11 +1,48 @@
 """Acesso à tabela `geracoes`. Não abre sessão e não grava a transação."""
 
 import uuid
+from datetime import datetime
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modelos.geracao import Geracao
+
+_ABERTOS = ("pendente", "em_andamento")
+_ORIGEM_INICIAL = "planejamento_inicial"
+
+
+def aplicar_planejamento_em_curso(
+    geracoes: list[Geracao],
+    *,
+    desde: datetime,
+    agora: datetime,
+) -> Geracao | None:
+    """Separa a tentativa inicial ainda no prazo das que ficaram sem desfecho.
+
+    A função altera as linhas recebidas. Quem chamou grava a transação.
+    """
+
+    aberta = None
+    for geracao in geracoes:
+        if geracao.origem != _ORIGEM_INICIAL:
+            continue
+        if geracao.status_geracao not in _ABERTOS:
+            continue
+        inicio = geracao.data_inicio or geracao.data_pedido
+        if inicio < desde:
+            geracao.status_geracao = "falhou"
+            geracao.codigo_erro = "tentativa_interrompida"
+            geracao.data_fim = agora
+            continue
+        if aberta is None or _marco(geracao) > _marco(aberta):
+            aberta = geracao
+    return aberta
+
+
+def _marco(geracao: Geracao) -> tuple[datetime, int]:
+    identificador = geracao.id.int if geracao.id is not None else 0
+    return (geracao.data_pedido, identificador)
 
 
 class GeracaoRepository:
@@ -47,6 +84,48 @@ class GeracaoRepository:
 
     async def buscar_por_proposta(self, id_proposta_gerada: uuid.UUID) -> Geracao | None:
         consulta = select(Geracao).where(Geracao.id_proposta_gerada == id_proposta_gerada)
+        resultado = await self._sessao.execute(consulta)
+        return resultado.scalar_one_or_none()
+
+    async def planejamento_em_curso(
+        self,
+        id_da_viagem: uuid.UUID,
+        *,
+        desde: datetime,
+        agora: datetime,
+    ) -> Geracao | None:
+        """Devolve a geração inicial ainda no prazo e marca as anteriores como falha.
+
+        A trava da viagem fica com quem chamou, na mesma transação. Este
+        método não chama `commit`.
+        """
+
+        consulta = select(Geracao).where(
+            Geracao.id_da_viagem == id_da_viagem,
+            Geracao.origem == _ORIGEM_INICIAL,
+            Geracao.status_geracao.in_(_ABERTOS),
+        )
+        resultado = await self._sessao.execute(consulta)
+        linhas = list(resultado.scalars().all())
+        aberta = aplicar_planejamento_em_curso(linhas, desde=desde, agora=agora)
+        if any(geracao.codigo_erro == "tentativa_interrompida" for geracao in linhas):
+            await self._sessao.flush()
+        return aberta
+
+    async def buscar_ultimo_rascunho(self, id_da_viagem: uuid.UUID) -> Geracao | None:
+        """Última geração inicial concluída que gravou proposta."""
+
+        consulta = (
+            select(Geracao)
+            .where(
+                Geracao.id_da_viagem == id_da_viagem,
+                Geracao.origem == _ORIGEM_INICIAL,
+                Geracao.status_geracao == "concluida",
+                Geracao.id_proposta_gerada.is_not(None),
+            )
+            .order_by(Geracao.data_pedido.desc(), Geracao.id.desc())
+            .limit(1)
+        )
         resultado = await self._sessao.execute(consulta)
         return resultado.scalar_one_or_none()
 

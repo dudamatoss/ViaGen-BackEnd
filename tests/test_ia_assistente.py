@@ -246,7 +246,7 @@ def _ligar(monkeypatch, memoria: _Memoria, contexto: ContextoDaViagem | None = N
         chamadas.append({"instrucoes": instrucoes, "entrada": entrada})
         return _uso()
 
-    monkeypatch.setattr("app.ia.assistente.ContextoServico.montar", montar)
+    monkeypatch.setattr("app.ia.assistente.ContextoServico.montar_para_conversa", montar)
     monkeypatch.setattr(ConversaRepository, "bloquear_da_viagem", bloquear)
     monkeypatch.setattr(MensagemRepository, "listar_recentes", recentes)
     monkeypatch.setattr(MensagemRepository, "maior_ordem", maior)
@@ -326,6 +326,57 @@ def test_viagem_propria_cria_conversa_e_grava_o_turno(monkeypatch):
     assert "O que fazer no primeiro dia?" not in chamadas[0]["instrucoes"]
     assert chamadas[0]["entrada"][-1]["role"] == "user"
     assert "O que fazer no primeiro dia?" in chamadas[0]["entrada"][-1]["content"]
+
+
+def test_turno_recebe_os_dias_do_rascunho(monkeypatch):
+    memoria = _Memoria()
+    base = _contexto()
+    contexto = base.model_copy(
+        update={
+            "proposta": PropostaDoContexto(
+                id=uuid.uuid4(),
+                numero_da_proposta=1,
+                status_exibicao="rascunho",
+                atual=False,
+                data_inicio=date(2026, 12, 1),
+                data_de_termino=date(2026, 12, 2),
+                quantidade_de_dias=2,
+                dias=[
+                    DiaDoContexto(
+                        id=uuid.uuid4(),
+                        numero_do_dia=2,
+                        data_dia=date(2026, 12, 2),
+                        titulo_do_dia="Segundo",
+                        paradas=[
+                            ParadaDoContexto(
+                                id=uuid.uuid4(),
+                                ordem_no_dia=1,
+                                nome_da_parada="Pão de Açúcar",
+                                cidade="Rio de Janeiro",
+                                pais="Brasil",
+                                hora_de_inicio=None,
+                                hora_de_fim=None,
+                                duracao_em_minutos=None,
+                                horario_visita="ainda_nao_verificado",
+                                comentario=None,
+                                lugar=None,
+                                deslocamento=None,
+                            )
+                        ],
+                    )
+                ],
+                avisos=[],
+            )
+        }
+    )
+    chamadas, pedir = _ligar(monkeypatch, memoria, contexto)
+
+    _falar(_servico(memoria, pedir), "Quero trocar uma atividade do segundo dia.")
+
+    entrada = chamadas[0]["entrada"][0]["content"]
+    assert "Pão de Açúcar" in entrada
+    assert "rascunho" in entrada
+    assert "Pão de Açúcar" not in chamadas[0]["instrucoes"]
 
 
 def test_reutiliza_a_conversa_e_limita_o_historico_as_mais_recentes(monkeypatch):

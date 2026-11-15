@@ -115,6 +115,8 @@ Um segundo modelo no papel de crítico não substitui mapa nem regra. Ele tem o 
 
 Não há estado intermediário em que o JSON do modelo seja mostrado “por enquanto”.
 
+O rascunho gravado pela geração volta em `GeracaoDeRoteiroSaida` e, quando não há proposta vigente, entra no contexto do assistente. Ele permanece com `atual` falso. Não substitui a proposta vigente e não é exibido como roteiro aprovado.
+
 ## O que a validação não promete
 
 - Que o lugar estará aberto na data se o Google não tiver o horário.

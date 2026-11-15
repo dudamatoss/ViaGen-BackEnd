@@ -21,6 +21,7 @@ from app.modelos.viagem import Viagem
 from app.repositorios.aviso_roteiro import AvisoRoteiroRepository
 from app.repositorios.destino import DestinoRepository
 from app.repositorios.dia_roteiro import DiaRoteiroRepository
+from app.repositorios.geracao import GeracaoRepository
 from app.repositorios.lugar import LugarRepository
 from app.repositorios.parada import ParadaRepository
 from app.repositorios.preferencia import PreferenciaRepository
@@ -109,7 +110,7 @@ class ParadaDoContexto(EsquemaSaida):
 
 
 class DiaDoContexto(EsquemaSaida):
-    """Dia da proposta vigente, com as paradas na ordem do dia."""
+    """Dia da proposta lida, com as paradas na ordem do dia."""
 
     id: uuid.UUID
     numero_do_dia: int
@@ -130,7 +131,7 @@ class AvisoDoContexto(EsquemaSaida):
 
 
 class PropostaDoContexto(EsquemaSaida):
-    """Proposta vigente. O término é a data de início mais a duração, menos um dia."""
+    """Proposta lida para o contexto. O término é a data de início mais a duração, menos um dia."""
 
     id: uuid.UUID
     numero_da_proposta: int
@@ -223,8 +224,16 @@ def _vigente(proposta: Proposta | None, id_da_viagem: uuid.UUID) -> Proposta | N
     return proposta
 
 
-def organizar_contexto(recorte: Recorte) -> ContextoDaViagem:
-    """Copia os campos úteis para o contrato. Não devolve modelo do ORM."""
+def organizar_contexto(
+    recorte: Recorte,
+    *,
+    incluir_rascunho: bool = False,
+) -> ContextoDaViagem:
+    """Copia os campos úteis para o contrato. Não devolve modelo do ORM.
+
+    `incluir_rascunho` vale só para a conversa. A geração continua com o
+    padrão, que deixa o rascunho de fora.
+    """
 
     viagem = recorte.viagem
     lugares = {lugar.id: _lugar(lugar) for lugar in recorte.lugares}
@@ -238,7 +247,12 @@ def organizar_contexto(recorte: Recorte) -> ContextoDaViagem:
         None,
     )
     destinos = _destinos(recorte.destinos, viagem.id, lugares, ausencias)
-    proposta = _proposta(recorte, lugares, ausencias)
+    proposta = _proposta(
+        recorte,
+        lugares,
+        ausencias,
+        incluir_rascunho=incluir_rascunho,
+    )
     return ContextoDaViagem(
         preferencias=preferencias,
         viagem=ViagemDoContexto(
@@ -320,12 +334,24 @@ def _destinos(
     return saida
 
 
+def _rascunho(proposta: Proposta | None, id_da_viagem: uuid.UUID) -> Proposta | None:
+    if proposta is None or proposta.id_da_viagem != id_da_viagem:
+        return None
+    if proposta.atual or proposta.status_exibicao != "rascunho":
+        return None
+    return proposta
+
+
 def _proposta(
     recorte: Recorte,
     lugares: dict[uuid.UUID, LugarDoContexto],
     ausencias: list[Ausencia],
+    *,
+    incluir_rascunho: bool = False,
 ) -> PropostaDoContexto | None:
     proposta = _vigente(recorte.proposta, recorte.viagem.id)
+    if proposta is None and incluir_rascunho:
+        proposta = _rascunho(recorte.proposta, recorte.viagem.id)
     if proposta is None:
         ausencias.append(Ausencia(codigo=PROPOSTA_VIGENTE_AUSENTE))
         return None
@@ -489,6 +515,18 @@ class ContextoServico(Servico):
         recorte = await self._carregar(id_do_solicitante, id_da_viagem)
         return organizar_contexto(recorte)
 
+    async def montar_para_conversa(
+        self,
+        id_do_solicitante: uuid.UUID,
+        id_da_viagem: uuid.UUID,
+    ) -> ContextoDaViagem:
+        """Lê o mesmo recorte da geração e, sem proposta vigente, o rascunho gerado."""
+
+        recorte = await self._carregar(id_do_solicitante, id_da_viagem)
+        if recorte.proposta is None:
+            recorte = await self._anexar_rascunho(recorte)
+        return organizar_contexto(recorte, incluir_rascunho=True)
+
     async def _carregar(
         self,
         id_do_solicitante: uuid.UUID,
@@ -510,24 +548,7 @@ class ContextoServico(Servico):
         paradas: list[Parada] = []
         avisos: list[AvisoRoteiro] = []
         if proposta is not None:
-            dias = [
-                dia
-                for dia in await self._paginar(self._dias, proposta.id)
-                if dia.id_proposta == proposta.id
-            ]
-            ids_dos_dias = [dia.id for dia in dias]
-            paradas = [
-                parada
-                for parada in await self._paradas.listar_dos_dias(ids_dos_dias)
-                if parada.id_do_dia in set(ids_dos_dias)
-            ]
-            ids_das_paradas = {parada.id for parada in paradas}
-            avisos = [
-                aviso
-                for aviso in await self._paginar(self._avisos, proposta.id)
-                if aviso.id_proposta == proposta.id
-                and (aviso.id_parada is None or aviso.id_parada in ids_das_paradas)
-            ]
+            dias, paradas, avisos = await self._miolo(proposta.id)
         lugares = await self._lugares.buscar_por_ids(
             _ids_de_lugar(viagem, destinos, paradas)
         )
@@ -548,6 +569,64 @@ class ContextoServico(Servico):
             trajetos=trajetos,
             avisos=avisos,
         )
+
+    async def _anexar_rascunho(self, recorte: Recorte) -> Recorte:
+        geracao = await GeracaoRepository(self._sessao).buscar_ultimo_rascunho(
+            recorte.viagem.id
+        )
+        if geracao is None or geracao.id_proposta_gerada is None:
+            return recorte
+        proposta = await self._propostas.buscar_da_viagem(
+            geracao.id_proposta_gerada,
+            recorte.viagem.id,
+        )
+        if _rascunho(proposta, recorte.viagem.id) is None or proposta is None:
+            return recorte
+        dias, paradas, avisos = await self._miolo(proposta.id)
+        lugares = await self._lugares.buscar_por_ids(
+            _ids_de_lugar(recorte.viagem, recorte.destinos, paradas)
+        )
+        ids_das_paradas = {parada.id for parada in paradas}
+        trajetos = [
+            trajeto
+            for trajeto in await self._trajetos.listar_por_saidas(list(ids_das_paradas))
+            if trajeto.id_saida in ids_das_paradas
+        ]
+        return Recorte(
+            viagem=recorte.viagem,
+            preferencia=recorte.preferencia,
+            destinos=recorte.destinos,
+            proposta=proposta,
+            dias=dias,
+            paradas=paradas,
+            lugares=lugares,
+            trajetos=trajetos,
+            avisos=avisos,
+        )
+
+    async def _miolo(
+        self,
+        id_da_proposta: uuid.UUID,
+    ) -> tuple[list[DiaRoteiro], list[Parada], list[AvisoRoteiro]]:
+        dias = [
+            dia
+            for dia in await self._paginar(self._dias, id_da_proposta)
+            if dia.id_proposta == id_da_proposta
+        ]
+        ids_dos_dias = [dia.id for dia in dias]
+        paradas = [
+            parada
+            for parada in await self._paradas.listar_dos_dias(ids_dos_dias)
+            if parada.id_do_dia in set(ids_dos_dias)
+        ]
+        ids_das_paradas = {parada.id for parada in paradas}
+        avisos = [
+            aviso
+            for aviso in await self._paginar(self._avisos, id_da_proposta)
+            if aviso.id_proposta == id_da_proposta
+            and (aviso.id_parada is None or aviso.id_parada in ids_das_paradas)
+        ]
+        return dias, paradas, avisos
 
     async def _paginar(self, repositorio, identificador: uuid.UUID) -> list:
         limite = repositorio.LIMITE_MAXIMO

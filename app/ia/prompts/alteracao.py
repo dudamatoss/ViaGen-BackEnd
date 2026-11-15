@@ -20,6 +20,7 @@ Operações aceitas, no campo operacao:
 {_LISTA}
 
 - Identifique uma única operação principal.
+- A proposta no contexto pode ser a vigente ou o rascunho gerado. Nos dois casos, a mudança continua só proposta.
 - Preencha parametros só com o que o pedido e o contexto sustentam.
 - Para adicionar_parada, informe o dia, o nome, a cidade e o país.
 - Para remover_atividade ou substituir_lugar, indique o dia e a parada pela ordem ou pelo nome.

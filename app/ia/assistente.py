@@ -205,7 +205,10 @@ class AssistenteServico:
 
     async def _contexto(self, id_do_solicitante: uuid.UUID, id_da_viagem: uuid.UUID):
         async with self._fabrica() as sessao:
-            return await ContextoServico(sessao).montar(id_do_solicitante, id_da_viagem)
+            return await ContextoServico(sessao).montar_para_conversa(
+                id_do_solicitante,
+                id_da_viagem,
+            )
 
     async def _registrar(
         self,

@@ -2,7 +2,7 @@
 
 import asyncio
 import uuid
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from types import SimpleNamespace
 
 import httpx2
@@ -294,7 +294,24 @@ def _ligar(monkeypatch, memoria: _Memoria, contexto: ContextoDaViagem | None = N
         chamadas.append({"instrucoes": instrucoes, "entrada": entrada})
         return _uso()
 
+    async def bloquear(self, identificador):
+        if identificador != _VIAGEM:
+            return None
+        return identificador
+
+    async def em_curso(self, id_da_viagem, *, desde, agora):
+        from app.repositorios.geracao import aplicar_planejamento_em_curso
+
+        linhas = [
+            geracao
+            for geracao in self._sessao.memoria.geracoes.values()
+            if geracao.id_da_viagem == id_da_viagem
+        ]
+        return aplicar_planejamento_em_curso(linhas, desde=desde, agora=agora)
+
     monkeypatch.setattr("app.ia.orquestrador.ContextoServico.montar", montar)
+    monkeypatch.setattr(ViagemRepository, "bloquear", bloquear)
+    monkeypatch.setattr(GeracaoRepository, "planejamento_em_curso", em_curso)
     monkeypatch.setattr(GeracaoRepository, "buscar_da_viagem", buscar)
     monkeypatch.setattr(PropostaRepository, "listar", listar)
     monkeypatch.setattr(ViagemRepository, "pertence_ao_usuario", pertence)
@@ -822,3 +839,103 @@ def test_endpoint_esconde_viagem_de_outra_conta(monkeypatch):
     assert resposta.status_code == 404
     assert chamadas == []
     assert memoria.geracoes == {}
+
+
+def _geracao_aberta(**trocas) -> Geracao:
+    agora = datetime.now(timezone.utc)
+    dados = {
+        "id": uuid.uuid4(),
+        "id_da_viagem": _VIAGEM,
+        "origem": "planejamento_inicial",
+        "id_mensagem": None,
+        "status_geracao": "em_andamento",
+        "id_proposta_gerada": None,
+        "codigo_erro": None,
+        "data_pedido": agora,
+        "data_inicio": agora,
+        "data_fim": None,
+    }
+    dados.update(trocas)
+    return Geracao(**dados)
+
+
+def test_geracao_em_curso_nao_chama_o_modelo_de_novo(monkeypatch):
+    memoria = _Memoria()
+    aberta = _geracao_aberta()
+    memoria.geracoes[aberta.id] = aberta
+    _pedidos, chamadas, pedir = _ligar(monkeypatch, memoria)
+    antes = len(memoria.propostas)
+
+    resultado = _gerar(_servico(memoria, pedir))
+
+    assert chamadas == []
+    assert resultado.geracao.id == aberta.id
+    assert resultado.geracao.status_geracao == "em_andamento"
+    assert resultado.proposta is None
+    assert len(memoria.propostas) == antes
+
+
+def test_tentativa_antiga_sem_desfecho_libera_nova_geracao(monkeypatch):
+    memoria = _Memoria()
+    instante = datetime.now(timezone.utc) - timedelta(hours=2)
+    antiga = _geracao_aberta(data_pedido=instante, data_inicio=instante)
+    memoria.geracoes[antiga.id] = antiga
+    _pedidos, chamadas, pedir = _ligar(monkeypatch, memoria)
+
+    resultado = _gerar(_servico(memoria, pedir))
+
+    assert len(chamadas) == 1
+    assert antiga.status_geracao == "falhou"
+    assert antiga.codigo_erro == "tentativa_interrompida"
+    assert resultado.geracao.id != antiga.id
+    assert resultado.geracao.status_geracao == "concluida"
+    assert resultado.proposta is not None
+    assert resultado.proposta.atual is False
+
+
+def test_falha_anterior_permite_nova_tentativa(monkeypatch):
+    memoria = _Memoria()
+    agora = datetime.now(timezone.utc)
+    falha = _geracao_aberta(
+        status_geracao="falhou",
+        codigo_erro="prazo_esgotado",
+        data_fim=agora,
+    )
+    memoria.geracoes[falha.id] = falha
+    _pedidos, chamadas, pedir = _ligar(monkeypatch, memoria)
+
+    resultado = _gerar(_servico(memoria, pedir))
+
+    assert len(chamadas) == 1
+    assert falha.status_geracao == "falhou"
+    assert falha.codigo_erro == "prazo_esgotado"
+    assert resultado.proposta is not None
+    assert resultado.proposta.id != memoria.vigente.id
+
+
+def test_turno_do_assistente_nao_impede_a_geracao(monkeypatch):
+    memoria = _Memoria()
+    turno = _geracao_aberta(origem="ajuste_do_assistente")
+    memoria.geracoes[turno.id] = turno
+    _pedidos, chamadas, pedir = _ligar(monkeypatch, memoria)
+
+    resultado = _gerar(_servico(memoria, pedir))
+
+    assert len(chamadas) == 1
+    assert turno.status_geracao == "em_andamento"
+    assert resultado.geracao.status_geracao == "concluida"
+
+
+def test_geracao_concluida_nao_bloqueia_outro_pedido(monkeypatch):
+    memoria = _Memoria()
+    _pedidos, chamadas, pedir = _ligar(monkeypatch, memoria)
+    servico = _servico(memoria, pedir)
+
+    primeira = _gerar(servico)
+    segunda = _gerar(servico)
+
+    assert len(chamadas) == 2
+    assert primeira.proposta is not None
+    assert segunda.proposta is not None
+    assert primeira.proposta.id != segunda.proposta.id
+    assert primeira.geracao.id != segunda.geracao.id

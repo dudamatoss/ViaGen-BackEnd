@@ -526,3 +526,18 @@ Resposta:
 Lista vazia é `200` com `[]`. A seleção guarda o objeto escolhido no estado da tela. Esta rota não cria registro. `POST /lugares/selecao` continua sendo o caminho que grava um lugar, e não deve ser chamado só porque uma sugestão foi escolhida.
 
 A consulta pede ao Google os tipos primários `tourist_attraction`, `museum`, `park`, `historical_landmark` e `point_of_interest`, em `pt-BR`, dentro do retângulo da cidade e do país. O idioma e o token seguem o padrão de `POST /cidades/pesquisa`. A chave do Google permanece no backend.
+
+## 14. Geração ao concluir o questionário em 15 de novembro de 2026
+
+O botão manual pode continuar chamando a mesma rota. O fluxo novo não precisa de outro endpoint.
+
+1. `POST /usuarios/{id}/viagens` grava o questionário: partida, dias, viajantes, data, faixa, `orcamento_por_pessoa` quando a faixa for `personalizado`, atrações e observações.
+2. `POST /viagens/{id}/destinos`, um destino por requisição, com país, cidade, permanência e o Place ID da cidade quando a tela já o tiver.
+3. `POST /viagens/{id}/geracoes/roteiro`, sem corpo, logo depois dos destinos. A geração lê o que está no banco. Sem destino, a resposta vem `bloqueada` com `contexto_insuficiente` e não chama o modelo.
+4. A resposta `201` traz `geracao.status_geracao`. `concluida` inclui `proposta` e `dias`. `falhou` e `bloqueada` trazem `codigo_erro` e não publicam proposta. `em_andamento` significa que já existe uma tentativa dentro do prazo: usar o `id` devolvido e consultar `GET /viagens/{id}/geracoes/{id_da_geracao}` ou a lista `GET /viagens/{id}/geracoes`. Não disparar outro `POST` enquanto esse estado durar.
+5. A proposta gerada fica `rascunho` e `atual` falso. A tela mostra esse rascunho pelo id da resposta, não por `GET .../propostas/atual`.
+6. Depois de `falhou` ou `bloqueada`, um novo `POST .../geracoes/roteiro` é a nova tentativa. Uma tentativa que ficou `em_andamento` além do prazo da geração passa a `falhou` com `tentativa_interrompida` quando a próxima começa.
+7. A conversa continua uma por viagem. `GET /viagens/{id}/conversa` devolve `null` até o primeiro turno. `POST /viagens/{id}/assistente` cria a conversa se ela não existir. Não há mensagem inicial inventada.
+8. No turno, o assistente lê destinos, datas, viajantes, orçamento, preferências, atrações e, se não houver proposta vigente, os dias e as paradas do rascunho. O plano de alteração continua sem execução.
+
+A requisição de geração permanece aberta até o modelo responder. As questões 7 e 23 continuam sem decidir uma fila. O acompanhamento por `GET` serve para a segunda chamada e para retomar a tela com o id já conhecido.

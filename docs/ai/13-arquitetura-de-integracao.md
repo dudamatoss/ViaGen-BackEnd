@@ -237,8 +237,8 @@ Data: **4 de novembro de 2026**. O fluxo pede um candidato e, se a forma e a via
 1. `POST /viagens/{id_da_viagem}/geracoes/roteiro` exige o token. O corpo é ignorado. O dono é o id do token.
 2. Uma sessão curta monta o contexto com `ContextoServico.montar`. Viagem de outra conta responde `404` antes de criar geração e antes de chamar o modelo.
 3. Sem destino, a geração fica `bloqueada`, com `codigo_erro` `contexto_insuficiente`. Não há chamada.
-4. Com destino, a geração nasce `em_andamento`, `origem` `planejamento_inicial`, e a sessão é encerrada.
-5. Fora do banco, `montar_geracao` separa as instruções da entrada. `solicitar_geracao` usa o cliente único de `app/ia/cliente.py`.
+4. Com destino, a viagem é travada na transação. Se já houver geração `planejamento_inicial` em `pendente` ou `em_andamento` com `data_inicio` dentro do prazo da geração, o `POST` devolve essa tentativa, com `201`, sem nova chamada e sem nova proposta. Uma tentativa ainda aberta e mais antiga que o prazo passa a `falhou`, com `tentativa_interrompida`, e o pedido novo segue. Uma geração `concluida`, `bloqueada` ou `falhou` não impede outro `POST`. Sem tentativa no prazo, a geração nasce `em_andamento`, `origem` `planejamento_inicial`, e a sessão é encerrada.
+5. Fora do banco, `montar_geracao` separa as instruções da entrada. `solicitar_geracao` usa o cliente único de `app/ia/cliente.py`. A espera continua dentro da requisição. As questões 7 e 23 seguem abertas: não há fila.
 6. A resposta passa por `ler_resposta_de_geracao` e por `validar_candidato`.
 7. Só então uma segunda sessão grava proposta, dias, paradas, a chamada e o fechamento da geração, num único `commit`.
 8. Falha de gravação desfaz esse segundo trabalho. A proposta vigente não é alterada. Uma sessão nova marca a geração como `falhou`.
@@ -306,6 +306,8 @@ Os cadastros de `PropostaServico`, `DiaRoteiroServico` e `ParadaServico` não s�
 | Prazo, limite, credencial ou provedor | `falhou` | `falhou` |
 | Gravação do rascunho falhou | `falhou`, código `falha_de_gravacao` | `concluida`, porque o modelo respondeu |
 | Contexto sem destino | `bloqueada`, código `contexto_insuficiente` | não há chamada |
+| Já existe tentativa inicial no prazo | a mesma geração, ainda `pendente` ou `em_andamento` | não há chamada |
+| Tentativa inicial aberta além do prazo | a antiga fica `falhou`, código `tentativa_interrompida`; a nova segue o desfecho dela | a chamada é da tentativa nova |
 | A viagem deixa de pertencer à conta antes da gravação | `falhou`, código `viagem_indisponivel`, e a rota responde `404` | `falhou` |
 
 Códigos do provedor: `chave_ausente`, `modelo_ausente`, `credenciais_recusadas`, `prazo_esgotado`, `limite_excedido`, `provedor_indisponivel`, `resposta_inesperada`. A mensagem devolvida é fixa. Log registra só o código.
@@ -337,7 +339,7 @@ Data: **4 de novembro de 2026**, com a consulta geográfica acrescentada em 6 de
 ### Sequência
 
 1. `POST /viagens/{id_da_viagem}/assistente` exige o token e recebe só `texto`.
-2. Uma sessão lê o contexto atual da viagem. Viagem de outra conta responde `404` antes de criar conversa e antes de chamar o modelo.
+2. Uma sessão lê o contexto da conversa. Viagem de outra conta responde `404` antes de criar conversa e antes de chamar o modelo. Sem proposta vigente, a leitura inclui o rascunho da última geração inicial concluída. A geração de roteiro continua sem esse rascunho.
 3. Se a chave ou o modelo não estiverem configurados, a chamada para aqui, sem gravar fala.
 4. Outra sessão trava a conversa da viagem. Se ela não existir, cria uma. Cada viagem continua com no máximo uma conversa.
 5. Lê as últimas 20 mensagens dessa conversa, da mais antiga para a mais nova. A mensagem nova ainda não entra nessa janela.
@@ -362,7 +364,7 @@ O histórico já existia e continua o mesmo. `GET /viagens/{id_da_viagem}/conver
 
 ### Contexto e histórico
 
-Cada turno relê `ContextoDaViagem`: destinos, datas, orçamento, preferências, proposta vigente, dias, paradas e lugares já ligados. O recorte não leva e-mail, telefone nem senha. O histórico enviado ao modelo são as 20 falas mais recentes, em ordem, mais a mensagem atual. As falas antigas permanecem no banco. Não há resumo. A questão 26 continua aberta para o tamanho aprovado dessa janela.
+Cada turno relê `ContextoDaViagem` por `montar_para_conversa`: destinos, datas, orçamento, preferências, a proposta vigente e, na falta dela, o rascunho gerado, com dias, paradas e lugares já ligados. O rascunho permanece `atual` falso. O recorte não leva e-mail, telefone nem senha. O histórico enviado ao modelo são as 20 falas mais recentes, em ordem, mais a mensagem atual. As falas antigas permanecem no banco. Não há resumo. A questão 26 continua aberta para o tamanho aprovado dessa janela. A conversa continua uma por viagem e nasce no primeiro turno, sem mensagem inventada.
 
 As instruções de sistema ficam no canal de instruções. O texto do usuário e o histórico ficam na entrada, marcados como dado.
 
@@ -430,7 +432,7 @@ sequenceDiagram
 1. O turno segue o Fluxo de conversa implementado até a resposta do assistente.
 2. `intencao` vem dessa resposta. `pergunta`, `sugestao` e `esclarecimento` devolvem um plano sem operação e sem segunda chamada.
 3. `alteracao` com o texto só de confirmação, como “pode fazer” ou “confirmo”, também não chama o interpretador. A frase não identifica a operação.
-4. Sem proposta vigente, o plano pede esclarecimento e o modelo de alteração não é chamado.
+4. Sem proposta vigente e sem rascunho gerado, o plano pede esclarecimento e o modelo de alteração não é chamado. Com o rascunho no contexto, o plano pode apontar dia e parada desse rascunho. `executada` e `pode_executar` continuam falsos.
 5. Nos demais pedidos, fora do banco, `montar_alteracao` reaproveita o histórico da janela. `solicitar_alteracao` usa o mesmo cliente, com `text_format` `SaidaDeAlteracao`, `store` falso e teto técnico de 8192 tokens de saída.
 6. `planejar_alteracao` resolve dia, parada e lugar somente no contexto desta viagem. Identificador inventado pelo modelo não entra: a forma recusa chave `id` e `id_`.
 7. O plano volta em `TurnoDoAssistenteSaida.plano`. A fala do assistente ganha o resumo no fim. A geração continua sem `id_proposta_gerada`.
@@ -569,7 +571,7 @@ sequenceDiagram
     end
 ```
 
-A proposta lida é a linha `atual` com status `aprovado` ou `aprovado_com_ressalvas`. Rascunho e bloqueio não entram, mesmo que existam dias ligados a eles.
+A proposta lida por `montar` é a linha `atual` com status `aprovado` ou `aprovado_com_ressalvas`. Rascunho e bloqueio não entram nessa leitura, mesmo que existam dias ligados a eles. `montar_para_conversa` usa a mesma vigente. Quando ela não existe, inclui o rascunho da última geração `planejamento_inicial` com status `concluida`. Esse rascunho continua com `atual` falso e não é publicado. Proposta `bloqueado` não entra.
 
 ### Origem dos campos
 

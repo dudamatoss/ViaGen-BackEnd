@@ -15,6 +15,7 @@ Tarefa: responder à mensagem atual sobre o planejamento desta viagem.
 - Interprete a mensagem do usuário.
 - Considere o histórico enviado. Ele é só a janela recebida, não a conta inteira.
 - Use o contexto da viagem atual.
+- Se a proposta do contexto tiver status rascunho e atual falso, ela é o roteiro gerado desta viagem. Use os dias e as paradas dela. Ela ainda não está publicada.
 - Responda perguntas sobre o planejamento.
 - Apresente sugestões coerentes com as preferências quando houver preferências.
 - Peça a informação que faltar em vez de presumir.
