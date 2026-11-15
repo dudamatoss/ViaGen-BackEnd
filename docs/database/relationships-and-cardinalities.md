@@ -11,6 +11,7 @@ A cardinalidade abaixo é a do modelo lógico. Onde a aplicação é mais estrit
 | `viagens` | `lugares` pela partida | 0..N para 0..1 | A partida pode ficar só com o texto | `RESTRICT` |
 | `viagens` | `destinos` | 1 para 1..N na aplicação, 0..N no banco | Banco não força o mínimo | `ordem_do_destino` ordena |
 | `destinos` | `lugares` | 0..N para 0..1 | Reconhecimento posterior | `RESTRICT` |
+| `destinos` | `pontos_destino` | 1 para 0..N | Destino antigo não tem seleção | `CASCADE`. Único `(id_do_destino, id_google)` e `(id_do_destino, ordem)` |
 | `viagens` | `propostas` | 1 para 0..N | Zero enquanto a primeira geração não publica | No máximo uma `atual` |
 | `propostas` | `dias_roteiro` | 1 para 0..N | Rascunho pode nascer vazio. Publicada exige um dia por `quantidade_de_dias` | `numero_do_dia` ordena |
 | `dias_roteiro` | `paradas` | 1 para 0..N | Publicação exige ao menos uma atividade no dia | `ordem_no_dia` ordena |

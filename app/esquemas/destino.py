@@ -3,10 +3,14 @@
 A viagem chega pelo serviço. A ordem também: o cadastro não escolhe a
 posição e a atualização não a troca. O lugar interno, quando vem, é só o
 identificador UUID. O Place ID da cidade fica em outro campo e não
-substitui esse UUID. A existência do lugar fica no serviço.
+substitui esse UUID. A existência do lugar fica no serviço. Os pontos
+turísticos escolhidos entram na mesma requisição e guardam o Place ID
+do ponto, que também não é UUID de `lugares`.
 """
 
-from pydantic import Field, field_validator
+import uuid
+
+from pydantic import Field, field_validator, model_validator
 from pydantic_core import PydanticCustomError
 
 from app.esquemas.base import EsquemaAtualizacao, EsquemaCadastro, EsquemaSaida
@@ -59,6 +63,69 @@ def _dias_positivos(valor: int | None) -> int | None:
     return valor
 
 
+def _place_id(valor: str) -> str:
+    if "/" in valor or any(caractere.isspace() for caractere in valor):
+        raise PydanticCustomError("string_pattern_mismatch", "formato inválido")
+    try:
+        uuid.UUID(valor)
+    except ValueError:
+        return valor
+    raise PydanticCustomError("value_error", "valor inválido")
+
+
+def _pontos_unicos(pontos: list["PontoDoDestino"]) -> None:
+    vistos: set[str] = set()
+    for ponto in pontos:
+        if ponto.id_google in vistos:
+            raise PydanticCustomError("value_error", "valor inválido")
+        vistos.add(ponto.id_google)
+
+
+class PontoDoDestino(EsquemaCadastro):
+    """Seleção de um ponto turístico. O Place ID não cadastra `lugares`."""
+
+    nome: str = Field(
+        min_length=1,
+        description="Nome mostrado na sugestão.",
+        examples=["Coliseu"],
+    )
+    id_google: str = Field(
+        min_length=1,
+        max_length=300,
+        description="Place ID do ponto. Não é o UUID de lugares.id.",
+        examples=["ChIJcoliseu"],
+    )
+    texto: TextoOpcional = Field(
+        default=None,
+        description="Descrição completa, quando a sugestão a trouxe.",
+    )
+    local: TextoOpcional = Field(
+        default=None,
+        description="Linha de localização, sem o nome do ponto.",
+    )
+    cidade: TextoOpcional = Field(default=None, description="Cidade, quando a sugestão a trouxe.")
+    pais: TextoOpcional = Field(default=None, description="País, quando a sugestão o trouxe.")
+
+    @field_validator("id_google")
+    @classmethod
+    def _codigo_do_ponto(cls, valor: str) -> str:
+        return _place_id(valor)
+
+
+class PontoDestinoSaida(EsquemaSaida):
+    """Ponto escolhido devolvido com o destino. Sem o catálogo de lugares."""
+
+    id: Identificador
+    id_do_destino: Identificador
+    ordem: int
+    nome: str
+    id_google: str
+    texto: str | None = None
+    local: str | None = None
+    cidade: str | None = None
+    pais: str | None = None
+
+
 class CadastroDeDestino(EsquemaCadastro):
     """Um nome informado para a viagem. O texto não é dividido em outros destinos."""
 
@@ -105,15 +172,35 @@ class CadastroDeDestino(EsquemaCadastro):
     def _sigla_informada(cls, valor: object) -> str | None:
         return _sigla_iso(valor)
 
+    @field_validator("id_google_cidade")
+    @classmethod
+    def _codigo_da_cidade(cls, valor: str | None) -> str | None:
+        if valor is None:
+            return None
+        return _place_id(valor)
+
     @field_validator("quantidade_de_dias", mode="before")
     @classmethod
     def _dias_informados(cls, valor: object) -> object:
         return _dias(valor)
 
+    pontos: list[PontoDoDestino] = Field(
+        default_factory=list,
+        description=(
+            "Pontos turísticos escolhidos para este destino, na ordem da seleção. "
+            "Lista vazia não grava ponto. O mesmo Place ID não se repete."
+        ),
+    )
+
     @field_validator("quantidade_de_dias")
     @classmethod
     def _dias_validos(cls, valor: int | None) -> int | None:
         return _dias_positivos(valor)
+
+    @model_validator(mode="after")
+    def _sem_ponto_repetido(self) -> "CadastroDeDestino":
+        _pontos_unicos(self.pontos)
+        return self
 
 
 class AtualizacaoDeDestino(EsquemaAtualizacao):
@@ -154,6 +241,13 @@ class AtualizacaoDeDestino(EsquemaAtualizacao):
         description="Dias neste destino. Ausente conserva; nulo apaga.",
         examples=[5],
     )
+    pontos: list[PontoDoDestino] | None = Field(
+        default=None,
+        description=(
+            "Substitui as seleções deste destino. Ausente conserva. "
+            "Lista vazia remove todas. Nulo é recusado."
+        ),
+    )
 
     @field_validator("nome_destino", mode="before")
     @classmethod
@@ -165,6 +259,13 @@ class AtualizacaoDeDestino(EsquemaAtualizacao):
     def _sigla_informada(cls, valor: object) -> str | None:
         return _sigla_iso(valor)
 
+    @field_validator("id_google_cidade")
+    @classmethod
+    def _codigo_da_cidade(cls, valor: str | None) -> str | None:
+        if valor is None:
+            return None
+        return _place_id(valor)
+
     @field_validator("quantidade_de_dias", mode="before")
     @classmethod
     def _dias_informados(cls, valor: object) -> object:
@@ -174,6 +275,19 @@ class AtualizacaoDeDestino(EsquemaAtualizacao):
     @classmethod
     def _dias_validos(cls, valor: int | None) -> int | None:
         return _dias_positivos(valor)
+
+    @field_validator("pontos", mode="before")
+    @classmethod
+    def _lista_de_pontos(cls, valor: object) -> object:
+        if valor is None:
+            raise PydanticCustomError("list_type", "tipo inválido")
+        return valor
+
+    @model_validator(mode="after")
+    def _sem_ponto_repetido(self) -> "AtualizacaoDeDestino":
+        if self.pontos is not None:
+            _pontos_unicos(self.pontos)
+        return self
 
 
 class ReordenacaoDeDestinos(EsquemaCadastro):
@@ -198,3 +312,7 @@ class DestinoSaida(EsquemaSaida):
     cidade: str | None = None
     id_google_cidade: str | None = None
     quantidade_de_dias: int | None = None
+    pontos: list[PontoDestinoSaida] = Field(
+        default_factory=list,
+        description="Seleções deste destino, na ordem gravada.",
+    )

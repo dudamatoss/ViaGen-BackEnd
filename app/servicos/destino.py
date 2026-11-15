@@ -9,11 +9,15 @@ from app.esquemas.destino import (
     AtualizacaoDeDestino,
     CadastroDeDestino,
     DestinoSaida,
+    PontoDestinoSaida,
+    PontoDoDestino,
     ReordenacaoDeDestinos,
 )
 from app.modelos.destino import Destino
+from app.modelos.ponto_destino import PontoDestino
 from app.repositorios.destino import DestinoRepository
 from app.repositorios.lugar import LugarRepository
+from app.repositorios.ponto_destino import PontoDestinoRepository
 from app.repositorios.viagem import ViagemRepository
 from app.servicos.base import Servico
 
@@ -34,6 +38,7 @@ class DestinoServico(Servico):
         self._viagens = self.na_sessao(ViagemRepository)
         self._destinos = self.na_sessao(DestinoRepository)
         self._lugares = self.na_sessao(LugarRepository)
+        self._pontos = self.na_sessao(PontoDestinoRepository)
 
     async def cadastrar(
         self,
@@ -57,8 +62,9 @@ class DestinoServico(Servico):
             quantidade_de_dias=dados.quantidade_de_dias,
         )
         await self._destinos.adicionar(destino)
+        pontos = await self._gravar_pontos(destino.id, dados.pontos)
         await self.concluir()
-        return _saida(destino)
+        return _saida(destino, pontos)
 
     async def buscar(
         self,
@@ -70,7 +76,8 @@ class DestinoServico(Servico):
         destino = await self._destinos.buscar_da_viagem(id_do_destino, id_da_viagem)
         if destino is None:
             raise RecursoNaoEncontrado()
-        return _saida(destino)
+        pontos = await self._pontos.listar_dos_destinos([destino.id])
+        return _saida(destino, pontos)
 
     async def listar(
         self,
@@ -86,7 +93,7 @@ class DestinoServico(Servico):
             limite=limite,
             deslocamento=deslocamento,
         )
-        return [_saida(destino) for destino in destinos]
+        return await self._saidas(destinos)
 
     async def atualizar(
         self,
@@ -102,13 +109,21 @@ class DestinoServico(Servico):
         if destino is None:
             raise RecursoNaoEncontrado()
         alteracoes = dados.campos_informados()
-        if not alteracoes:
-            return _saida(destino)
+        alteracoes.pop("pontos", None)
+        informou_pontos = dados.foi_informado("pontos")
+        if not alteracoes and not informou_pontos:
+            pontos = await self._pontos.listar_dos_destinos([destino.id])
+            return _saida(destino, pontos)
         for campo, valor in alteracoes.items():
             setattr(destino, campo, valor)
-        await self._destinos.atualizar(destino)
+        if alteracoes:
+            await self._destinos.atualizar(destino)
+        if informou_pontos:
+            pontos = await self._gravar_pontos(destino.id, dados.pontos or [])
+        else:
+            pontos = await self._pontos.listar_dos_destinos([destino.id])
         await self.concluir()
-        return _saida(destino)
+        return _saida(destino, pontos)
 
     async def excluir(
         self,
@@ -150,7 +165,7 @@ class DestinoServico(Servico):
             raise Conflito()
         ordenados = [por_id[identificador] for identificador in dados.ids]
         if _ja_esta_na_ordem(ordenados):
-            return [_saida(destino) for destino in ordenados]
+            return await self._saidas(ordenados)
         maior = max(destino.ordem_do_destino for destino in ordenados)
         for indice, destino in enumerate(ordenados, start=1):
             destino.ordem_do_destino = maior + indice
@@ -159,7 +174,7 @@ class DestinoServico(Servico):
             destino.ordem_do_destino = indice
             await self._destinos.atualizar(destino)
         await self.concluir()
-        return [_saida(destino) for destino in ordenados]
+        return await self._saidas(ordenados)
 
     async def _exigir_viagem_da_conta(
         self,
@@ -190,6 +205,20 @@ class DestinoServico(Servico):
                 return acumulado
             deslocamento += limite
 
+    async def _gravar_pontos(
+        self,
+        id_do_destino: uuid.UUID,
+        itens: list[PontoDoDestino],
+    ) -> list[PontoDestino]:
+        return await self._pontos.substituir(id_do_destino, _linhas_de_ponto(id_do_destino, itens))
+
+    async def _saidas(self, destinos: list[Destino]) -> list[DestinoSaida]:
+        pontos = await self._pontos.listar_dos_destinos([destino.id for destino in destinos])
+        por_destino: dict[uuid.UUID, list[PontoDestino]] = {}
+        for ponto in pontos:
+            por_destino.setdefault(ponto.id_do_destino, []).append(ponto)
+        return [_saida(destino, por_destino.get(destino.id, [])) for destino in destinos]
+
     async def _fechar_buracos(self, id_da_viagem: uuid.UUID) -> None:
         restantes = sorted(
             await self._todos(id_da_viagem),
@@ -205,7 +234,26 @@ def _ja_esta_na_ordem(destinos: list[Destino]) -> bool:
     return [destino.ordem_do_destino for destino in destinos] == list(range(1, len(destinos) + 1))
 
 
-def _saida(destino: Destino) -> DestinoSaida:
+def _linhas_de_ponto(
+    id_do_destino: uuid.UUID,
+    itens: list[PontoDoDestino],
+) -> list[PontoDestino]:
+    return [
+        PontoDestino(
+            id_do_destino=id_do_destino,
+            ordem=indice,
+            nome=item.nome,
+            id_google=item.id_google,
+            texto=item.texto,
+            local=item.local,
+            cidade=item.cidade,
+            pais=item.pais,
+        )
+        for indice, item in enumerate(itens, start=1)
+    ]
+
+
+def _saida(destino: Destino, pontos: list[PontoDestino] | None = None) -> DestinoSaida:
     sigla = destino.sigla_do_pais.strip() if destino.sigla_do_pais else None
     return DestinoSaida(
         id=destino.id,
@@ -218,4 +266,19 @@ def _saida(destino: Destino) -> DestinoSaida:
         cidade=destino.cidade,
         id_google_cidade=destino.id_google_cidade,
         quantidade_de_dias=destino.quantidade_de_dias,
+        pontos=[_ponto(ponto) for ponto in pontos or []],
+    )
+
+
+def _ponto(ponto: PontoDestino) -> PontoDestinoSaida:
+    return PontoDestinoSaida(
+        id=ponto.id,
+        id_do_destino=ponto.id_do_destino,
+        ordem=ponto.ordem,
+        nome=ponto.nome,
+        id_google=ponto.id_google,
+        texto=ponto.texto,
+        local=ponto.local,
+        cidade=ponto.cidade,
+        pais=ponto.pais,
     )

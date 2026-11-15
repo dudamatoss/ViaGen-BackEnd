@@ -199,6 +199,7 @@ def test_saida_serializa_viagem_ordem_e_lugar_opcional():
         "cidade",
         "id_google_cidade",
         "quantidade_de_dias",
+        "pontos",
     }
 
     saida = DestinoSaida(
@@ -219,6 +220,7 @@ def test_saida_serializa_viagem_ordem_e_lugar_opcional():
         "cidade": None,
         "id_google_cidade": None,
         "quantidade_de_dias": None,
+        "pontos": [],
     }
 
     com_lugar = DestinoSaida(
@@ -260,6 +262,7 @@ def test_openapi_publica_os_campos_do_destino():
         "id_google_cidade",
         "quantidade_de_dias",
         "id_lugar",
+        "pontos",
     } <= set(cadastro["properties"])
     assert {
         "pais",
@@ -267,8 +270,57 @@ def test_openapi_publica_os_campos_do_destino():
         "cidade",
         "id_google_cidade",
         "quantidade_de_dias",
+        "pontos",
     } <= set(saida)
     caminho = documento["paths"]["/viagens/{id_da_viagem}/destinos"]["post"]
     assert caminho["requestBody"]["content"]["application/json"]["schema"]["$ref"].endswith(
         "/CadastroDeDestino"
     )
+
+
+def test_ponto_rejeita_uuid_duplicata_e_aceita_place_id():
+    pedido = CadastroDeDestino(
+        nome_destino="Roma",
+        pais="Itália",
+        sigla_do_pais="it",
+        cidade="Roma",
+        id_google_cidade="ChIJroma",
+        quantidade_de_dias=3,
+        pontos=[
+            {
+                "nome": "Coliseu",
+                "id_google": "ChIJcoliseu",
+                "texto": "Coliseu, Roma",
+                "local": "Roma, Itália",
+                "cidade": "Roma",
+                "pais": "Itália",
+            },
+            {"nome": "Fontana di Trevi", "id_google": "ChIJfontana"},
+        ],
+    )
+    assert [ponto.id_google for ponto in pedido.pontos] == ["ChIJcoliseu", "ChIJfontana"]
+    assert pedido.sigla_do_pais == "IT"
+
+    with pytest.raises(ValidationError):
+        CadastroDeDestino(
+            nome_destino="Roma",
+            pontos=[
+                {"nome": "Coliseu", "id_google": "ChIJcoliseu"},
+                {"nome": "Outro", "id_google": "ChIJcoliseu"},
+            ],
+        )
+    with pytest.raises(ValidationError):
+        CadastroDeDestino(
+            nome_destino="Roma",
+            pontos=[{"nome": "Coliseu", "id_google": str(_LUGAR)}],
+        )
+    with pytest.raises(ValidationError):
+        CadastroDeDestino(nome_destino="Roma", id_google_cidade=str(_LUGAR))
+    with pytest.raises(ValidationError):
+        AtualizacaoDeDestino.model_validate({"pontos": None})
+
+    vazio = AtualizacaoDeDestino.model_validate({"pontos": []})
+    assert vazio.foi_informado("pontos") is True
+    assert vazio.pontos == []
+    conservado = AtualizacaoDeDestino(nome_destino="Roma")
+    assert conservado.foi_informado("pontos") is False

@@ -62,6 +62,14 @@ Autorizada em 13 de novembro de 2026. `destinos` ganha `pais`, `sigla_do_pais`, 
 
 Autorizada em 14 de novembro de 2026. `viagens` ganha `orcamento_por_pessoa numeric(12, 2)`, opcional. A faixa predefinida continua um código em `faixa_de_orcamento`, sem valor monetário inventado para representá-la. `personalizado` guarda o valor exato informado, em reais, por pessoa, na moeda já usada pelo contrato, `BRL`. Esse valor não é o total da viagem e não é multiplicado pela quantidade de viajantes. Os códigos antigos permanecem no `CHECK`. As faixas novas da tela, `ate_1000`, `de_1000_a_2500`, `de_2500_a_5000`, `de_5000_a_10000` e `acima_10000`, entram na mesma lista. A questão 25 continua aberta: a mudança entra por script SQL em `db/migracoes/`, sem instalar ferramenta de migração. O recorte enviado ao modelo continua com o código da faixa; o valor exato ainda não entra nesse recorte.
 
+### DB-15. Questionário: locomoção da viagem e pontos do destino
+
+Autorizada em 15 de novembro de 2026. `viagens` ganha `meio_de_locomocao`, opcional, com os sete códigos do questionário: `carro`, `a_pe`, `bicicleta`, `transporte_publico`, `aplicativo_ou_taxi`, `moto` e `indeciso`. É uma preferência da viagem, não de cada dia nem de cada destino. Viagem antiga fica nula. Evitar pedágio não entra: o questionário não coleta esse campo.
+
+A seleção de pontos turísticos ganha a tabela `pontos_destino`, filha de `destinos` com `ON DELETE CASCADE`. Cada linha guarda o nome, o Place ID em `id_google`, a ordem da seleção e, quando a sugestão os trouxe, `texto`, `local`, `cidade` e `pais`. O Place ID não é chave estrangeira de `lugares.id` e a seleção não cria lugar. O mesmo Place ID pode repetir em destinos diferentes e não se repete no mesmo destino. Latitude e longitude ficam de fora porque a sugestão não as devolve. Destino antigo continua sem ponto.
+
+A questão 25 continua aberta. A mudança entra por script SQL em `db/migracoes/`, sem instalar ferramenta de migração. Esta decisão não autoriza ler esses campos na geração nem executar alteração do assistente.
+
 ## Rejeitadas para esta proposta
 
 - Tabela de favoritos.

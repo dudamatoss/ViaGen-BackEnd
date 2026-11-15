@@ -41,6 +41,7 @@ def registrar_modelos() -> None:
     from app.modelos import mensagem as _mensagem
     from app.modelos import notificacao as _notificacao
     from app.modelos import parada as _parada
+    from app.modelos import ponto_destino as _ponto_destino
     from app.modelos import preferencia as _preferencia
     from app.modelos import proposta as _proposta
     from app.modelos import trajeto as _trajeto
@@ -65,6 +66,8 @@ def registrar_modelos() -> None:
         raise RuntimeError("o modelo DiaRoteiro deixou de apontar para dias_roteiro")
     if _parada.Parada.__tablename__ != "paradas":
         raise RuntimeError("o modelo Parada deixou de apontar para paradas")
+    if _ponto_destino.PontoDestino.__tablename__ != "pontos_destino":
+        raise RuntimeError("o modelo PontoDestino deixou de apontar para pontos_destino")
     if _lugar.Lugar.__tablename__ != "lugares":
         raise RuntimeError("o modelo Lugar deixou de apontar para lugares")
     if _trajeto.Trajeto.__tablename__ != "trajetos":

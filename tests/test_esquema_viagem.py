@@ -196,6 +196,7 @@ def test_saida_serializa_o_pedido_e_o_dono():
         "moeda",
         "atracoes",
         "observacoes",
+        "meio_de_locomocao",
         "link_da_imagem_de_capa",
         "resumo_do_roteiro",
         "data_criacao",
@@ -234,6 +235,7 @@ def test_saida_serializa_o_pedido_e_o_dono():
         "moeda": "BRL",
         "atracoes": "museus",
         "observacoes": None,
+        "meio_de_locomocao": None,
         "link_da_imagem_de_capa": None,
         "resumo_do_roteiro": None,
         "data_criacao": "2026-11-03T19:00:00Z",
@@ -343,3 +345,32 @@ def test_rejeita_valor_invalido_zero_negativo_e_faixa_misturada():
     )
     assert troca.campos_informados()["orcamento_por_pessoa"] == Decimal("80.10")
     assert troca.campos_informados()["faixa_de_orcamento"] == "personalizado"
+
+
+def test_meio_de_locomocao_aceita_os_codigos_e_recusa_outro():
+    for codigo in (
+        "carro",
+        "a_pe",
+        "bicicleta",
+        "transporte_publico",
+        "aplicativo_ou_taxi",
+        "moto",
+        "indeciso",
+    ):
+        pedido = CadastroDeViagem.model_validate(_pedido(meio_de_locomocao=codigo))
+        assert pedido.meio_de_locomocao == codigo
+
+    vazio = CadastroDeViagem.model_validate(_pedido(meio_de_locomocao=""))
+    assert vazio.meio_de_locomocao is None
+    omitido = CadastroDeViagem.model_validate(_pedido())
+    assert omitido.meio_de_locomocao is None
+
+    with pytest.raises(ValidationError) as invalido:
+        CadastroDeViagem.model_validate(_pedido(meio_de_locomocao="helicoptero"))
+    assert _tipo(invalido.value) == "literal_error"
+
+    conservado = AtualizacaoDeViagem.model_validate({"local_de_partida": "Lisboa"})
+    assert conservado.foi_informado("meio_de_locomocao") is False
+    apagado = AtualizacaoDeViagem.model_validate({"meio_de_locomocao": None})
+    assert apagado.foi_informado("meio_de_locomocao") is True
+    assert apagado.meio_de_locomocao is None

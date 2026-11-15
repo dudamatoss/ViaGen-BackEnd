@@ -59,6 +59,7 @@ def test_tabela_e_colunas_seguem_o_esquema():
         "data_criacao",
         "data_atualizacao",
         "orcamento_por_pessoa",
+        "meio_de_locomocao",
     ]
 
 
@@ -120,6 +121,9 @@ def test_campos_obrigatorios_opcionais_e_padroes():
     assert _coluna("orcamento_por_pessoa").type.scale == 2
     assert _coluna("orcamento_por_pessoa").nullable is True
     assert _padrao("orcamento_por_pessoa") is None
+    assert isinstance(_coluna("meio_de_locomocao").type, Text)
+    assert _coluna("meio_de_locomocao").nullable is True
+    assert _padrao("meio_de_locomocao") is None
     for nome in ("atracoes", "observacoes", "link_da_imagem_de_capa", "resumo_do_roteiro"):
         assert isinstance(_coluna(nome).type, Text)
         assert _coluna(nome).nullable is True
@@ -139,6 +143,17 @@ def test_checks_e_indices():
     assert "orcamento_por_pessoa IS NOT NULL" in checks["viagens_orcamento"]
     assert "orcamento_por_pessoa IS NULL" in checks["viagens_orcamento"]
     assert "orcamento_por_pessoa > 0" in checks["viagens_orcamento"]
+    assert "meio_de_locomocao IS NULL" in checks["viagens_meio"]
+    for codigo in (
+        "carro",
+        "a_pe",
+        "bicicleta",
+        "transporte_publico",
+        "aplicativo_ou_taxi",
+        "moto",
+        "indeciso",
+    ):
+        assert f"'{codigo}'" in checks["viagens_meio"]
 
     indices = {indice.name: indice for indice in Viagem.__table__.indexes}
     assert set(indices) == {

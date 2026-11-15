@@ -54,7 +54,7 @@ Nesta máquina não havia `mmdc`, `pdftotext` nem outro renderizador Mermaid já
 
 ## Esquema físico
 
-O arquivo [`db/esquema.sql`](../../db/esquema.sql) cria as 16 tabelas no banco `viagen`. Como subir o servidor local está em [`db/README.md`](../../db/README.md).
+O arquivo [`db/esquema.sql`](../../db/esquema.sql) cria as 17 tabelas no banco `viagen`. A décima sétima, `pontos_destino`, foi autorizada em DB-15, em 15 de novembro de 2026. Como subir o servidor local está em [`db/README.md`](../../db/README.md).
 
 ## O que este modelo não faz
 

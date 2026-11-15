@@ -120,7 +120,7 @@ def test_ordem_nome_e_unicidade():
 def test_relacionamento_com_a_viagem_e_uma_lista():
     registrar_modelos()
 
-    assert set(Destino.__mapper__.relationships.keys()) == {"viagem", "lugar"}
+    assert set(Destino.__mapper__.relationships.keys()) == {"viagem", "lugar", "pontos"}
     ida = Viagem.__mapper__.relationships["destinos"]
     volta = Destino.__mapper__.relationships["viagem"]
     assert ida.uselist is True

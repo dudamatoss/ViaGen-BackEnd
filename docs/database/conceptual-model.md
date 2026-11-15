@@ -7,12 +7,12 @@ O ViaGen guarda a conta do viajante, o pedido de viagem, as versões do roteiro 
 | Domínio | Responsabilidade | Tabelas |
 | --- | --- | --- |
 | Conta | Identidade, senha, perfil, preferências, avisos e aparência | 4 |
-| Viagem | Pedido, destinos e versões publicáveis do roteiro | 5, contando dias e atividades |
+| Viagem | Pedido, destinos, pontos escolhidos e versões publicáveis do roteiro | 6, contando dias, atividades e pontos do destino |
 | Lugar | Catálogo geográfico compartilhado e pernas entre atividades | 2, com atividades no domínio da viagem |
 | Assistente e IA | Conversa visível, pedido de geração, chamada de modelo e achados | 5 |
 | Favoritos | Sem persistência | 0 |
 
-São 16 tabelas. Atividades pertencem ao roteiro e também se ligam a lugares. O diagrama de geolocalização repete essa ponte de propósito, sem criar outra entidade.
+São 17 tabelas. A décima sétima, `pontos_destino`, guarda a seleção do questionário e não entra no catálogo de lugares. Atividades pertencem ao roteiro e também se ligam a lugares. O diagrama de geolocalização repete essa ponte de propósito, sem criar outra entidade.
 
 ## Por que viagem e versão são coisas diferentes
 

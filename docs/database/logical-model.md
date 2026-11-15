@@ -40,7 +40,7 @@ Pedido estável de um usuário. O roteiro dia a dia não mora aqui. Mora nas ver
 
 Obrigatórios: usuário, `local_de_partida`, `quantidade_de_dias`, `quantidade_de_viajantes`, `data_de_inicio`, `faixa_de_orcamento` e `moeda`. A moeda do pedido é `BRL`.
 
-Opcionais: `id_lugar_partida`, `atracoes`, `observacoes`, `link_da_imagem_de_capa`, `resumo_do_roteiro` e `orcamento_por_pessoa`. Este último só é preenchido quando a faixa é `personalizado` e guarda o valor por pessoa, não o total da viagem.
+Opcionais: `id_lugar_partida`, `atracoes`, `observacoes`, `link_da_imagem_de_capa`, `resumo_do_roteiro`, `orcamento_por_pessoa` e `meio_de_locomocao`. O orçamento por pessoa só é preenchido quando a faixa é `personalizado` e guarda o valor por pessoa, não o total da viagem. O meio de locomoção é a preferência geral da viagem.
 
 Apagar o usuário apaga as viagens. Apagar a viagem apaga destinos, versões, conversa e tentativas de geração.
 
@@ -53,6 +53,7 @@ Destinos informados, em ordem.
 - `nome_destino` é o texto usado pelos fluxos já publicados. No formulário, corresponde ao nome da cidade escolhida.
 - `id_lugar` é opcional e continua sendo o UUID de `lugares`.
 - `pais`, `sigla_do_pais`, `cidade`, `id_google_cidade` e `quantidade_de_dias` são opcionais. O Place ID da cidade não referencia `lugares`. A permanência é a deste destino, distinta da duração da viagem e da proposta.
+- `pontos_destino` guarda as seleções do questionário. Cada ponto pertence a um destino, guarda o próprio Place ID e não cria linha em `lugares`. Apagar o destino apaga as seleções.
 
 Uma viagem publicada precisa de ao menos um destino. O banco não impõe “pelo menos um” com facilidade sem procedimento. A regra fica na aplicação.
 

@@ -29,6 +29,18 @@ Para desfazer esse acréscimo, só quando não houver valor personalizado nem fa
 psql -d viagen -f db/migracoes/2026-11-14-viagens-orcamento-por-pessoa-reverter.sql
 ```
 
+O meio de locomoção e os pontos escolhidos entram pelo script de 15 de novembro de 2026. Ele acrescenta `viagens.meio_de_locomocao` e a tabela `pontos_destino`. Não apaga viagens, destinos nem lugares. Pode ser aplicado de novo. A reversão apaga a coluna e a tabela de seleções.
+
+```bash
+psql -d viagen -f db/migracoes/2026-11-15-questionario-locomocao-e-pontos.sql
+```
+
+Para desfazer esse acréscimo:
+
+```bash
+psql -d viagen -f db/migracoes/2026-11-15-questionario-locomocao-e-pontos-reverter.sql
+```
+
 Para aplicar de novo em um banco vazio já criado:
 
 ```bash

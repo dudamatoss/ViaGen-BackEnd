@@ -79,8 +79,15 @@ class Destino(Base):
     quantidade_de_dias: Mapped[int | None] = mapped_column(Integer)
     viagem: Mapped["Viagem"] = relationship(back_populates="destinos")
     lugar: Mapped["Lugar | None"] = relationship(back_populates="destinos")
+    pontos: Mapped[list["PontoDestino"]] = relationship(
+        back_populates="destino",
+        passive_deletes="all",
+    )
 
 
 from app.modelos import lugar as _lugar
+from app.modelos import ponto_destino as _ponto_destino
+
+assert _ponto_destino.PontoDestino.__tablename__ == "pontos_destino"
 
 assert _lugar.Lugar.__tablename__ == "lugares"

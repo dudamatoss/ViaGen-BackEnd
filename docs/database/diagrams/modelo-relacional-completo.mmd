@@ -9,6 +9,7 @@ erDiagram
     VIAGENS }o--o| LUGARES : parte_de
     VIAGENS ||--o{ DESTINOS : inclui
     DESTINOS }o--o| LUGARES : reconhece
+    DESTINOS ||--o{ PONTOS_DESTINO : escolhe
     VIAGENS ||--o{ PROPOSTAS : gera_propostas
     PROPOSTAS ||--o{ DIAS_ROTEIRO : tem_dias
     DIAS_ROTEIRO ||--o{ PARADAS : tem_paradas
@@ -47,6 +48,11 @@ erDiagram
         uuid id PK
         uuid id_da_viagem FK
         uuid id_lugar FK
+    }
+    PONTOS_DESTINO {
+        uuid id PK
+        uuid id_do_destino FK
+        text id_google
     }
     PROPOSTAS {
         uuid id PK

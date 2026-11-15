@@ -79,6 +79,7 @@ TIPOS = {
     "data_criacao": "timestamp with time zone",
     "data_atualizacao": "timestamp with time zone",
     "orcamento_por_pessoa": "numeric(12,2)",
+    "meio_de_locomocao": "text",
 }
 
 FAIXAS = (
@@ -147,6 +148,7 @@ def test_mapeamento_confere_com_a_tabela_viagens():
             "viagens_viajantes",
             "viagens_faixa",
             "viagens_orcamento",
+            "viagens_meio",
         }
         assert por_nome["viagens_pkey"] == "PRIMARY KEY (id)"
         assert (
@@ -162,6 +164,8 @@ def test_mapeamento_confere_com_a_tabela_viagens():
         for codigo in FAIXAS:
             assert f"'{codigo}'" in por_nome["viagens_faixa"]
         assert "orcamento_por_pessoa" in por_nome["viagens_orcamento"]
+        assert "meio_de_locomocao IS NULL" in por_nome["viagens_meio"]
+        assert "'transporte_publico'" in por_nome["viagens_meio"]
 
         definicoes = {linha["indexname"]: linha["indexdef"] for linha in indices}
         assert set(definicoes) == {

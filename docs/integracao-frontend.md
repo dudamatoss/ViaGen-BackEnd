@@ -228,8 +228,8 @@ Os nomes da coluna “Tela” são os do frontend. A coluna “Estado” descrev
 | Notificações | `SecaoNotificacoesPerfil` | `.../notificacoes` | `GET`, `POST`, `PATCH` | três booleanos | lista no `GET`, objeto na escrita | Salva no estado local | Nomes diferentes. O `GET` é lista, possivelmente vazia |
 | Segurança | `SecaoSegurancaPerfil` | — | — | senha atual, nova senha, confirmação | — | Limpa o formulário e mostra “Senha atualizada.” | Não há rota de troca de senha |
 | Excluir conta | `SecaoExcluirConta` | — | — | — | — | Aviso de que a exclusão não está disponível | Não há rota. Permanece assim |
-| Criar viagem | `FormularioPlanejamentoViagem` | `/usuarios/{id}/viagens` | `POST` | partida, dias, viajantes, data, faixa, atrações, observações | `ViagemSaida` | `console.info` | camelCase contra snake_case. Vários destinos num texto só |
-| Destinos | campo `destinosViagem` | `.../destinos` | `POST` por destino | `nome_destino` obrigatório. Opcionais: `pais`, `sigla_do_pais`, `cidade`, `id_google_cidade`, `quantidade_de_dias` e `id_lugar` | `DestinoSaida` | O texto não é dividido | Um destino por requisição. O frontend ainda envia só o nome; a seção 12 descreve o contrato já aceito |
+| Criar viagem | `FormularioPlanejamentoViagem` | `/usuarios/{id}/viagens` | `POST` | partida, dias, viajantes, data, faixa, `meio_de_locomocao` quando houver escolha, atrações, observações | `ViagemSaida` | O rascunho da sessão conserva o formulário se o envio falhar | camelCase no navegador, snake_case na API. A seção 15 descreve o envio atual |
+| Destinos | campo `destinosViagem` | `.../destinos` | `POST` por destino | `nome_destino` obrigatório. Opcionais: `pais`, `sigla_do_pais`, `cidade`, `id_google_cidade`, `quantidade_de_dias`, `pontos` e `id_lugar` | `DestinoSaida`, com `pontos` | O texto não é dividido | Um destino por requisição. A seção 15 descreve o que o formulário envia |
 | Gerar roteiro | botão do mesmo formulário | `.../geracoes/roteiro` | `POST` | sem corpo, depois da viagem gravada | `GeracaoDeRoteiroSaida` | Não chama a API | A geração lê o que já está no banco e não consulta o Google. O rascunho nasce com `atual` falso |
 | Lista de roteiros | `ConteudoRoteiros` | `/usuarios/{id}/viagens` | `GET` | `limite`, `deslocamento` | lista de `ViagemSaida` | Um mock | O cartão pede nome, país e imagem. A viagem não embute destinos. País e dias de cada destino saem em `GET .../destinos` |
 | Abrir roteiro | `/roteiros/[idRoteiro]` | `/viagens/{id}` e `.../propostas/atual` | `GET` | UUID | viagem e proposta | Capa do mock. Página estática | O detalhe não mostra dias nem paradas. `generateStaticParams` só conhece o mock |
@@ -531,8 +531,8 @@ A consulta pede ao Google os tipos primários `tourist_attraction`, `museum`, `p
 
 O botão manual pode continuar chamando a mesma rota. O fluxo novo não precisa de outro endpoint.
 
-1. `POST /usuarios/{id}/viagens` grava o questionário: partida, dias, viajantes, data, faixa, `orcamento_por_pessoa` quando a faixa for `personalizado`, atrações e observações.
-2. `POST /viagens/{id}/destinos`, um destino por requisição, com país, cidade, permanência e o Place ID da cidade quando a tela já o tiver.
+1. `POST /usuarios/{id}/viagens` grava o questionário: partida, dias, viajantes, data, faixa, `orcamento_por_pessoa` quando a faixa for `personalizado`, `meio_de_locomocao` quando houver escolha, atrações e observações.
+2. `POST /viagens/{id}/destinos`, um destino por requisição, com país, cidade, permanência, Place ID da cidade e os pontos turísticos escolhidos para aquele destino.
 3. `POST /viagens/{id}/geracoes/roteiro`, sem corpo, logo depois dos destinos. A geração lê o que está no banco. Sem destino, a resposta vem `bloqueada` com `contexto_insuficiente` e não chama o modelo.
 4. A resposta `201` traz `geracao.status_geracao`. `concluida` inclui `proposta` e `dias`. `falhou` e `bloqueada` trazem `codigo_erro` e não publicam proposta. `em_andamento` significa que já existe uma tentativa dentro do prazo: usar o `id` devolvido e consultar `GET /viagens/{id}/geracoes/{id_da_geracao}` ou a lista `GET /viagens/{id}/geracoes`. Não disparar outro `POST` enquanto esse estado durar.
 5. A proposta gerada fica `rascunho` e `atual` falso. A tela mostra esse rascunho pelo id da resposta, não por `GET .../propostas/atual`.
@@ -541,3 +541,24 @@ O botão manual pode continuar chamando a mesma rota. O fluxo novo não precisa 
 8. No turno, o assistente lê destinos, datas, viajantes, orçamento, preferências, atrações e, se não houver proposta vigente, os dias e as paradas do rascunho. O plano de alteração continua sem execução.
 
 A requisição de geração permanece aberta até o modelo responder. As questões 7 e 23 continuam sem decidir uma fila. O acompanhamento por `GET` serve para a segunda chamada e para retomar a tela com o id já conhecido.
+
+## 15. Persistência do questionário em 15 de novembro de 2026
+
+O formulário envia o que coleta. O rascunho `viagen-rascunho-planejamento` continua na sessão para a navegação e para uma falha de comunicação. Ele deixa de ser o único lugar dos pontos e do meio de locomoção depois que o cadastro termina.
+
+`POST /usuarios/{id}/viagens` recebe `meio_de_locomocao` quando uma das sete opções está marcada. Sem escolha, o campo fica de fora e a coluna permanece nula. `GET /viagens/{id}` devolve o código ou nulo. Evitar pedágio não faz parte deste questionário e não é gravado.
+
+Cada `POST /viagens/{id}/destinos` envia, além de `nome_destino`:
+
+| Campo da tela | Campo da API |
+| --- | --- |
+| Nome do país | `pais` |
+| Sigla ISO | `sigla_do_pais` |
+| Nome da cidade | `cidade` e `nome_destino` |
+| Place ID da cidade | `id_google_cidade` |
+| Dias de permanência | `quantidade_de_dias` |
+| Pontos escolhidos | `pontos`, com `nome`, `id_google` e, quando a sugestão os trouxe, `texto`, `local`, `cidade` e `pais` |
+
+A ordem dos destinos continua sendo a ordem dos `POST` bem-sucedidos. Um destino que falha não entra em `chavesDestinosSalvos` e é reenviado na tentativa seguinte. Destino já salvo não é reenviado. A viagem já criada também não é recriada: o meio gravado no primeiro `POST` permanece. O Place ID não vai em `id_lugar`. A seleção não chama `POST /lugares/selecao`.
+
+`GET /viagens/{id}/destinos` devolve os mesmos campos e `pontos`. Destino antigo volta com os campos novos nulos e `pontos` vazio. A página do roteiro continua mostrando o país ligado ao lugar interno, quando esse lugar existe.

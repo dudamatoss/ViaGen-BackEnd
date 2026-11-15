@@ -256,6 +256,7 @@ def test_permanencia_e_autorizacao_no_banco_isolado():
 
                 assert antigo.ordem_do_destino == 1
                 assert antigo.cidade is None
+                assert antigo.pontos == []
                 assert completo.ordem_do_destino == 2
                 assert completo.nome_destino == "Roma"
                 assert completo.pais == "Itália"
@@ -292,6 +293,109 @@ def test_permanencia_e_autorizacao_no_banco_isolado():
                     await sessao.execute(text("SELECT count(*) FROM lugares"))
                 ).scalar_one()
                 assert lugares_depois == lugares_antes
+        finally:
+            async with fabrica() as sessao:
+                contas = UsuarioServico(sessao)
+                for identificador in contas_criadas:
+                    if await contas.existe(identificador, identificador):
+                        await contas.excluir(identificador, identificador)
+            await motor.dispose()
+
+    asyncio.run(executar())
+
+
+def test_pontos_ficam_no_destino_certo_e_a_troca_remove_um():
+    motor = criar_motor(_configuracao())
+    fabrica = criar_fabrica_de_sessoes(motor)
+    contas_criadas: list[uuid.UUID] = []
+
+    async def executar() -> None:
+        try:
+            async with fabrica() as sessao:
+                contas = UsuarioServico(sessao)
+                dona = await contas.cadastrar(_conta("pontos-dona@exemplo.com"))
+                contas_criadas.append(dona.id)
+                viagem = await ViagemServico(sessao).cadastrar(
+                    dona.id,
+                    dona.id,
+                    _pedido(),
+                )
+                servico = DestinoServico(sessao)
+                lugares_antes = (
+                    await sessao.execute(text("SELECT count(*) FROM lugares"))
+                ).scalar_one()
+                roma = await servico.cadastrar(
+                    dona.id,
+                    viagem.id,
+                    CadastroDeDestino(
+                        nome_destino="Roma",
+                        pais="Itália",
+                        sigla_do_pais="IT",
+                        cidade="Roma",
+                        id_google_cidade="ChIJroma",
+                        quantidade_de_dias=3,
+                        pontos=[
+                            {
+                                "nome": "Coliseu",
+                                "id_google": "ChIJcoliseu",
+                                "cidade": "Roma",
+                                "pais": "Itália",
+                            },
+                            {"nome": "Fontana di Trevi", "id_google": "ChIJfontana"},
+                        ],
+                    ),
+                )
+                paris = await servico.cadastrar(
+                    dona.id,
+                    viagem.id,
+                    CadastroDeDestino(
+                        nome_destino="Paris",
+                        pais="França",
+                        sigla_do_pais="FR",
+                        cidade="Paris",
+                        id_google_cidade="ChIJparis",
+                        quantidade_de_dias=2,
+                        pontos=[{"nome": "Louvre", "id_google": "ChIJlouvre"}],
+                    ),
+                )
+
+                assert [ponto.nome for ponto in roma.pontos] == [
+                    "Coliseu",
+                    "Fontana di Trevi",
+                ]
+                assert [ponto.ordem for ponto in roma.pontos] == [1, 2]
+                assert roma.pontos[0].id_google == "ChIJcoliseu"
+                assert paris.pontos[0].id_google == "ChIJlouvre"
+                assert paris.ordem_do_destino == 2
+                lugares_depois = (
+                    await sessao.execute(text("SELECT count(*) FROM lugares"))
+                ).scalar_one()
+                assert lugares_depois == lugares_antes
+
+                consultados = await servico.listar(dona.id, viagem.id, limite=10)
+                assert [item.pontos[0].id_google for item in consultados] == [
+                    "ChIJcoliseu",
+                    "ChIJlouvre",
+                ]
+
+                restante = await servico.atualizar(
+                    dona.id,
+                    viagem.id,
+                    roma.id,
+                    AtualizacaoDeDestino(
+                        pontos=[{"nome": "Fontana di Trevi", "id_google": "ChIJfontana"}]
+                    ),
+                )
+                assert [ponto.id_google for ponto in restante.pontos] == ["ChIJfontana"]
+                assert restante.cidade == "Roma"
+                paris_lido = await servico.buscar(dona.id, viagem.id, paris.id)
+                assert paris_lido.pontos[0].id_google == "ChIJlouvre"
+
+                await servico.excluir(dona.id, viagem.id, roma.id)
+                restantes = (
+                    await sessao.execute(text("SELECT count(*) FROM pontos_destino"))
+                ).scalar_one()
+                assert restantes == 1
         finally:
             async with fabrica() as sessao:
                 contas = UsuarioServico(sessao)

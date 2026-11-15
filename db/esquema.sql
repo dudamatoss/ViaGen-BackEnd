@@ -111,6 +111,7 @@ CREATE TABLE viagens (
     data_criacao timestamptz NOT NULL DEFAULT now(),
     data_atualizacao timestamptz NOT NULL DEFAULT now(),
     orcamento_por_pessoa numeric(12, 2),
+    meio_de_locomocao text,
     CONSTRAINT viagens_dias CHECK (quantidade_de_dias > 0),
     CONSTRAINT viagens_viajantes CHECK (quantidade_de_viajantes > 0),
     CONSTRAINT viagens_faixa CHECK (
@@ -138,6 +139,17 @@ CREATE TABLE viagens (
         OR (
             faixa_de_orcamento <> 'personalizado'
             AND orcamento_por_pessoa IS NULL
+        )
+    ),
+    CONSTRAINT viagens_meio CHECK (
+        meio_de_locomocao IS NULL OR meio_de_locomocao IN (
+            'carro',
+            'a_pe',
+            'bicicleta',
+            'transporte_publico',
+            'aplicativo_ou_taxi',
+            'moto',
+            'indeciso'
         )
     )
 );
@@ -173,6 +185,22 @@ CREATE TABLE destinos (
 
 CREATE INDEX indice_lugar_do_destino
     ON destinos (id_lugar);
+
+CREATE TABLE pontos_destino (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    id_do_destino uuid NOT NULL
+        REFERENCES destinos (id) ON UPDATE NO ACTION ON DELETE CASCADE,
+    ordem integer NOT NULL,
+    nome text NOT NULL,
+    id_google text NOT NULL,
+    texto text,
+    local text,
+    cidade text,
+    pais text,
+    CONSTRAINT pontos_destino_ordem CHECK (ordem > 0),
+    CONSTRAINT indice_unico_ordem_do_ponto UNIQUE (id_do_destino, ordem),
+    CONSTRAINT indice_unico_ponto_no_destino UNIQUE (id_do_destino, id_google)
+);
 
 CREATE TABLE propostas (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

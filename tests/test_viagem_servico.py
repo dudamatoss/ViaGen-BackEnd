@@ -111,6 +111,7 @@ def test_saida_traz_o_pedido_sem_destino_nem_proposta():
         "moeda",
         "atracoes",
         "observacoes",
+        "meio_de_locomocao",
         "link_da_imagem_de_capa",
         "resumo_do_roteiro",
         "data_criacao",

@@ -3,6 +3,7 @@
 erDiagram
     USUARIOS ||--o{ VIAGENS : possui
     VIAGENS ||--o{ DESTINOS : inclui
+    DESTINOS ||--o{ PONTOS_DESTINO : escolhe
     VIAGENS ||--o{ PROPOSTAS : gera_propostas
     PROPOSTAS ||--o{ DIAS_ROTEIRO : tem_dias
     DIAS_ROTEIRO ||--o{ PARADAS : tem_paradas
@@ -30,6 +31,18 @@ erDiagram
         timestamptz data_criacao
         timestamptz data_atualizacao
         numeric orcamento_por_pessoa
+        text meio_de_locomocao
+    }
+    PONTOS_DESTINO {
+        uuid id PK
+        uuid id_do_destino FK
+        integer ordem
+        text nome
+        text id_google
+        text texto
+        text local
+        text cidade
+        text pais
     }
     DESTINOS {
         uuid id PK

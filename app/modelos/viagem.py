@@ -66,6 +66,12 @@ class Viagem(Base):
             "AND orcamento_por_pessoa IS NULL)",
             name="viagens_orcamento",
         ),
+        CheckConstraint(
+            "meio_de_locomocao IS NULL OR meio_de_locomocao IN ("
+            "'carro', 'a_pe', 'bicicleta', 'transporte_publico', "
+            "'aplicativo_ou_taxi', 'moto', 'indeciso')",
+            name="viagens_meio",
+        ),
         Index(
             "indice_viagens_do_usuario_por_data",
             text("id_do_usuario"),
@@ -102,6 +108,7 @@ class Viagem(Base):
         server_default=text("now()"),
     )
     orcamento_por_pessoa: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
+    meio_de_locomocao: Mapped[str | None] = mapped_column(Text)
     usuario: Mapped["Usuario"] = relationship(back_populates="viagens")
     lugar_partida: Mapped["Lugar | None"] = relationship(back_populates="viagens")
     destinos: Mapped[list["Destino"]] = relationship(

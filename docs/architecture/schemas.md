@@ -373,6 +373,7 @@ O módulo é `app/esquemas/viagem.py`. O pedido é a linha de `viagens`. Destino
 | `data_de_inicio` | Data de calendário, sem hora | Ausente conserva; nulo é recusado |
 | `faixa_de_orcamento` | Código do `CHECK` ou rótulo do dicionário | Ausente conserva; nulo é recusado. Trocar para uma faixa predefinida apaga `orcamento_por_pessoa` se o valor não vier no mesmo pedido |
 | `orcamento_por_pessoa` | Opcional. Texto decimal em reais por pessoa. Obrigatório quando a faixa é `personalizado`; nas outras faixas só pode vir nulo ou ausente | Ausente conserva, exceto quando a faixa informada não é `personalizado`: nesse caso o valor gravado é apagado. Valor sem a faixa no mesmo pedido é recusado |
+| `meio_de_locomocao` | Opcional. Um dos códigos `carro`, `a_pe`, `bicicleta`, `transporte_publico`, `aplicativo_ou_taxi`, `moto` e `indeciso`. Vazio fica nulo | Ausente conserva; vazio ou nulo apaga. Código fora da lista é recusado |
 | `moeda` | `BRL` quando vem omitida | Ausente permanece `BRL`; outro código é recusado |
 | `atracoes`, `observacoes`, `link_da_imagem_de_capa`, `resumo_do_roteiro` | Opcionais. Vazio fica nulo | Ausente conserva; vazio ou nulo apaga |
 
@@ -414,12 +415,13 @@ O módulo é `app/esquemas/destino.py`. Cada destino pertence a uma viagem e pod
 | `cidade` | Opcional. Vazio fica nulo | Ausente conserva; vazio ou nulo apaga |
 | `id_google_cidade` | Opcional. Place ID externo, em texto | Ausente conserva; vazio ou nulo apaga |
 | `quantidade_de_dias` | Opcional. Inteiro maior que zero | Ausente conserva; nulo apaga; zero ou negativo é recusado |
+| `pontos` | Opcional. Lista de `{nome, id_google, texto, local, cidade, pais}`. Vazia não grava ponto. A ordem da lista vira `ordem` | Ausente conserva. Lista substitui as seleções deste destino. Lista vazia remove todas. Nulo é recusado |
 
 O schema só confere o formato do identificador interno. Um Place ID em `id_lugar` responde `422`. A existência do lugar, a posse da viagem e a próxima posição ficam no serviço. O contrato não cria lugar, não grava cidade em `lugares` e não divide o nome em vários destinos. `nome_destino` continua sendo o texto dos fluxos já publicados; o serviço não o copia de `cidade`. A coluna de texto não tem teto. Sigla fora do catálogo, dias não positivos e tipo errado respondem `422`.
 
 `ReordenacaoDeDestinos` recebe `ids`, a lista de identificadores da viagem na ordem desejada. Não calcula a sequência. Lista incompleta, repetida ou de outra viagem continua sendo regra do serviço.
 
-A resposta devolve `id`, `id_da_viagem`, `ordem_do_destino`, `nome_destino`, `id_lugar`, `pais`, `sigla_do_pais`, `cidade`, `id_google_cidade` e `quantidade_de_dias`. Registro antigo devolve nulo nos cinco últimos. Não embute a viagem nem o lugar.
+A resposta devolve `id`, `id_da_viagem`, `ordem_do_destino`, `nome_destino`, `id_lugar`, `pais`, `sigla_do_pais`, `cidade`, `id_google_cidade`, `quantidade_de_dias` e `pontos`. Registro antigo devolve nulo nos campos de país, cidade e permanência e `pontos` vazio. Cada ponto devolve `id`, `id_do_destino`, `ordem`, `nome`, `id_google` e, quando existirem, `texto`, `local`, `cidade` e `pais`. Não embute a viagem nem o lugar. `id_google` não é `lugares.id`.
 
 `DestinoServico.atualizar` grava só `campos_informados`. Campo ausente conserva o valor.
 
@@ -431,7 +433,13 @@ A resposta devolve `id`, `id_da_viagem`, `ordem_do_destino`, `nome_destino`, `id
   "cidade": "Roma",
   "id_google_cidade": "ChIJpermanencia",
   "quantidade_de_dias": 5,
-  "id_lugar": null
+  "id_lugar": null,
+  "pontos": [
+    {
+      "nome": "Coliseu",
+      "id_google": "ChIJcoliseu"
+    }
+  ]
 }
 ```
 

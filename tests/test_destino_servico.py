@@ -47,9 +47,20 @@ def _servico() -> tuple[DestinoServico, AsyncMock, AsyncMock, AsyncMock, AsyncMo
     lugares = AsyncMock()
     viagens.pertence_ao_usuario.return_value = True
     destinos.listar.return_value = []
+    pontos = AsyncMock()
+    pontos.listar_dos_destinos.return_value = []
+
+    async def substituir(_identificador, linhas):
+        for linha in linhas:
+            if linha.id is None:
+                linha.id = uuid.uuid4()
+        return linhas
+
+    pontos.substituir.side_effect = substituir
     servico._viagens = viagens
     servico._destinos = destinos
     servico._lugares = lugares
+    servico._pontos = pontos
     return servico, sessao, viagens, destinos, lugares
 
 
@@ -66,6 +77,7 @@ def test_nome_obrigatorio_e_texto_inteiro_no_contrato():
         "cidade",
         "id_google_cidade",
         "quantidade_de_dias",
+        "pontos",
     }
     with pytest.raises(ValidationError):
         _cadastro(nome_destino="  ")

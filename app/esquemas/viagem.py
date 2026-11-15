@@ -44,6 +44,30 @@ _FAIXAS = {
 }
 CODIGOS_DE_FAIXA = frozenset(_FAIXAS.values())
 _PERSONALIZADO = "personalizado"
+_MEIOS = frozenset(
+    {
+        "carro",
+        "a_pe",
+        "bicicleta",
+        "transporte_publico",
+        "aplicativo_ou_taxi",
+        "moto",
+        "indeciso",
+    }
+)
+
+
+def _meio(valor: object) -> str | None:
+    if valor is None:
+        return None
+    if not isinstance(valor, str):
+        raise PydanticCustomError("string_type", "tipo inválido")
+    texto = valor.strip()
+    if not texto:
+        return None
+    if texto not in _MEIOS:
+        raise PydanticCustomError("literal_error", "valor inválido")
+    return texto
 
 
 def _recusar_nulo(valor: object, codigo: str) -> object:
@@ -170,6 +194,14 @@ class CadastroDeViagem(EsquemaCadastro):
         description="Observações livres. Vazio fica nulo.",
         examples=["sem escada"],
     )
+    meio_de_locomocao: str | None = Field(
+        default=None,
+        description=(
+            "Preferência geral da viagem. Ausente ou vazio fica nulo. "
+            "Não é o transporte de um dia."
+        ),
+        examples=["transporte_publico"],
+    )
     link_da_imagem_de_capa: TextoOpcional = Field(
         default=None,
         description="Endereço da imagem do cartão. Vazio fica nulo.",
@@ -190,6 +222,11 @@ class CadastroDeViagem(EsquemaCadastro):
     @classmethod
     def _restringir_moeda(cls, valor: object) -> object:
         return _moeda(valor)
+
+    @field_validator("meio_de_locomocao", mode="before")
+    @classmethod
+    def _meio_informado(cls, valor: object) -> str | None:
+        return _meio(valor)
 
     @model_validator(mode="after")
     def _orcamento_coerente(self) -> "CadastroDeViagem":
@@ -250,6 +287,11 @@ class AtualizacaoDeViagem(EsquemaAtualizacao):
         description="Observações. Ausente conserva; vazio ou nulo apaga.",
         examples=["sem escada"],
     )
+    meio_de_locomocao: str | None = Field(
+        default=None,
+        description="Preferência geral. Ausente conserva; vazio ou nulo apaga.",
+        examples=["carro"],
+    )
     link_da_imagem_de_capa: TextoOpcional = Field(
         default=None,
         description="Imagem do cartão. Ausente conserva; vazio ou nulo apaga.",
@@ -284,6 +326,11 @@ class AtualizacaoDeViagem(EsquemaAtualizacao):
     def _moeda_informada(cls, valor: object) -> object:
         return _moeda(valor)
 
+    @field_validator("meio_de_locomocao", mode="before")
+    @classmethod
+    def _meio_informado(cls, valor: object) -> str | None:
+        return _meio(valor)
+
     @model_validator(mode="after")
     def _orcamento_coerente(self) -> "AtualizacaoDeViagem":
         faixa_informada = "faixa_de_orcamento" in self.model_fields_set
@@ -312,6 +359,11 @@ class ViagemSaida(EsquemaSaida):
     moeda: str
     atracoes: str | None
     observacoes: str | None
+    meio_de_locomocao: str | None = Field(
+        default=None,
+        description="Preferência geral da viagem. Nulo nas viagens anteriores.",
+        examples=["a_pe"],
+    )
     link_da_imagem_de_capa: str | None
     resumo_do_roteiro: str | None
     data_criacao: Instante

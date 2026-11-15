@@ -104,6 +104,7 @@ O pedido feito no formulário de planejamento: de onde sai, quantos dias, quanta
 | `data_criacao` | `timestamptz` | — | sim | `now()` | momento em que o pedido foi gravado |
 | `data_atualizacao` | `timestamptz` | — | sim | `now()` | momento da última alteração do pedido |
 | `orcamento_por_pessoa` | `numeric(12, 2)` | — | não | — | valor em reais por pessoa. Obrigatório só quando `faixa_de_orcamento` é `personalizado`. Nas outras faixas fica nulo. Não é o total da viagem. A coluna foi acrescentada no fim da tabela para não reordenar as linhas já gravadas |
+| `meio_de_locomocao` | `text` | — | não | — | preferência geral da viagem. `CHECK viagens_meio`: nulo ou um de `carro`, `a_pe`, `bicicleta`, `transporte_publico`, `aplicativo_ou_taxi`, `moto`, `indeciso`. Não é uma escolha por dia nem por destino. Viagem antiga fica nula. A coluna foi acrescentada no fim da tabela |
 
 Índice `indice_viagens_do_usuario_por_data` em `(id_do_usuario, data_criacao DESC)` para a lista. Índice `indice_lugar_de_partida` em `id_lugar_partida`.
 
@@ -126,7 +127,25 @@ Cada destino que a pessoa informou, na ordem em que deve ser considerado.
 | `id_google_cidade` | `text` | — | não | — | Place ID da cidade. Identificador externo. Não é UUID e não referencia `lugares` |
 | `quantidade_de_dias` | `integer` | — | não | — | permanência neste destino. `CHECK`: nulo ou maior que zero. Não substitui `viagens.quantidade_de_dias` nem `propostas.quantidade_de_dias` |
 
-Único `(id_da_viagem, ordem_do_destino)`. Índice em `id_lugar`. Os cinco campos novos são nulos para não obrigar registros antigos. `id_google_cidade` não entra no lugar de `id_lugar`.
+Único `(id_da_viagem, ordem_do_destino)`. Índice em `id_lugar`. Os cinco campos de país, cidade e permanência são nulos para não obrigar registros antigos. `id_google_cidade` não entra no lugar de `id_lugar`.
+
+## `pontos_destino`
+
+Pontos turísticos escolhidos no questionário para um destino. A seleção não entra no catálogo compartilhado de `lugares`.
+
+| Coluna | Tipo | Chave | Obrigatório | Padrão | Restrição |
+| --- | --- | --- | --- | --- | --- |
+| `id` | `uuid` | PK | sim | `gen_random_uuid()` | identificador da seleção |
+| `id_do_destino` | `uuid` | FK `destinos.id` | sim | — | `ON DELETE CASCADE`. A seleção pertence a um destino e não é compartilhada com outro |
+| `ordem` | `integer` | — | sim | — | `CHECK (ordem > 0)`. 1 é a primeira seleção enviada |
+| `nome` | `text` | — | sim | — | nome mostrado na sugestão |
+| `id_google` | `text` | — | sim | — | Place ID do ponto. Não é UUID e não referencia `lugares.id` |
+| `texto` | `text` | — | não | — | descrição completa, quando a sugestão a trouxe |
+| `local` | `text` | — | não | — | linha de localização, sem o nome do ponto |
+| `cidade` | `text` | — | não | — | cidade, quando a sugestão a trouxe |
+| `pais` | `text` | — | não | — | país, quando a sugestão o trouxe |
+
+Único `(id_do_destino, ordem)`. Único `(id_do_destino, id_google)`. O mesmo Place ID pode existir em destinos diferentes. Destino antigo não tem linha nesta tabela. Latitude e longitude não entram: a sugestão do questionário não as traz.
 
 ## `propostas`
 

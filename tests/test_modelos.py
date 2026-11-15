@@ -13,6 +13,7 @@ TABELAS = {
     "configuracoes",
     "viagens",
     "destinos",
+    "pontos_destino",
     "propostas",
     "dias_roteiro",
     "paradas",
@@ -26,7 +27,7 @@ TABELAS = {
 }
 
 
-def test_os_dezesseis_modelos_configuram_os_mapeadores():
+def test_os_modelos_configuram_os_mapeadores():
     registrar_modelos()
 
     with warnings.catch_warnings(record=True) as avisos:
@@ -35,7 +36,7 @@ def test_os_dezesseis_modelos_configuram_os_mapeadores():
 
     assert [aviso.category for aviso in avisos] == []
     assert set(Base.metadata.tables) == TABELAS
-    assert len(Base.registry.mappers) == 16
+    assert len(Base.registry.mappers) == 17
 
 
 def test_relacionamentos_formam_pares_sem_exclusao_no_orm():
@@ -75,7 +76,7 @@ def test_passive_deletes_acompanha_o_ondelete():
                 assert regra == "SET NULL"
                 assert relacao.passive_deletes is True
 
-    assert conferidos == 22
+    assert conferidos == 23
 
 
 def test_trajeto_distingue_a_parada_de_saida_da_de_chegada():
