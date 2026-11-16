@@ -58,6 +58,7 @@ def _viagem(**alteracoes) -> Viagem:
         "atracoes": "museus",
         "observacoes": "sem escada",
         "resumo_do_roteiro": "cidade e praia",
+        "evitar_pedagios": False,
         "data_criacao": _AGORA,
         "data_atualizacao": _AGORA,
     }
@@ -590,7 +591,7 @@ def test_questionario_entra_no_contexto_sem_inventar_pedagio():
     assert contexto.viagem.meio_de_locomocao == "carro"
     assert contexto.viagem.orcamento_por_pessoa == Decimal("350.00")
     assert contexto.viagem.quantidade_de_viajantes == 1
-    assert not hasattr(contexto.viagem, "evitar_pedagios")
+    assert contexto.viagem.evitar_pedagios is False
     rio = contexto.destinos[0]
     assert rio.pais == "Brasil"
     assert rio.sigla_do_pais == "BR"

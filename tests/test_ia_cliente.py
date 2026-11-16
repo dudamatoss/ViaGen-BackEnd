@@ -15,10 +15,13 @@ from openai import (
 
 from app.configuracao import Configuracao
 from app.erros import tratar_integracao_ia
+from pydantic import ValidationError
+
 from app.ia.cliente import (
     _ENTRADA_DE_VERIFICACAO,
     esquecer_cliente,
     obter_cliente,
+    solicitar_geracao,
     verificar_comunicacao,
 )
 from app.ia.erros import (
@@ -266,3 +269,163 @@ def test_tratador_responde_503_sem_detalhe_da_chave():
     assert "integracao_indisponivel" in corpo
     assert _CHAVE not in corpo
     assert "As credenciais da integração com a IA foram recusadas." in corpo
+
+
+def test_envelope_rejeitado_pelo_sdk_ainda_entrega_o_json(monkeypatch):
+    corpo = {
+        "model": "modelo-de-teste",
+        "status": "completed",
+        "output_text": (
+            '{"texto":"Resumo.","candidato":{"quantidade_de_dias":1,'
+            '"quantidade_de_viajantes":1,"data_de_inicio":"2026-12-01",'
+            '"data_de_termino":"2026-12-01","moeda":"BRL",'
+            '"faixa_de_orcamento":"nao_definido","dias":[{"numero_do_dia":1,'
+            '"data_dia":"2026-12-01","titulo_do_dia":"Centro","paradas":[]}],'
+            '"avisos":[]},"informacoes_ausentes":[],"avisos":[]}'
+        ),
+        "usage": {
+            "input_tokens": 3,
+            "output_tokens": 4,
+            "input_tokens_details": {"cached_tokens": 1},
+        },
+    }
+
+    class _Envelope:
+        async def parse(self):
+            raise ValidationError.from_exception_data(
+                "Response",
+                [{"type": "missing", "loc": ("output", 0, "content"), "input": {}}],
+            )
+
+        async def json(self):
+            return corpo
+
+    class _Bruto:
+        async def create(self, **_kwargs):
+            return _Envelope()
+
+    class _Respostas:
+        with_raw_response = _Bruto()
+
+        async def parse(self, **_kwargs):
+            raise AssertionError("o parse direto não deve ser usado")
+
+    cliente = SimpleNamespace(responses=_Respostas())
+    monkeypatch.setattr("app.ia.cliente.obter_cliente", lambda _configuracao: cliente)
+
+    uso = asyncio.run(
+        solicitar_geracao(
+            _configuracao(),
+            instrucoes="instruções",
+            entrada=[{"role": "user", "content": "pedido"}],
+        )
+    )
+
+    assert uso.modelo == "modelo-de-teste"
+    assert uso.saida.texto == "Resumo."
+    assert uso.texto_enviado == 3
+    assert uso.texto_reusado == 1
+    assert uso.texto_resposta == 4
+
+
+def test_simbolo_privado_do_sdk_usado_pelo_cliente_continua_existindo():
+    # app/ia/cliente.py::_chamar depende deste símbolo privado. Se um upgrade do
+    # SDK o mover, a falha aparece aqui e não na primeira geração real.
+    from openai.lib._parsing._responses import type_to_text_format_param
+
+    assert callable(type_to_text_format_param)
+
+
+def test_requirements_trava_a_versao_do_openai():
+    from pathlib import Path
+
+    linhas = (Path(__file__).resolve().parents[1] / "requirements.txt").read_text().splitlines()
+    assert any(linha.startswith("openai==") for linha in linhas)
+
+
+def test_json_do_texto_remove_cercas_e_preserva_o_resto():
+    from app.ia.cliente import _json_do_texto
+
+    assert _json_do_texto('  {"a": 1}  ') == '{"a": 1}'
+    assert _json_do_texto('```json\n{"a": 1}\n```') == '{"a": 1}'
+    assert _json_do_texto('```\n{"a": 1}') == '{"a": 1}'
+    assert _json_do_texto('{"a": 1}\n```') == '{"a": 1}\n```'
+    assert _json_do_texto('```json\n{"a": 1}\n```\n') == '{"a": 1}'
+    assert _json_do_texto("Segue: {\"a\": 1}") == 'Segue: {"a": 1}'
+    assert _json_do_texto("") == ""
+
+
+def test_texto_da_saida_prefere_o_texto_direto_e_junta_as_partes():
+    from app.ia.cliente import _texto_da_saida
+
+    assert _texto_da_saida({"output_text": "direto", "output": []}) == "direto"
+    assert _texto_da_saida({"output_text": "  ", "output": "x"}) == ""
+    corpo = {
+        "output": [
+            "ignorado",
+            {"content": "nao-lista"},
+            {"content": [1, {"text": "um"}, {"output_text": "dois"}, {"json": "tres"}, {"text": "  "}]},
+            {"content": [{"parsed": {"k": 1}}, {"parsed": "texto"}]},
+        ]
+    }
+    assert _texto_da_saida(corpo) == 'umdoistres{"k": 1}'
+    assert _texto_da_saida({}) == ""
+
+
+def test_forma_da_resposta_descreve_sem_vazar_o_texto():
+    from app.ia.cliente import _forma_da_resposta
+
+    corpo = {
+        "status": "incomplete",
+        "output_text": "  ",
+        "usage": {"output_tokens": 9},
+        "output": [
+            "x",
+            {"type": "message", "content": [{"type": "output_text", "text": " segredo "}, {"type": "refusal"}, 3]},
+            {"type": "reasoning"},
+        ],
+    }
+    forma = _forma_da_resposta(corpo)
+    assert forma["status"] == "incomplete"
+    assert forma["tem_output_text"] is False
+    assert forma["tokens_saida"] == 9
+    assert forma["chaves"] == ["output", "output_text", "status", "usage"]
+    assert forma["output"] == [
+        {
+            "tipo": "message",
+            "conteudos": [
+                {"tipo": "output_text", "texto": "str", "tamanho": 7},
+                {"tipo": "refusal", "texto": "NoneType", "tamanho": None},
+            ],
+        },
+        {"tipo": "reasoning", "conteudos": []},
+    ]
+    assert "segredo" not in str(forma)
+    vazia = _forma_da_resposta({"usage": "x"})
+    assert vazia["output"] == [] and vazia["tokens_saida"] is None
+
+
+def test_uso_e_inteiro_toleram_usage_ausente_ou_invalido():
+    from app.ia.cliente import _inteiro, _uso
+
+    assert _uso(SimpleNamespace(model=" ", usage=None)) == ("", None, None, None)
+    assert _uso(SimpleNamespace()) == ("", None, None, None)
+    completo = SimpleNamespace(
+        model="modelo-x",
+        usage=SimpleNamespace(
+            input_tokens=10,
+            output_tokens=4,
+            input_tokens_details=SimpleNamespace(cached_tokens=3),
+        ),
+    )
+    assert _uso(completo) == ("modelo-x", 10, 3, 4)
+    invalido = SimpleNamespace(
+        model=7,
+        usage=SimpleNamespace(input_tokens="10", output_tokens=-1, input_tokens_details=None),
+    )
+    assert _uso(invalido) == ("", None, None, None)
+    assert _inteiro(True) is None
+    assert _inteiro(1.5) is None
+    assert _inteiro(-1) is None
+    assert _inteiro(None) is None
+    assert _inteiro(0) == 0

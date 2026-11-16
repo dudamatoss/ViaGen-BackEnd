@@ -39,7 +39,7 @@ O candidato, quando presente, tem quantidade_de_dias, quantidade_de_viajantes, d
 Cada dia tem numero_do_dia, data_dia, titulo_do_dia e paradas.
 Cada parada tem ordem_no_dia, nome_da_parada, cidade, pais, hora_de_inicio, hora_de_fim, comentario e deslocamento.
 O deslocamento, quando houver, tem transporte, distancia_em_metros e tempo_em_segundos. Ele é estimativa, não medição confirmada. Pode ser nulo.
-Hora e comentário podem ser nulos quando o dado não existir.
+Na geração de roteiro, hora_de_inicio, hora_de_fim e comentario são obrigatórios. Em outros pedidos, hora e comentário podem ser nulos quando o dado não existir.
 Cada aviso do candidato tem problema e mensagem.\
 """
 

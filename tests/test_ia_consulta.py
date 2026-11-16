@@ -311,7 +311,7 @@ def test_proposta_de_ordem_nao_grava():
         ]
     )
 
-    async def propor(_configuracao, _pontos, transporte, _atividades):
+    async def propor(_configuracao, _pontos, transporte, _atividades, evitar_pedagios=False):
         assert transporte == "caminhada"
         return OrdemEscolhida((0, 2, 1), False, 400, 800, 50, 90, "A ordem sugerida reduz o tempo total de deslocamento.")
 

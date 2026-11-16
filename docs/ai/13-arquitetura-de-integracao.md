@@ -226,11 +226,11 @@ docs/ai/                       estudos, decisões e este plano
 
 As instruções do produto estão em `app/ia/prompts/`. A etapa 109 gravou esse texto como estrutura, sem executar chamada. D1 a D18 continuam sem status **aprovada**. A frase fixa do cliente de verificação não é o prompt do produto. O contrato do candidato fica em `app/ia/prompts/saida.py`, junto dos outros formatos de resposta.
 
-Fora desse conjunto, até decisão nova: LangChain, LangGraph, Agents SDK e banco vetorial. O SDK `openai` 3.45.0 está instalado. A etapa 114 acrescentou `httpx` 0.28.1 em `app/mapas/`. A etapa 115 usa esse cliente na busca textual e no detalhe do lugar escolhido. Em 12 de novembro de 2026, o mesmo cliente passou a chamar `places:autocomplete` em `POST /cidades/pesquisa`. Em 14 de novembro de 2026, `POST /pontos-turisticos/pesquisa` passou a usar esse autocomplete para pontos turísticos dentro da cidade escolhida, sem gravar e sem alterar a geração de roteiro. A lista de países é local e não usa esse cliente. A etapa 116 usa `computeRoutes` na ordem já gravada. A etapa 117 usa `computeRouteMatrix` para propor a ordem de um dia e não a grava. Em 15 de novembro de 2026, o cálculo e a proposta passam a usar `viagens.meio_de_locomocao` e, se a parada não tiver coordenada, a identificar o lugar por Place ID ou por busca textual presa à cidade. A geração do roteiro não muda. A etapa 118 deixa o assistente pedir uma leitura de Places, Routes ou dessa proposta, e o backend executa no máximo uma leitura por turno, sem gravar. O `httpx2` trazido pelo SDK da OpenAI continua separado.
+Fora desse conjunto, até decisão nova: LangChain, LangGraph, Agents SDK e banco vetorial. O SDK `openai` 3.45.0 está instalado. A etapa 114 acrescentou `httpx` 0.28.1 em `app/mapas/`. A etapa 115 usa esse cliente na busca textual e no detalhe do lugar escolhido. Em 12 de novembro de 2026, o mesmo cliente passou a chamar `places:autocomplete` em `POST /cidades/pesquisa`. Em 14 de novembro de 2026, `POST /pontos-turisticos/pesquisa` passou a usar esse autocomplete para pontos turísticos dentro da cidade escolhida, sem gravar e sem alterar a geração de roteiro. A lista de países é local e não usa esse cliente. A etapa 116 usa `computeRoutes` na ordem já gravada. A etapa 117 usa `computeRouteMatrix` para propor a ordem de um dia e não a grava. Em 15 de novembro de 2026, o cálculo e a proposta passam a usar `viagens.meio_de_locomocao` e, se a parada não tiver coordenada, a identificar o lugar por Place ID ou por busca textual presa à cidade. Em 16 de novembro de 2026, a geração do rascunho passou a usar a mesma identificação: atividade genérica permanece sem lugar, correspondência única grava o lugar já existente ou o novo, e falha do mapa não apaga o rascunho. O cálculo do dia mede só os pares consecutivos com coordenada. A etapa 118 deixa o assistente pedir uma leitura de Places, Routes ou dessa proposta, e o backend executa no máximo uma leitura por turno, sem gravar. O `httpx2` trazido pelo SDK da OpenAI continua separado.
 
 ## Fluxo de geração implementado
 
-Data: **4 de novembro de 2026**. O fluxo pede um candidato e, se a forma e a viagem conferirem, grava um rascunho. Não publica, não chama mapa e não abre o assistente.
+Data: **4 de novembro de 2026**. O fluxo pede um candidato e, se a forma e a viagem conferirem, grava um rascunho. Não publica e não abre o assistente. Desde 16 de novembro de 2026, depois de gravar as paradas, tenta associar lugar identificável com a mesma regra do cálculo. A atividade genérica não é pesquisada. Sem correspondência única, a parada permanece sem coordenada.
 
 ### Sequência
 
@@ -258,7 +258,7 @@ O contrato está em `app/esquemas/geracao_roteiro.py`. A rota não usa `dependen
 
 ### Solicitação ao modelo
 
-`OPENAI_MODEL` escolhe o modelo. Vazio recusa a chamada com `modelo_ausente`. `OPENAI_API_KEY` vazia recusa com `chave_ausente`. `OPENAI_TIMEOUT` continua o prazo do cliente, de 1 a 600 segundos, padrão 30, usado pela verificação curta e pelo assistente. A geração de roteiro pede `responses.parse` com o prazo da própria chamada: o maior valor entre `OPENAI_TIMEOUT` e 180 segundos, limitado a 600. Uma viagem de vários dias em `gpt-5-nano` ultrapassa 30 segundos antes de devolver o objeto. A chamada usa `text_format` `SaidaDeGeracao`, `store` falso e `max_output_tokens` 24576. O teto anterior de 8192 fazia o modelo de raciocínio devolver a resposta incompleta, sem objeto gravável. 24576 continua teto técnico para perceber truncamento. Não é teto de custo. Não há `temperature` nem esforço de raciocínio. `custo_dolar` fica nulo. `chamadas_ia.data_inicio` marca o começo da espera e `data_fim` o retorno.
+`OPENAI_MODEL` escolhe o modelo. Vazio recusa a chamada com `modelo_ausente`. `OPENAI_API_KEY` vazia recusa com `chave_ausente`. `OPENAI_TIMEOUT` continua o prazo do cliente, de 1 a 600 segundos, padrão 30, usado pela verificação curta e pela conversa do assistente. A geração de roteiro e a leitura da alteração pedem o prazo da própria chamada: o maior valor entre `OPENAI_TIMEOUT` e 180 segundos, limitado a 600. Uma viagem de vários dias em `gpt-5-nano` ultrapassa 30 segundos antes de devolver o objeto. A chamada usa `text_format` `SaidaDeGeracao`, `store` falso e `max_output_tokens` 24576. O teto anterior de 8192 fazia o modelo de raciocínio devolver a resposta incompleta, sem objeto gravável. 24576 continua teto técnico para perceber truncamento. Não é teto de custo. Não há `temperature` nem esforço de raciocínio. `custo_dolar` fica nulo. `chamadas_ia.data_inicio` marca o começo da espera e `data_fim` o retorno.
 
 ### Resposta
 
@@ -266,7 +266,7 @@ O contrato está em `app/esquemas/geracao_roteiro.py`. A rota não usa `dependen
 
 A proposta, quando existe, tem `status_exibicao` `rascunho` e `atual` falso. O número é o maior já gravado na viagem, mais um. A proposta vigente permanece `atual`.
 
-Cada dia grava `numero_do_dia`, `data_dia` e `titulo_do_dia`. Cada parada grava ordem, nome, cidade, país, horários e comentário. `horario_visita` fica `ainda_nao_verificado`. `id_lugar` só é preenchido quando um único lugar do contexto autorizado coincide em nome, cidade e país, sem acento e sem diferença de maiúsculas. Esse lugar pode ser o já ligado à viagem ou um ponto do questionário cujo Place ID já exista no catálogo. Nome contido no outro também coincide quando o lado menor tem ao menos quatro caracteres. Ambiguidade ou ausência deixam `id_lugar` nulo. O Place ID não vira UUID e não cria linha em `lugares`. O fluxo não grava `trajetos`: o padrão `rotas_do_google` afirmaria um cálculo que não ocorreu.
+Cada dia grava `numero_do_dia`, `data_dia` e `titulo_do_dia`. Cada parada grava ordem, nome, cidade, país, horários e comentário. `horario_visita` fica `ainda_nao_verificado`. Na validação do candidato, `id_lugar` só recebe o UUID de um lugar já catalogado quando nome, cidade e país coincidem uma vez. Nome contido no outro também coincide quando o lado menor tem ao menos quatro caracteres, ou quando os tokens específicos do nome menor estão no maior. O Place ID do ponto escolhido não vira UUID nessa etapa e não cria linha em `lugares`. Depois da gravação do rascunho, a identificação consulta o Place ID do ponto ou uma busca única na cidade, reusa `lugares.id_google` quando já existe e só então grava coordenada confirmada. Atividade genérica permanece sem lugar. Ambiguidade ou ausência deixam `id_lugar` nulo. Falha de mapa não apaga o rascunho. O fluxo não grava `trajetos`: o padrão `rotas_do_google` afirmaria um cálculo que não ocorreu.
 
 ### Validações
 
@@ -390,7 +390,7 @@ A geração não recebe `id_proposta_gerada`. O roteiro vigente não muda.
 | Prazo, limite, credencial ou provedor | `falhou` | ausente |
 | Gravação da resposta falhou | `falhou`, código `falha_de_gravacao` | ausente; a chamada fica `concluida` |
 
-O modelo vem de `OPENAI_MODEL`. O prazo é `OPENAI_TIMEOUT`. A chamada usa `responses.parse`, com `text_format` `SaidaDoAssistente`, `store` falso e teto técnico de 2048 tokens de saída.
+O modelo vem de `OPENAI_MODEL`. O prazo é `OPENAI_TIMEOUT`. A chamada usa `responses.with_raw_response.create`, com `text.format` gerado de `SaidaDoAssistente` por `type_to_text_format_param` (símbolo privado do SDK, travado em `openai==3.45.0`; `responses.parse` só entra como alternativa quando o cliente não expõe a resposta crua), `store` falso e teto técnico de 24576 tokens de saída. O teto de 2048 fazia o modelo de raciocínio devolver a resposta incompleta numa viagem de vários dias, antes de montar o plano.
 
 ### Testes
 
@@ -436,7 +436,7 @@ sequenceDiagram
 2. `intencao` vem dessa resposta. `pergunta`, `sugestao` e `esclarecimento` devolvem um plano sem operação e sem segunda chamada.
 3. `alteracao` com o texto só de confirmação, como “pode fazer” ou “confirmo”, também não chama o interpretador. A frase não identifica a operação.
 4. Sem proposta vigente e sem rascunho gerado, o plano pede esclarecimento e o modelo de alteração não é chamado. Com o rascunho no contexto, o plano pode apontar dia e parada desse rascunho. `executada` e `pode_executar` continuam falsos.
-5. Nos demais pedidos, fora do banco, `montar_alteracao` reaproveita o histórico da janela. `solicitar_alteracao` usa o mesmo cliente, com `text_format` `SaidaDeAlteracao`, `store` falso e teto técnico de 8192 tokens de saída.
+5. Nos demais pedidos, fora do banco, `montar_alteracao` reaproveita o histórico da janela. `solicitar_alteracao` usa o mesmo cliente, com `text_format` `SaidaDeAlteracao`, `store` falso e teto técnico de 24576 tokens de saída.
 6. `planejar_alteracao` resolve dia, parada e lugar somente no contexto desta viagem. Identificador inventado pelo modelo não entra: a forma recusa chave `id` e `id_`.
 7. O plano volta em `TurnoDoAssistenteSaida.plano`. A fala do assistente ganha o resumo no fim. A geração continua sem `id_proposta_gerada`.
 
@@ -582,14 +582,14 @@ sequenceDiagram
     end
 ```
 
-A proposta lida por `montar` é a linha `atual` com status `aprovado` ou `aprovado_com_ressalvas`. Rascunho e bloqueio não entram nessa leitura, mesmo que existam dias ligados a eles. `montar_para_conversa` usa a mesma vigente. Quando ela não existe, inclui o rascunho da última geração `planejamento_inicial` com status `concluida`. Esse rascunho continua com `atual` falso e não é publicado. Proposta `bloqueado` não entra.
+A proposta lida por `montar` é a linha `atual` com status `aprovado` ou `aprovado_com_ressalvas`. Rascunho e bloqueio não entram nessa leitura, mesmo que existam dias ligados a eles. `montar_para_conversa` usa a mesma vigente. Quando ela não existe, inclui a proposta de maior `numero_da_proposta`, que é a que a tela mostra. O rascunho gerado continua com `atual` falso e não é publicado. A confirmação do assistente grava nessa mesma proposta exibida e recusa um plano ligado a outra. Proposta `bloqueado` não entra.
 
 ### Origem dos campos
 
 | Grupo | Colunas usadas | O que não existe na tabela |
 | --- | --- | --- |
-| Preferências | `estilo_de_viagem`, `tipo_de_acomodacao`, `interesses`, `destinos_que_quer_evitar` | Meio de locomoção. Ele está em `viagens.meio_de_locomocao`. Evitar pedágio não é gravado |
-| Viagem | partida, lugar de partida, dias, viajantes, início, faixa, `orcamento_por_pessoa`, `meio_de_locomocao`, moeda, atrações, observações, resumo | Título. `data_de_termino` é calculada: início mais a duração, menos um dia |
+| Preferências | `estilo_de_viagem`, `tipo_de_acomodacao`, `interesses`, `destinos_que_quer_evitar` | Meio de locomoção e pedágio. Eles estão em `viagens.meio_de_locomocao` e `viagens.evitar_pedagios` |
+| Viagem | partida, lugar de partida, dias, viajantes, início, faixa, `orcamento_por_pessoa`, `meio_de_locomocao`, `evitar_pedagios`, moeda, atrações, observações, resumo | Título. `data_de_termino` é calculada: início mais a duração, menos um dia |
 | Destino | ordem, nome, país, sigla, cidade, Place ID da cidade como `place_id_da_cidade`, permanência e pontos escolhidos. Coordenada só vem de um lugar do catálogo já ligado | Região |
 | Proposta vigente | número, status, `atual`, início, duração, término calculado | — |
 | Dia | número, data e título | — |

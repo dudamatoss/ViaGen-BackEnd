@@ -74,6 +74,21 @@ class PropostaRepository:
         resultado = await self._sessao.execute(consulta)
         return resultado.scalar_one_or_none()
 
+    async def buscar_exibida(self, id_da_viagem: uuid.UUID) -> Proposta | None:
+        """Devolve a proposta que a tela mostra: a vigente ou, sem ela, a de maior número."""
+
+        vigente = await self.buscar_atual(id_da_viagem)
+        if vigente is not None:
+            return vigente
+        consulta = (
+            select(Proposta)
+            .where(Proposta.id_da_viagem == id_da_viagem)
+            .order_by(Proposta.numero_da_proposta.desc(), Proposta.id.desc())
+            .limit(1)
+        )
+        resultado = await self._sessao.execute(consulta)
+        return resultado.scalar_one_or_none()
+
     async def pertence_a_viagem(
         self,
         identificador: uuid.UUID,

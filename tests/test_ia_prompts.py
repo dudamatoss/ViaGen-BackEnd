@@ -694,7 +694,7 @@ def test_geracao_recebe_o_questionario_e_nao_inventa_pedagio():
     assert dados["viagem"]["orcamento_por_pessoa"] == "350.00"
     assert dados["viagem"]["quantidade_de_viajantes"] == 1
     assert dados["viagem"]["meio_de_locomocao"] == "carro"
-    assert "evitar_pedagios" not in json.dumps(dados)
+    assert dados["viagem"]["evitar_pedagios"] is False
     assert dados["destinos"][0]["quantidade_de_dias"] == 3
     assert dados["destinos"][1]["quantidade_de_dias"] == 4
     assert dados["destinos"][0]["pontos"][0]["place_id"] == "ChIJcristo"
@@ -714,7 +714,8 @@ def test_geracao_recebe_o_questionario_e_nao_inventa_pedagio():
     assert "por pessoa" in instrucoes
     assert "não o total da viagem" in instrucoes
     assert "ponto_nao_incluido" in instrucoes
-    assert "Não há preferência gravada de evitar pedágio" in instrucoes
+    assert "Estimativa de planejamento" in instrucoes
+    assert "evitar_pedagios" in instrucoes
     assert "ponto_nao_incluido" not in INSTRUCOES_DO_ASSISTENTE
     for codigo in (
         "carro",

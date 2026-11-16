@@ -119,6 +119,18 @@ def _saida(operacao: str, **parametros) -> SaidaDeAlteracao:
     )
 
 
+def _atividade(ordem: int, nome: str, inicio: time, fim: time) -> ParadaCandidata:
+    return ParadaCandidata(
+        ordem_no_dia=ordem,
+        nome_da_parada=nome,
+        cidade="Salvador",
+        pais="Brasil",
+        hora_de_inicio=inicio,
+        hora_de_fim=fim,
+        comentario="Estimativa de planejamento.",
+    )
+
+
 def _candidato() -> CandidatoDeRoteiro:
     return CandidatoDeRoteiro(
         quantidade_de_dias=2,
@@ -132,24 +144,16 @@ def _candidato() -> CandidatoDeRoteiro:
                 numero_do_dia=1,
                 data_dia=date(2026, 12, 1),
                 paradas=[
-                    ParadaCandidata(
-                        ordem_no_dia=1,
-                        nome_da_parada="Mercado",
-                        cidade="Salvador",
-                        pais="Brasil",
-                    )
+                    _atividade(1, "Mercado", time(9, 0), time(11, 0)),
+                    _atividade(2, "Farol", time(14, 0), time(16, 0)),
                 ],
             ),
             DiaCandidato(
                 numero_do_dia=2,
                 data_dia=date(2026, 12, 2),
                 paradas=[
-                    ParadaCandidata(
-                        ordem_no_dia=1,
-                        nome_da_parada="Praia",
-                        cidade="Salvador",
-                        pais="Brasil",
-                    )
+                    _atividade(1, "Praia", time(9, 0), time(11, 0)),
+                    _atividade(2, "Pelourinho", time(14, 0), time(16, 0)),
                 ],
             ),
         ],
@@ -229,6 +233,93 @@ def test_remover_substituir_reorganizar_e_transferir():
     assert mudanca.operacoes[0].numero_do_dia_destino == 2
     assert mudanca.operacoes[0].ordem_no_dia_destino == 2
     assert all(plano.executada is False and plano.pode_executar is False for plano in (remocao, troca, ordem, mudanca))
+
+
+def test_reordenacao_natural_completa_a_ordem_e_recusa_a_ambigua():
+    contexto = _contexto(
+        [
+            _parada("Cristo Redentor", 1, time(9, 0), time(10, 0)),
+            _parada("Almoço", 2, time(12, 0), time(13, 0)),
+            _parada("Pão de Açúcar", 3, time(15, 0), time(16, 0)),
+        ]
+    )
+    antes = [parada.nome_da_parada for parada in contexto.proposta.dias[0].paradas]
+
+    invertidas = planejar_alteracao(
+        contexto,
+        _saida("reorganizar_sequencia", numero_do_dia=1, nova_ordem=[2, 1]),
+    )
+    ao_final = planejar_alteracao(
+        contexto,
+        _saida(
+            "reorganizar_sequencia",
+            numero_do_dia=1,
+            nome_da_parada="Cristo Redentor",
+            nova_ordem=[3],
+        ),
+    )
+    antes_do_almoco = planejar_alteracao(
+        contexto,
+        _saida(
+            "reorganizar_sequencia",
+            numero_do_dia=1,
+            ordem_no_dia=3,
+            nova_ordem=[2],
+        ),
+    )
+    ambiguo = planejar_alteracao(
+        _contexto(
+            [
+                _parada("Museu", 1, time(9, 0), time(10, 0)),
+                _parada("Museu de arte", 2, time(11, 0), time(12, 0)),
+                _parada("Almoço", 3, time(13, 0), time(14, 0)),
+            ]
+        ),
+        _saida("reorganizar_sequencia", numero_do_dia=1, nome_da_parada="Museu", nova_ordem=[3]),
+    )
+
+    assert invertidas.situacao == "validada"
+    assert invertidas.operacoes[0].nova_ordem == [2, 1, 3]
+    assert "Almoço" in invertidas.operacoes[0].explicacao
+    assert ao_final.situacao == "validada"
+    assert ao_final.operacoes[0].nova_ordem == [2, 3, 1]
+    assert antes_do_almoco.situacao == "validada"
+    assert antes_do_almoco.operacoes[0].nova_ordem == [1, 3, 2]
+    assert ambiguo.classificacao == "esclarecimento"
+    assert ambiguo.situacao == "ausente"
+    assert ambiguo.codigo == "referencia_ambigua"
+    assert ambiguo.operacoes == []
+    assert [parada.nome_da_parada for parada in contexto.proposta.dias[0].paradas] == antes
+
+    ao_ar_livre = planejar_alteracao(
+        _contexto(
+            [
+                _parada("Cristo Redentor", 1, time(9, 0), time(10, 0)),
+                _parada("Almoço", 2, time(12, 0), time(13, 0)),
+                _parada("Pão de Açúcar", 3, time(15, 0), time(16, 0)),
+                _parada("Museu do Amanhã", 4, time(16, 30), time(18, 0)),
+            ]
+        ),
+        _saida("reorganizar_sequencia", numero_do_dia=1, nova_ordem=[1, 3, 2, 4]),
+    )
+    sem_ordem = planejar_alteracao(
+        contexto,
+        _saida("reorganizar_sequencia", numero_do_dia=1),
+    )
+    duplicada = planejar_alteracao(
+        contexto,
+        _saida("reorganizar_sequencia", numero_do_dia=1, nova_ordem=[1, 2, 9]),
+    )
+
+    assert ao_ar_livre.situacao == "validada"
+    assert ao_ar_livre.operacoes[0].nova_ordem == [1, 3, 2, 4]
+    assert "Almoço" in ao_ar_livre.operacoes[0].explicacao
+    assert sem_ordem.classificacao == "esclarecimento"
+    assert sem_ordem.codigo == "informacao_insuficiente"
+    assert sem_ordem.operacoes == []
+    assert duplicada.situacao == "interpretada"
+    assert duplicada.codigo == "ordem_incompativel"
+    assert duplicada.pode_executar is False
 
 
 def test_horario_e_pedido_ambiguo_ou_incompleto():
@@ -465,6 +556,7 @@ def test_cliente_de_alteracao_usa_o_schema_e_nao_guarda(monkeypatch):
     assert chamadas[0]["text_format"] is SaidaDeAlteracao
     assert chamadas[0]["store"] is False
     assert chamadas[0]["max_output_tokens"] == LIMITE_DE_SAIDA_DA_ALTERACAO
+    assert chamadas[0]["timeout"] == 180.0
     assert uso.saida.operacao == "adicionar_parada"
     assert "chave-de-teste" not in str(uso)
     esquecer_cliente()

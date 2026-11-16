@@ -21,7 +21,10 @@ from app.repositorios.trajeto import TrajetoRepository
 from app.repositorios.viagem import ViagemRepository
 from app.servicos.aplicar_alteracao import MENSAGEM_JA_EXECUTADA, MENSAGEM_LUGAR, MENSAGEM_ROTEIRO_MUDOU
 from app.servicos.estado_do_roteiro import estado_do_roteiro
+from app.persistencia import registrar_modelos
 from app.servicos.execucao_de_alteracao import ExecucaoDeAlteracao
+
+registrar_modelos()
 
 _CONTA = uuid.UUID("6b9c1c2e-8f4a-4d1e-9a3b-1c2d3e4f5a6b")
 _OUTRA = uuid.UUID("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
@@ -317,3 +320,20 @@ def test_lista_somente_o_plano_pendente_da_conta(monkeypatch):
     mundo.posse = False
     with pytest.raises(RecursoNaoEncontrado):
         _rodar(servico.listar_pendentes(_OUTRA, _VIAGEM))
+
+
+def test_confirma_o_rascunho_exibido_sem_marcar_vigente(monkeypatch):
+    mundo = _Mundo()
+    _ligar(monkeypatch, mundo)
+
+    async def exibida(_self, _id):
+        return type("Proposta", (), {"id": _PROPOSTA, "atual": False})()
+
+    monkeypatch.setattr(PropostaRepository, "buscar_exibida", exibida)
+    servico = _servico(mundo, calcular=None)
+
+    resultado = _rodar(servico.confirmar(_CONTA, _VIAGEM, _CONFIRMACAO))
+
+    assert resultado.plano.executada is True
+    assert mundo.commits == 1
+    assert mundo.parada.hora_de_inicio == time(8, 0)

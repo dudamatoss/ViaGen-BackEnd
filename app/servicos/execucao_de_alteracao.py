@@ -110,8 +110,8 @@ class ExecucaoDeAlteracao:
     ) -> ResultadoDaExecucao:
         async with self._fabrica() as sessao:
             linha = await self._linha_pendente(sessao, id_do_usuario, id_da_viagem, id_da_confirmacao)
-            proposta = await PropostaRepository(sessao).buscar_atual(id_da_viagem)
-            if proposta is None or proposta.id != linha.id_proposta or not proposta.atual:
+            proposta = await PropostaRepository(sessao).buscar_exibida(id_da_viagem)
+            if proposta is None or proposta.id != linha.id_proposta:
                 raise ExecucaoRecusada(MENSAGEM_PROPOSTA)
             dias_orm = await _paginar(
                 DiaRoteiroRepository(sessao).listar,

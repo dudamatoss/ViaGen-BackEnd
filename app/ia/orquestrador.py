@@ -36,17 +36,26 @@ from app.ia.validacao import (
     permanencia_incoerente,
     validar_candidato,
 )
+from app.mapas.erros import (
+    ChaveDoGoogleMapsAusente,
+    CredenciaisDoGoogleMapsRecusadas,
+    ErroDoGoogleMaps,
+)
 from app.modelos.chamada_ia import ChamadaIA
 from app.modelos.dia_roteiro import DiaRoteiro
 from app.modelos.geracao import Geracao
 from app.modelos.parada import Parada
 from app.modelos.proposta import Proposta
 from app.repositorios.chamada_ia import ChamadaIARepository
+from app.repositorios.destino import DestinoRepository
 from app.repositorios.dia_roteiro import DiaRoteiroRepository
 from app.repositorios.geracao import GeracaoRepository
+from app.repositorios.lugar import LugarRepository
 from app.repositorios.parada import ParadaRepository
+from app.repositorios.ponto_destino import PontoDestinoRepository
 from app.repositorios.proposta import PropostaRepository
 from app.repositorios.viagem import ViagemRepository
+from app.servicos.identificacao_de_parada import IdentificacaoDeParada
 
 _registro = logging.getLogger("viagen.ia")
 _FORNECEDOR = "openai"
@@ -254,6 +263,7 @@ class GeracaoDeRoteiroServico:
             geracao.codigo_erro = None
             geracao.data_fim = _agora()
             await GeracaoRepository(sessao).atualizar(geracao)
+            await _associar_lugares(sessao, self._configuracao, id_da_viagem, paradas)
             await sessao.commit()
             avisos = list(uso.saida.avisos)
             avisos.extend(aviso.mensagem for aviso in uso.saida.candidato.avisos)
@@ -397,6 +407,31 @@ async def _bloquear(sessao, id_da_viagem: uuid.UUID, agora: datetime, codigo: st
     await GeracaoRepository(sessao).adicionar(geracao)
     await sessao.commit()
     return _resultado(geracao, None, None, [])
+
+
+async def _associar_lugares(sessao, configuracao: Configuracao, id_da_viagem: uuid.UUID, paradas: list[Parada]) -> None:
+    """Liga lugar identificável na mesma transação da gravação.
+
+    Tolera só falha do Google (o rascunho segue). Erro de banco sobe e desfaz tudo.
+    """
+
+    try:
+        await IdentificacaoDeParada(
+            sessao,
+            LugarRepository(sessao),
+            ParadaRepository(sessao),
+            DestinoRepository(sessao),
+            PontoDestinoRepository(sessao),
+            configuracao,
+        ).associar(id_da_viagem, paradas)
+    except ErroDoGoogleMaps as erro:
+        # Chave ausente ou recusada é configuração quebrada: nível error, só o tipo.
+        nivel = (
+            logging.ERROR
+            if isinstance(erro, (ChaveDoGoogleMapsAusente, CredenciaisDoGoogleMapsRecusadas))
+            else logging.WARNING
+        )
+        _registro.log(nivel, "associacao de lugar falhou tipo=%s", type(erro).__name__)
 
 
 async def _dias_e_paradas(

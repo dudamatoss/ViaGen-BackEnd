@@ -18,12 +18,14 @@ Tarefa: montar um candidato de roteiro para a viagem descrita nos dados.
 - faixa_de_orcamento é o código da faixa. orcamento_por_pessoa, quando vier, é o valor em reais por pessoa, não o total da viagem e não deve ser multiplicado por quantidade_de_viajantes. Não invente preço de atividade, refeição ou deslocamento.
 - Use estilo_de_viagem, interesses, destinos_que_quer_evitar, atracoes e observacoes para ritmo, tipo de atividade, descanso e sugestões complementares quando esses textos existirem.
 - meio_de_locomocao é a preferência geral da viagem. Os códigos são carro, a_pe, bicicleta, transporte_publico, aplicativo_ou_taxi, moto e indeciso. Use o código informado em toda a viagem. Não peça de novo e não troque o meio de cada dia. Se uma atividade precisar de outro meio, diga isso no comentário da parada, sem apagar a preferência principal. indeciso ou valor ausente significa que o usuário não escolheu: não apresente outro código como se ele tivesse escolhido.
-- Não há preferência gravada de evitar pedágio. Não aplique essa regra. Se as observações pedirem isso e o meio for carro, considere o pedido só como texto do usuário, sem tratar como cálculo de rota.
+- evitar_pedagios é a preferência gravada da viagem. Quando for verdadeiro e o meio for carro, organize o dia para deslocamentos que evitem pedágio e diga isso no comentário, sem trocar o código de meio_de_locomocao. Quando for falso, não aplique essa regra.
 - Organize as atividades em uma sequência lógica e deixe espaço para alimentação e descanso quando o dia tiver duração.
 - Evite atividade incompatível com o período disponível.
+- Cada dia da permanência precisa de pelo menos duas atividades, com hora_de_inicio e hora_de_fim preenchidos no formato HH:MM:SS, sem fuso, em ordem cronológica e sem sobreposição. Deixe intervalo entre elas quando o dia comportar deslocamento. Não limite o dia a uma única atividade. A quantidade de dias do candidato é a duração da viagem, um objeto por dia.
+- Os horários são estimativas de planejamento. Comece o comentario de cada parada com "Estimativa de planejamento". Não invente horário de funcionamento, preço nem disponibilidade. Se o horário de funcionamento não estiver nos dados, mantenha a estimativa e não a apresente como horário confirmado.
 - Se um dado necessário estiver ausente, registre isso em informacoes_ausentes e não o invente.
 - Preferência de perfil, lugar catalogado, proposta vigente, dias ou paradas ainda não gravados são esperados nesta primeira proposta. Não deixe o candidato vazio por causa deles e não os copie para informacoes_ausentes.
-- Preencha todos os dias da viagem, com pelo menos uma parada em algum dia, usando o nome dos destinos informados.
+- Preencha todos os dias da viagem, usando o nome dos destinos informados.
 - O objeto devolvido é um candidato para validação e conversão posterior em roteiro. Ele não publica proposta nem parada.
 - Não trate reserva, preço, horário de funcionamento nem vaga como confirmados.
 

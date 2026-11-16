@@ -13,6 +13,7 @@ from app.mapas.erros import ErroDoGoogleMaps
 from app.mapas.matriz import calcular_matriz_no_google
 from app.mapas.ordem import Atividade, escolher_ordem, horarios_se_cruzam
 from app.mapas.pesquisa import pesquisar_no_google
+from app.servicos.locomocao_da_viagem import evitar_pedagio_no_carro
 
 _registro = logging.getLogger("viagen.ia")
 _LIMITE_DE_LUGARES = 5
@@ -97,7 +98,10 @@ async def _medir(configuracao, contexto, consulta, medir) -> ResultadoDaConsulta
             pontos[-1],
             pontos[1:-1],
             consulta.transporte,
-            evitar_pedagios=False,
+            evitar_pedagios=evitar_pedagio_no_carro(
+                consulta.transporte,
+                contexto.viagem.evitar_pedagios,
+            ),
             partida=None,
             incluir_linha=False,
         )
@@ -139,7 +143,16 @@ async def _propor(configuracao, contexto, consulta, propor) -> ResultadoDaConsul
         _registrar(consulta.operacao, False)
         return ResultadoDaConsulta(pontos, False)
     try:
-        escolha = await propor(configuracao, pontos, consulta.transporte, atividades)
+        escolha = await propor(
+            configuracao,
+            pontos,
+            consulta.transporte,
+            atividades,
+            evitar_pedagios=evitar_pedagio_no_carro(
+                consulta.transporte or "",
+                contexto.viagem.evitar_pedagios,
+            ),
+        )
     except CalculoDeRotaRecusado:
         _registrar(consulta.operacao, True)
         return ResultadoDaConsulta(
@@ -154,12 +167,12 @@ async def _propor(configuracao, contexto, consulta, propor) -> ResultadoDaConsul
     return ResultadoDaConsulta(_texto_da_ordem(dia.numero_do_dia, nomes, escolha), True)
 
 
-async def _propor_no_google(configuracao, pontos, transporte, atividades):
+async def _propor_no_google(configuracao, pontos, transporte, atividades, evitar_pedagios=False):
     matriz = await calcular_matriz_no_google(
         configuracao,
         pontos,
         transporte,
-        evitar_pedagios=False,
+        evitar_pedagios=evitar_pedagios,
         partida=None,
     )
     return escolher_ordem(atividades, matriz)

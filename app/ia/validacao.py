@@ -5,6 +5,10 @@ from datetime import time, timedelta
 
 from app.ia.contexto import ContextoDaViagem, DestinoDoContexto
 from app.ia.prompts.saida import AvisoDoCandidato, DiaCandidato, ParadaCandidata, SaidaDeGeracao
+from app.mapas.identificacao import compativel as _compativel  # regra única de nome/cidade
+
+
+MARCADOR_DE_ESTIMATIVA = "Estimativa de planejamento"
 
 
 class CandidatoRejeitado(Exception):
@@ -52,6 +56,22 @@ def validar_candidato(contexto: ContextoDaViagem, saida: SaidaDeGeracao) -> None
     _conferir_destinos(contexto, candidato.dias)
     _conferir_permanencia(contexto, candidato.dias)
     _conferir_pontos(contexto, candidato.dias, candidato.avisos)
+    _conferir_ritmo(candidato.dias)
+
+
+def _conferir_ritmo(dias: list[DiaCandidato]) -> None:
+    for dia in dias:
+        if len(dia.paradas) < 2:
+            raise CandidatoRejeitado("dia_ralo")
+        for parada in dia.paradas:
+            if (
+                parada.hora_de_inicio is None
+                or parada.hora_de_fim is None
+                or parada.hora_de_fim <= parada.hora_de_inicio
+            ):
+                raise CandidatoRejeitado("horario_ausente")
+            if not (parada.comentario or "").startswith(MARCADOR_DE_ESTIMATIVA):
+                raise CandidatoRejeitado("estimativa_ausente")
 
 
 def _sobrepoe(dia: DiaCandidato) -> bool:
@@ -203,15 +223,6 @@ def _cidades_permitidas(contexto: ContextoDaViagem) -> set[str]:
         nomes.update(_nomes_do_destino(destino))
     nomes.discard("")
     return nomes
-
-
-def _compativel(esquerda: str, direita: str) -> bool:
-    if not esquerda or not direita:
-        return False
-    if esquerda == direita:
-        return True
-    menor, maior = sorted((esquerda, direita), key=len)
-    return len(menor) >= 4 and menor in maior
 
 
 def _normalizar(texto: str) -> str:

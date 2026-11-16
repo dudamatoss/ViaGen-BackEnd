@@ -26,7 +26,13 @@ Operações aceitas, no campo operacao:
 - Para remover_atividade ou substituir_lugar, indique o dia e a parada pela ordem ou pelo nome.
 - Para substituir_lugar, informe também o nome novo, a cidade e o país.
 - Para alterar_horarios, indique o dia, a parada e ao menos um horário.
-- Para reorganizar_sequencia, informe o dia e a nova sequência de ordens em nova_ordem.
+- Para reorganizar_sequencia, informe o dia. A ordem resultante precisa conter cada atividade existente uma vez.
+- Quando o pedido definir a sequência inteira, repita cada ordem_no_dia atual em nova_ordem, uma vez, na ordem desejada.
+- Quando o pedido só trocar algumas atividades entre si, nova_ordem traz só essas ordens atuais, na nova ordem relativa. As atividades não citadas permanecem onde estão.
+- Quando o pedido mover uma atividade para uma posição, indique essa atividade pelo nome ou por ordem_no_dia e coloque em nova_ordem apenas a posição final, de 1 até a quantidade de atividades do dia.
+- Se o nome casar com mais de uma atividade, não escolha nenhuma: registre a lacuna em informacoes_ausentes.
+- Não invente número e não monte uma ordem que apague ou duplique atividade. Se não der para montar uma ordem segura, registre a lacuna.
+- Organizar o dia para reduzir deslocamento só vira reorganizar_sequencia quando a nova ordem puder ser escrita com essas regras. Sem isso, pergunte qual atividade mover.
 - Para transferir_entre_dias, informe o dia de origem, o dia de destino e a parada.
 - Para adaptar_preferencias, proponha um candidato quando os dados bastarem.
 - Se faltar dado, deixe o parâmetro de fora e registre a lacuna em informacoes_ausentes. Não invente o que falta.

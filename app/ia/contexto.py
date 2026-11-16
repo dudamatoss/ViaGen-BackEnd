@@ -23,7 +23,6 @@ from app.modelos.viagem import Viagem
 from app.repositorios.aviso_roteiro import AvisoRoteiroRepository
 from app.repositorios.destino import DestinoRepository
 from app.repositorios.dia_roteiro import DiaRoteiroRepository
-from app.repositorios.geracao import GeracaoRepository
 from app.repositorios.lugar import LugarRepository
 from app.repositorios.parada import ParadaRepository
 from app.repositorios.ponto_destino import PontoDestinoRepository
@@ -179,6 +178,7 @@ class ViagemDoContexto(EsquemaSaida):
     faixa_de_orcamento: str
     orcamento_por_pessoa: Decimal | None = None
     meio_de_locomocao: str | None = None
+    evitar_pedagios: bool = False
     moeda: str
     atracoes: str | None
     observacoes: str | None
@@ -292,6 +292,7 @@ def organizar_contexto(
             faixa_de_orcamento=viagem.faixa_de_orcamento,
             orcamento_por_pessoa=viagem.orcamento_por_pessoa,
             meio_de_locomocao=viagem.meio_de_locomocao,
+            evitar_pedagios=viagem.evitar_pedagios,
             moeda=viagem.moeda,
             atracoes=viagem.atracoes,
             observacoes=viagem.observacoes,
@@ -586,11 +587,11 @@ class ContextoServico(Servico):
         id_do_solicitante: uuid.UUID,
         id_da_viagem: uuid.UUID,
     ) -> ContextoDaViagem:
-        """Lê o mesmo recorte da geração e, sem proposta vigente, o rascunho gerado."""
+        """Lê a proposta que a tela mostra: a vigente ou, sem ela, a de maior número."""
 
         recorte = await self._carregar(id_do_solicitante, id_da_viagem)
         if recorte.proposta is None:
-            recorte = await self._anexar_rascunho(recorte)
+            recorte = await self._anexar_exibida(recorte)
         return organizar_contexto(recorte, incluir_rascunho=True)
 
     async def _carregar(
@@ -639,17 +640,13 @@ class ContextoServico(Servico):
             lugares_dos_pontos=lugares_dos_pontos,
         )
 
-    async def _anexar_rascunho(self, recorte: Recorte) -> Recorte:
-        geracao = await GeracaoRepository(self._sessao).buscar_ultimo_rascunho(
-            recorte.viagem.id
-        )
-        if geracao is None or geracao.id_proposta_gerada is None:
+    async def _anexar_exibida(self, recorte: Recorte) -> Recorte:
+        proposta = await self._propostas.buscar_exibida(recorte.viagem.id)
+        if proposta is None or proposta.id_da_viagem != recorte.viagem.id:
             return recorte
-        proposta = await self._propostas.buscar_da_viagem(
-            geracao.id_proposta_gerada,
-            recorte.viagem.id,
-        )
-        if _rascunho(proposta, recorte.viagem.id) is None or proposta is None:
+        if _vigente(proposta, recorte.viagem.id) is not None:
+            return recorte
+        if _rascunho(proposta, recorte.viagem.id) is None:
             return recorte
         dias, paradas, avisos = await self._miolo(proposta.id)
         lugares = await self._lugares.buscar_por_ids(

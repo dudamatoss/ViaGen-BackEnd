@@ -112,6 +112,10 @@ class _Sessao:
     def add(self, item: object) -> None:
         self.novos.append(item)
 
+    async def execute(self, _consulta):
+        # Consultas de lugar/destino: a memória não guarda nenhum.
+        return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: []))
+
     async def flush(self) -> None:
         for item in self.novos:
             if getattr(item, "id", None) is None:
@@ -209,6 +213,9 @@ def _contexto(*destinos: str) -> ContextoDaViagem:
     )
 
 
+_ESTIMATIVA = "Estimativa de planejamento. Horário de planejamento, sem funcionamento confirmado."
+
+
 def _parada(**trocas) -> dict[str, object]:
     parada = {
         "ordem_no_dia": 1,
@@ -217,9 +224,20 @@ def _parada(**trocas) -> dict[str, object]:
         "pais": "Brasil",
         "hora_de_inicio": "09:00:00",
         "hora_de_fim": "11:00:00",
-        "comentario": None,
+        "comentario": _ESTIMATIVA,
         "deslocamento": None,
     }
+    parada.update(trocas)
+    return parada
+
+
+def _segunda(**trocas) -> dict[str, object]:
+    parada = _parada(
+        ordem_no_dia=2,
+        nome_da_parada="Elevador Lacerda",
+        hora_de_inicio="14:00:00",
+        hora_de_fim="16:00:00",
+    )
     parada.update(trocas)
     return parada
 
@@ -240,7 +258,7 @@ def _saida(
                 "numero_do_dia": 1,
                 "data_dia": "2026-12-01",
                 "titulo_do_dia": "Centro",
-                "paradas": paradas if paradas is not None else [_parada()],
+                "paradas": paradas if paradas is not None else [_parada(), _segunda()],
             }
         ],
         "avisos": [],
@@ -316,6 +334,10 @@ def _ligar(monkeypatch, memoria: _Memoria, contexto: ContextoDaViagem | None = N
         ]
         return aplicar_planejamento_em_curso(linhas, desde=desde, agora=agora)
 
+    async def sem_resultado(*_args, **_kwargs):
+        return []
+
+    monkeypatch.setattr("app.servicos.identificacao_de_parada.pesquisar_no_google", sem_resultado)
     monkeypatch.setattr("app.ia.orquestrador.ContextoServico.montar", montar)
     monkeypatch.setattr(ViagemRepository, "bloquear", bloquear)
     monkeypatch.setattr(GeracaoRepository, "planejamento_em_curso", em_curso)
@@ -567,6 +589,53 @@ def test_falha_de_gravacao_desfaz_o_rascunho_e_mantem_a_vigente(monkeypatch, err
     assert memoria.rollbacks >= 1
 
 
+def test_falha_do_google_na_associacao_nao_derruba_o_rascunho(monkeypatch):
+    from app.mapas.erros import GoogleMapsIndisponivel
+    from app.servicos.identificacao_de_parada import IdentificacaoDeParada
+
+    memoria = _Memoria()
+    _pedidos, _chamadas, pedir = _ligar(monkeypatch, memoria)
+
+    async def falhar(_self, _id_da_viagem, _paradas):
+        raise GoogleMapsIndisponivel()
+
+    monkeypatch.setattr(IdentificacaoDeParada, "associar", falhar)
+
+    resultado = _gerar(_servico(memoria, pedir))
+
+    assert resultado.geracao.status_geracao == "concluida"
+    assert resultado.proposta is not None
+    assert len(memoria.propostas) == 2
+    assert memoria.dias and memoria.paradas
+    assert memoria.rollbacks == 0
+
+
+@pytest.mark.parametrize(
+    "erro",
+    [IntegrityError("insert", {}, Exception("falha")), OperationalError("insert", {}, Exception("falha"))],
+)
+def test_falha_de_banco_na_associacao_nao_e_engolida_e_desfaz_tudo(monkeypatch, erro):
+    from app.servicos.identificacao_de_parada import IdentificacaoDeParada
+
+    memoria = _Memoria()
+    _pedidos, _chamadas, pedir = _ligar(monkeypatch, memoria)
+
+    async def falhar(_self, _id_da_viagem, _paradas):
+        raise erro
+
+    monkeypatch.setattr(IdentificacaoDeParada, "associar", falhar)
+
+    resultado = _gerar(_servico(memoria, pedir))
+
+    assert resultado.geracao.status_geracao == "falhou"
+    assert resultado.geracao.codigo_erro == "falha_de_gravacao"
+    assert resultado.proposta is None
+    assert list(memoria.propostas) == [memoria.vigente.id]
+    assert memoria.dias == []
+    assert memoria.paradas == []
+    assert memoria.rollbacks >= 1
+
+
 def test_perda_de_posse_na_gravacao_nao_cria_proposta(monkeypatch):
     memoria = _Memoria()
     _ligar(monkeypatch, memoria)
@@ -630,6 +699,38 @@ def test_validacao_exige_cada_destino_e_nao_liga_lugar_ambiguo():
     assert lugar_da_parada(contexto, _saida().candidato.dias[0].paradas[0]) == _LUGAR
 
 
+def test_horario_com_fuso_vira_relogio_sem_fuso():
+    parada = ParadaCandidata(
+        ordem_no_dia=1,
+        nome_da_parada="Mercado Modelo",
+        cidade="Salvador",
+        pais="Brasil",
+        hora_de_inicio="09:00:00-03:00",
+        hora_de_fim="11:30:00+00:00",
+    )
+
+    assert parada.hora_de_inicio == time(9, 0)
+    assert parada.hora_de_fim == time(11, 30)
+    assert parada.hora_de_inicio.tzinfo is None
+    relido = ParadaCandidata.model_validate(parada.model_dump(mode="json"))
+    assert relido.hora_de_inicio == time(9, 0)
+    assert relido.hora_de_fim == time(11, 30)
+    curto = ParadaCandidata(
+        ordem_no_dia=1,
+        nome_da_parada="Mercado Modelo",
+        cidade="Salvador",
+        pais="Brasil",
+        hora_de_inicio="09:00",
+        hora_de_fim="10:30-03:00",
+    )
+    assert curto.hora_de_inicio == time(9, 0)
+    assert curto.hora_de_fim == time(10, 30)
+    from app.ia.prompts.saida import ler_resposta_de_geracao
+
+    lido = ler_resposta_de_geracao(_saida().model_dump_json())
+    assert lido.candidato.dias[0].paradas[0].hora_de_inicio == time(9, 0)
+
+
 def test_horario_invertido_nao_entra_no_contrato():
     with pytest.raises(ValidationError):
         ParadaCandidata(
@@ -649,7 +750,15 @@ def test_cidade_sem_acento_cobre_o_destino():
     recorte = contexto.model_copy(
         update={"destinos": [destino.model_copy(update={"lugar": lugar})]}
     )
-    validar_candidato(recorte, _saida(paradas=[_parada(cidade="Sao Salvador")]))
+    validar_candidato(
+        recorte,
+        _saida(
+            paradas=[
+                _parada(cidade="Sao Salvador"),
+                _segunda(cidade="Sao Salvador"),
+            ]
+        ),
+    )
 
 
 class _ClienteDeGeracao:
@@ -1024,7 +1133,15 @@ def test_viagem_antiga_e_dado_incompleto_continuam_validos():
     incompleta.destinos[0].cidade = None
     incompleta.destinos[0].place_id_da_cidade = None
     assert permanencia_incoerente(incompleta) is False
-    validar_candidato(incompleta, _saida(paradas=[_parada(cidade="Rio de Janeiro", pais="Brasil")]))
+    validar_candidato(
+        incompleta,
+        _saida(
+            paradas=[
+                _parada(cidade="Rio de Janeiro", pais="Brasil"),
+                _segunda(cidade="Rio de Janeiro", pais="Brasil"),
+            ]
+        ),
+    )
 
     exagerada = incompleta.model_copy(deep=True)
     exagerada.destinos[0].quantidade_de_dias = 8
@@ -1147,9 +1264,19 @@ def _saida_de_sete_dias() -> SaidaDeGeracao:
                         "pais": "Brasil",
                         "hora_de_inicio": "09:00:00",
                         "hora_de_fim": "11:00:00",
-                        "comentario": None,
+                        "comentario": "Estimativa de planejamento. Manhã.",
                         "deslocamento": None,
-                    }
+                    },
+                    {
+                        "ordem_no_dia": 2,
+                        "nome_da_parada": "Pão de Açúcar" if rio else "Pinacoteca",
+                        "cidade": "Rio de Janeiro" if rio else "São Paulo",
+                        "pais": "Brasil",
+                        "hora_de_inicio": "14:00:00",
+                        "hora_de_fim": "16:00:00",
+                        "comentario": "Estimativa de planejamento. Tarde.",
+                        "deslocamento": None,
+                    },
                 ],
             }
         )
@@ -1170,3 +1297,33 @@ def _saida_de_sete_dias() -> SaidaDeGeracao:
             "avisos": [],
         }
     )
+
+
+@pytest.mark.parametrize(
+    ("erro", "nivel"),
+    [
+        ("ChaveDoGoogleMapsAusente", "ERROR"),
+        ("CredenciaisDoGoogleMapsRecusadas", "ERROR"),
+        ("GoogleMapsIndisponivel", "WARNING"),
+    ],
+)
+def test_nivel_do_log_da_associacao_so_registra_o_tipo(monkeypatch, caplog, erro, nivel):
+    import logging
+
+    from app.mapas import erros
+    from app.servicos.identificacao_de_parada import IdentificacaoDeParada
+
+    memoria = _Memoria()
+    _pedidos, _chamadas, pedir = _ligar(monkeypatch, memoria)
+
+    async def falhar(_self, _id_da_viagem, _paradas):
+        raise getattr(erros, erro)()
+
+    monkeypatch.setattr(IdentificacaoDeParada, "associar", falhar)
+    with caplog.at_level(logging.DEBUG, logger="viagen.ia"):
+        resultado = _gerar(_servico(memoria, pedir))
+
+    assert resultado.geracao.status_geracao == "concluida"
+    registros = [r for r in caplog.records if "associacao de lugar falhou" in r.getMessage()]
+    assert [r.levelname for r in registros] == [nivel]
+    assert registros[0].getMessage().endswith(f"tipo={erro}")

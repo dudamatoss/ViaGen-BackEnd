@@ -2,8 +2,13 @@
 
 import asyncio
 import hashlib
+import inspect
+import json
 import logging
 from dataclasses import dataclass
+from types import SimpleNamespace
+
+from pydantic import ValidationError
 
 from openai import (
     APIConnectionError,
@@ -41,8 +46,8 @@ _registro = logging.getLogger("viagen.ia")
 _ENTRADA_DE_VERIFICACAO = "Responda apenas ok."
 _LIMITE_DE_SAIDA = 16
 LIMITE_DE_SAIDA_DA_GERACAO = 24576
-LIMITE_DE_SAIDA_DO_ASSISTENTE = 2048
-LIMITE_DE_SAIDA_DA_ALTERACAO = 8192
+LIMITE_DE_SAIDA_DO_ASSISTENTE = 24576
+LIMITE_DE_SAIDA_DA_ALTERACAO = 24576
 
 _cliente: AsyncOpenAI | None = None
 _marca: tuple[str, float] | None = None
@@ -219,6 +224,7 @@ async def solicitar_alteracao(
         formato=SaidaDeAlteracao,
         ler=ler_resposta_de_alteracao,
         limite=LIMITE_DE_SAIDA_DA_ALTERACAO,
+        prazo=prazo_da_geracao(configuracao),
     )
     return UsoDaAlteracao(
         modelo=modelo,
@@ -280,7 +286,7 @@ async def _pedir(
         }
         if prazo is not None:
             pedido["timeout"] = prazo
-        resposta = await cliente.responses.parse(**pedido)
+        resposta = await _chamar(cliente, pedido, formato)
     except ErroDaOpenAI:
         raise
     except Exception as erro:
@@ -313,9 +319,167 @@ async def _pedir(
         ler(saida.model_dump_json())
     except RespostaEstruturadaInvalida:
         raise
-    except Exception:
+    except Exception as erro:
+        _registro.warning("leitura da saida falhou tipo=%s", type(erro).__name__)
         raise RespostaDaOpenAIInesperada() from None
     return uso[0] or configuracao.openai_model, saida, uso[1], uso[2], uso[3]
+
+
+async def _chamar(cliente: object, pedido: dict[str, object], formato: type[object]) -> object:
+    """Lê o JSON da resposta. O modelo do SDK instalado não interpreta este envelope."""
+
+    respostas = getattr(cliente, "responses", None)
+    bruto = getattr(respostas, "with_raw_response", None)
+    if bruto is None or not hasattr(bruto, "create"):
+        return await cliente.responses.parse(**pedido)
+    # Símbolo privado do SDK: é o que gera o text.format estrito sem o parse do SDK.
+    # openai está travado em requirements.txt; tests/test_ia_cliente.py falha cedo se sumir.
+    from openai.lib._parsing._responses import type_to_text_format_param
+
+    pedido_cru = dict(pedido)
+    pedido_cru.pop("text_format", None)
+    pedido_cru["text"] = {"format": type_to_text_format_param(formato)}
+    envelope = await bruto.create(**pedido_cru)
+    return await _resposta_do_corpo(envelope, formato)
+
+
+async def _resposta_do_corpo(envelope: object, formato: type[object]) -> object:
+    if hasattr(envelope, "json"):
+        corpo = envelope.json()
+        if inspect.isawaitable(corpo):
+            corpo = await corpo
+    else:
+        texto = envelope.text
+        if inspect.isawaitable(texto):
+            texto = await texto
+        corpo = json.loads(texto)
+    if not isinstance(corpo, dict):
+        raise RespostaDaOpenAIInesperada()
+    texto = _json_do_texto(_texto_da_saida(corpo))
+    if not texto:
+        _registro.warning("forma da resposta da openai %s", _forma_da_resposta(corpo))
+    parsed = None
+    if texto:
+        try:
+            parsed = formato.model_validate_json(texto)
+        except ValidationError as erro:
+            _registro.warning(
+                "conteudo da openai nao coube no contrato locs=%s",
+                [
+                    {
+                        "loc": [str(parte) for parte in item.get("loc", ())],
+                        "tipo": item.get("type"),
+                    }
+                    for item in erro.errors()[:12]
+                ],
+            )
+            parsed = None
+        except Exception as erro:
+            _registro.warning(
+                "conteudo da openai nao coube no contrato tipo=%s",
+                type(erro).__name__,
+            )
+            parsed = None
+    return _RespostaRecuperada(corpo, parsed)
+
+
+def _json_do_texto(texto: str) -> str:
+    texto = texto.strip()
+    if not texto.startswith("```"):
+        return texto
+    linhas = texto.splitlines()
+    if linhas and linhas[0].startswith("```"):
+        linhas = linhas[1:]
+    if linhas and linhas[-1].startswith("```"):
+        linhas = linhas[:-1]
+    return "\n".join(linhas).strip()
+
+
+def _texto_da_saida(corpo: dict[str, object]) -> str:
+    direto = corpo.get("output_text")
+    if isinstance(direto, str) and direto.strip():
+        return direto
+    partes: list[str] = []
+    saida = corpo.get("output")
+    if not isinstance(saida, list):
+        return ""
+    for item in saida:
+        if not isinstance(item, dict):
+            continue
+        conteudos = item.get("content")
+        if not isinstance(conteudos, list):
+            continue
+        for conteudo in conteudos:
+            if not isinstance(conteudo, dict):
+                continue
+            for chave in ("text", "output_text", "json"):
+                valor = conteudo.get(chave)
+                if isinstance(valor, str) and valor.strip():
+                    partes.append(valor)
+                    break
+            else:
+                parsed = conteudo.get("parsed")
+                if isinstance(parsed, dict):
+                    partes.append(json.dumps(parsed))
+    return "".join(partes)
+
+
+def _forma_da_resposta(corpo: dict[str, object]) -> dict[str, object]:
+    itens = []
+    saida = corpo.get("output")
+    if isinstance(saida, list):
+        for item in saida[:6]:
+            if not isinstance(item, dict):
+                continue
+            conteudos = item.get("content")
+            tipos = []
+            if isinstance(conteudos, list):
+                for conteudo in conteudos:
+                    if isinstance(conteudo, dict):
+                        valor = conteudo.get("text")
+                        tipos.append(
+                            {
+                                "tipo": conteudo.get("type"),
+                                "texto": type(valor).__name__,
+                                "tamanho": len(valor.strip()) if isinstance(valor, str) else None,
+                            }
+                        )
+            itens.append({"tipo": item.get("type"), "conteudos": tipos})
+    return {
+        "status": corpo.get("status"),
+        "chaves": sorted(str(chave) for chave in corpo),
+        "output": itens,
+        "tem_output_text": isinstance(corpo.get("output_text"), str) and bool(str(corpo.get("output_text")).strip()),
+        "tokens_saida": corpo.get("usage", {}).get("output_tokens") if isinstance(corpo.get("usage"), dict) else None,
+    }
+
+
+class _RespostaRecuperada:
+    def __init__(self, corpo: dict[str, object], parsed: object) -> None:
+        modelo = corpo.get("model")
+        self.model = modelo if isinstance(modelo, str) else ""
+        self.status = corpo.get("status")
+        self.output_parsed = parsed
+        detalhes = corpo.get("incomplete_details")
+        self.incomplete_details = (
+            SimpleNamespace(reason=detalhes.get("reason"))
+            if isinstance(detalhes, dict)
+            else None
+        )
+        uso = corpo.get("usage")
+        self.usage = _UsoRecuperado(uso) if isinstance(uso, dict) else None
+
+
+class _UsoRecuperado:
+    def __init__(self, uso: dict[str, object]) -> None:
+        self.input_tokens = uso.get("input_tokens")
+        self.output_tokens = uso.get("output_tokens")
+        detalhes = uso.get("input_tokens_details")
+        self.input_tokens_details = (
+            SimpleNamespace(cached_tokens=detalhes.get("cached_tokens"))
+            if isinstance(detalhes, dict)
+            else None
+        )
 
 
 def _uso(resposta: object) -> tuple[str, int | None, int | None, int | None]:

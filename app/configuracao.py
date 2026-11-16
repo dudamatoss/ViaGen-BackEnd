@@ -111,12 +111,13 @@ def carregar_configuracao() -> Configuracao:
 
 
 def prazo_da_geracao(configuracao: Configuracao) -> float:
-    """Prazo da geração de roteiro.
+    """Prazo da geração e da leitura de alteração.
 
-    O padrão de 30 segundos vale para a verificação curta e para o assistente.
-    O candidato de vários dias, no modelo configurado, passa desse prazo antes
-    de devolver o objeto. A geração usa o maior entre o prazo configurado e
-    180 segundos, sem ultrapassar o teto de 600.
+    O padrão de 30 segundos vale para a verificação curta e para a conversa
+    do assistente. A geração de vários dias e a leitura da alteração pedida
+    passam desse prazo antes de devolver o objeto. Essas duas chamadas usam
+    o maior entre o prazo configurado e 180 segundos, sem ultrapassar o teto
+    de 600.
     """
 
     return min(

@@ -1,5 +1,6 @@
 """Interpretação de uma alteração. Valida o plano e não grava o roteiro."""
 
+import logging
 import re
 import unicodedata
 from datetime import time
@@ -336,7 +337,7 @@ def _transferir(
         ),
         [
             _IMPACTO,
-            "A parada iria para o fim do dia de destino. Os deslocamentos não são recalculados.",
+            "A parada iria para o fim do dia de destino. Os deslocamentos afetados são calculados de novo depois da confirmação.",
         ],
     )
 
@@ -345,9 +346,23 @@ def _reorganizar(contexto: ContextoDaViagem, saida: SaidaDeAlteracao) -> PlanoDe
     dia, erro = _dia_pedido(contexto, saida.parametros.numero_do_dia)
     if erro is not None or dia is None:
         return _esclarecer(erro or "dia_inexistente", saida)
-    atuais = sorted(parada.ordem_no_dia for parada in dia.paradas)
+    atuais = [parada.ordem_no_dia for parada in sorted(dia.paradas, key=lambda item: item.ordem_no_dia)]
     pedidas = list(saida.parametros.nova_ordem or [])
-    if sorted(pedidas) != atuais:
+    completa = _completar_ordem(atuais, pedidas)
+    if completa is None and len(pedidas) == 1:
+        parada, falha = _achar_parada(dia, saida)
+        if falha == "referencia_ambigua":
+            return _esclarecer(falha, saida)
+        if parada is not None:
+            completa = _mover_atividade(atuais, parada.ordem_no_dia, pedidas[0])
+    if completa is None:
+        if not pedidas:
+            return _esclarecer("informacao_insuficiente", saida)
+        logging.getLogger("viagen.ia").warning(
+            "ordem incompativel atuais=%s pedidas=%s",
+            atuais,
+            pedidas,
+        )
         return _interpretada(
             contexto,
             saida,
@@ -355,6 +370,15 @@ def _reorganizar(contexto: ContextoDaViagem, saida: SaidaDeAlteracao) -> PlanoDe
             None,
             "ordem_incompativel",
             "A nova ordem não corresponde às atividades deste dia.",
+        )
+    if completa == atuais:
+        return _interpretada(
+            contexto,
+            saida,
+            dia,
+            None,
+            "ordem_incompativel",
+            "A ordem pedida já é a ordem deste dia.",
         )
     return _validada(
         contexto,
@@ -365,13 +389,50 @@ def _reorganizar(contexto: ContextoDaViagem, saida: SaidaDeAlteracao) -> PlanoDe
             entidade="dia",
             dia=dia,
             parada=None,
-            nova_ordem=pedidas,
-            explicacao=f"Reordenar as atividades do dia {dia.numero_do_dia}.",
+            nova_ordem=completa,
+            explicacao=_texto_da_ordem(dia, completa),
             codigo=None,
             valida=True,
         ),
-        [_IMPACTO, "A ordem mudaria. Os deslocamentos não são recalculados."],
+        [_IMPACTO, "A ordem mudaria. Os deslocamentos afetados são calculados de novo depois da confirmação."],
     )
+
+
+def _completar_ordem(atuais: list[int], pedidas: list[int]) -> list[int] | None:
+    """Sequência completa, ou a troca só das atividades citadas, sem apagar as outras."""
+
+    if not pedidas or len(pedidas) != len(set(pedidas)):
+        return None
+    if any(numero not in atuais for numero in pedidas):
+        return None
+    if sorted(pedidas) == sorted(atuais):
+        return pedidas
+    if len(pedidas) < 2 or len(pedidas) >= len(atuais):
+        return None
+    mencionadas = set(pedidas)
+    posicoes = [indice for indice, numero in enumerate(atuais) if numero in mencionadas]
+    if len(posicoes) != len(pedidas):
+        return None
+    resultado = list(atuais)
+    for indice, numero in zip(posicoes, pedidas, strict=True):
+        resultado[indice] = numero
+    if sorted(resultado) != sorted(atuais):
+        return None
+    return resultado
+
+
+def _mover_atividade(atuais: list[int], origem: int, destino: int) -> list[int] | None:
+    if origem not in atuais or destino < 1 or destino > len(atuais):
+        return None
+    sequencia = [numero for numero in atuais if numero != origem]
+    sequencia.insert(destino - 1, origem)
+    return sequencia
+
+
+def _texto_da_ordem(dia: DiaDoContexto, completa: list[int]) -> str:
+    nomes = {parada.ordem_no_dia: parada.nome_da_parada for parada in dia.paradas}
+    linhas = [f"{indice}. {nomes.get(numero, str(numero))}" for indice, numero in enumerate(completa, start=1)]
+    return f"A nova ordem do dia {dia.numero_do_dia} seria: {'; '.join(linhas)}."
 
 
 def _adaptar(contexto: ContextoDaViagem, saida: SaidaDeAlteracao) -> PlanoDeAlteracao:

@@ -70,8 +70,27 @@ class DeslocamentoCandidato(EsquemaSaida):
     tempo_em_segundos: int | None = Field(default=None, ge=0)
 
 
+def _relogio_sem_fuso(valor: object) -> object:
+    """O roteiro guarda o relógio, sem deslocamento de fuso."""
+
+    if isinstance(valor, time):
+        return valor.replace(tzinfo=None)
+    if not isinstance(valor, str):
+        return valor
+    texto = valor.strip()
+    if "T" in texto:
+        texto = texto.split("T", 1)[1]
+    if texto.endswith("Z"):
+        texto = texto[:-1]
+    if len(texto) > 8 and texto[2] == ":" and texto[5] == ":" and texto[8] in "+-":
+        return texto[:8]
+    if len(texto) > 5 and texto[2] == ":" and texto[5] in "+-":
+        return texto[:5]
+    return texto
+
+
 class ParadaCandidata(EsquemaSaida):
-    """Atividade proposta. Cidade e país são obrigatórios; horário pode faltar."""
+    """Atividade proposta. A geração exige horário; este contrato ainda aceita ausência."""
 
     ordem_no_dia: int = Field(ge=1)
     nome_da_parada: str = Field(min_length=1)
@@ -81,6 +100,11 @@ class ParadaCandidata(EsquemaSaida):
     hora_de_fim: time | None = None
     comentario: str | None = Field(default=None, min_length=1)
     deslocamento: DeslocamentoCandidato | None = None
+
+    @field_validator("hora_de_inicio", "hora_de_fim", mode="before")
+    @classmethod
+    def _relogio(cls, valor: object) -> object:
+        return _relogio_sem_fuso(valor)
 
     @model_validator(mode="after")
     def _janela(self) -> "ParadaCandidata":
@@ -203,6 +227,11 @@ class ParametrosDeAlteracao(EsquemaSaida):
     hora_de_inicio: time | None = None
     hora_de_fim: time | None = None
     nova_ordem: list[_ORDEM] | None = None
+
+    @field_validator("hora_de_inicio", "hora_de_fim", mode="before")
+    @classmethod
+    def _relogio(cls, valor: object) -> object:
+        return _relogio_sem_fuso(valor)
 
     @field_validator("nova_ordem")
     @classmethod
