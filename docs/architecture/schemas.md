@@ -374,6 +374,7 @@ O módulo é `app/esquemas/viagem.py`. O pedido é a linha de `viagens`. Destino
 | `faixa_de_orcamento` | Código do `CHECK` ou rótulo do dicionário | Ausente conserva; nulo é recusado. Trocar para uma faixa predefinida apaga `orcamento_por_pessoa` se o valor não vier no mesmo pedido |
 | `orcamento_por_pessoa` | Opcional. Texto decimal em reais por pessoa. Obrigatório quando a faixa é `personalizado`; nas outras faixas só pode vir nulo ou ausente | Ausente conserva, exceto quando a faixa informada não é `personalizado`: nesse caso o valor gravado é apagado. Valor sem a faixa no mesmo pedido é recusado |
 | `meio_de_locomocao` | Opcional. Um dos códigos `carro`, `a_pe`, `bicicleta`, `transporte_publico`, `aplicativo_ou_taxi`, `moto` e `indeciso`. Vazio fica nulo | Ausente conserva; vazio ou nulo apaga. Código fora da lista é recusado |
+| `evitar_pedagios` | Opcional. Booleano. Ausente fica falso | Ausente conserva. Nulo é recusado |
 | `moeda` | `BRL` quando vem omitida | Ausente permanece `BRL`; outro código é recusado |
 | `atracoes`, `observacoes`, `link_da_imagem_de_capa`, `resumo_do_roteiro` | Opcionais. Vazio fica nulo | Ausente conserva; vazio ou nulo apaga |
 

@@ -19,7 +19,7 @@ class _PedidoDeCalculo(EsquemaCadastro):
     )
     evitar_pedagios: bool = Field(
         default=False,
-        description="Ignorado. A viagem não grava preferência de pedágio e o cálculo não liga essa opção.",
+        description="Ignorado. O cálculo usa viagens.evitar_pedagios e só liga a opção quando o meio é carro.",
     )
     partida: Instante | None = Field(
         default=None,
@@ -59,6 +59,10 @@ class TrechoCalculado(EsquemaSaida):
 
 
 class CalculoDoDia(EsquemaSaida):
-    """Um item por par de paradas consecutivas, na ordem do dia."""
+    """Trechos que a Routes API confirmou, na ordem do dia.
+
+    Par consecutivo sem coordenada nas duas pontas não entra na lista
+    e não é gravado como trajeto.
+    """
 
     trechos: list[TrechoCalculado]

@@ -80,6 +80,7 @@ TIPOS = {
     "data_atualizacao": "timestamp with time zone",
     "orcamento_por_pessoa": "numeric(12,2)",
     "meio_de_locomocao": "text",
+    "evitar_pedagios": "boolean",
 }
 
 FAIXAS = (

@@ -202,6 +202,13 @@ class CadastroDeViagem(EsquemaCadastro):
         ),
         examples=["transporte_publico"],
     )
+    evitar_pedagios: bool = Field(
+        default=False,
+        description=(
+            "Quando verdadeiro e o meio for carro, o cálculo de rota evita pedágio. "
+            "Não troca o meio escolhido. Ausente fica falso."
+        ),
+    )
     link_da_imagem_de_capa: TextoOpcional = Field(
         default=None,
         description="Endereço da imagem do cartão. Vazio fica nulo.",
@@ -292,6 +299,10 @@ class AtualizacaoDeViagem(EsquemaAtualizacao):
         description="Preferência geral. Ausente conserva; vazio ou nulo apaga.",
         examples=["carro"],
     )
+    evitar_pedagios: bool | None = Field(
+        default=None,
+        description="Ausente conserva. Verdadeiro pede rota de carro sem pedágio.",
+    )
     link_da_imagem_de_capa: TextoOpcional = Field(
         default=None,
         description="Imagem do cartão. Ausente conserva; vazio ou nulo apaga.",
@@ -331,6 +342,11 @@ class AtualizacaoDeViagem(EsquemaAtualizacao):
     def _meio_informado(cls, valor: object) -> str | None:
         return _meio(valor)
 
+    @field_validator("evitar_pedagios", mode="before")
+    @classmethod
+    def _pedagio_informado(cls, valor: object) -> object:
+        return _recusar_nulo(valor, "bool_type")
+
     @model_validator(mode="after")
     def _orcamento_coerente(self) -> "AtualizacaoDeViagem":
         faixa_informada = "faixa_de_orcamento" in self.model_fields_set
@@ -363,6 +379,10 @@ class ViagemSaida(EsquemaSaida):
         default=None,
         description="Preferência geral da viagem. Nulo nas viagens anteriores.",
         examples=["a_pe"],
+    )
+    evitar_pedagios: bool = Field(
+        default=False,
+        description="Preferência gravada. Falso nas viagens anteriores a esta coluna.",
     )
     link_da_imagem_de_capa: str | None
     resumo_do_roteiro: str | None

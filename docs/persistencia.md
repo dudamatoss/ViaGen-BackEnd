@@ -6,7 +6,7 @@ A infraestrutura está em `app/persistencia.py`. Os modelos mapeados são `Usuar
 
 A classe `Base` é a base declarativa compartilhada. Cada entidade futura será uma subclasse dela, com o nome da tabela e das colunas iguais aos do banco `viagen`.
 
-`registrar_modelos()` é o único lugar que importa esses módulos. O ciclo de vida da aplicação chama essa função ao subir. Hoje o registro contém `usuarios`, `preferencias`, `notificacoes`, `configuracoes`, `viagens`, `destinos`, `propostas`, `dias_roteiro`, `paradas`, `lugares`, `trajetos`, `conversas`, `mensagens`, `geracoes`, `chamadas_ia` e `avisos_roteiro`.
+`registrar_modelos()` é o único lugar que importa esses módulos. O ciclo de vida da aplicação chama essa função ao subir. A suíte de testes chama a mesma função em `tests/conftest.py`, para cada arquivo isolado e para a suíte completa resolver os relacionamentos. Hoje o registro contém `usuarios`, `preferencias`, `notificacoes`, `configuracoes`, `viagens`, `destinos`, `propostas`, `dias_roteiro`, `paradas`, `lugares`, `trajetos`, `conversas`, `mensagens`, `geracoes`, `chamadas_ia`, `avisos_roteiro` e `confirmacoes`.
 
 ## Sessão
 

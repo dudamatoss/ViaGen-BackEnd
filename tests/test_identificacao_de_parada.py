@@ -15,6 +15,7 @@ from app.esquemas.lugar import CadastroDeLugar
 from app.esquemas.pesquisa_lugar import ResultadoDePesquisa
 from app.mapas.identificacao import (
     dentro_do_retangulo,
+    eh_atividade_generica,
     mensagem_de_paradas_sem_lugar,
     resultado_unico,
 )
@@ -325,6 +326,132 @@ def test_cidades_diferentes_nao_compartilham_lugar(monkeypatch):
     assert parada.id_lugar is None
 
 
+def test_atividade_generica_nao_escolhe_o_primeiro_resultado(monkeypatch):
+    assert eh_atividade_generica("Almoço") is True
+    assert eh_atividade_generica("Caminhada pela orla") is True
+    assert eh_atividade_generica("Passeio pela orla de Copacabana") is True
+    assert eh_atividade_generica("Museu do Amanhã") is False
+    destino = _destino()
+    servico, _sessao, lugares, _paradas = _identificacao(destino)
+    parada = _parada("Caminhada pela orla", "Rio de Janeiro")
+
+    async def proibido(*_args, **_kwargs):
+        raise AssertionError("atividade genérica não consulta o Google")
+
+    monkeypatch.setattr("app.servicos.identificacao_de_parada.pesquisar_no_google", proibido)
+    monkeypatch.setattr("app.servicos.identificacao_de_parada.detalhar_lugar", proibido)
+    with pytest.raises(CoordenadasAusentes):
+        asyncio.run(servico.pontos(_VIAGEM, [parada]))
+    assert parada.id_lugar is None
+    lugares.adicionar.assert_not_called()
+
+
+def test_sigla_do_ponto_escolhe_o_place_id_sem_confundir_uuid(monkeypatch):
+    destino = _destino()
+    ponto = _ponto(destino, "MASP - Museu de Arte de São Paulo", "ChIJ-masp", cidade="São Paulo")
+    destino.cidade = "São Paulo"
+    destino.nome_destino = "São Paulo"
+    servico, _sessao, lugares, paradas = _identificacao(destino, ponto)
+    parada = _parada("MASP", "São Paulo")
+    cadastro = CadastroDeLugar(
+        id_google="ChIJ-masp",
+        nome_do_lugar="MASP - Museu de Arte de São Paulo",
+        endereco_completo="Avenida Paulista, São Paulo - SP, Brasil",
+        cidade="São Paulo",
+        pais="Brasil",
+        sigla_do_pais="BR",
+        latitude=Decimal("-23.561"),
+        longitude=Decimal("-46.656"),
+        tipo_busca="busca_de_texto_no_google",
+    )
+
+    async def detalhe(*_args, **_kwargs):
+        return cadastro
+
+    async def viewport(*_args, **_kwargs):
+        return (-23.8, -46.9, -23.3, -46.3)
+
+    async def proibido(*_args, **_kwargs):
+        raise AssertionError("Place ID conhecido não pesquisa de novo")
+
+    monkeypatch.setattr("app.servicos.identificacao_de_parada.detalhar_lugar", detalhe)
+    monkeypatch.setattr("app.servicos.identificacao_de_parada.retangulo_da_cidade", viewport)
+    monkeypatch.setattr("app.servicos.identificacao_de_parada.pesquisar_no_google", proibido)
+    pontos = asyncio.run(servico.pontos(_VIAGEM, [parada]))
+
+    assert pontos[0].latitude == Decimal("-23.561000")
+    assert parada.id_lugar is not None
+    assert parada.id_lugar != cadastro.id_google
+    lugares.adicionar.assert_awaited()
+    paradas.atualizar.assert_awaited()
+
+
+def test_place_id_ja_cadastrado_nao_duplica_o_lugar(monkeypatch):
+    destino = _destino()
+    ponto = _ponto(destino, "Pão de Açúcar", "ChIJ-pao")
+    servico, _sessao, lugares, paradas = _identificacao(destino, ponto)
+    existente = _lugar(codigo="ChIJ-pao", latitude="-22.949", longitude="-43.156")
+    lugares.buscar_por_id_google.return_value = existente
+    parada = _parada("Pão de Açúcar", "Rio de Janeiro")
+
+    async def viewport(*_args, **_kwargs):
+        return _RETANGULO_RIO
+
+    async def proibido(*_args, **_kwargs):
+        raise AssertionError("lugar já cadastrado não é buscado de novo")
+
+    monkeypatch.setattr("app.servicos.identificacao_de_parada.retangulo_da_cidade", viewport)
+    monkeypatch.setattr("app.servicos.identificacao_de_parada.pesquisar_no_google", proibido)
+    monkeypatch.setattr("app.servicos.identificacao_de_parada.detalhar_lugar", proibido)
+    pontos = asyncio.run(servico.pontos(_VIAGEM, [parada]))
+
+    assert pontos[0].latitude == Decimal("-22.949000")
+    assert parada.id_lugar == existente.id
+    lugares.adicionar.assert_not_called()
+    paradas.atualizar.assert_awaited()
+
+
+def test_resultado_sem_coordenada_nao_e_gravado(monkeypatch):
+    destino = _destino(codigo=None)
+    servico, _sessao, lugares, _paradas = _identificacao(destino)
+    parada = _parada("Mirante sem ponto", "Rio de Janeiro")
+    sem_ponto = _resultado("ChIJ-sem", "Mirante sem ponto", "Rio de Janeiro", "-22.900", "-43.180")
+    sem_ponto = sem_ponto.model_copy(update={"latitude": None, "longitude": None})
+
+    async def busca(*_args, **_kwargs):
+        return [sem_ponto]
+
+    monkeypatch.setattr("app.servicos.identificacao_de_parada.pesquisar_no_google", busca)
+    with pytest.raises(CoordenadasAusentes):
+        asyncio.run(servico.pontos(_VIAGEM, [parada]))
+    assert parada.id_lugar is None
+    lugares.adicionar.assert_not_called()
+
+
+def test_associacao_continua_disponivel_na_leitura_seguinte(monkeypatch):
+    destino = _destino(codigo=None)
+    servico, _sessao, lugares, _paradas = _identificacao(destino)
+    parada = _parada("Museu do Amanhã", "Rio de Janeiro")
+    unico = _resultado("ChIJ-amanha", "Museu do Amanhã", "Rio de Janeiro", "-22.894", "-43.179")
+
+    async def busca(*_args, **_kwargs):
+        return [unico]
+
+    monkeypatch.setattr("app.servicos.identificacao_de_parada.pesquisar_no_google", busca)
+    asyncio.run(servico.associar(_VIAGEM, [parada]))
+    assert parada.id_lugar is not None
+    gravado = lugares.adicionar.await_args.args[0]
+    lugares.buscar_por_ids.return_value = [gravado]
+
+    async def proibido(*_args, **_kwargs):
+        raise AssertionError("lugar já associado não é pesquisado de novo")
+
+    monkeypatch.setattr("app.servicos.identificacao_de_parada.pesquisar_no_google", proibido)
+    pontos = asyncio.run(servico.pontos(_VIAGEM, [parada]))
+    assert pontos[0].latitude == Decimal("-22.894000")
+    assert parada.id_lugar == gravado.id
+
+
 def test_mensagem_nomeia_a_parada_e_nao_inventa_numero():
     texto = mensagem_de_paradas_sem_lugar(["Pão de Açúcar"])
     assert "Pão de Açúcar" in texto
@@ -422,7 +549,7 @@ def _deslocamento(meio: str) -> tuple[DeslocamentoServico, AsyncMock]:
     servico._pontos_destino = AsyncMock()
     servico._trajetos = AsyncMock()
     servico._viagens.pertence_ao_usuario.return_value = True
-    servico._viagens.buscar_do_usuario.return_value = type("Viagem", (), {"meio_de_locomocao": meio})()
+    servico._viagens.buscar_do_usuario.return_value = type("Viagem", (), {"meio_de_locomocao": meio, "evitar_pedagios": False})()
     servico._propostas.pertence_a_viagem.return_value = True
 
     class Dia:

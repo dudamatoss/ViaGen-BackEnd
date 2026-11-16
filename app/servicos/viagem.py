@@ -152,6 +152,7 @@ def _aplicar(viagem: Viagem, dados: CadastroDeViagem | AtualizacaoDeViagem) -> N
     viagem.atracoes = dados.atracoes
     viagem.observacoes = dados.observacoes
     viagem.meio_de_locomocao = dados.meio_de_locomocao
+    viagem.evitar_pedagios = dados.evitar_pedagios
     viagem.link_da_imagem_de_capa = dados.link_da_imagem_de_capa
     viagem.resumo_do_roteiro = dados.resumo_do_roteiro
 
@@ -171,6 +172,7 @@ def _saida(viagem: Viagem) -> ViagemSaida:
         atracoes=viagem.atracoes,
         observacoes=viagem.observacoes,
         meio_de_locomocao=viagem.meio_de_locomocao,
+        evitar_pedagios=viagem.evitar_pedagios,
         link_da_imagem_de_capa=viagem.link_da_imagem_de_capa,
         resumo_do_roteiro=viagem.resumo_do_roteiro,
         data_criacao=viagem.data_criacao,

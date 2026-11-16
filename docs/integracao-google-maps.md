@@ -61,7 +61,7 @@ As suítes usam cliente e documento falsos. Nenhuma delas chama a rede do Google
 
 A pesquisa não grava. Avaliação, horário, telefone, site, foto e categoria não cabem em `lugares`. Eles voltam só na resposta. `id_google` já existe e é único: cada resultado diz se esse código já está no catálogo.
 
-`POST /lugares/selecao` recebe somente o `id_google`. Se a linha existe, a resposta reutiliza o cadastro e não chama o Google. Se não existe, Place Details lê nome, endereço, componentes e coordenada, grava `tipo_busca` `busca_de_texto_no_google` e devolve `criado` verdadeiro. Código desconhecido no Google responde `404`.
+`POST /lugares/selecao` recebe somente o `id_google`. Se a linha existe, a resposta reutiliza o cadastro e não chama o Google. Se não existe, Place Details lê nome, endereço, componentes e coordenada, grava `tipo_busca` `busca_de_texto_no_google` e devolve `criado` verdadeiro. Quando o componente de país traz a sigla ISO, o nome gravado é o do catálogo em português: `BR` vira `Brasil`, e não o `longText` em inglês. Código desconhecido no Google responde `404`.
 
 Não há cache. A questão 17 continua sem prazo aprovado, então a linha já gravada não é atualizada nesta etapa.
 
@@ -101,11 +101,11 @@ O cálculo usa `computeRoutes`, uma chamada por operação, com a ordem já grav
 
 Os meios enviados à Routes API são `carro`, `caminhada`, `bicicleta` e `transporte_publico`. Quem escolhe é `viagens.meio_de_locomocao`, como a seção seguinte descreve. Carro usa `TRAFFIC_UNAWARE`. Distância fica em metros e tempo em segundos, como as colunas do trajeto.
 
-`POST .../trajetos/trecho` mede duas paradas seguidas e grava ou atualiza esse trajeto. `POST .../trajetos/calculo` mede o dia inteiro e, só depois da resposta válida, substitui os trajetos daquelas paradas. A consulta do que já foi gravado continua em `GET .../trajetos/{id}` e nas rotas de saída e chegada. A viagem precisa ser da conta do token.
+`POST .../trajetos/trecho` mede duas paradas seguidas e grava ou atualiza esse trajeto. `POST .../trajetos/calculo` mede cada sequência seguida em que as duas pontas têm coordenada e, só depois da resposta válida, substitui os trajetos daquelas paradas pelos trechos confirmados. Trecho sem localização não recebe distância. A consulta do que já foi gravado continua em `GET .../trajetos/{id}` e nas rotas de saída e chegada. A viagem precisa ser da conta do token.
 
 ## Coordenadas e meio da viagem
 
-Data: **15 de novembro de 2026**. O cálculo e a proposta de ordem leem `viagens.meio_de_locomocao`. O corpo pode ir vazio. `transporte`, `evitar_pedagios` e `partida` enviados no pedido não escolhem o cálculo.
+Data: **15 de novembro de 2026**. O cálculo e a proposta de ordem leem `viagens.meio_de_locomocao`. `evitar_pedagios` da viagem só é enviado à Routes API quando o meio mapeado é `carro`. O corpo pode ir vazio. `transporte`, `evitar_pedagios` e `partida` enviados no pedido não escolhem o cálculo.
 
 | Código da viagem | Routes API |
 | --- | --- |
@@ -114,9 +114,9 @@ Data: **15 de novembro de 2026**. O cálculo e a proposta de ordem leem `viagens
 | `bicicleta` | `BICYCLE` |
 | `transporte_publico` | `TRANSIT` |
 
-`aplicativo_ou_taxi`, `moto`, `indeciso` e valor ausente respondem `422` com `calculo_recusado`. O cálculo não troca esses meios por carro. Evitar pedágio não é gravado no questionário e o cálculo não liga essa opção. No transporte público, a partida é o primeiro horário de início do dia, ou 09:00 UTC quando nenhuma parada tem horário, porque a viagem não guarda fuso.
+`aplicativo_ou_taxi`, `moto`, `indeciso` e valor ausente respondem `422` com `calculo_recusado`. O cálculo não troca esses meios por carro. Evitar pedágio só entra na Routes API quando a viagem gravou `evitar_pedagios` e o meio mapeado é `carro`. No transporte público, a partida é o primeiro horário de início do dia, ou 09:00 UTC quando nenhuma parada tem horário, porque a viagem não guarda fuso.
 
-Parada que já tem lugar com latitude e longitude usa esse par e não chama o Google de novo. Sem coordenada, a identificação usa o Place ID do ponto escolhido no destino, ou uma busca textual, e só grava quando o resultado fica na cidade da parada. O retângulo vem do Place ID da cidade, quando ele existe. Resultado de outra cidade, mais de um Place ID compatível ou coordenada ausente não entram no cálculo: a resposta nomeia a parada e não inventa ponto, distância nem duração. Lugar e vínculo identificados são gravados antes da Routes API, para uma nova tentativa não repetir a consulta que já deu certo. A ordem das paradas não muda nessa gravação. A geração do roteiro não faz essa identificação.
+Parada que já tem lugar com latitude e longitude usa esse par e não chama o Google de novo. Sem coordenada, a identificação usa o Place ID do ponto escolhido no destino, ou uma busca textual, e só grava quando o resultado fica na cidade da parada. Nome igual, nome contido no outro com ao menos quatro caracteres, ou os tokens específicos do nome menor presentes no maior, são correspondência. Atividade genérica, como almoço ou caminhada pela orla, não consulta o Google e não recebe o primeiro resultado. O retângulo vem do Place ID da cidade, quando ele existe. Resultado de outra cidade, mais de um Place ID compatível ou coordenada ausente não entram no cálculo: a resposta nomeia a parada e não inventa ponto, distância nem duração. Lugar e vínculo identificados são gravados antes da Routes API, para uma nova tentativa não repetir a consulta que já deu certo. A ordem das paradas não muda nessa gravação. Depois de gravar o rascunho, a geração tenta a mesma identificação; falha de mapa não apaga a proposta. O Place ID do Google não vira o UUID interno.
 
 ## Proposta de ordem
 

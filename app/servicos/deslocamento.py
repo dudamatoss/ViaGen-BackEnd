@@ -6,9 +6,10 @@ from datetime import datetime, timezone
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.configuracao import Configuracao
-from app.erros import CalculoDeRotaRecusado, Conflito, RecursoNaoEncontrado
+from app.erros import CalculoDeRotaRecusado, Conflito, CoordenadasAusentes, RecursoNaoEncontrado
 from app.esquemas.deslocamento import CalculoDoDia, PedidoDeTrecho, PedidoDoDia, TrechoCalculado
 from app.mapas.deslocamento import Ponto, TrechoMedido, calcular_no_google
+from app.mapas.identificacao import mensagem_de_paradas_sem_lugar
 from app.modelos.parada import Parada
 from app.modelos.trajeto import Trajeto
 from app.repositorios.destino import DestinoRepository
@@ -21,14 +22,22 @@ from app.repositorios.trajeto import TrajetoRepository
 from app.repositorios.viagem import ViagemRepository
 from app.servicos.base import Servico
 from app.servicos.identificacao_de_parada import IdentificacaoDeParada
-from app.servicos.locomocao_da_viagem import partida_do_transporte_publico, transporte_da_viagem
+from app.servicos.locomocao_da_viagem import (
+    evitar_pedagio_no_carro,
+    partida_do_transporte_publico,
+    transporte_da_viagem,
+)
 from app.servicos.trajeto import _saida
 
 _PARADAS_NO_MAXIMO = 27
 
 
 class DeslocamentoServico(Servico):
-    """Uma chamada ao Google por operação. A gravação só acontece depois da resposta válida."""
+    """Uma chamada ao Google por sequência contínua com coordenada.
+
+    A gravação só acontece depois da resposta válida. Trecho sem as duas
+    pontas localizadas não entra no resultado e não recebe medida inventada.
+    """
 
     def __init__(self, sessao: AsyncSession) -> None:
         super().__init__(sessao)
@@ -53,7 +62,7 @@ class DeslocamentoServico(Servico):
         _pedido_ignorado(pedido)
         await self._dia_da_conta(id_do_solicitante, id_da_viagem, id_da_proposta, id_do_dia)
         saida, chegada = await self._seguidas(id_do_dia, pedido.id_saida, pedido.id_chegada)
-        transporte, partida = await self._preferencia(
+        transporte, partida, evitar_pedagios = await self._preferencia(
             id_do_solicitante,
             id_da_viagem,
             id_da_proposta,
@@ -67,7 +76,7 @@ class DeslocamentoServico(Servico):
             destino,
             [],
             transporte,
-            evitar_pedagios=False,
+            evitar_pedagios=evitar_pedagios,
             partida=partida,
             incluir_linha=True,
         )
@@ -91,32 +100,45 @@ class DeslocamentoServico(Servico):
             raise CalculoDeRotaRecusado("O dia precisa de pelo menos duas paradas.")
         if len(paradas) > _PARADAS_NO_MAXIMO:
             raise CalculoDeRotaRecusado("O dia excede o limite de 27 paradas do cálculo.")
-        transporte, partida = await self._preferencia(
+        transporte, partida, evitar_pedagios = await self._preferencia(
             id_do_solicitante,
             id_da_viagem,
             id_da_proposta,
             id_do_dia,
             paradas,
         )
-        pontos = await self._pontos(id_da_viagem, paradas, configuracao)
-        medidas = await calcular_no_google(
-            configuracao,
-            pontos[0],
-            pontos[-1],
-            pontos[1:-1],
-            transporte,
-            evitar_pedagios=False,
-            partida=partida,
-            incluir_linha=False,
-        )
-        if len(medidas) != len(paradas) - 1:
-            raise CalculoDeRotaRecusado("O Google não devolveu um trecho para cada parada seguida.")
-        gravados = await self._substituir_dia(paradas, medidas, transporte)
+        locais = await self._locais(id_da_viagem, paradas, configuracao)
+        cadeias = _cadeias(paradas, locais)
+        if not cadeias:
+            faltantes = [
+                parada.nome_da_parada
+                for parada, ponto in zip(paradas, locais, strict=True)
+                if ponto is None
+            ]
+            raise CoordenadasAusentes(mensagem_de_paradas_sem_lugar(faltantes))
+        pares: list[tuple[Parada, Parada, TrechoMedido]] = []
+        for cadeia in cadeias:
+            pontos = [ponto for _parada, ponto in cadeia]
+            medidas = await calcular_no_google(
+                configuracao,
+                pontos[0],
+                pontos[-1],
+                pontos[1:-1],
+                transporte,
+                evitar_pedagios=evitar_pedagios,
+                partida=partida,
+                incluir_linha=False,
+            )
+            if len(medidas) != len(cadeia) - 1:
+                raise CalculoDeRotaRecusado("O Google não devolveu um trecho para cada parada seguida.")
+            for indice, medida in enumerate(medidas):
+                pares.append((cadeia[indice][0], cadeia[indice + 1][0], medida))
+        gravados = await self._substituir_dia(paradas, pares, transporte)
         await self.concluir()
         return CalculoDoDia(
             trechos=[
                 _resposta(transporte, medida, trajeto)
-                for medida, trajeto in zip(medidas, gravados, strict=True)
+                for (_saida, _chegada, medida), trajeto in zip(pares, gravados, strict=True)
             ]
         )
 
@@ -147,14 +169,14 @@ class DeslocamentoServico(Servico):
     async def _substituir_dia(
         self,
         paradas: list[Parada],
-        medidas: list[TrechoMedido],
+        pares: list[tuple[Parada, Parada, TrechoMedido]],
         transporte: str,
     ) -> list[Trajeto]:
         atuais = await self._trajetos.listar_por_saidas([parada.id for parada in paradas])
         for trajeto in atuais:
             await self._trajetos.excluir(trajeto.id)
         gravados = []
-        for saida, chegada, medida in zip(paradas[:-1], paradas[1:], medidas, strict=True):
+        for saida, chegada, medida in pares:
             linha = Trajeto(id_saida=saida.id, id_chegada=chegada.id)
             _medir(linha, medida, transporte)
             await self._trajetos.adicionar(linha)
@@ -196,13 +218,14 @@ class DeslocamentoServico(Servico):
         id_da_proposta: uuid.UUID,
         id_do_dia: uuid.UUID,
         paradas: list[Parada],
-    ) -> tuple[str, str | None]:
+    ) -> tuple[str, str | None, bool]:
         viagem = await self._viagens.buscar_do_usuario(id_da_viagem, id_do_solicitante)
         if viagem is None:
             raise RecursoNaoEncontrado()
         transporte = transporte_da_viagem(viagem.meio_de_locomocao)
+        evitar = evitar_pedagio_no_carro(transporte, viagem.evitar_pedagios)
         if transporte != "transporte_publico":
-            return transporte, None
+            return transporte, None, evitar
         dia = await self._dias.buscar_da_proposta(id_do_dia, id_da_proposta)
         if dia is None:
             raise RecursoNaoEncontrado()
@@ -210,7 +233,7 @@ class DeslocamentoServico(Servico):
             (parada.hora_de_inicio for parada in paradas if parada.hora_de_inicio is not None),
             None,
         )
-        return transporte, partida_do_transporte_publico(dia.data_dia, hora)
+        return transporte, partida_do_transporte_publico(dia.data_dia, hora), evitar
 
     async def _paradas_do_dia(self, id_do_dia: uuid.UUID) -> list[Parada]:
         paradas: list[Parada] = []
@@ -223,15 +246,46 @@ class DeslocamentoServico(Servico):
                 return paradas
             deslocamento += limite
 
-    async def _pontos(self, id_da_viagem: uuid.UUID, paradas: list[Parada], configuracao: Configuracao) -> list[Ponto]:
-        return await IdentificacaoDeParada(
+    def _identificacao(self, configuracao: Configuracao) -> IdentificacaoDeParada:
+        return IdentificacaoDeParada(
             self._sessao,
             self._lugares,
             self._paradas,
             self._destinos,
             self._pontos_destino,
             configuracao,
-        ).pontos(id_da_viagem, paradas)
+        )
+
+    async def _pontos(self, id_da_viagem: uuid.UUID, paradas: list[Parada], configuracao: Configuracao) -> list[Ponto]:
+        return await self._identificacao(configuracao).pontos(id_da_viagem, paradas)
+
+    async def _locais(
+        self,
+        id_da_viagem: uuid.UUID,
+        paradas: list[Parada],
+        configuracao: Configuracao,
+    ) -> list[Ponto | None]:
+        return await self._identificacao(configuracao).locais(id_da_viagem, paradas)
+
+
+def _cadeias(
+    paradas: list[Parada],
+    pontos: list[Ponto | None],
+) -> list[list[tuple[Parada, Ponto]]]:
+    """Sequências seguidas em que as duas pontas de cada trecho têm coordenada."""
+
+    grupos: list[list[tuple[Parada, Ponto]]] = []
+    atual: list[tuple[Parada, Ponto]] = []
+    for parada, ponto in zip(paradas, pontos, strict=True):
+        if ponto is None:
+            if len(atual) >= 2:
+                grupos.append(atual)
+            atual = []
+            continue
+        atual.append((parada, ponto))
+    if len(atual) >= 2:
+        grupos.append(atual)
+    return grupos
 
 
 def _pedido_ignorado(pedido: PedidoDeTrecho | PedidoDoDia) -> None:

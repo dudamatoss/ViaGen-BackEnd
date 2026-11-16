@@ -49,6 +49,12 @@ def transporte_da_viagem(meio: str | None) -> str:
     return mapeado
 
 
+def evitar_pedagio_no_carro(transporte: str, evitar_pedagios: bool) -> bool:
+    """Pedágio só entra no cálculo de carro. Outro meio permanece o escolhido."""
+
+    return transporte == "carro" and evitar_pedagios
+
+
 def partida_do_transporte_publico(data_dia: date, hora: time | None) -> str:
     """Instante exigido pela Routes API no transporte público.
 

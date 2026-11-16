@@ -182,6 +182,7 @@ def _parada(ordem: int, lugar: uuid.UUID | None) -> Parada:
 class _Viagem:
     def __init__(self, meio: str | None = "carro") -> None:
         self.meio_de_locomocao = meio
+        self.evitar_pedagios = False
 
 
 class _Dia:
@@ -283,6 +284,68 @@ def test_dia_substitui_os_trechos_consecutivos_numa_chamada(monkeypatch):
     servico._trajetos.excluir.assert_awaited_once_with(antigo.id)
     assert servico._trajetos.adicionar.await_count == 2
     sessao.commit.assert_awaited_once()
+
+
+def test_dia_mede_os_pares_localizados_e_deixa_o_resto_sem_medida(monkeypatch):
+    servico, sessao = _servico()
+    lugares = [uuid.uuid4() for _ in range(3)]
+    primeira = _parada(1, lugares[0])
+    segunda = _parada(2, lugares[1])
+    almoco = _parada(3, None)
+    almoco.nome_da_parada = "Almoço"
+    quarta = _parada(4, lugares[2])
+    paradas = [primeira, segunda, almoco, quarta]
+    servico._paradas.listar.return_value = paradas
+    servico._lugares.buscar_por_ids.return_value = [
+        _lugar(lugares[0], "1", "2"),
+        _lugar(lugares[1], "3", "4"),
+        _lugar(lugares[2], "5", "6"),
+    ]
+    chamadas = []
+
+    async def medir(*args, **_kwargs):
+        chamadas.append(args)
+        return [TrechoMedido(80, 40, None)]
+
+    async def proibido(*_args, **_kwargs):
+        raise AssertionError("atividade genérica não consulta o Google")
+
+    monkeypatch.setattr("app.servicos.deslocamento.calcular_no_google", medir)
+    monkeypatch.setattr("app.servicos.identificacao_de_parada.pesquisar_no_google", proibido)
+    resultado = asyncio.run(
+        servico.calcular_dia(_CONTA, _VIAGEM, _PROPOSTA, _DIA, PedidoDoDia(transporte="carro"), _configuracao())
+    )
+
+    assert len(chamadas) == 1
+    assert chamadas[0][1].latitude == Decimal("1")
+    assert chamadas[0][2].latitude == Decimal("3")
+    assert chamadas[0][3] == []
+    assert [trecho.distancia_em_metros for trecho in resultado.trechos] == [80]
+    assert servico._trajetos.adicionar.await_count == 1
+    sessao.commit.assert_awaited()
+
+
+def test_dia_sem_nenhum_par_localizado_nao_inventa_medida(monkeypatch):
+    servico, sessao = _servico()
+    almoco = _parada(1, None)
+    almoco.nome_da_parada = "Almoço"
+    jantar = _parada(2, None)
+    jantar.nome_da_parada = "Jantar"
+    servico._paradas.listar.return_value = [almoco, jantar]
+
+    async def proibido(*_args, **_kwargs):
+        raise AssertionError("não deve chamar o google")
+
+    monkeypatch.setattr("app.servicos.deslocamento.calcular_no_google", proibido)
+    monkeypatch.setattr("app.servicos.identificacao_de_parada.pesquisar_no_google", proibido)
+    with pytest.raises(CoordenadasAusentes) as erro:
+        asyncio.run(
+            servico.calcular_dia(_CONTA, _VIAGEM, _PROPOSTA, _DIA, PedidoDoDia(transporte="carro"), _configuracao())
+        )
+    assert "Almoço" in str(erro.value)
+    assert "Jantar" in str(erro.value)
+    servico._trajetos.adicionar.assert_not_called()
+    sessao.commit.assert_not_called()
 
 
 def test_falha_do_google_nao_grava_e_commit_falho_se_propaga(monkeypatch):

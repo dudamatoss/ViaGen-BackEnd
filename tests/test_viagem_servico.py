@@ -48,6 +48,7 @@ def _viagem(**alteracoes) -> Viagem:
         "moeda": "BRL",
         "atracoes": "museus",
         "observacoes": "sem escada",
+        "evitar_pedagios": False,
         "data_criacao": _agora(),
         "data_atualizacao": _agora(),
     }
@@ -112,6 +113,7 @@ def test_saida_traz_o_pedido_sem_destino_nem_proposta():
         "atracoes",
         "observacoes",
         "meio_de_locomocao",
+        "evitar_pedagios",
         "link_da_imagem_de_capa",
         "resumo_do_roteiro",
         "data_criacao",
@@ -430,3 +432,36 @@ def test_pertence_so_confirma_a_viagem_da_propria_conta():
         viagens.pertence_ao_usuario.assert_awaited_once_with(viagem, pessoa)
 
     asyncio.run(executar())
+
+
+@pytest.mark.parametrize("meio", ["a_pe", "bicicleta", "transporte_publico", "moto"])
+def test_pedagio_com_meio_que_nao_e_carro_e_aceito_e_gravado_sem_trocar_o_meio(meio):
+    # Comportamento real: o cadastro e a atualização não recusam nem zeram a
+    # preferência. Ela só deixa de valer no cálculo de rota (ver
+    # evitar_pedagio_no_carro), como descreve o schema.
+    from app.servicos.locomocao_da_viagem import evitar_pedagio_no_carro
+
+    async def executar() -> None:
+        servico, _sessao, _usuarios, viagens = _servico()
+        pessoa = uuid.uuid4()
+
+        async def guardar(viagem: Viagem) -> Viagem:
+            return _completar(viagem)
+
+        viagens.adicionar.side_effect = guardar
+        criada = await servico.cadastrar(
+            pessoa, pessoa, _cadastro(meio_de_locomocao=meio, evitar_pedagios=True)
+        )
+        assert (criada.meio_de_locomocao, criada.evitar_pedagios) == (meio, True)
+
+        atual = _viagem(meio_de_locomocao=meio, evitar_pedagios=False)
+        viagens.buscar_do_usuario.return_value = atual
+        atualizada = await servico.atualizar(
+            atual.id_do_usuario, atual.id, AtualizacaoDeViagem(evitar_pedagios=True)
+        )
+        assert (atualizada.meio_de_locomocao, atualizada.evitar_pedagios) == (meio, True)
+        assert atual.evitar_pedagios is True
+
+    asyncio.run(executar())
+    assert evitar_pedagio_no_carro(meio, True) is False
+    assert evitar_pedagio_no_carro("carro", True) is True

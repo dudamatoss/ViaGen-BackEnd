@@ -249,6 +249,7 @@ def test_planejamento_assistente_otimizacao_e_isolamento(cliente: TestClient, mo
             "quantidade_de_viajantes": 1,
             "data_de_inicio": "2026-12-01",
             "faixa_de_orcamento": "nao_definido",
+            "meio_de_locomocao": "a_pe",
         },
     )
     assert viagem.status_code == 201, viagem.text

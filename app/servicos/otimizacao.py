@@ -22,7 +22,11 @@ from app.repositorios.proposta import PropostaRepository
 from app.repositorios.viagem import ViagemRepository
 from app.servicos.base import Servico
 from app.servicos.identificacao_de_parada import IdentificacaoDeParada
-from app.servicos.locomocao_da_viagem import partida_do_transporte_publico, transporte_da_viagem
+from app.servicos.locomocao_da_viagem import (
+    evitar_pedagio_no_carro,
+    partida_do_transporte_publico,
+    transporte_da_viagem,
+)
 
 
 class OtimizacaoServico(Servico):
@@ -60,7 +64,7 @@ class OtimizacaoServico(Servico):
         atividades = [_atividade(parada) for parada in paradas]
         if horarios_se_cruzam(atividades):
             raise CalculoDeRotaRecusado("Os horários definidos não cabem numa sequência.")
-        transporte, partida = await self._preferencia(
+        transporte, partida, evitar_pedagios = await self._preferencia(
             id_do_solicitante,
             id_da_viagem,
             id_da_proposta,
@@ -72,7 +76,7 @@ class OtimizacaoServico(Servico):
             configuracao,
             pontos,
             transporte,
-            evitar_pedagios=False,
+            evitar_pedagios=evitar_pedagios,
             partida=partida,
         )
         escolha = escolher_ordem(atividades, matriz, preferencia)
@@ -111,13 +115,14 @@ class OtimizacaoServico(Servico):
         id_da_proposta: uuid.UUID,
         id_do_dia: uuid.UUID,
         paradas: list[Parada],
-    ) -> tuple[str, str | None]:
+    ) -> tuple[str, str | None, bool]:
         viagem = await self._viagens.buscar_do_usuario(id_da_viagem, id_do_solicitante)
         if viagem is None:
             raise RecursoNaoEncontrado()
         transporte = transporte_da_viagem(viagem.meio_de_locomocao)
+        evitar = evitar_pedagio_no_carro(transporte, viagem.evitar_pedagios)
         if transporte != "transporte_publico":
-            return transporte, None
+            return transporte, None, evitar
         dia = await self._dias.buscar_da_proposta(id_do_dia, id_da_proposta)
         if dia is None:
             raise RecursoNaoEncontrado()
@@ -125,7 +130,7 @@ class OtimizacaoServico(Servico):
             (parada.hora_de_inicio for parada in paradas if parada.hora_de_inicio is not None),
             None,
         )
-        return transporte, partida_do_transporte_publico(dia.data_dia, hora)
+        return transporte, partida_do_transporte_publico(dia.data_dia, hora), evitar
 
     async def _pontos(
         self,

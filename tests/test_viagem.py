@@ -60,6 +60,7 @@ def test_tabela_e_colunas_seguem_o_esquema():
         "data_atualizacao",
         "orcamento_por_pessoa",
         "meio_de_locomocao",
+        "evitar_pedagios",
     ]
 
 
@@ -124,6 +125,8 @@ def test_campos_obrigatorios_opcionais_e_padroes():
     assert isinstance(_coluna("meio_de_locomocao").type, Text)
     assert _coluna("meio_de_locomocao").nullable is True
     assert _padrao("meio_de_locomocao") is None
+    assert _coluna("evitar_pedagios").nullable is False
+    assert _padrao("evitar_pedagios") == "false"
     for nome in ("atracoes", "observacoes", "link_da_imagem_de_capa", "resumo_do_roteiro"):
         assert isinstance(_coluna(nome).type, Text)
         assert _coluna(nome).nullable is True

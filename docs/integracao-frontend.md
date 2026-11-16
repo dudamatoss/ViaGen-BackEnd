@@ -143,7 +143,7 @@ Códigos estáveis do erro:
 | 404 | `rota_nao_encontrada` | Google não devolveu rota |
 | 409 | `conflito` | Unicidade ou regra já gravada |
 | 422 | `dados_invalidos` | Corpo ou query fora do contrato. Inclui `campos` |
-| 422 | `coordenadas_ausentes` | Cálculo sem o par de coordenadas |
+| 422 | `coordenadas_ausentes` | Trecho sem coordenada, ou dia em que nenhum par seguido pode ser medido |
 | 422 | `calculo_recusado` | Dia ou horário que o cálculo recusa |
 | 429 | `mapas_limite` | Cota do Google |
 | 500 | `erro_interno` | Falha inesperada |
@@ -547,7 +547,7 @@ A requisição de geração permanece aberta até o modelo responder. As questõ
 
 O formulário envia o que coleta. O rascunho `viagen-rascunho-planejamento` continua na sessão para a navegação e para uma falha de comunicação. Ele deixa de ser o único lugar dos pontos e do meio de locomoção depois que o cadastro termina.
 
-`POST /usuarios/{id}/viagens` recebe `meio_de_locomocao` quando uma das sete opções está marcada. Sem escolha, o campo fica de fora e a coluna permanece nula. `GET /viagens/{id}` devolve o código ou nulo. Evitar pedágio não faz parte deste questionário e não é gravado.
+`POST /usuarios/{id}/viagens` recebe `meio_de_locomocao` quando uma das sete opções está marcada. Sem escolha, o campo fica de fora e a coluna permanece nula. `evitar_pedagios` vem do mesmo questionário, como booleano. Ausente fica falso. `GET /viagens/{id}` devolve o código do meio, ou nulo, e o booleano do pedágio. Não há outro controle dessa preferência.
 
 Cada `POST /viagens/{id}/destinos` envia, além de `nome_destino`:
 

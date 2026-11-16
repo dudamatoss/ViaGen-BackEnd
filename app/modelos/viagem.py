@@ -6,6 +6,7 @@ from decimal import Decimal
 
 from sqlalchemy import (
     CHAR,
+    Boolean,
     CheckConstraint,
     Date,
     ForeignKeyConstraint,
@@ -109,6 +110,12 @@ class Viagem(Base):
     )
     orcamento_por_pessoa: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
     meio_de_locomocao: Mapped[str | None] = mapped_column(Text)
+    evitar_pedagios: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        server_default=text("false"),
+        default=False,
+    )
     usuario: Mapped["Usuario"] = relationship(back_populates="viagens")
     lugar_partida: Mapped["Lugar | None"] = relationship(back_populates="viagens")
     destinos: Mapped[list["Destino"]] = relationship(

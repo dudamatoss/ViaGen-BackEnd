@@ -23,7 +23,7 @@ from app.mapas.erros import (
     PrazoDoGoogleMapsEsgotado,
     RespostaDoGoogleMapsInesperada,
 )
-from app.mapas.pesquisa import detalhar_lugar, ler_busca, montar_consulta, pesquisar_no_google
+from app.mapas.pesquisa import detalhar_lugar, ler_busca, montar_consulta, pesquisar_no_google, _endereco
 from app.modelos.lugar import Lugar
 from app.persistencia import registrar_modelos
 from app.rotas.lugar import obter_servico_de_pesquisa
@@ -157,6 +157,7 @@ def test_resultado_completo_e_lista_vazia():
     assert lugar.id_google == "ChIJ-museu"
     assert lugar.nome_do_lugar == "Museu"
     assert lugar.cidade == "Lisboa"
+    assert lugar.pais == "Portugal"
     assert lugar.sigla_do_pais == "PT"
     assert lugar.latitude == Decimal("38.713909")
     assert lugar.categoria == "Museu"
@@ -170,6 +171,16 @@ def test_resultado_completo_e_lista_vazia():
     assert lugar.ja_cadastrado is False
     assert "openNow" not in lugar.model_dump()
     assert ler_busca({"places": []}) == []
+
+
+def test_sigla_do_google_vira_o_nome_do_catalogo():
+    _cidade, pais, sigla = _endereco([
+        {"longText": "Rio de Janeiro", "shortText": "Rio de Janeiro", "types": ["locality"]},
+        {"longText": "Brazil", "shortText": "br", "types": ["country"]},
+    ])
+
+    assert pais == "Brasil"
+    assert sigla == "BR"
 
 
 def test_resposta_invalida_nao_repete_a_chave():

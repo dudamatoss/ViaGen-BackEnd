@@ -113,6 +113,7 @@ CREATE TABLE viagens (
     data_atualizacao timestamptz NOT NULL DEFAULT now(),
     orcamento_por_pessoa numeric(12, 2),
     meio_de_locomocao text,
+    evitar_pedagios boolean NOT NULL DEFAULT false,
     CONSTRAINT viagens_dias CHECK (quantidade_de_dias > 0),
     CONSTRAINT viagens_viajantes CHECK (quantidade_de_viajantes > 0),
     CONSTRAINT viagens_faixa CHECK (

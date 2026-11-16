@@ -1,7 +1,7 @@
 """Escolhe um lugar já devolvido pelo Google sem inventar coordenada.
 
-A geração do roteiro não passa por aqui. O cálculo usa estas regras
-quando a parada ainda não tem o par de coordenadas.
+A geração e o cálculo usam estas regras quando a parada ainda não tem
+o par de coordenadas. Atividade genérica não entra na busca.
 """
 
 import unicodedata
@@ -23,6 +23,57 @@ class EscolhaAmbiguo:
 AMBIGUO = EscolhaAmbiguo()
 
 
+_GENERICAS = frozenset(
+    {
+        "almoco",
+        "jantar",
+        "cafe",
+        "lanche",
+        "brunch",
+        "pausa",
+        "descanso",
+        "caminhada",
+        "passeio",
+        "livre",
+    }
+)
+_INICIOS_GENERICOS = (
+    "almoco",
+    "jantar",
+    "lanche",
+    "brunch",
+    "pausa",
+    "descanso",
+    "caminhada",
+    "tempo livre",
+    "manha livre",
+    "tarde livre",
+    "noite livre",
+    "check-in",
+    "check-out",
+    "check in",
+    "check out",
+    "traslado",
+    "deslocamento",
+    "passeio pela",
+    "passeio pelo",
+    "passeio a pe",
+    "volta ao hotel",
+    "retorno ao hotel",
+    "cafe da manha",
+    "cafe da tarde",
+)
+
+
+def eh_atividade_generica(nome: str | None) -> bool:
+    """Refeição, pausa ou passeio sem estabelecimento. Não vira o primeiro resultado."""
+
+    normal = normalizar(nome)
+    if not normal or normal in _GENERICAS:
+        return True
+    return any(normal == inicio or normal.startswith(f"{inicio} ") for inicio in _INICIOS_GENERICOS)
+
+
 def normalizar(texto: str | None) -> str:
     if not texto:
         return ""
@@ -41,7 +92,11 @@ def compativel(esquerda: str | None, direita: str | None) -> bool:
     if primeira == segunda:
         return True
     menor, maior = sorted((primeira, segunda), key=len)
-    return len(menor) >= 4 and menor in maior
+    if len(menor) >= 4 and menor in maior:
+        return True
+    tokens_menores = menor.split()
+    tokens_maiores = set(maior.replace("-", " ").split())
+    return bool(tokens_menores) and all(len(token) >= 4 and token in tokens_maiores for token in tokens_menores)
 
 
 def menciona_cidade(texto: str | None, cidade: str) -> bool:

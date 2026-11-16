@@ -323,6 +323,7 @@ def _parada(ordem: int, lugar: uuid.UUID | None, inicio: time | None = None, fim
 class _Viagem:
     def __init__(self, meio: str | None = "carro") -> None:
         self.meio_de_locomocao = meio
+        self.evitar_pedagios = False
 
 
 class _Dia:

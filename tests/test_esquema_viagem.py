@@ -197,6 +197,7 @@ def test_saida_serializa_o_pedido_e_o_dono():
         "atracoes",
         "observacoes",
         "meio_de_locomocao",
+        "evitar_pedagios",
         "link_da_imagem_de_capa",
         "resumo_do_roteiro",
         "data_criacao",
@@ -236,6 +237,7 @@ def test_saida_serializa_o_pedido_e_o_dono():
         "atracoes": "museus",
         "observacoes": None,
         "meio_de_locomocao": None,
+        "evitar_pedagios": False,
         "link_da_imagem_de_capa": None,
         "resumo_do_roteiro": None,
         "data_criacao": "2026-11-03T19:00:00Z",
@@ -374,3 +376,13 @@ def test_meio_de_locomocao_aceita_os_codigos_e_recusa_outro():
     apagado = AtualizacaoDeViagem.model_validate({"meio_de_locomocao": None})
     assert apagado.foi_informado("meio_de_locomocao") is True
     assert apagado.meio_de_locomocao is None
+
+
+def test_atualizacao_recusa_evitar_pedagios_nulo_e_aceita_booleano():
+    with pytest.raises(ValidationError) as erro:
+        AtualizacaoDeViagem.model_validate({"evitar_pedagios": None})
+    assert _tipo(erro.value) == "bool_type"
+    assert AtualizacaoDeViagem.model_validate({"evitar_pedagios": False}).campos_informados() == {
+        "evitar_pedagios": False
+    }
+    assert AtualizacaoDeViagem().foi_informado("evitar_pedagios") is False

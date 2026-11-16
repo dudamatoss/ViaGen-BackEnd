@@ -7,10 +7,12 @@ from app.configuracao import Configuracao
 from app.erros import RecursoNaoEncontrado
 from app.esquemas.lugar import CadastroDeLugar
 from app.esquemas.pesquisa_lugar import FotoDeLugar, PedidoDePesquisa, ResultadoDePesquisa
+from app.localidades.catalogo_de_paises import CATALOGO_DE_PAISES
 from app.mapas.cliente import classificar_falha, obter_cliente
 from app.mapas.erros import RespostaDoGoogleMapsInesperada
 
 _URL_DA_BUSCA = "https://places.googleapis.com/v1/places:searchText"
+_NOMES_DE_PAIS = {sigla: nome for sigla, nome in CATALOGO_DE_PAISES}
 _MASCARA_DA_BUSCA = ",".join(
     (
         "places.id",
@@ -281,10 +283,11 @@ def _endereco(valor: object) -> tuple[str | None, str | None, str | None]:
     if isinstance(pais, dict):
         curta = _texto(pais.get("shortText"))
         if curta is not None and len(curta) == 2:
-            sigla = curta
+            sigla = curta.upper()
+    nome_google = _texto(pais.get("longText")) if isinstance(pais, dict) else None
     return (
         _texto(cidade.get("longText")) if isinstance(cidade, dict) else None,
-        _texto(pais.get("longText")) if isinstance(pais, dict) else None,
+        _NOMES_DE_PAIS.get(sigla, nome_google) if sigla else nome_google,
         sigla,
     )
 

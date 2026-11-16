@@ -105,6 +105,7 @@ O pedido feito no formulário de planejamento: de onde sai, quantos dias, quanta
 | `data_atualizacao` | `timestamptz` | — | sim | `now()` | momento da última alteração do pedido |
 | `orcamento_por_pessoa` | `numeric(12, 2)` | — | não | — | valor em reais por pessoa. Obrigatório só quando `faixa_de_orcamento` é `personalizado`. Nas outras faixas fica nulo. Não é o total da viagem. A coluna foi acrescentada no fim da tabela para não reordenar as linhas já gravadas |
 | `meio_de_locomocao` | `text` | — | não | — | preferência geral da viagem. `CHECK viagens_meio`: nulo ou um de `carro`, `a_pe`, `bicicleta`, `transporte_publico`, `aplicativo_ou_taxi`, `moto`, `indeciso`. Não é uma escolha por dia nem por destino. Viagem antiga fica nula. A coluna foi acrescentada no fim da tabela |
+| `evitar_pedagios` | `boolean` | — | sim | `false` | preferência da viagem para o cálculo de carro. Não troca `meio_de_locomocao`. Viagem antiga fica falsa. Só é enviada à Routes API quando o meio mapeado é `carro` |
 
 Índice `indice_viagens_do_usuario_por_data` em `(id_do_usuario, data_criacao DESC)` para a lista. Índice `indice_lugar_de_partida` em `id_lugar_partida`.
 

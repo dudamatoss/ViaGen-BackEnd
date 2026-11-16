@@ -41,6 +41,18 @@ Para desfazer esse acréscimo:
 psql -d viagen -f db/migracoes/2026-11-15-questionario-locomocao-e-pontos-reverter.sql
 ```
 
+A preferência de evitar pedágio entra por outro script do mesmo dia. Ela acrescenta `viagens.evitar_pedagios`, obrigatória e falsa por padrão. Não apaga viagem nem roteiro. Pode ser aplicada de novo.
+
+```bash
+psql -d viagen -f db/migracoes/2026-11-15-evitar-pedagios.sql
+```
+
+Para desfazer esse acréscimo:
+
+```bash
+psql -d viagen -f db/migracoes/2026-11-15-evitar-pedagios-reverter.sql
+```
+
 Para aplicar de novo em um banco vazio já criado:
 
 ```bash
