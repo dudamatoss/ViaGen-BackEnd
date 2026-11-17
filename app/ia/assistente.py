@@ -17,8 +17,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.configuracao import Configuracao
 from app.erros import RecursoNaoEncontrado
-from app.esquemas.assistente import TurnoDoAssistenteSaida
-from app.esquemas.chamada_ia import ChamadaIASaida
+from app.esquemas.assistente import LIMITE_DO_TEXTO, TurnoDoAssistenteSaida
+from app.esquemas.chamada_ia import ChamadaIAResumo
 from app.esquemas.conversa import ConversaSaida
 from app.esquemas.geracao import GeracaoSaida
 from app.esquemas.mensagem import MensagemSaida
@@ -39,6 +39,7 @@ from app.ia.alteracao import (
 from app.ia.cliente import UsoDaAlteracao, UsoDoAssistente, solicitar_alteracao, solicitar_assistente
 from app.ia.consulta import aplicar_consulta
 from app.ia.contexto import ContextoServico
+from app.ia.validacao import viagem_fora_dos_limites
 from app.ia.erros import (
     ChaveDaOpenAIAusente,
     CredenciaisDaOpenAIInvalidas,
@@ -273,6 +274,19 @@ class AssistenteServico:
                 id_da_viagem,
                 mensagem,
             )
+            if viagem_fora_dos_limites(contexto):
+                # Viagem antiga fora dos limites atuais: nada vai à OpenAI (AUD-10).
+                return await self._encerrar(
+                    id_da_viagem,
+                    conversa,
+                    geracao,
+                    fala_do_usuario,
+                    "bloqueada",
+                    "viagem_fora_dos_limites",
+                    "recusada",
+                    None,
+                    "viagem_fora_dos_limites",
+                )
             try:
                 pedido = montar_assistente(contexto, mensagem, historico)
                 try:
@@ -426,7 +440,7 @@ class AssistenteServico:
             mensagens = MensagemRepository(sessao)
             anteriores = await mensagens.listar_recentes(
                 conversa.id,
-                limite=JANELA_DE_MENSAGENS,
+                limite=self._configuracao.viagen_limite_historico_mensagens,
             )
             ordem = 1 + await mensagens.maior_ordem(conversa.id)
             fala = Mensagem(
@@ -452,10 +466,13 @@ class AssistenteServico:
             conversa.data_atualizacao = agora
             await conversas.atualizar(conversa)
             await sessao.commit()
-            historico = [
-                Fala(quem_escreveu=item.quem_escreveu, texto=item.texto_da_mensagem)
-                for item in anteriores
-            ]
+            historico = _historico_dentro_do_orcamento(
+                [
+                    Fala(quem_escreveu=item.quem_escreveu, texto=item.texto_da_mensagem)
+                    for item in anteriores
+                ],
+                self._configuracao.viagen_limite_historico_caracteres,
+            )
             return conversa, historico, geracao, fala
 
     async def _leitura_da_confirmacao_digitada(
@@ -721,6 +738,31 @@ class AssistenteServico:
             return _turno(conversa, fala_do_usuario, None, gravada, chamada, [], [], [])
 
 
+def _historico_dentro_do_orcamento(falas: list[Fala], limite_de_caracteres: int) -> list[Fala]:
+    """Corta o histórico enviado à IA (AUD-09).
+
+    Cada fala passa por no máximo `LIMITE_DO_TEXTO` caracteres (mensagens antigas
+    podem ser maiores) e o conjunto, no máximo `limite_de_caracteres`. Sai primeiro
+    o que é mais antigo; a mais recente é a última a ser cortada.
+    """
+
+    restante = limite_de_caracteres
+    mantidas: list[Fala] = []
+    for fala in reversed(falas):
+        texto = fala.texto[:LIMITE_DO_TEXTO]
+        if len(texto) > restante:
+            if not mantidas:
+                texto = texto[:restante]
+            else:
+                break
+        if not texto:
+            break
+        mantidas.append(Fala(quem_escreveu=fala.quem_escreveu, texto=texto))
+        restante -= len(texto)
+    mantidas.reverse()
+    return mantidas
+
+
 async def _trava_da_viagem(id_da_viagem: uuid.UUID) -> asyncio.Lock:
     async with _cadastro_de_travas:
         trava = _travas.get(id_da_viagem)
@@ -812,24 +854,7 @@ def _turno(
         ),
         chamada=None
         if chamada is None
-        else ChamadaIASaida(
-            id=chamada.id,
-            id_geracao=chamada.id_geracao,
-            ordem_da_chamada=chamada.ordem_da_chamada,
-            fornecedor=chamada.fornecedor,
-            modelo=chamada.modelo,
-            esforco=chamada.esforco,
-            modo_de_raciocinio=chamada.modo_de_raciocinio,
-            motivo=chamada.motivo,
-            resultado=chamada.resultado,
-            texto_enviado_para_ia=chamada.texto_enviado_para_ia,
-            texto_reusado=chamada.texto_reusado,
-            texto_resposta=chamada.texto_resposta,
-            custo_dolar=chamada.custo_dolar,
-            codigo_erro=chamada.codigo_erro,
-            data_inicio=chamada.data_inicio,
-            data_fim=chamada.data_fim,
-        ),
+        else ChamadaIAResumo(id=chamada.id, resultado=chamada.resultado, codigo_erro=chamada.codigo_erro),
         sugestoes=sugestoes,
         informacoes_ausentes=ausencias,
         avisos=avisos,

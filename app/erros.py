@@ -5,7 +5,7 @@ from typing import Any
 
 import psycopg
 from fastapi import FastAPI, Request
-from sqlalchemy.exc import IntegrityError, OperationalError
+from sqlalchemy.exc import DataError, IntegrityError, OperationalError
 from fastapi.exceptions import HTTPException as HTTPExceptionDaApi
 from starlette.exceptions import HTTPException
 from fastapi.exceptions import RequestValidationError
@@ -13,11 +13,13 @@ from fastapi.responses import JSONResponse
 
 from app.banco import ConexaoIndisponivel
 from app.ia.erros import ErroDaOpenAI
+from app.seguranca import registrar_evento
 from app.mapas.erros import (
     ChaveDoGoogleMapsAusente,
     CredenciaisDoGoogleMapsRecusadas,
     ErroDoGoogleMaps,
     GoogleMapsIndisponivel,
+    CotaDoGoogleExcedida,
     LimiteDoGoogleMapsExcedido,
     PrazoDoGoogleMapsEsgotado,
     RespostaDoGoogleMapsInesperada,
@@ -31,6 +33,9 @@ MENSAGEM_CONFLITO = "Os dados conflitam com uma regra já gravada."
 MENSAGEM_DEPENDENCIA = "Um serviço necessário está indisponível."
 MENSAGEM_NAO_AUTENTICADO = "Autenticação necessária."
 MENSAGEM_CREDENCIAIS_INVALIDAS = "Credenciais inválidas."
+MENSAGEM_LIMITE_EXCEDIDO = "Limite de uso excedido. Tente novamente mais tarde."
+MENSAGEM_CORPO_GRANDE = "O corpo da requisição é grande demais."
+MENSAGEM_LIMITE_DE_NEGOCIO = "O pedido passa de um limite permitido."
 
 _registro = logging.getLogger("viagen.erros")
 
@@ -75,6 +80,10 @@ _MENSAGENS_DE_TIPO = {
     "decimal_max_digits": "valor fora do limite",
     "decimal_whole_digits": "valor fora do limite",
     "value_error": "valor inválido",
+    "caractere_nulo": "caractere inválido",
+    "senha_fraca": "senha muito comum ou previsível",
+    "data_fora_da_faixa": "data fora da faixa permitida",
+    "url_invalida": "endereço inválido",
 }
 
 
@@ -103,6 +112,21 @@ class Conflito(Exception):
     """A operação esbarra numa regra já gravada. A mensagem não leva o valor recebido."""
 
     def __init__(self, mensagem: str = MENSAGEM_CONFLITO) -> None:
+        super().__init__(mensagem)
+
+
+class LimiteExcedido(Exception):
+    """Limite de uso ou de tentativas (429). `espera` vira o `Retry-After`, em segundos."""
+
+    def __init__(self, mensagem: str = MENSAGEM_LIMITE_EXCEDIDO, espera: int | None = None) -> None:
+        super().__init__(mensagem)
+        self.espera = espera
+
+
+class LimiteDeNegocio(Exception):
+    """O pedido passa de um limite de negócio (422), como o teto de destinos de uma viagem."""
+
+    def __init__(self, mensagem: str = MENSAGEM_LIMITE_DE_NEGOCIO) -> None:
         super().__init__(mensagem)
 
 
@@ -209,14 +233,36 @@ async def tratar_execucao_recusada(_pedido: Request, erro: Exception) -> JSONRes
     return resposta_erro(409, "execucao_recusada", str(erro), motivo=getattr(erro, "motivo", None))
 
 
-async def tratar_nao_autenticado(_pedido: Request, _erro: Exception) -> JSONResponse:
+async def tratar_nao_autenticado(pedido: Request, _erro: Exception) -> JSONResponse:
+    rota = pedido.scope.get("route")
+    registrar_evento("nao_autenticado", rota=getattr(rota, "path", "desconhecida"))
     resposta = resposta_erro(401, "nao_autenticado", MENSAGEM_NAO_AUTENTICADO)
     resposta.headers["WWW-Authenticate"] = "Bearer"
     return resposta
 
 
 async def tratar_credenciais_invalidas(_pedido: Request, _erro: Exception) -> JSONResponse:
+    registrar_evento("login_recusado")
     return resposta_erro(401, "credenciais_invalidas", MENSAGEM_CREDENCIAIS_INVALIDAS)
+
+
+async def tratar_limite_excedido(_pedido: Request, erro: Exception) -> JSONResponse:
+    resposta = resposta_erro(429, "limite_excedido", str(erro) or MENSAGEM_LIMITE_EXCEDIDO)
+    espera = getattr(erro, "espera", None)
+    if espera:
+        resposta.headers["Retry-After"] = str(int(espera))
+    return resposta
+
+
+async def tratar_limite_de_negocio(_pedido: Request, erro: Exception) -> JSONResponse:
+    return resposta_erro(422, "limite_de_negocio", str(erro) or MENSAGEM_LIMITE_DE_NEGOCIO)
+
+
+async def tratar_dado_invalido_do_banco(_pedido: Request, erro: Exception) -> JSONResponse:
+    """NUL em texto ou número fora de `integer`: o banco recusa, a API responde 422 (AUD-15)."""
+
+    _registro.warning("dado recusado pelo banco: %s", type(erro).__name__)
+    return resposta_erro(422, "dados_invalidos", MENSAGEM_DADOS_INVALIDOS)
 
 
 async def tratar_integridade(_pedido: Request, erro: Exception) -> JSONResponse:
@@ -226,6 +272,8 @@ async def tratar_integridade(_pedido: Request, erro: Exception) -> JSONResponse:
 
 async def tratar_mapas(_pedido: Request, erro: Exception) -> JSONResponse:
     _registro.warning("integracao mapas: %s", type(erro).__name__)
+    if isinstance(erro, CotaDoGoogleExcedida):
+        return await tratar_limite_excedido(_pedido, LimiteExcedido(str(erro), erro.espera))
     status, codigo = {
         ChaveDoGoogleMapsAusente: (503, "mapas_nao_configurado"),
         CredenciaisDoGoogleMapsRecusadas: (503, "mapas_recusado"),
@@ -258,6 +306,10 @@ def registrar_tratadores(aplicacao: FastAPI) -> None:
     aplicacao.add_exception_handler(CoordenadasAusentes, tratar_coordenadas_ausentes)
     aplicacao.add_exception_handler(CalculoDeRotaRecusado, tratar_calculo_recusado)
     aplicacao.add_exception_handler(Conflito, tratar_conflito)
+    aplicacao.add_exception_handler(LimiteExcedido, tratar_limite_excedido)
+    aplicacao.add_exception_handler(LimiteDeNegocio, tratar_limite_de_negocio)
+    aplicacao.add_exception_handler(DataError, tratar_dado_invalido_do_banco)
+    aplicacao.add_exception_handler(psycopg.errors.DataError, tratar_dado_invalido_do_banco)
     aplicacao.add_exception_handler(ExecucaoRecusada, tratar_execucao_recusada)
     aplicacao.add_exception_handler(NaoAutenticado, tratar_nao_autenticado)
     aplicacao.add_exception_handler(CredenciaisInvalidas, tratar_credenciais_invalidas)

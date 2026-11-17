@@ -44,7 +44,7 @@ def test_cadastro_aceita_pontas_diferentes_e_servico_padrao():
     assert completo.servico == "rotas_do_google"
     assert completo.data_calculo == _INSTANTE
 
-    texto = "a" * 10000
+    texto = "a" * 40
     assert CadastroDeTrajeto(
         id_saida=_SAIDA,
         id_chegada=_CHEGADA,

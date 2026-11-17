@@ -31,7 +31,7 @@ def test_cadastro_aceita_nome_com_lugar_e_sem_lugar():
     assert sem_lugar.nome_destino == "Paris, Londres"
     assert sem_lugar.id_lugar is None
 
-    texto = "a" * 10000
+    texto = "a" * 120
     assert CadastroDeDestino(nome_destino=texto).nome_destino == texto
 
 

@@ -79,7 +79,7 @@ def test_rejeita_email_em_formato_invalido_sem_repetir_o_valor():
         AtualizacaoDeUsuario.model_validate({"email": "pessoa@exemplo"})
 
 
-def test_nome_vazio_fica_abaixo_do_minimo_e_text_nao_tem_teto():
+def test_nome_vazio_fica_abaixo_do_minimo_e_tem_teto_de_120():
     with pytest.raises(ValidationError) as erro:
         CadastroDeUsuario.model_validate(_cadastro(nome_completo="   "))
     assert _tipo(erro.value) == "string_too_short"
@@ -91,7 +91,7 @@ def test_nome_vazio_fica_abaixo_do_minimo_e_text_nao_tem_teto():
         CadastroDeUsuario.model_validate(_cadastro(senha="1234567"))
     assert _tipo(curta.value) == "string_too_short"
 
-    nome_longo = "a" * 10000
+    nome_longo = "a" * 120
     pedido = CadastroDeUsuario.model_validate(_cadastro(nome_completo=nome_longo))
     assert pedido.nome_completo == nome_longo
 

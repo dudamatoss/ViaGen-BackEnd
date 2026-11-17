@@ -1,5 +1,7 @@
 """Configuração lida do ambiente. Não há credencial neste arquivo."""
 
+import ipaddress
+from functools import lru_cache
 from urllib.parse import urlsplit
 
 from pydantic import Field, ValidationError, field_validator, model_validator
@@ -17,8 +19,16 @@ PRAZO_MINIMO_MAPAS = 1.0
 PRAZO_MAXIMO_MAPAS = 60.0
 
 
-class Configuracao(BaseSettings):
-    """Parâmetros da conexão, do token e da OpenAI. Cada ambiente define os seus."""
+class Limites(BaseSettings):
+    """Limites de negócio, de tamanho e de uso (Lote D). Todos têm padrão seguro.
+
+    Cada campo se sobrescreve pela variável de ambiente de mesmo nome em
+    maiúsculas (ex.: `VIAGEN_LIMITE_DIAS_MAXIMO`). Os contratos em
+    `app/esquemas/` leem estes valores uma vez, quando o módulo é importado:
+    mudar a variável exige reiniciar o processo. `Configuracao` herda esta
+    classe, então a aplicação os enxerga em `configuracao.viagen_limite_*`.
+    O contador de uso fica na memória de cada processo (ver `docs/limites.md`).
+    """
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -26,6 +36,69 @@ class Configuracao(BaseSettings):
         extra="ignore",
         hide_input_in_errors=True,
     )
+
+    # Negócio (AUD-10)
+    viagen_limite_dias_maximo: int = Field(default=30, ge=1, le=366)
+    viagen_limite_viajantes_maximo: int = Field(default=50, ge=1, le=10000)
+    viagen_limite_destinos_por_viagem: int = Field(default=10, ge=1, le=100)
+    viagen_limite_pontos_por_destino: int = Field(default=20, ge=1, le=200)
+    viagen_limite_data_anos_a_frente: int = Field(default=2, ge=1, le=10)
+    # Tamanho (AUD-09)
+    viagen_limite_corpo_bytes: int = Field(default=65536, ge=1024, le=10_485_760)
+    viagen_limite_historico_mensagens: int = Field(default=20, ge=1, le=200)
+    viagen_limite_historico_caracteres: int = Field(default=12000, ge=500, le=200000)
+    # Login (AUD-02): atraso progressivo, sem bloqueio permanente
+    viagen_limite_login_falhas: int = Field(default=5, ge=1, le=100)
+    viagen_limite_login_janela_minutos: int = Field(default=15, ge=1, le=1440)
+    viagen_limite_login_atraso_inicial_segundos: int = Field(default=30, ge=1, le=3600)
+    viagen_limite_login_atraso_maximo_segundos: int = Field(default=900, ge=1, le=86400)
+    # Teto por e-mail, qualquer que seja o IP: contém ataque distribuído (R1 do Lote D)
+    viagen_limite_login_falhas_por_email: int = Field(default=20, ge=1, le=10000)
+    # Proxies (o BFF) de quem a API aceita o IP do cliente enviado em `X-Viagen-IP-Cliente`.
+    # Lista de IPs ou redes (CIDR) separados por vírgula. Fora dela, o cabeçalho é ignorado.
+    viagen_proxies_confiaveis: str = "127.0.0.1,::1"
+    # Cadastro
+    viagen_limite_cadastro_por_ip_hora: int = Field(default=20, ge=1, le=100000)
+    viagen_limite_cadastro_por_email_hora: int = Field(default=5, ge=1, le=1000)
+    viagen_limite_cadastro_global_hora: int = Field(default=120, ge=1, le=100000)
+    # Cotas por usuário e por dia (24 h)
+    viagen_limite_assistente_turnos_dia: int = Field(default=30, ge=1, le=100000)
+    viagen_limite_geracoes_dia: int = Field(default=5, ge=1, le=100000)
+    viagen_limite_geracoes_simultaneas: int = Field(default=1, ge=1, le=100)
+    viagen_limite_google_chamadas_dia: int = Field(default=100, ge=1, le=100000)
+
+
+    @field_validator("viagen_proxies_confiaveis")
+    @classmethod
+    def proxies_validos(cls, valor: str) -> str:
+        redes_confiaveis(valor)
+        return valor
+
+
+def redes_confiaveis(valor: str) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
+    """Converte `VIAGEN_PROXIES_CONFIAVEIS` em redes. Item inválido impede a subida. Vazio = nenhum proxy."""
+
+    redes = []
+    for parte in valor.split(","):
+        texto = parte.strip()
+        if not texto:
+            continue
+        try:
+            redes.append(ipaddress.ip_network(texto, strict=False))
+        except ValueError:
+            raise ValueError("proxy confiável inválido") from None
+    return tuple(redes)
+
+
+@lru_cache
+def limites() -> Limites:
+    """Limites lidos do ambiente e do `.env`, uma vez por processo."""
+
+    return Limites()
+
+
+class Configuracao(Limites):
+    """Parâmetros da conexão, do token e da OpenAI. Cada ambiente define os seus."""
 
     # Padrão seguro (AUD-19): sem a variável, o ambiente não é local, a documentação
     # interativa fica desligada e o segredo JWT é obrigatório. `local` precisa ser explícito.

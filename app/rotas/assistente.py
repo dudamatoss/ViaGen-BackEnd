@@ -11,6 +11,8 @@ do banco.
 
 from fastapi import APIRouter, Depends, Request
 
+from app.rotas.cotas import cota_da_geracao
+from app.rotas.cotas import cota_do_assistente
 from app.autenticacao import obter_usuario_atual
 from app.erros import MENSAGEM_CONFLITO, MENSAGEM_NAO_AUTENTICADO, MENSAGEM_NAO_ENCONTRADO
 from app.esquemas.assistente import PedidoDoAssistente, TurnoDoAssistenteSaida
@@ -197,6 +199,7 @@ async def consultar_mensagem(
 
 @roteador.post(
     "/viagens/{id_da_viagem}/assistente",
+    dependencies=[Depends(cota_do_assistente)],
     status_code=201,
     response_model=TurnoDoAssistenteSaida,
     summary="Enviar mensagem ao assistente da própria viagem",
@@ -222,6 +225,7 @@ async def conversar_com_assistente(
 
 @roteador.post(
     "/viagens/{id_da_viagem}/geracoes/roteiro",
+    dependencies=[Depends(cota_da_geracao)],
     status_code=201,
     response_model=GeracaoDeRoteiroSaida,
     summary="Gerar rascunho de roteiro da própria viagem",

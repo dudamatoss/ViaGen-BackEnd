@@ -64,24 +64,29 @@ class CadastroDeChamadaIA(EsquemaCadastro):
     """Chamada nova. A geração vem do serviço. Contagens e custo já vêm calculados."""
 
     ordem_da_chamada: InteiroPositivo = Field(
+        le=1000,
         description="Posição na geração. O CHECK exige maior que zero. 1 é a primeira.",
         examples=[1],
     )
     fornecedor: str = Field(
+        max_length=64,
         min_length=1,
         description="Nome do serviço. Não fica em branco.",
         examples=["openai"],
     )
     modelo: str = Field(
+        max_length=128,
         min_length=1,
         description="Identificador oficial do modelo. Não fica em branco.",
         examples=["gpt-6-luna"],
     )
     esforco: TextoOpcional = Field(
+        max_length=32,
         default=None,
         description="Quanto foi pedido para a IA pensar. Vazio fica nulo.",
     )
     modo_de_raciocinio: TextoOpcional = Field(
+        max_length=32,
         default=None,
         description="Modo enviado, se houver. Vazio fica nulo.",
     )
@@ -94,18 +99,21 @@ class CadastroDeChamadaIA(EsquemaCadastro):
         examples=["concluida"],
     )
     texto_enviado_para_ia: int | None = Field(
+        le=2000000000,
         default=None,
         ge=0,
         description="Contagem de pedaços enviados. Não é o texto. Nulo quando ainda não medido.",
         examples=[12],
     )
     texto_reusado: int | None = Field(
+        le=2000000000,
         default=None,
         ge=0,
         description="Contagem de pedaços reaproveitados. Não é o texto. Nulo quando ainda não medido.",
         examples=[0],
     )
     texto_resposta: int | None = Field(
+        le=2000000000,
         default=None,
         ge=0,
         description="Contagem de pedaços da resposta. Não é o texto. Nulo quando ainda não medido.",
@@ -113,6 +121,7 @@ class CadastroDeChamadaIA(EsquemaCadastro):
     )
     custo_dolar: CustoDolar | None = None
     codigo_erro: str | None = Field(
+        max_length=64,
         default=None,
         description="Nome curto do erro, até 64 caracteres em minúsculas, dígitos e _.",
         examples=["tempo_esgotado"],
@@ -153,18 +162,21 @@ class AtualizacaoDeChamadaIA(EsquemaAtualizacao):
         examples=["falhou"],
     )
     texto_enviado_para_ia: int | None = Field(
+        le=2000000000,
         default=None,
         ge=0,
         description="Contagem enviada. Ausente conserva; nulo apaga.",
         examples=[12],
     )
     texto_reusado: int | None = Field(
+        le=2000000000,
         default=None,
         ge=0,
         description="Contagem reaproveitada. Ausente conserva; nulo apaga.",
         examples=[0],
     )
     texto_resposta: int | None = Field(
+        le=2000000000,
         default=None,
         ge=0,
         description="Contagem da resposta. Ausente conserva; nulo apaga.",
@@ -175,6 +187,7 @@ class AtualizacaoDeChamadaIA(EsquemaAtualizacao):
         description="Custo em dólar. Ausente conserva; nulo apaga.",
     )
     codigo_erro: str | None = Field(
+        max_length=64,
         default=None,
         description="Nome curto do erro. Ausente conserva; nulo apaga.",
         examples=["tempo_esgotado"],
@@ -219,3 +232,15 @@ class ChamadaIASaida(EsquemaSaida):
     codigo_erro: str | None
     data_inicio: Instante
     data_fim: Instante | None
+
+
+class ChamadaIAResumo(EsquemaSaida):
+    """O pouco que a resposta de um turno ou de uma geração mostra sobre a chamada (AUD-39).
+
+    Sem fornecedor, modelo, esforço, modo de raciocínio, contagens de texto, custo
+    nem horários. O detalhe completo continua em `GET .../chamadas-ia`, só do dono.
+    """
+
+    id: Identificador
+    resultado: str = Field(description="concluida, falhou ou recusada.")
+    codigo_erro: str | None = Field(description="Nome curto do erro, quando houve.")

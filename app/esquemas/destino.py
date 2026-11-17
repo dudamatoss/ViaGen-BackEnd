@@ -14,6 +14,7 @@ from pydantic import Field, field_validator, model_validator
 from pydantic_core import PydanticCustomError
 
 from app.esquemas.base import EsquemaAtualizacao, EsquemaCadastro, EsquemaSaida
+from app.configuracao import limites
 from app.esquemas.tipos import Identificador, TextoOpcional
 from app.localidades.paises import sigla_conhecida
 
@@ -60,6 +61,8 @@ def _dias_positivos(valor: int | None) -> int | None:
         return None
     if valor < 1:
         raise PydanticCustomError("greater_than", "valor inválido")
+    if valor > limites().viagen_limite_dias_maximo:
+        raise PydanticCustomError("less_than_equal", "valor fora do limite")
     return valor
 
 
@@ -85,6 +88,7 @@ class PontoDoDestino(EsquemaCadastro):
     """Seleção de um ponto turístico. O Place ID não cadastra `lugares`."""
 
     nome: str = Field(
+        max_length=200,
         min_length=1,
         description="Nome mostrado na sugestão.",
         examples=["Coliseu"],
@@ -96,15 +100,17 @@ class PontoDoDestino(EsquemaCadastro):
         examples=["ChIJcoliseu"],
     )
     texto: TextoOpcional = Field(
+        max_length=500,
         default=None,
         description="Descrição completa, quando a sugestão a trouxe.",
     )
     local: TextoOpcional = Field(
+        max_length=300,
         default=None,
         description="Linha de localização, sem o nome do ponto.",
     )
-    cidade: TextoOpcional = Field(default=None, description="Cidade, quando a sugestão a trouxe.")
-    pais: TextoOpcional = Field(default=None, description="País, quando a sugestão o trouxe.")
+    cidade: TextoOpcional = Field(max_length=120, default=None, description="Cidade, quando a sugestão a trouxe.")
+    pais: TextoOpcional = Field(max_length=120, default=None, description="País, quando a sugestão o trouxe.")
 
     @field_validator("id_google")
     @classmethod
@@ -130,6 +136,7 @@ class CadastroDeDestino(EsquemaCadastro):
     """Um nome informado para a viagem. O texto não é dividido em outros destinos."""
 
     nome_destino: str = Field(
+        max_length=120,
         min_length=1,
         description=(
             "Nome usado pelos fluxos já publicados. No formulário, é o nome "
@@ -142,6 +149,7 @@ class CadastroDeDestino(EsquemaCadastro):
         description="Lugar já cadastrado. A existência fica no serviço. Não aceita Place ID.",
     )
     pais: TextoOpcional = Field(
+        max_length=120,
         default=None,
         description="Nome do país selecionado. Vazio fica nulo.",
         examples=["Itália"],
@@ -152,11 +160,13 @@ class CadastroDeDestino(EsquemaCadastro):
         examples=["IT"],
     )
     cidade: TextoOpcional = Field(
+        max_length=120,
         default=None,
         description="Nome da cidade selecionada. Vazio fica nulo. Não substitui o nome do destino.",
         examples=["Roma"],
     )
     id_google_cidade: TextoOpcional = Field(
+        max_length=300,
         default=None,
         description="Place ID da cidade. Identificador externo, não é UUID de lugares.",
         examples=["ChIJpermanencia"],
@@ -185,6 +195,7 @@ class CadastroDeDestino(EsquemaCadastro):
         return _dias(valor)
 
     pontos: list[PontoDoDestino] = Field(
+        max_length=limites().viagen_limite_pontos_por_destino,
         default_factory=list,
         description=(
             "Pontos turísticos escolhidos para este destino, na ordem da seleção. "
@@ -207,6 +218,7 @@ class AtualizacaoDeDestino(EsquemaAtualizacao):
     """Campos editáveis. A viagem e a posição ficam de fora."""
 
     nome_destino: str | None = Field(
+        max_length=120,
         default=None,
         min_length=1,
         description="Nome do destino. Nulo não substitui o gravado.",
@@ -217,6 +229,7 @@ class AtualizacaoDeDestino(EsquemaAtualizacao):
         description="Lugar do destino. Ausente conserva; nulo apaga. Não aceita Place ID.",
     )
     pais: TextoOpcional = Field(
+        max_length=120,
         default=None,
         description="País. Ausente conserva; vazio ou nulo apaga.",
         examples=["Itália"],
@@ -227,11 +240,13 @@ class AtualizacaoDeDestino(EsquemaAtualizacao):
         examples=["IT"],
     )
     cidade: TextoOpcional = Field(
+        max_length=120,
         default=None,
         description="Cidade. Ausente conserva; vazio ou nulo apaga.",
         examples=["Roma"],
     )
     id_google_cidade: TextoOpcional = Field(
+        max_length=300,
         default=None,
         description="Place ID da cidade. Ausente conserva; vazio ou nulo apaga.",
         examples=["ChIJpermanencia"],
@@ -242,6 +257,7 @@ class AtualizacaoDeDestino(EsquemaAtualizacao):
         examples=[5],
     )
     pontos: list[PontoDoDestino] | None = Field(
+        max_length=limites().viagen_limite_pontos_por_destino,
         default=None,
         description=(
             "Substitui as seleções deste destino. Ausente conserva. "

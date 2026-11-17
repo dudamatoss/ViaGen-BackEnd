@@ -6,6 +6,8 @@ import logging
 
 import httpx
 
+from app.mapas.uso import cobrar_chamada_ao_google
+
 from app.configuracao import Configuracao
 from app.mapas.erros import (
     ChaveDoGoogleMapsAusente,
@@ -20,6 +22,12 @@ from app.mapas.erros import (
 _registro = logging.getLogger("viagen.mapas")
 _cliente: httpx.AsyncClient | None = None
 _marca: tuple[str, float] | None = None
+
+
+async def _contar_chamada(_requisicao: httpx.Request) -> None:
+    """Gancho de cada requisição ao Google: gasta a cota do usuário atual (R2 do Lote D)."""
+
+    cobrar_chamada_ao_google()
 
 
 def _resumo(chave: str) -> str:
@@ -40,6 +48,7 @@ def obter_cliente(configuracao: Configuracao) -> httpx.AsyncClient:
     _cliente = httpx.AsyncClient(
         timeout=httpx.Timeout(configuracao.google_maps_timeout),
         headers={"X-Goog-Api-Key": chave},
+        event_hooks={"request": [_contar_chamada]},
     )
     _marca = marca
     if anterior is not None:
@@ -59,8 +68,15 @@ async def encerrar_cliente() -> None:
 
 
 def classificar_falha(erro: BaseException) -> ErroDoGoogleMaps:
-    """Traduz uma falha de transporte. O retorno não repete a chave nem o corpo."""
+    """Traduz uma falha de transporte. O retorno não repete a chave nem o corpo.
 
+    Um `ErroDoGoogleMaps` que já nasceu aqui dentro (como `CotaDoGoogleExcedida`, levantada pelo
+    gancho de contagem) volta como está: reclassificá-lo o transformaria em "Google
+    indisponível" e esconderia o 429 `limite_excedido` (B1 da rodada 3).
+    """
+
+    if isinstance(erro, ErroDoGoogleMaps):
+        return erro
     if isinstance(erro, httpx.TimeoutException):
         falha: ErroDoGoogleMaps = PrazoDoGoogleMapsEsgotado()
     elif isinstance(erro, httpx.HTTPStatusError):

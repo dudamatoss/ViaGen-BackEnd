@@ -83,8 +83,11 @@ def test_cadastro_aceita_codigos_e_vinculos_opcionais():
     assert sem_vinculo.id_chamada is None
     assert "id_chamada" not in sem_vinculo.model_fields_set
 
-    frase = "a" * 10000
+    frase = "a" * 1000
     assert CadastroDeAvisoRoteiro(**{**_minimo(), "mensagem": frase}).mensagem == frase
+    with pytest.raises(ValidationError) as longa:
+        CadastroDeAvisoRoteiro(**{**_minimo(), "mensagem": frase + "a"})
+    assert _tipo(longa.value) == "string_too_long"
     assert CadastroDeAvisoRoteiro(**{**_minimo(), "problema": "a" * 64}).problema == "a" * 64
 
 

@@ -1,5 +1,5 @@
 import uuid
-from datetime import date, datetime, timezone
+from datetime import date, timedelta, datetime, timezone
 from decimal import Decimal
 
 import pytest
@@ -7,6 +7,8 @@ from pydantic import ValidationError
 
 from app.esquemas.viagem import AtualizacaoDeViagem, CadastroDeViagem, ViagemSaida
 
+
+_INICIO = date.today() + timedelta(days=30)  # a criação exige de hoje até hoje + 2 anos
 _DONO = uuid.UUID("6b9c1c2e-8f4a-4d1e-9a3b-1c2d3e4f5a6b")
 _VIAGEM = uuid.UUID("7c0d2d3f-9a5b-4e2f-8b4c-2d3e4f5a6b7c")
 _LUGAR = uuid.UUID("8d1e3e40-0b6c-4f30-9c5d-3e4f5a6b7c8d")
@@ -18,7 +20,7 @@ def _pedido(**alteracoes: object) -> dict[str, object]:
         "local_de_partida": "São Paulo",
         "quantidade_de_dias": 4,
         "quantidade_de_viajantes": 2,
-        "data_de_inicio": "2026-12-01",
+        "data_de_inicio": _INICIO.isoformat(),
         "faixa_de_orcamento": "até 3.000",
     }
     dados.update(alteracoes)
@@ -45,7 +47,7 @@ def test_cadastro_aceita_pedido_valido_e_opcionais():
     assert pedido.id_lugar_partida == _LUGAR
     assert pedido.quantidade_de_dias == 4
     assert pedido.quantidade_de_viajantes == 2
-    assert pedido.data_de_inicio == date(2026, 12, 1)
+    assert pedido.data_de_inicio == _INICIO
     assert pedido.faixa_de_orcamento == "ate_3000"
     assert pedido.orcamento_por_pessoa is None
     assert pedido.moeda == "BRL"
@@ -58,7 +60,7 @@ def test_cadastro_aceita_pedido_valido_e_opcionais():
         local_de_partida="Rio",
         quantidade_de_dias=1,
         quantidade_de_viajantes=1,
-        data_de_inicio=date(2026, 12, 1),
+        data_de_inicio=_INICIO,
         faixa_de_orcamento="acima de 12.000",
     )
     assert rotulo.faixa_de_orcamento == "acima_12000"
@@ -103,10 +105,10 @@ def test_rejeita_faixa_moeda_limites_e_tipos():
     assert _tipo(partida.value) == "string_too_short"
 
     with pytest.raises(ValidationError) as dia:
-        CadastroDeViagem.model_validate(_pedido(data_de_inicio="2026-12-01T10:00:00Z"))
+        CadastroDeViagem.model_validate(_pedido(data_de_inicio=_INICIO.isoformat() + "T10:00:00Z"))
     assert _tipo(dia.value) == "date_from_datetime_inexact"
 
-    texto = "a" * 10000
+    texto = "a" * 2000
     assert CadastroDeViagem.model_validate(_pedido(atracoes=texto)).atracoes == texto
 
 
@@ -211,7 +213,7 @@ def test_saida_serializa_o_pedido_e_o_dono():
         id_lugar_partida=None,
         quantidade_de_dias=4,
         quantidade_de_viajantes=2,
-        data_de_inicio=date(2026, 12, 1),
+        data_de_inicio=_INICIO,
         faixa_de_orcamento="ate_3000",
         orcamento_por_pessoa=None,
         moeda="BRL",
@@ -230,7 +232,7 @@ def test_saida_serializa_o_pedido_e_o_dono():
         "id_lugar_partida": None,
         "quantidade_de_dias": 4,
         "quantidade_de_viajantes": 2,
-        "data_de_inicio": "2026-12-01",
+        "data_de_inicio": _INICIO.isoformat(),
         "faixa_de_orcamento": "ate_3000",
         "orcamento_por_pessoa": None,
         "moeda": "BRL",
@@ -281,7 +283,7 @@ def test_personalizado_grava_o_valor_por_pessoa_com_duas_casas():
         id_lugar_partida=None,
         quantidade_de_dias=4,
         quantidade_de_viajantes=2,
-        data_de_inicio=date(2026, 12, 1),
+        data_de_inicio=_INICIO,
         faixa_de_orcamento=pedido.faixa_de_orcamento,
         orcamento_por_pessoa=pedido.orcamento_por_pessoa,
         moeda=pedido.moeda,

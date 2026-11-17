@@ -7,6 +7,7 @@ são apagadas ao fim de cada teste.
 
 import os
 import uuid
+from datetime import date, timedelta
 
 import psycopg
 import pytest
@@ -27,6 +28,7 @@ from app.rotas.assistente import obter_assistente
 
 BANCO = "viagen_auditoria"
 PREFIXO = "fluxo119-"
+_INICIO = date.today() + timedelta(days=30)  # a criação exige de hoje até hoje + 2 anos
 _SEGREDO = "e" * 32
 _CHAVE_MAPAS = "chave-de-teste-que-nao-sai"
 _CHAVE_OPENAI = "sk-teste-que-nao-sai"
@@ -217,7 +219,7 @@ def test_cadastro_login_e_rotas_privadas(cliente: TestClient):
             "local_de_partida": "São Paulo",
             "quantidade_de_dias": 0,
             "quantidade_de_viajantes": 1,
-            "data_de_inicio": "2026-12-01",
+            "data_de_inicio": _INICIO.isoformat(),
             "faixa_de_orcamento": "nao_definido",
         },
     )
@@ -248,7 +250,7 @@ def test_planejamento_assistente_otimizacao_e_isolamento(cliente: TestClient, mo
             "local_de_partida": "São Paulo",
             "quantidade_de_dias": 2,
             "quantidade_de_viajantes": 1,
-            "data_de_inicio": "2026-12-01",
+            "data_de_inicio": _INICIO.isoformat(),
             "faixa_de_orcamento": "nao_definido",
             "meio_de_locomocao": "a_pe",
         },
@@ -266,7 +268,7 @@ def test_planejamento_assistente_otimizacao_e_isolamento(cliente: TestClient, mo
     proposta = cliente.post(
         f"/viagens/{id_da_viagem}/propostas",
         headers=cabecalho,
-        json={"data_inicio": "2026-12-01", "quantidade_de_dias": 2, "status_exibicao": "rascunho"},
+        json={"data_inicio": _INICIO.isoformat(), "quantidade_de_dias": 2, "status_exibicao": "rascunho"},
     )
     assert proposta.status_code == 201, proposta.text
     id_da_proposta = proposta.json()["id"]
@@ -288,7 +290,7 @@ def test_planejamento_assistente_otimizacao_e_isolamento(cliente: TestClient, mo
     dia = cliente.post(
         f"/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias",
         headers=cabecalho,
-        json={"numero_do_dia": 1, "data_dia": "2026-12-01", "titulo_do_dia": "Chegada"},
+        json={"numero_do_dia": 1, "data_dia": _INICIO.isoformat(), "titulo_do_dia": "Chegada"},
     )
     assert dia.status_code == 201, dia.text
     id_do_dia = dia.json()["id"]

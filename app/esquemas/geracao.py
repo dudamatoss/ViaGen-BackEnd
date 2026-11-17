@@ -75,6 +75,7 @@ class AtualizacaoDeGeracao(EsquemaAtualizacao):
         description="Proposta produzida. Ausente conserva; nulo apaga.",
     )
     codigo_erro: str | None = Field(
+        max_length=64,
         default=None,
         description="Nome curto do erro, até 64 caracteres em minúsculas, dígitos e _.",
         examples=["tempo_esgotado"],

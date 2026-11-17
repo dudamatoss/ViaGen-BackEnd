@@ -36,6 +36,18 @@ class LimiteDoGoogleMapsExcedido(ErroDoGoogleMaps):
         super().__init__("A integração com mapas recusou a solicitação por limite de uso.")
 
 
+class CotaDoGoogleExcedida(ErroDoGoogleMaps):
+    """A cota diária de chamadas ao Google deste usuário acabou (limite do ViaGen, não do Google).
+
+    É `ErroDoGoogleMaps` de propósito: os fluxos que já toleram falha do Google (assistente,
+    geração) seguem sem a consulta, e as rotas respondem 429 `limite_excedido`.
+    """
+
+    def __init__(self, espera: int | None = None) -> None:
+        super().__init__("Você atingiu o limite diário de consultas a mapas. Tente novamente mais tarde.")
+        self.espera = espera
+
+
 class GoogleMapsIndisponivel(ErroDoGoogleMaps):
     """Não houve conexão ou o provedor respondeu com falha própria."""
 

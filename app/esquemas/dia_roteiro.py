@@ -8,8 +8,9 @@ não entra neste contrato.
 from pydantic import Field, field_validator
 from pydantic_core import PydanticCustomError
 
+from app.configuracao import limites
 from app.esquemas.base import EsquemaAtualizacao, EsquemaCadastro, EsquemaSaida
-from app.esquemas.tipos import Dia, Identificador, InteiroPositivo, TextoOpcional
+from app.esquemas.tipos import Dia, Identificador, InteiroPositivo, TextoOpcional, dia_na_faixa_ampla
 
 
 def _recusar_nulo(valor: object, codigo: str) -> object:
@@ -22,21 +23,29 @@ class CadastroDeDiaRoteiro(EsquemaCadastro):
     """Dia que entra numa proposta já gravada."""
 
     numero_do_dia: InteiroPositivo = Field(
+        le=366,
         description="Posição do dia na proposta. O CHECK exige maior que zero.",
         examples=[1],
     )
     data_dia: Dia = Field(description="Data desse dia, sem hora.")
     titulo_do_dia: TextoOpcional = Field(
+        max_length=200,
         default=None,
         description="Título opcional. Vazio fica nulo.",
         examples=["Chegada"],
     )
+
+    @field_validator("data_dia")
+    @classmethod
+    def _data_na_faixa(cls, valor):
+        return dia_na_faixa_ampla(valor, folga_em_dias=limites().viagen_limite_dias_maximo)
 
 
 class AtualizacaoDeDiaRoteiro(EsquemaAtualizacao):
     """Número, data e título. A proposta de origem fica de fora."""
 
     numero_do_dia: InteiroPositivo | None = Field(
+        le=366,
         default=None,
         description="Posição do dia. Nulo não substitui a gravada.",
         examples=[1],
@@ -46,6 +55,7 @@ class AtualizacaoDeDiaRoteiro(EsquemaAtualizacao):
         description="Data do dia. Nulo não substitui a gravada.",
     )
     titulo_do_dia: TextoOpcional = Field(
+        max_length=200,
         default=None,
         description="Título. Ausente conserva; vazio ou nulo apaga.",
         examples=["Chegada"],
@@ -60,6 +70,11 @@ class AtualizacaoDeDiaRoteiro(EsquemaAtualizacao):
     @classmethod
     def _dia_informado(cls, valor: object) -> object:
         return _recusar_nulo(valor, "date_type")
+
+    @field_validator("data_dia")
+    @classmethod
+    def _data_na_faixa(cls, valor):
+        return dia_na_faixa_ampla(valor, folga_em_dias=limites().viagen_limite_dias_maximo)
 
 
 class DiaRoteiroSaida(EsquemaSaida):

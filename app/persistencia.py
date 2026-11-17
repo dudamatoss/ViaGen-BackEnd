@@ -106,6 +106,8 @@ def criar_motor(configuracao: Configuracao) -> AsyncEngine:
     return create_async_engine(
         url_do_banco(configuracao),
         poolclass=NullPool,
+        # Erros do SQLAlchemy não repetem os parâmetros (e-mail, hash, texto) no log (AUD-35).
+        hide_parameters=True,
         connect_args={"connect_timeout": TEMPO_LIMITE_SEGUNDOS},
     )
 

@@ -9,6 +9,7 @@ associação a viagem, destino ou parada fica na rota desse recurso.
 
 from fastapi import APIRouter, Depends, Request
 
+from app.rotas.cotas import cota_google
 from app.autenticacao import obter_usuario_atual
 from app.erros import MENSAGEM_NAO_AUTENTICADO
 from app.esquemas.lugar import LugarSaida
@@ -55,6 +56,7 @@ _RESPOSTAS_DO_TOKEN = {
 
 @roteador.post(
     "/lugares/pesquisa",
+    dependencies=[Depends(cota_google)],
     response_model=list[ResultadoDePesquisa],
     summary="Pesquisar lugares",
     responses=_RESPOSTAS_DO_TOKEN,
@@ -74,6 +76,7 @@ async def pesquisar_lugares(
 
 @roteador.post(
     "/lugares/selecao",
+    dependencies=[Depends(cota_google)],
     response_model=SelecaoDeLugar,
     summary="Selecionar lugar pesquisado",
     responses={

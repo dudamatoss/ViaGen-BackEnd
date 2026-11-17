@@ -51,7 +51,7 @@ def test_cadastro_aceita_parada_com_lugar_e_sem_lugar():
     assert com_lugar.horario_visita == "fora_do_horario"
     assert com_lugar.comentario is None
 
-    texto = "a" * 10000
+    texto = "a" * 200
     assert CadastroDeParada(**_base(nome_da_parada=texto)).nome_da_parada == texto
     for codigo in ("horario_desconhecido", "dentro_do_horario"):
         assert CadastroDeParada(**_base(horario_visita=codigo)).horario_visita == codigo

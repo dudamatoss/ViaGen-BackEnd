@@ -7,7 +7,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.configuracao import Configuracao
 from app.erros import CoordenadasAusentes, RecursoNaoEncontrado
-from app.esquemas.lugar import CadastroDeLugar
+from app.esquemas.lugar import (
+    TETO_DE_CIDADE_E_PAIS,
+    TETO_DO_ENDERECO,
+    TETO_DO_NOME,
+    CadastroDeLugar,
+    aparar,
+)
 from app.esquemas.pesquisa_lugar import PedidoDePesquisa, ResultadoDePesquisa
 from app.mapas.cliente import obter_cliente
 from app.mapas.deslocamento import Ponto, ponto_de
@@ -381,10 +387,10 @@ def _coordenada_aceita(
 def _cadastro_da_busca(resultado: ResultadoDePesquisa) -> CadastroDeLugar:
     cadastro = CadastroDeLugar(
         id_google=resultado.id_google,
-        nome_do_lugar=resultado.nome_do_lugar,
-        endereco_completo=resultado.endereco_completo,
-        cidade=resultado.cidade,
-        pais=resultado.pais,
+        nome_do_lugar=aparar(resultado.nome_do_lugar, TETO_DO_NOME),
+        endereco_completo=aparar(resultado.endereco_completo, TETO_DO_ENDERECO),
+        cidade=aparar(resultado.cidade, TETO_DE_CIDADE_E_PAIS),
+        pais=aparar(resultado.pais, TETO_DE_CIDADE_E_PAIS),
         sigla_do_pais=resultado.sigla_do_pais,
         latitude=resultado.latitude,
         longitude=resultado.longitude,

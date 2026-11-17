@@ -8,6 +8,8 @@ from app.esquemas.alteracao import PlanoDeAlteracao
 from app.esquemas.confirmacao import ResultadoDaExecucao
 from app.esquemas.tipos import Identificador
 from app.esquemas.usuario import UsuarioSaida
+from app.rotas.cotas import cota_google
+from app.rotas.dependencias import Pagina, paginacao
 from app.servicos.execucao_de_alteracao import ExecucaoDeAlteracao
 
 roteador = APIRouter(tags=["Assistente"])
@@ -59,15 +61,25 @@ def obter_execucao(pedido: Request) -> ExecucaoDeAlteracao:
 async def listar_confirmacoes(
     id_da_viagem: Identificador,
     usuario: UsuarioSaida = Depends(obter_usuario_atual),
+    pagina: Pagina = Depends(paginacao),
     servico: ExecucaoDeAlteracao = Depends(obter_execucao),
 ) -> list[PlanoDeAlteracao]:
-    """Devolve os planos que ainda podem ser confirmados. Não altera o roteiro."""
+    """Devolve os planos que ainda podem ser confirmados. Não altera o roteiro.
 
-    return await servico.listar_pendentes(usuario.id, id_da_viagem)
+    Aceita `limite` (1 a 100, padrão 20) e `deslocamento` (AUD-35).
+    """
+
+    return await servico.listar_pendentes(
+        usuario.id,
+        id_da_viagem,
+        limite=pagina.limite,
+        deslocamento=pagina.deslocamento,
+    )
 
 
 @roteador.post(
     "/viagens/{id_da_viagem}/confirmacoes/{id_da_confirmacao}/execucao",
+    dependencies=[Depends(cota_google)],
     response_model=ResultadoDaExecucao,
     summary="Confirmar e executar a alteração pendente",
     responses=_RESPOSTAS,

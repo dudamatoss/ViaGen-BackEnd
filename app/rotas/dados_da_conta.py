@@ -23,6 +23,7 @@ from app.esquemas.preferencia import (
 )
 from app.esquemas.tipos import Identificador
 from app.esquemas.usuario import AtualizacaoDeUsuario, UsuarioSaida
+from app.rotas.dependencias import Pagina, paginacao
 from app.servicos.base import dependencia_do_servico
 from app.servicos.configuracao import ConfiguracaoServico
 from app.servicos.notificacao import NotificacaoServico
@@ -216,11 +217,17 @@ async def cadastrar_notificacoes(
 async def listar_notificacoes(
     identificador: Identificador,
     usuario: UsuarioSaida = Depends(obter_usuario_atual),
+    pagina: Pagina = Depends(paginacao),
     servico: NotificacaoServico = Depends(obter_servico_de_notificacao),
 ) -> list[NotificacaoSaida]:
-    """Devolve a linha da conta, ou uma lista vazia. Não há caixa de mensagens."""
+    """Devolve a linha da conta, ou uma lista vazia. Não há caixa de mensagens.
 
-    return await servico.listar(usuario.id, identificador)
+    Aceita `limite` e `deslocamento` como as outras listas (AUD-35). A conta
+    tem no máximo uma linha, então `deslocamento` maior que 0 devolve lista vazia.
+    """
+
+    linhas = await servico.listar(usuario.id, identificador)
+    return linhas[pagina.deslocamento : pagina.deslocamento + pagina.limite]
 
 
 @roteador.patch(

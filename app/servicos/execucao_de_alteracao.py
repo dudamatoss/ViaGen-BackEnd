@@ -78,6 +78,21 @@ class ExecucaoDeAlteracao:
         self,
         id_do_usuario: uuid.UUID,
         id_da_viagem: uuid.UUID,
+        *,
+        limite: int | None = None,
+        deslocamento: int = 0,
+    ) -> list:
+        """Planos ainda confirmáveis. `limite` e `deslocamento` só recortam a resposta da rota (AUD-35)."""
+
+        planos = await self._pendentes_validos(id_do_usuario, id_da_viagem)
+        if limite is None:
+            return planos
+        return planos[deslocamento : deslocamento + limite]
+
+    async def _pendentes_validos(
+        self,
+        id_do_usuario: uuid.UUID,
+        id_da_viagem: uuid.UUID,
     ) -> list:
         async with self._fabrica() as sessao:
             if not await ViagemRepository(sessao).pertence_ao_usuario(id_da_viagem, id_do_usuario):

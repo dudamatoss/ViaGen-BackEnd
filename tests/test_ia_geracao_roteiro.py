@@ -381,18 +381,20 @@ def test_viagem_propria_grava_rascunho_e_preserva_a_vigente(monkeypatch):
     assert resultado.avisos == ["Confirme o horário no local."]
     chamada = resultado.chamada
     assert chamada is not None
-    assert chamada.motivo == "gerar_roteiro"
-    assert chamada.modelo == "modelo-de-teste"
+    assert set(chamada.model_dump()) == {"id", "resultado", "codigo_erro"}
+    gravada = memoria.chamadas[-1]
+    assert gravada.motivo == "gerar_roteiro"
+    assert gravada.modelo == "modelo-de-teste"
     assert chamada.resultado == "concluida"
-    assert chamada.texto_enviado_para_ia == 11
-    assert chamada.texto_reusado == 2
-    assert chamada.texto_resposta == 7
-    assert chamada.custo_dolar is None
+    assert gravada.texto_enviado_para_ia == 11
+    assert gravada.texto_reusado == 2
+    assert gravada.texto_resposta == 7
+    assert gravada.custo_dolar is None
     assert chamada.codigo_erro is None
     assert "Resumo para validação." not in (
-        str(chamada.texto_enviado_para_ia),
-        str(chamada.texto_resposta),
-        chamada.modelo,
+        str(gravada.texto_enviado_para_ia),
+        str(gravada.texto_resposta),
+        gravada.modelo,
     )
     assert memoria.commits == 2
     assert "Salvador" in chamadas[0]["entrada"][0]["content"]
@@ -442,7 +444,7 @@ def _recusar(monkeypatch, saida: SaidaDeGeracao, codigo: str) -> _Memoria:
     assert resultado.proposta is None
     assert resultado.chamada is not None
     assert resultado.chamada.resultado == "recusada"
-    assert resultado.chamada.texto_enviado_para_ia == 11
+    assert memoria.chamadas[-1].texto_enviado_para_ia == 11
     assert len(memoria.propostas) == 1
     assert memoria.vigente.atual is True
     assert memoria.dias == []
@@ -561,7 +563,7 @@ def test_resposta_incompleta_do_provedor_fica_recusada(monkeypatch):
     assert resultado.geracao.codigo_erro == "resposta_incompleta"
     assert resultado.chamada is not None
     assert resultado.chamada.resultado == "recusada"
-    assert resultado.chamada.texto_enviado_para_ia == 4
+    assert memoria.chamadas[-1].texto_enviado_para_ia == 4
     assert resultado.proposta is None
     assert memoria.vigente.atual is True
 
@@ -580,8 +582,8 @@ def test_falha_de_gravacao_desfaz_o_rascunho_e_mantem_a_vigente(monkeypatch, err
     assert resultado.chamada is not None
     assert resultado.chamada.resultado == "concluida"
     assert resultado.chamada.codigo_erro is None
-    assert resultado.chamada.texto_enviado_para_ia == 11
-    assert isinstance(resultado.chamada.texto_enviado_para_ia, int)
+    assert memoria.chamadas[-1].texto_enviado_para_ia == 11
+    assert isinstance(memoria.chamadas[-1].texto_enviado_para_ia, int)
     assert memoria.vigente.atual is True
     assert list(memoria.propostas) == [memoria.vigente.id]
     assert memoria.dias == []
@@ -911,6 +913,14 @@ def _http(monkeypatch, servico: GeracaoDeRoteiroServico) -> TestClient:
     aplicacao = criar_aplicacao(_configuracao())
     aplicacao.dependency_overrides[obter_servico_de_usuario] = lambda: _usuarios()
     aplicacao.dependency_overrides[obter_geracao_de_roteiro] = lambda: servico
+    # A cota diária consulta o banco; aqui ela vê zero uso e a aplicação não abre motor.
+    async def sem_uso(*_args, **_kwargs):
+        from app.servicos.cota import UsoRecente
+
+        return UsoRecente(0, None)
+
+    monkeypatch.setattr("app.rotas.cotas.contar_geracoes_recentes", sem_uso)
+    aplicacao.state.fabrica_de_sessoes = object()
     return TestClient(aplicacao)
 
 
@@ -1327,3 +1337,60 @@ def test_nivel_do_log_da_associacao_so_registra_o_tipo(monkeypatch, caplog, erro
     registros = [r for r in caplog.records if "associacao de lugar falhou" in r.getMessage()]
     assert [r.levelname for r in registros] == [nivel]
     assert registros[0].getMessage().endswith(f"tipo={erro}")
+
+
+# -- Lote D: limites de negócio e estouro de data (AUD-10) --------------------------------------
+
+
+@pytest.mark.parametrize(
+    "viagem",
+    [
+        {"quantidade_de_dias": 31},
+        {"quantidade_de_viajantes": 51},
+        {"quantidade_de_dias": 3, "data_de_inicio": date(9999, 12, 31), "data_de_termino": date.max},
+    ],
+)
+def test_viagem_antiga_fora_dos_limites_bloqueia_antes_da_openai(monkeypatch, viagem):
+    memoria = _Memoria()
+    contexto = _contexto().model_copy(update={"viagem": _contexto().viagem.model_copy(update=viagem)})
+    _pedidos, chamadas, pedir = _ligar(monkeypatch, memoria, contexto)
+
+    resultado = _gerar(_servico(memoria, pedir))
+
+    assert chamadas == []
+    assert resultado.geracao.status_geracao == "bloqueada"
+    assert resultado.geracao.codigo_erro == "viagem_fora_dos_limites"
+    assert resultado.proposta is None
+    assert resultado.chamada is None
+
+
+def test_mais_de_10_destinos_bloqueia_antes_da_openai(monkeypatch):
+    memoria = _Memoria()
+    rio, _paulo = _destinos_do_questionario()
+    base = _contexto()
+    destinos = [rio.model_copy(update={"id": uuid.uuid4(), "ordem_do_destino": n}) for n in range(1, 12)]
+    _pedidos, chamadas, pedir = _ligar(monkeypatch, memoria, base.model_copy(update={"destinos": destinos}))
+
+    resultado = _gerar(_servico(memoria, pedir))
+
+    assert chamadas == []
+    assert resultado.geracao.codigo_erro == "viagem_fora_dos_limites"
+
+
+def test_soma_de_dias_que_estoura_a_data_vira_rejeicao_e_nao_overflow():
+    from app.ia.contexto import _termino
+    from app.ia.validacao import CandidatoRejeitado, _somar_dias
+
+    assert _termino(date(9999, 12, 31), 3) == date.max
+    assert _somar_dias(date(2026, 12, 1), 6) == date(2026, 12, 7)
+    with pytest.raises(CandidatoRejeitado) as erro:
+        _somar_dias(date(9999, 12, 31), 3)
+    assert erro.value.codigo == "viagem_fora_dos_limites"
+
+
+def test_viagem_de_30_dias_dentro_dos_limites_segue_para_a_openai(monkeypatch):
+    from app.ia.validacao import viagem_fora_dos_limites
+
+    contexto = _contexto().model_copy(update={"viagem": _contexto().viagem.model_copy(update={"quantidade_de_dias": 30})})
+
+    assert viagem_fora_dos_limites(contexto) is False

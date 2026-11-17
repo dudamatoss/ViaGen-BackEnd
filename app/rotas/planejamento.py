@@ -7,6 +7,7 @@ parada e trajeto.
 
 from fastapi import APIRouter, Depends, Request
 
+from app.rotas.cotas import cota_google
 from app.autenticacao import obter_usuario_atual
 from app.erros import MENSAGEM_CONFLITO, MENSAGEM_NAO_AUTENTICADO, MENSAGEM_NAO_ENCONTRADO
 from app.esquemas.destino import (
@@ -663,6 +664,7 @@ async def cadastrar_trajeto(
 
 @roteador.post(
     "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/trajetos/trecho",
+    dependencies=[Depends(cota_google)],
     response_model=TrechoCalculado,
     summary="Calcular o deslocamento entre duas paradas seguidas",
     responses=_RESPOSTAS_DE_CONFLITO,
@@ -690,6 +692,7 @@ async def calcular_trecho(
 
 @roteador.post(
     "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/trajetos/calculo",
+    dependencies=[Depends(cota_google)],
     response_model=CalculoDoDia,
     summary="Calcular os deslocamentos consecutivos do dia",
     responses=_RESPOSTAS_DE_CONFLITO,
@@ -717,6 +720,7 @@ async def calcular_dia(
 
 @roteador.post(
     "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/otimizacao",
+    dependencies=[Depends(cota_google)],
     response_model=PropostaDeOrdem,
     summary="Propor a ordem das paradas de um dia",
     responses=_RESPOSTAS_DE_AUSENCIA,

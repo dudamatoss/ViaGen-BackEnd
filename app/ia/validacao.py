@@ -1,8 +1,10 @@
 """Conferência do candidato contra a viagem. Não grava e não chama modelo."""
 
 import unicodedata
-from datetime import time, timedelta
+from datetime import date, time, timedelta
 
+from app.configuracao import limites
+from app.esquemas.tipos import somar_anos
 from app.ia.contexto import ContextoDaViagem, DestinoDoContexto
 from app.ia.prompts.saida import AvisoDoCandidato, DiaCandidato, ParadaCandidata, SaidaDeGeracao
 from app.mapas.identificacao import compativel as _compativel  # regra única de nome/cidade
@@ -17,6 +19,45 @@ class CandidatoRejeitado(Exception):
     def __init__(self, codigo: str) -> None:
         self.codigo = codigo
         super().__init__("A proposta gerada não passou na validação.")
+
+
+def _somar_dias(inicio: date, dias: int) -> date:
+    """Soma dias sem deixar o `OverflowError` virar erro 500 (AUD-10)."""
+
+    try:
+        return inicio + timedelta(days=dias)
+    except OverflowError:
+        raise CandidatoRejeitado("viagem_fora_dos_limites") from None
+
+
+def viagem_fora_dos_limites(contexto: ContextoDaViagem) -> bool:
+    """Viagem (talvez antiga) que passa dos limites atuais ou estoura a data.
+
+    Confere antes de chamar a OpenAI, para não gastar com um pedido que o
+    contrato novo não aceitaria: dias, viajantes, destinos, pontos, data de início além de
+    hoje + N anos (ou antes de 2000) e estouro de `timedelta`. Data passada recente é válida.
+    """
+
+    teto = limites()
+    viagem = contexto.viagem
+    if viagem.quantidade_de_dias > teto.viagen_limite_dias_maximo:
+        return True
+    if viagem.quantidade_de_viajantes > teto.viagen_limite_viajantes_maximo:
+        return True
+    if len(contexto.destinos) > teto.viagen_limite_destinos_por_viagem:
+        return True
+    if any(len(destino.pontos) > teto.viagen_limite_pontos_por_destino for destino in contexto.destinos):
+        return True
+    # Data de início além de hoje + N anos (ou antes de 2000) é dado de antes dos limites: não gasta IA.
+    if viagem.data_de_inicio > somar_anos(date.today(), teto.viagen_limite_data_anos_a_frente):
+        return True
+    if viagem.data_de_inicio < date(2000, 1, 1):
+        return True
+    try:
+        viagem.data_de_inicio + timedelta(days=max(viagem.quantidade_de_dias, 1))
+    except OverflowError:
+        return True
+    return False
 
 
 def validar_candidato(contexto: ContextoDaViagem, saida: SaidaDeGeracao) -> None:
@@ -37,7 +78,7 @@ def validar_candidato(contexto: ContextoDaViagem, saida: SaidaDeGeracao) -> None
         raise CandidatoRejeitado("moeda_divergente")
     if candidato.faixa_de_orcamento != viagem.faixa_de_orcamento:
         raise CandidatoRejeitado("orcamento_divergente")
-    termino = viagem.data_de_inicio + timedelta(days=viagem.quantidade_de_dias - 1)
+    termino = _somar_dias(viagem.data_de_inicio, viagem.quantidade_de_dias - 1)
     if candidato.data_de_inicio != viagem.data_de_inicio or candidato.data_de_termino != termino:
         raise CandidatoRejeitado("datas_divergentes")
     if candidato.data_de_termino != viagem.data_de_termino:
@@ -46,7 +87,7 @@ def validar_candidato(contexto: ContextoDaViagem, saida: SaidaDeGeracao) -> None
     if numeros != set(range(1, viagem.quantidade_de_dias + 1)):
         raise CandidatoRejeitado("dias_divergentes")
     for dia in candidato.dias:
-        esperada = viagem.data_de_inicio + timedelta(days=dia.numero_do_dia - 1)
+        esperada = _somar_dias(viagem.data_de_inicio, dia.numero_do_dia - 1)
         if dia.data_dia != esperada:
             raise CandidatoRejeitado("datas_divergentes")
         if _sobrepoe(dia):

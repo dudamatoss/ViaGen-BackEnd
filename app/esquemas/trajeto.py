@@ -55,23 +55,27 @@ class CadastroDeTrajeto(EsquemaCadastro):
     id_saida: Identificador = Field(description="Parada de onde o trajeto sai.")
     id_chegada: Identificador = Field(description="Parada onde o trajeto chega.")
     transporte: TextoOpcional = Field(
+        max_length=40,
         default=None,
         description="Meio de transporte. A lista ainda não está fechada.",
         examples=["a pé"],
     )
     distancia_em_metros: int | None = Field(
+        le=2000000000,
         default=None,
         ge=0,
         description="Distância já calculada, em metros. Nulo quando ainda não medida.",
         examples=[400],
     )
     tempo_em_segundos: int | None = Field(
+        le=2000000000,
         default=None,
         ge=0,
         description="Tempo já calculado, em segundos. Nulo quando ainda não medido.",
         examples=[300],
     )
     servico: str = Field(
+        max_length=64,
         default="rotas_do_google",
         min_length=1,
         description="Quem mediu. Ausente fica rotas_do_google.",
@@ -109,23 +113,27 @@ class AtualizacaoDeTrajeto(EsquemaAtualizacao):
         description="Parada de chegada. Nulo não substitui a gravada.",
     )
     transporte: TextoOpcional = Field(
+        max_length=40,
         default=None,
         description="Meio de transporte. Ausente conserva; vazio ou nulo apaga.",
         examples=["a pé"],
     )
     distancia_em_metros: int | None = Field(
+        le=2000000000,
         default=None,
         ge=0,
         description="Distância em metros. Ausente conserva; nulo apaga.",
         examples=[400],
     )
     tempo_em_segundos: int | None = Field(
+        le=2000000000,
         default=None,
         ge=0,
         description="Tempo em segundos. Ausente conserva; nulo apaga.",
         examples=[300],
     )
     servico: str | None = Field(
+        max_length=64,
         default=None,
         min_length=1,
         description="Quem mediu. Ausente conserva; nulo é recusado.",

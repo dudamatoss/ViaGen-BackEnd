@@ -6,6 +6,7 @@ Google e não gravam. As três exigem token para a cota da chave não ficar aber
 
 from fastapi import APIRouter, Depends, Request
 
+from app.rotas.cotas import cota_google
 from app.autenticacao import obter_usuario_atual
 from app.erros import MENSAGEM_NAO_AUTENTICADO
 from app.esquemas.localidade import (
@@ -63,6 +64,7 @@ async def pesquisar_paises_da_lista(
 
 @roteador.post(
     "/cidades/pesquisa",
+    dependencies=[Depends(cota_google)],
     response_model=list[CidadeSaida],
     summary="Pesquisar cidades",
     responses=_RESPOSTAS_DO_TOKEN,
@@ -81,6 +83,7 @@ async def pesquisar_cidades_do_pais(
 
 @roteador.post(
     "/pontos-turisticos/pesquisa",
+    dependencies=[Depends(cota_google)],
     response_model=list[PontoTuristicoSaida],
     summary="Pesquisar pontos turísticos",
     responses=_RESPOSTAS_DO_TOKEN,

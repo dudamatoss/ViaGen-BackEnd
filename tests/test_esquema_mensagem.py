@@ -58,7 +58,7 @@ def test_cadastro_aceita_os_dois_remetentes_e_geracao_opcional():
     assert com_geracao.quem_escreveu == "assistente"
     assert com_geracao.id_da_geracao == _GERACAO
 
-    texto = "a" * 10000
+    texto = "a" * 4000
     assert CadastroDeMensagem(quem_escreveu="usuario", texto_da_mensagem=texto).texto_da_mensagem == texto
 
     nula = CadastroDeMensagem.model_validate(

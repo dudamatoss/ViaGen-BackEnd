@@ -88,6 +88,7 @@ Os logs saem em texto, no nível `INFO`, sem senha e sem chave. Uma falha inespe
 
 ## Onde continuar
 
+- Limites e cotas: [docs/limites.md](docs/limites.md)
 - Rotas: [docs/architecture/endpoints.md](docs/architecture/endpoints.md)
 - Serviços: [docs/architecture/servicos.md](docs/architecture/servicos.md)
 - Erros: [docs/validacao-e-erros.md](docs/validacao-e-erros.md)

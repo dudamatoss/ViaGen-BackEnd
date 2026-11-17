@@ -419,3 +419,22 @@ def _usuarios() -> AsyncMock:
 
     servico.buscar_autenticado.side_effect = conta_do_token
     return servico
+
+
+def test_texto_do_google_acima_do_teto_e_cortado_e_nao_derruba_a_selecao():
+    from app.esquemas.lugar import TETO_DO_NOME, TETO_DO_ENDERECO, aparar
+    from app.mapas.pesquisa import _cadastro
+
+    item = {
+        "id": "ChIJ-longo",
+        "displayName": {"text": "N" * 900},
+        "formattedAddress": "E" * 2000,
+        "location": {"latitude": 1.5, "longitude": 2.5},
+    }
+
+    cadastro = _cadastro(item, "ChIJ-longo")
+
+    assert len(cadastro.nome_do_lugar) == TETO_DO_NOME
+    assert len(cadastro.endereco_completo) == TETO_DO_ENDERECO
+    assert aparar("curto", 300) == "curto"
+    assert aparar(None, 300) is None

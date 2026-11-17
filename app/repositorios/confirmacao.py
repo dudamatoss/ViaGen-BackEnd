@@ -16,6 +16,8 @@ class ConfirmacaoRepository:
     `bloquear` trava a linha para a execução não acontecer duas vezes.
     """
 
+    LIMITE_MAXIMO = 200
+
     def __init__(self, sessao: AsyncSession) -> None:
         self._sessao = sessao
 
@@ -67,6 +69,8 @@ class ConfirmacaoRepository:
         id_da_viagem: uuid.UUID,
         id_do_usuario: uuid.UUID,
     ) -> list[Confirmacao]:
+        """Pendentes da viagem, da mais antiga à mais nova, até `LIMITE_MAXIMO` (AUD-35)."""
+
         consulta = (
             select(Confirmacao)
             .where(
@@ -75,6 +79,7 @@ class ConfirmacaoRepository:
                 Confirmacao.situacao == "pendente",
             )
             .order_by(Confirmacao.data_criacao, Confirmacao.id)
+            .limit(self.LIMITE_MAXIMO)
         )
         resultado = await self._sessao.execute(consulta)
         return list(resultado.scalars().all())

@@ -213,7 +213,12 @@ class Recorte:
 
 
 def _termino(inicio: date, quantidade_de_dias: int) -> date:
-    return inicio + timedelta(days=quantidade_de_dias - 1)
+    """Último dia. Estouro de data devolve `date.max`: `viagem_fora_dos_limites` barra antes da IA."""
+
+    try:
+        return inicio + timedelta(days=quantidade_de_dias - 1)
+    except OverflowError:
+        return date.max
 
 
 def _minutos(inicio: time | None, fim: time | None) -> int | None:

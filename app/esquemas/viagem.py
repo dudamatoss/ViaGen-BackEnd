@@ -7,6 +7,7 @@ total da viagem. O dono chega pelo serviço. Destino, proposta, conversa
 e geração ficam fora daqui.
 """
 
+from datetime import date
 from decimal import Decimal
 from typing import Annotated
 
@@ -14,7 +15,17 @@ from pydantic import AfterValidator, BeforeValidator, Field, field_validator, mo
 from pydantic_core import PydanticCustomError
 
 from app.esquemas.base import EsquemaAtualizacao, EsquemaCadastro, EsquemaSaida
-from app.esquemas.tipos import Dia, Identificador, Instante, InteiroPositivo, TextoOpcional
+from app.esquemas.tipos import (
+    Dia,
+    Identificador,
+    Instante,
+    QuantidadeDeDias,
+    QuantidadeDeViajantes,
+    TextoOpcional,
+    dia_na_faixa_ampla,
+    dia_na_faixa_de_criacao,
+    endereco_https,
+)
 
 _FAIXAS = {
     "nao_definido": "nao_definido",
@@ -152,6 +163,7 @@ class CadastroDeViagem(EsquemaCadastro):
     """Viagem que a pessoa abre. O dono vem do serviço, não deste corpo."""
 
     local_de_partida: str = Field(
+        max_length=200,
         min_length=1,
         description="Texto da partida. Não fica em branco.",
         examples=["São Paulo"],
@@ -160,11 +172,11 @@ class CadastroDeViagem(EsquemaCadastro):
         default=None,
         description="Lugar já reconhecido. A existência fica no serviço.",
     )
-    quantidade_de_dias: InteiroPositivo = Field(
+    quantidade_de_dias: QuantidadeDeDias = Field(
         description="Duração em dias, maior que zero.",
         examples=[4],
     )
-    quantidade_de_viajantes: InteiroPositivo = Field(
+    quantidade_de_viajantes: QuantidadeDeViajantes = Field(
         description="Quantidade de pessoas, maior que zero.",
         examples=[2],
     )
@@ -185,11 +197,13 @@ class CadastroDeViagem(EsquemaCadastro):
         examples=["BRL"],
     )
     atracoes: TextoOpcional = Field(
+        max_length=2000,
         default=None,
         description="Atrações pedidas. Vazio fica nulo.",
         examples=["museus"],
     )
     observacoes: TextoOpcional = Field(
+        max_length=2000,
         default=None,
         description="Observações livres. Vazio fica nulo.",
         examples=["sem escada"],
@@ -210,15 +224,27 @@ class CadastroDeViagem(EsquemaCadastro):
         ),
     )
     link_da_imagem_de_capa: TextoOpcional = Field(
+        max_length=2048,
         default=None,
         description="Endereço da imagem do cartão. Vazio fica nulo.",
         examples=["https://exemplo.test/capa"],
     )
     resumo_do_roteiro: TextoOpcional = Field(
+        max_length=500,
         default=None,
         description="Texto curto do cartão. Vazio fica nulo.",
         examples=["Quatro dias na cidade"],
     )
+
+    @field_validator("data_de_inicio")
+    @classmethod
+    def _data_de_criacao(cls, valor: date) -> date:
+        return dia_na_faixa_de_criacao(valor)
+
+    @field_validator("link_da_imagem_de_capa")
+    @classmethod
+    def _capa_https(cls, valor: str | None) -> str | None:
+        return endereco_https(valor)
 
     @field_validator("faixa_de_orcamento", mode="before")
     @classmethod
@@ -245,6 +271,7 @@ class AtualizacaoDeViagem(EsquemaAtualizacao):
     """Pedido editável. Campo ausente conserva; nulo só entra se a coluna aceita."""
 
     local_de_partida: str | None = Field(
+        max_length=200,
         default=None,
         min_length=1,
         description="Texto da partida. Nulo não substitui o gravado.",
@@ -254,12 +281,12 @@ class AtualizacaoDeViagem(EsquemaAtualizacao):
         default=None,
         description="Lugar da partida. Ausente conserva; nulo apaga.",
     )
-    quantidade_de_dias: InteiroPositivo | None = Field(
+    quantidade_de_dias: QuantidadeDeDias | None = Field(
         default=None,
         description="Duração em dias. Nulo não substitui o gravado.",
         examples=[4],
     )
-    quantidade_de_viajantes: InteiroPositivo | None = Field(
+    quantidade_de_viajantes: QuantidadeDeViajantes | None = Field(
         default=None,
         description="Quantidade de pessoas. Nulo não substitui o gravado.",
         examples=[2],
@@ -285,11 +312,13 @@ class AtualizacaoDeViagem(EsquemaAtualizacao):
         examples=["BRL"],
     )
     atracoes: TextoOpcional = Field(
+        max_length=2000,
         default=None,
         description="Atrações. Ausente conserva; vazio ou nulo apaga.",
         examples=["museus"],
     )
     observacoes: TextoOpcional = Field(
+        max_length=2000,
         default=None,
         description="Observações. Ausente conserva; vazio ou nulo apaga.",
         examples=["sem escada"],
@@ -304,10 +333,12 @@ class AtualizacaoDeViagem(EsquemaAtualizacao):
         description="Ausente conserva. Verdadeiro pede rota de carro sem pedágio.",
     )
     link_da_imagem_de_capa: TextoOpcional = Field(
+        max_length=2048,
         default=None,
         description="Imagem do cartão. Ausente conserva; vazio ou nulo apaga.",
     )
     resumo_do_roteiro: TextoOpcional = Field(
+        max_length=500,
         default=None,
         description="Resumo do cartão. Ausente conserva; vazio ou nulo apaga.",
     )
@@ -326,6 +357,16 @@ class AtualizacaoDeViagem(EsquemaAtualizacao):
     @classmethod
     def _dia_informado(cls, valor: object) -> object:
         return _recusar_nulo(valor, "date_type")
+
+    @field_validator("data_de_inicio")
+    @classmethod
+    def _data_na_faixa(cls, valor: date) -> date:
+        return dia_na_faixa_ampla(valor)
+
+    @field_validator("link_da_imagem_de_capa")
+    @classmethod
+    def _capa_https(cls, valor: str | None) -> str | None:
+        return endereco_https(valor)
 
     @field_validator("faixa_de_orcamento", mode="before")
     @classmethod

@@ -97,13 +97,13 @@ def test_cadastro_aceita_contagens_custo_e_codigos():
     teto = CadastroDeChamadaIA(
         ordem_da_chamada=1,
         fornecedor="openai",
-        modelo="a" * 10000,
+        modelo="a" * 128,
         motivo="corrigir_roteiro",
         resultado="concluida",
         custo_dolar=Decimal("999999.999999"),
         data_inicio=_INSTANTE,
     )
-    assert teto.modelo == "a" * 10000
+    assert teto.modelo == "a" * 128
     assert teto.custo_dolar == Decimal("999999.999999")
     assert teto.texto_enviado_para_ia is None
 

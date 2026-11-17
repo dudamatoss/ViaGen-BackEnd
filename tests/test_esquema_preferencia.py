@@ -75,8 +75,8 @@ def test_rejeita_codigo_fora_do_check_e_campo_protegido():
     }
 
 
-def test_texto_livre_nao_tem_teto_e_vazio_fica_nulo():
-    texto = "a" * 10000
+def test_texto_livre_tem_teto_de_500_e_vazio_fica_nulo():
+    texto = "a" * 500
     pedido = CadastroDePreferencia(interesses=texto, destinos_que_quer_evitar="   ")
 
     assert pedido.interesses == texto

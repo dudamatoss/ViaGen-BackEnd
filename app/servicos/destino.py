@@ -4,7 +4,8 @@ import uuid
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.erros import Conflito, RecursoNaoEncontrado
+from app.configuracao import limites
+from app.erros import Conflito, LimiteDeNegocio, RecursoNaoEncontrado
 from app.esquemas.destino import (
     AtualizacaoDeDestino,
     CadastroDeDestino,
@@ -49,6 +50,9 @@ class DestinoServico(Servico):
         await self._exigir_viagem_da_conta(id_do_solicitante, id_da_viagem)
         await self._exigir_lugar(dados.id_lugar)
         existentes = await self._todos(id_da_viagem)
+        maximo = limites().viagen_limite_destinos_por_viagem
+        if len(existentes) >= maximo:
+            raise LimiteDeNegocio(f"Uma viagem aceita no máximo {maximo} destinos.")
         proxima = 1 + max((destino.ordem_do_destino for destino in existentes), default=0)
         destino = Destino(
             id_da_viagem=id_da_viagem,

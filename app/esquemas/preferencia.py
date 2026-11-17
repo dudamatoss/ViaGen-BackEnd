@@ -68,11 +68,13 @@ class _CamposDePreferencia:
         examples=["hotel"],
     )
     interesses: TextoOpcional = Field(
+        max_length=500,
         default=None,
         description="Texto livre. Vazio fica nulo.",
         examples=["museus"],
     )
     destinos_que_quer_evitar: TextoOpcional = Field(
+        max_length=500,
         default=None,
         description="Texto livre. Vazio fica nulo.",
         examples=["aeroportos lotados"],

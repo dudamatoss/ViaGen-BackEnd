@@ -1,6 +1,6 @@
 import asyncio
 import uuid
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from unittest.mock import AsyncMock
 
@@ -16,6 +16,8 @@ from app.servicos.viagem import ViagemServico
 
 registrar_modelos()
 
+_INICIO = date.today() + timedelta(days=30)  # a criação exige de hoje até hoje + 2 anos
+
 
 def _agora() -> datetime:
     return datetime(2026, 10, 30, tzinfo=timezone.utc)
@@ -26,7 +28,7 @@ def _cadastro(**alteracoes) -> CadastroDeViagem:
         "local_de_partida": "São Paulo",
         "quantidade_de_dias": 5,
         "quantidade_de_viajantes": 2,
-        "data_de_inicio": date(2026, 12, 1),
+        "data_de_inicio": _INICIO,
         "faixa_de_orcamento": "até 3.000",
         "atracoes": "museus",
         "observacoes": "sem escada",
@@ -43,7 +45,7 @@ def _viagem(**alteracoes) -> Viagem:
         "local_de_partida": "São Paulo",
         "quantidade_de_dias": 5,
         "quantidade_de_viajantes": 2,
-        "data_de_inicio": date(2026, 12, 1),
+        "data_de_inicio": _INICIO,
         "faixa_de_orcamento": "ate_3000",
         "moeda": "BRL",
         "atracoes": "museus",
@@ -82,7 +84,7 @@ def test_rotulo_da_faixa_vira_codigo_e_valor_fora_da_lista_falha():
         local_de_partida="Rio",
         quantidade_de_dias=1,
         quantidade_de_viajantes=1,
-        data_de_inicio=date(2026, 12, 1),
+        data_de_inicio=_INICIO,
         faixa_de_orcamento="acima de 12.000",
     ).faixa_de_orcamento == "acima_12000"
 
@@ -187,7 +189,7 @@ def test_lugar_de_partida_ausente_nao_grava():
                 id_lugar_partida=lugar,
                 quantidade_de_dias=3,
                 quantidade_de_viajantes=1,
-                data_de_inicio=date(2027, 1, 10),
+                data_de_inicio=(_INICIO + timedelta(days=40)),
                 faixa_de_orcamento="nao_definido",
             ))
         viagens.atualizar.assert_not_called()
@@ -278,7 +280,7 @@ def test_atualizar_substitui_o_pedido_e_preserva_o_dono():
                 local_de_partida="Curitiba",
                 quantidade_de_dias=3,
                 quantidade_de_viajantes=1,
-                data_de_inicio=date(2027, 1, 10),
+                data_de_inicio=(_INICIO + timedelta(days=40)),
                 faixa_de_orcamento="Ainda não defini",
                 atracoes="parques",
             ),
@@ -304,7 +306,7 @@ def test_atualizar_viagem_alheia_ou_ausente_nao_grava():
             local_de_partida="Curitiba",
             quantidade_de_dias=3,
             quantidade_de_viajantes=1,
-            data_de_inicio=date(2027, 1, 10),
+            data_de_inicio=(_INICIO + timedelta(days=40)),
             faixa_de_orcamento="nao_definido",
         )
 

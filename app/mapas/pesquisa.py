@@ -5,7 +5,13 @@ from urllib.parse import quote
 
 from app.configuracao import Configuracao
 from app.erros import RecursoNaoEncontrado
-from app.esquemas.lugar import CadastroDeLugar
+from app.esquemas.lugar import (
+    TETO_DE_CIDADE_E_PAIS,
+    TETO_DO_ENDERECO,
+    TETO_DO_NOME,
+    CadastroDeLugar,
+    aparar,
+)
 from app.esquemas.pesquisa_lugar import FotoDeLugar, PedidoDePesquisa, ResultadoDePesquisa
 from app.localidades.catalogo_de_paises import CATALOGO_DE_PAISES
 from app.mapas.cliente import classificar_falha, obter_cliente
@@ -202,10 +208,10 @@ def _cadastro(item: object, id_esperado: str) -> CadastroDeLugar:
     latitude, longitude = _par(item.get("location"))
     cadastro = CadastroDeLugar(
         id_google=id_esperado,
-        nome_do_lugar=nome,
-        endereco_completo=_texto(item.get("formattedAddress")),
-        cidade=cidade,
-        pais=pais,
+        nome_do_lugar=aparar(nome, TETO_DO_NOME),
+        endereco_completo=aparar(_texto(item.get("formattedAddress")), TETO_DO_ENDERECO),
+        cidade=aparar(cidade, TETO_DE_CIDADE_E_PAIS),
+        pais=aparar(pais, TETO_DE_CIDADE_E_PAIS),
         sigla_do_pais=sigla,
         latitude=latitude,
         longitude=longitude,

@@ -9,7 +9,8 @@ preferências, avisos e configuração.
 from fastapi import APIRouter, Depends, Request
 
 from app.autenticacao import obter_usuario_atual
-from app.erros import MENSAGEM_NAO_AUTENTICADO
+from app.ip_do_cliente import ip_do_cliente
+from app.erros import MENSAGEM_NAO_AUTENTICADO, CredenciaisInvalidas
 from app.esquemas.usuario import (
     AcessoSaida,
     CadastroDeUsuario,
@@ -54,10 +55,17 @@ _RESPOSTAS_DO_CADASTRO = {
 )
 async def cadastrar_usuario(
     dados: CadastroDeUsuario,
+    pedido: Request,
     servico: UsuarioServico = Depends(obter_servico_de_usuario),
 ) -> UsuarioSaida:
-    """Abre a conta. A resposta traz o cadastro criado, sem senha e sem hash."""
+    """Abre a conta. A resposta traz o cadastro criado, sem senha e sem hash.
 
+    Limita as tentativas por e-mail, por IP do cliente e no total, por hora (429). O IP
+    vem do cabeçalho `X-Viagen-IP-Cliente`, aceito só de um proxy confiável.
+    """
+
+    ip = ip_do_cliente(pedido, pedido.app.state.configuracao)
+    pedido.app.state.limitador.registrar_cadastro(dados.email, ip)
     return await servico.cadastrar(dados)
 
 
@@ -88,9 +96,25 @@ async def autenticar_usuario(
     pedido: Request,
     servico: UsuarioServico = Depends(obter_servico_de_usuario),
 ) -> AcessoSaida:
-    """Confere as credenciais e devolve o token. Não grava o token."""
+    """Confere as credenciais e devolve o token. Não grava o token.
 
-    return await servico.autenticar(dados, pedido.app.state.configuracao)
+    Depois de 5 falhas do mesmo e-mail **vindas do mesmo IP** em 15 minutos, as próximas
+    tentativas desse par recebem 429 com `Retry-After` crescente; quem erra a senha de
+    outra pessoa de um IP diferente não trava a dona da conta. Um teto por e-mail (20
+    falhas em 15 minutos, de qualquer IP) contém o ataque distribuído. Não há bloqueio
+    permanente e um login certo zera a contagem. Vale para e-mail existente ou não.
+    """
+
+    limitador = pedido.app.state.limitador
+    ip = ip_do_cliente(pedido, pedido.app.state.configuracao)
+    limitador.verificar_login(dados.email, ip)
+    try:
+        acesso = await servico.autenticar(dados, pedido.app.state.configuracao)
+    except CredenciaisInvalidas:
+        limitador.registrar_falha_de_login(dados.email, ip)
+        raise
+    limitador.registrar_sucesso_de_login(dados.email, ip)
+    return acesso
 
 
 _RESPOSTAS_DA_CONTA_AUTENTICADA = {

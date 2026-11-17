@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.configuracao import Configuracao, prazo_da_geracao
 from app.erros import RecursoNaoEncontrado
-from app.esquemas.chamada_ia import ChamadaIASaida
+from app.esquemas.chamada_ia import ChamadaIAResumo
 from app.esquemas.geracao import GeracaoSaida
 from app.esquemas.geracao_roteiro import DiaGerado, GeracaoDeRoteiroSaida, ParadaGerada
 from app.esquemas.proposta import PropostaSaida
@@ -35,6 +35,7 @@ from app.ia.validacao import (
     lugar_da_parada,
     permanencia_incoerente,
     validar_candidato,
+    viagem_fora_dos_limites,
 )
 from app.mapas.erros import (
     ChaveDoGoogleMapsAusente,
@@ -194,6 +195,9 @@ class GeracaoDeRoteiroServico:
         async with self._fabrica() as sessao:
             contexto = await ContextoServico(sessao).montar(id_do_solicitante, id_da_viagem)
             agora = _agora()
+            if viagem_fora_dos_limites(contexto):
+                # Antes de qualquer chamada paga: viagem antiga fora dos limites atuais (AUD-10).
+                return None, None, await _bloquear(sessao, id_da_viagem, agora, "viagem_fora_dos_limites")
             if not contexto.destinos:
                 return None, None, await _bloquear(sessao, id_da_viagem, agora, "contexto_insuficiente")
             if permanencia_incoerente(contexto):
@@ -520,25 +524,8 @@ def _geracao_saida(geracao: Geracao) -> GeracaoSaida:
     )
 
 
-def _chamada_saida(chamada: ChamadaIA) -> ChamadaIASaida:
-    return ChamadaIASaida(
-        id=chamada.id,
-        id_geracao=chamada.id_geracao,
-        ordem_da_chamada=chamada.ordem_da_chamada,
-        fornecedor=chamada.fornecedor,
-        modelo=chamada.modelo,
-        esforco=chamada.esforco,
-        modo_de_raciocinio=chamada.modo_de_raciocinio,
-        motivo=chamada.motivo,
-        resultado=chamada.resultado,
-        texto_enviado_para_ia=chamada.texto_enviado_para_ia,
-        texto_reusado=chamada.texto_reusado,
-        texto_resposta=chamada.texto_resposta,
-        custo_dolar=chamada.custo_dolar,
-        codigo_erro=chamada.codigo_erro,
-        data_inicio=chamada.data_inicio,
-        data_fim=chamada.data_fim,
-    )
+def _chamada_saida(chamada: ChamadaIA) -> ChamadaIAResumo:
+    return ChamadaIAResumo(id=chamada.id, resultado=chamada.resultado, codigo_erro=chamada.codigo_erro)
 
 
 def _proposta_saida(proposta: Proposta) -> PropostaSaida:

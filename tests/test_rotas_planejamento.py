@@ -199,7 +199,7 @@ def _corpo_da_viagem() -> dict[str, object]:
         "local_de_partida": "São Paulo",
         "quantidade_de_dias": 4,
         "quantidade_de_viajantes": 2,
-        "data_de_inicio": "2026-12-01",
+        "data_de_inicio": (date.today() + timedelta(days=30)).isoformat(),
         "faixa_de_orcamento": "ate_3000",
     }
 

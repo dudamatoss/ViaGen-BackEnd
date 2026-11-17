@@ -9,7 +9,7 @@ from datetime import date
 from pydantic import Field
 
 from app.esquemas.base import EsquemaSaida
-from app.esquemas.chamada_ia import ChamadaIASaida
+from app.esquemas.chamada_ia import ChamadaIAResumo
 from app.esquemas.geracao import GeracaoSaida
 from app.esquemas.proposta import PropostaSaida
 from app.esquemas.tipos import Horario, Identificador
@@ -45,7 +45,7 @@ class GeracaoDeRoteiroSaida(EsquemaSaida):
     """Tentativa concluída, bloqueada ou falha. Rascunho não substitui a proposta vigente."""
 
     geracao: GeracaoSaida
-    chamada: ChamadaIASaida | None = None
+    chamada: ChamadaIAResumo | None = None
     proposta: PropostaSaida | None = None
     dias: list[DiaGerado] = Field(default_factory=list)
     texto: str | None = Field(

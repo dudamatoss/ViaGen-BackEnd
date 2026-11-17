@@ -37,8 +37,9 @@ class CadastroDeMensagem(EsquemaCadastro):
         examples=["usuario"],
     )
     texto_da_mensagem: str = Field(
+        max_length=4000,
         min_length=1,
-        description="Texto exibido no chat. Não fica em branco. A coluna não tem teto.",
+        description="Texto exibido no chat. Não fica em branco. Até 4000 caracteres (a coluna não tem teto).",
         examples=["Olá"],
     )
     id_da_geracao: Identificador | None = Field(
@@ -61,6 +62,7 @@ class AtualizacaoDeMensagem(EsquemaAtualizacao):
         examples=["assistente"],
     )
     texto_da_mensagem: str | None = Field(
+        max_length=4000,
         default=None,
         min_length=1,
         description="Texto exibido. Ausente conserva; nulo é recusado.",

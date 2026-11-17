@@ -5,7 +5,7 @@ from datetime import timedelta
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.erros import Conflito, RecursoNaoEncontrado
+from app.erros import LimiteDeNegocio, Conflito, RecursoNaoEncontrado
 from app.esquemas.dia_roteiro import (
     AtualizacaoDeDiaRoteiro,
     CadastroDeDiaRoteiro,
@@ -158,7 +158,11 @@ class DiaRoteiroServico(Servico):
 
 
 def _exigir_data_coerente(proposta: Proposta, numero_do_dia: int, data_dia: object) -> None:
-    esperada = proposta.data_inicio + timedelta(days=numero_do_dia - 1)
+    try:
+        esperada = proposta.data_inicio + timedelta(days=numero_do_dia - 1)
+    except OverflowError:
+        # proposta antiga com data perto de date.max: erro de domínio, não 500 (O4 do Lote D)
+        raise LimiteDeNegocio("A data deste dia passa do limite permitido.") from None
     if data_dia != esperada:
         raise Conflito()
 

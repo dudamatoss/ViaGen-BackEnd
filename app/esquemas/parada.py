@@ -39,20 +39,24 @@ class CadastroDeParada(EsquemaCadastro):
     """Parada nova. Sem código de visita, ela ainda não foi verificada."""
 
     ordem_no_dia: InteiroPositivo = Field(
+        le=200,
         description="Posição no dia. O CHECK exige maior que zero.",
         examples=[1],
     )
     nome_da_parada: str = Field(
+        max_length=200,
         min_length=1,
         description="Nome da atividade. Não fica em branco.",
         examples=["Museu"],
     )
     cidade: str = Field(
+        max_length=120,
         min_length=1,
         description="Cidade da parada. Não fica em branco.",
         examples=["Paris"],
     )
     pais: str = Field(
+        max_length=120,
         min_length=1,
         description="País da parada. Não fica em branco.",
         examples=["França"],
@@ -75,6 +79,7 @@ class CadastroDeParada(EsquemaCadastro):
         examples=["ainda_nao_verificado"],
     )
     comentario: TextoOpcional = Field(
+        max_length=1000,
         default=None,
         description="Comentário opcional. Vazio fica nulo.",
         examples=["fila curta"],
@@ -90,23 +95,27 @@ class AtualizacaoDeParada(EsquemaAtualizacao):
     """Dados editáveis. O dia de origem fica de fora."""
 
     ordem_no_dia: InteiroPositivo | None = Field(
+        le=200,
         default=None,
         description="Posição no dia. Nulo não substitui a gravada.",
         examples=[1],
     )
     nome_da_parada: str | None = Field(
+        max_length=200,
         default=None,
         min_length=1,
         description="Nome da atividade. Nulo não substitui o gravado.",
         examples=["Museu"],
     )
     cidade: str | None = Field(
+        max_length=120,
         default=None,
         min_length=1,
         description="Cidade. Nulo não substitui a gravada.",
         examples=["Paris"],
     )
     pais: str | None = Field(
+        max_length=120,
         default=None,
         min_length=1,
         description="País. Nulo não substitui o gravado.",
@@ -130,6 +139,7 @@ class AtualizacaoDeParada(EsquemaAtualizacao):
         examples=["dentro_do_horario"],
     )
     comentario: TextoOpcional = Field(
+        max_length=1000,
         default=None,
         description="Comentário. Ausente conserva; vazio ou nulo apaga.",
         examples=["fila curta"],

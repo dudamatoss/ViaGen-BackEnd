@@ -320,14 +320,14 @@ def test_viagem_propria_cria_conversa_e_grava_o_turno(monkeypatch):
     assert resultado.geracao.id_mensagem == resultado.mensagem_do_usuario.id
     assert resultado.geracao.id_proposta_gerada is None
     assert resultado.chamada is not None
-    assert resultado.chamada.motivo == "extrair_dados"
+    assert memoria.chamadas[-1].motivo == "extrair_dados"
     assert resultado.chamada.resultado == "concluida"
-    assert resultado.chamada.texto_enviado_para_ia == 11
-    assert resultado.chamada.texto_reusado == 2
-    assert resultado.chamada.texto_resposta == 7
-    assert resultado.chamada.custo_dolar is None
-    assert isinstance(resultado.chamada.texto_enviado_para_ia, int)
-    assert "Visite o centro" not in str(resultado.chamada.texto_resposta)
+    assert memoria.chamadas[-1].texto_enviado_para_ia == 11
+    assert memoria.chamadas[-1].texto_reusado == 2
+    assert memoria.chamadas[-1].texto_resposta == 7
+    assert memoria.chamadas[-1].custo_dolar is None
+    assert isinstance(memoria.chamadas[-1].texto_enviado_para_ia, int)
+    assert "Visite o centro" not in str(memoria.chamadas[-1].texto_resposta)
     assert resultado.sugestoes == ["Confira o horário no local."]
     assert resultado.avisos == ["Isto é uma sugestão."]
     assert chamadas[0]["instrucoes"].startswith(INSTRUCOES_GERAIS)
@@ -476,7 +476,7 @@ def test_resposta_incompleta_nao_grava_fala_do_assistente(monkeypatch):
     assert resultado.geracao.codigo_erro == "resposta_incompleta"
     assert resultado.chamada is not None
     assert resultado.chamada.resultado == "recusada"
-    assert resultado.chamada.texto_enviado_para_ia == 4
+    assert memoria.chamadas[-1].texto_enviado_para_ia == 4
     assert memoria.mensagens[-1].quem_escreveu == "usuario"
 
 
@@ -630,6 +630,14 @@ def test_endpoint_recusa_token_ausente_texto_longo_e_uuid_alheio(monkeypatch):
     aplicacao = criar_aplicacao(_configuracao())
     aplicacao.dependency_overrides[obter_servico_de_usuario] = lambda: _usuarios()
     aplicacao.dependency_overrides[obter_assistente] = lambda: _servico(memoria, pedir)
+    # A cota diária consulta o banco; aqui ela vê zero uso e a aplicação não abre motor.
+    async def sem_uso(*_args, **_kwargs):
+        from app.servicos.cota import UsoRecente
+
+        return UsoRecente(0, None)
+
+    monkeypatch.setattr("app.rotas.cotas.contar_geracoes_recentes", sem_uso)
+    aplicacao.state.fabrica_de_sessoes = object()
     cliente = TestClient(aplicacao)
     caminho = f"/viagens/{_VIAGEM}/assistente"
     cabecalho = {"Authorization": f"Bearer {criar_token_de_acesso(_CONTA, _configuracao())}"}
@@ -2256,3 +2264,104 @@ def test_verbo_sem_alvo_do_roteiro_nao_cancela_pendente(monkeypatch, frase):
     _falar(_servico_com(memoria, _assistente_que_diz("Ok.", intencao="pergunta")), frase)
 
     assert cancelamentos == []
+
+
+# -- Lote D: limites de negócio, estouro de data e histórico (AUD-09, AUD-10) ----------------
+
+
+def _contexto_fora_dos_limites(**viagem) -> ContextoDaViagem:
+    base = _contexto()
+    return base.model_copy(update={"viagem": base.viagem.model_copy(update=viagem)})
+
+
+@pytest.mark.parametrize(
+    "viagem",
+    [
+        {"quantidade_de_dias": 31},
+        {"quantidade_de_viajantes": 51},
+        {"quantidade_de_dias": 3, "data_de_inicio": date(9999, 12, 31), "data_de_termino": date.max},
+    ],
+)
+def test_viagem_antiga_fora_dos_limites_nao_chama_a_openai(monkeypatch, viagem):
+    memoria = _Memoria()
+    chamadas, pedir = _ligar(monkeypatch, memoria, _contexto_fora_dos_limites(**viagem))
+
+    resultado = _falar(_servico(memoria, pedir))
+
+    assert chamadas == []
+    assert resultado.mensagem_do_assistente is None
+    assert resultado.geracao.status_geracao == "bloqueada"
+    assert resultado.geracao.codigo_erro == "viagem_fora_dos_limites"
+    assert resultado.chamada.resultado == "recusada"
+    assert resultado.chamada.codigo_erro == "viagem_fora_dos_limites"
+
+
+def test_viagem_com_mais_de_10_destinos_ou_21_pontos_nao_chama_a_openai(monkeypatch):
+    memoria = _Memoria()
+    base = _contexto()
+    destinos = [base.destinos[0].model_copy(update={"id": uuid.uuid4(), "ordem_do_destino": n}) for n in range(1, 12)]
+    chamadas, pedir = _ligar(monkeypatch, memoria, base.model_copy(update={"destinos": destinos}))
+
+    resultado = _falar(_servico(memoria, pedir))
+
+    assert chamadas == []
+    assert resultado.geracao.codigo_erro == "viagem_fora_dos_limites"
+
+
+def test_viagem_dentro_dos_limites_continua_chamando_a_openai(monkeypatch):
+    memoria = _Memoria()
+    chamadas, pedir = _ligar(monkeypatch, memoria, _contexto_fora_dos_limites(quantidade_de_dias=30))
+
+    resultado = _falar(_servico(memoria, pedir))
+
+    assert len(chamadas) == 1
+    assert resultado.geracao.status_geracao == "concluida"
+
+
+def test_resposta_do_turno_so_mostra_id_resultado_e_codigo_da_chamada(monkeypatch):
+    memoria = _Memoria()
+    _chamadas, pedir = _ligar(monkeypatch, memoria)
+
+    resultado = _falar(_servico(memoria, pedir))
+
+    corpo = resultado.model_dump(mode="json")
+    assert set(corpo["chamada"]) == {"id", "resultado", "codigo_erro"}
+    assert "modelo-de-teste" not in str(corpo)
+    assert "custo_dolar" not in str(corpo)
+    assert memoria.chamadas[-1].modelo == "modelo-de-teste"  # o detalhe continua gravado
+
+
+def test_historico_enviado_a_ia_respeita_o_orcamento_de_caracteres():
+    from app.ia.assistente import _historico_dentro_do_orcamento
+    from app.ia.prompts.comum import Fala
+
+    falas = [Fala(quem_escreveu="usuario", texto="a" * 5000), Fala(quem_escreveu="assistente", texto="b" * 3000), Fala(quem_escreveu="usuario", texto="c" * 3000)]
+
+    mantidas = _historico_dentro_do_orcamento(falas, 12000)
+
+    assert [f.texto[0] for f in mantidas] == ["a", "b", "c"]
+    assert len(mantidas[0].texto) == 4000  # cada fala passa por no máximo 4000
+    assert sum(len(f.texto) for f in mantidas) == 10000
+    curto = _historico_dentro_do_orcamento(falas, 6000)
+    assert [f.texto[0] for f in curto] == ["c"] or sum(len(f.texto) for f in curto) <= 6000
+    assert curto[-1].texto[0] == "c"  # a mais recente fica
+    assert _historico_dentro_do_orcamento(falas, 500)[-1].texto == "c" * 500
+    assert _historico_dentro_do_orcamento([], 100) == []
+
+
+def test_historico_pega_so_as_ultimas_mensagens_configuradas(monkeypatch):
+    memoria = _Memoria()
+    _conversa_pronta(memoria, quantidade=10)
+    capturado = {}
+
+    async def recentes(self, id_da_conversa, *, limite):
+        capturado["limite"] = limite
+        return list(self._sessao.memoria.mensagens)[-limite:]
+
+    monkeypatch.setattr(MensagemRepository, "listar_recentes", recentes)
+    chamadas, pedir = _ligar(monkeypatch, memoria)
+    monkeypatch.setattr(MensagemRepository, "listar_recentes", recentes)
+
+    _falar(_servico(memoria, pedir, viagen_limite_historico_mensagens=3))
+
+    assert capturado["limite"] == 3

@@ -38,7 +38,7 @@ def test_cadastro_aceita_dia_com_titulo_e_sem_titulo():
         titulo_do_dia="   ",
     ).titulo_do_dia is None
 
-    texto = "a" * 10000
+    texto = "a" * 200
     assert (
         CadastroDeDiaRoteiro(
             numero_do_dia=1,

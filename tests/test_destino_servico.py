@@ -459,3 +459,33 @@ def test_proxima_ordem_atravessa_a_pagina_do_repositorio():
             DestinoRepository.LIMITE_MAXIMO = original
 
     asyncio.run(executar())
+
+
+def test_destino_acima_do_teto_de_10_por_viagem_responde_limite_de_negocio():
+    from app.erros import LimiteDeNegocio
+
+    servico, _sessao, _viagens, destinos, _lugares = _servico()
+    viagem = uuid.uuid4()
+    destinos.listar.return_value = [_destino(id_da_viagem=viagem, ordem_do_destino=n) for n in range(1, 11)]
+
+    with pytest.raises(LimiteDeNegocio) as erro:
+        asyncio.run(servico.cadastrar(uuid.uuid4(), viagem, _cadastro()))
+
+    assert "10 destinos" in str(erro.value)
+    destinos.adicionar.assert_not_called()
+
+
+def test_decimo_destino_ainda_entra():
+    servico, sessao, _viagens, destinos, _lugares = _servico()
+    viagem = uuid.uuid4()
+    destinos.listar.return_value = [_destino(id_da_viagem=viagem, ordem_do_destino=n) for n in range(1, 10)]
+
+    async def adicionar(destino):
+        destino.id = uuid.uuid4()
+        return destino
+
+    destinos.adicionar.side_effect = adicionar
+
+    asyncio.run(servico.cadastrar(uuid.uuid4(), viagem, _cadastro()))
+
+    destinos.adicionar.assert_awaited_once()

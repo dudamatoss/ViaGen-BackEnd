@@ -51,7 +51,7 @@ def test_cadastro_aceita_lugar_sem_coordenada_e_com_o_par():
     assert com_ponto.endereco_completo is None
     assert CadastroDeLugar(**_base(latitude=Decimal("-90"), longitude=Decimal("180")))
 
-    texto = "a" * 10000
+    texto = "a" * 300
     assert CadastroDeLugar(**_base(nome_do_lugar=texto)).nome_do_lugar == texto
     repetido = CadastroDeLugar(**_base())
     assert repetido.id_google == sem_ponto.id_google

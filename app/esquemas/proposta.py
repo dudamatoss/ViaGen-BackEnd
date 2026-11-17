@@ -9,7 +9,14 @@ from pydantic import Field, field_validator
 from pydantic_core import PydanticCustomError
 
 from app.esquemas.base import EsquemaAtualizacao, EsquemaCadastro, EsquemaSaida
-from app.esquemas.tipos import Booleano, Dia, Identificador, Instante, InteiroPositivo
+from app.esquemas.tipos import (
+    Booleano,
+    Dia,
+    Identificador,
+    Instante,
+    QuantidadeDeDias,
+    dia_na_faixa_ampla,
+)
 
 _STATUS = frozenset(
     {
@@ -39,7 +46,7 @@ class CadastroDeProposta(EsquemaCadastro):
     """Nova versão da viagem. Nasce sem ser a proposta que aparece na lista."""
 
     data_inicio: Dia = Field(description="Dia em que esta proposta começa.")
-    quantidade_de_dias: InteiroPositivo = Field(
+    quantidade_de_dias: QuantidadeDeDias = Field(
         description="Duração em dias, maior que zero.",
         examples=[4],
     )
@@ -48,6 +55,11 @@ class CadastroDeProposta(EsquemaCadastro):
         description="Código do CHECK. Ausente fica rascunho.",
         examples=["rascunho"],
     )
+
+    @field_validator("data_inicio")
+    @classmethod
+    def _data_na_faixa(cls, valor):
+        return dia_na_faixa_ampla(valor)
 
     @field_validator("status_exibicao", mode="before")
     @classmethod
@@ -62,7 +74,7 @@ class AtualizacaoDeProposta(EsquemaAtualizacao):
         default=None,
         description="Dia de início. Nulo não substitui o gravado.",
     )
-    quantidade_de_dias: InteiroPositivo | None = Field(
+    quantidade_de_dias: QuantidadeDeDias | None = Field(
         default=None,
         description="Duração em dias. Nulo não substitui a gravada.",
         examples=[4],
@@ -77,6 +89,11 @@ class AtualizacaoDeProposta(EsquemaAtualizacao):
     @classmethod
     def _dia_informado(cls, valor: object) -> object:
         return _recusar_nulo(valor, "date_type")
+
+    @field_validator("data_inicio")
+    @classmethod
+    def _data_na_faixa(cls, valor):
+        return dia_na_faixa_ampla(valor)
 
     @field_validator("quantidade_de_dias", mode="before")
     @classmethod

@@ -58,8 +58,9 @@ class CadastroDeAvisoRoteiro(EsquemaCadastro):
         examples=["formato_incompleto"],
     )
     mensagem: str = Field(
+        max_length=1000,
         min_length=1,
-        description="Frase que a pessoa lê. Não fica em branco. A coluna não tem teto.",
+        description="Frase que a pessoa lê. Não fica em branco. Até 1000 caracteres (a coluna não tem teto).",
         examples=["Falta um dia no roteiro."],
     )
     id_chamada: Identificador | None = Field(
@@ -106,6 +107,7 @@ class AtualizacaoDeAvisoRoteiro(EsquemaAtualizacao):
         examples=["fora_do_horario"],
     )
     mensagem: str | None = Field(
+        max_length=1000,
         default=None,
         min_length=1,
         description="Frase exibida. Ausente conserva; nulo é recusado.",

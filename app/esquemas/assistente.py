@@ -8,7 +8,7 @@ from pydantic import Field
 
 from app.esquemas.alteracao import PlanoDeAlteracao
 from app.esquemas.base import EsquemaCadastro, EsquemaSaida
-from app.esquemas.chamada_ia import ChamadaIASaida
+from app.esquemas.chamada_ia import ChamadaIAResumo
 from app.esquemas.conversa import ConversaSaida
 from app.esquemas.geracao import GeracaoSaida
 from app.esquemas.mensagem import MensagemSaida
@@ -34,7 +34,7 @@ class TurnoDoAssistenteSaida(EsquemaSaida):
     mensagem_do_usuario: MensagemSaida
     mensagem_do_assistente: MensagemSaida | None = None
     geracao: GeracaoSaida
-    chamada: ChamadaIASaida | None = None
+    chamada: ChamadaIAResumo | None = None
     sugestoes: list[str] = Field(default_factory=list)
     informacoes_ausentes: list[str] = Field(default_factory=list)
     avisos: list[str] = Field(

@@ -213,7 +213,7 @@ O módulo é `app/esquemas/usuario.py`. Estes são os contratos do cadastro, da 
 
 `id`, `senha_protegida`, `data_criacao` e `data_atualizacao` não entram. O banco gera a chave e as duas datas. O serviço calcula o hash.
 
-As colunas de texto não têm tamanho máximo no PostgreSQL nem no dicionário. O contrato não inventa teto. O mínimo do nome é não ficar em branco. O da senha é 8 caracteres. Não há confirmação de senha: esse texto não é coluna.
+As colunas de texto não têm tamanho máximo no PostgreSQL nem no dicionário, mas o contrato de **entrada** impõe tetos contra abuso (Lote D, [limites.md](../limites.md)): nome 120, e-mail 254, telefone 32, país 80, caminho da foto 500, senha de 8 a 128. O mínimo do nome é não ficar em branco. Não há confirmação de senha: esse texto não é coluna.
 
 ### Atualização
 
@@ -330,7 +330,7 @@ O módulo é `app/esquemas/preferencia.py`. A linha é opcional e a chave é `id
 | Atualização | `AtualizacaoDePreferencia` |
 | Resposta | `PreferenciaSaida` |
 
-Os quatro campos de entrada são opcionais. Texto vazio vira nulo. Não há teto: as colunas são `text`.
+Os quatro campos de entrada são opcionais. Texto vazio vira nulo. As colunas são `text`, mas a entrada tem teto de 500 caracteres em cada campo.
 
 | Campo | Código gravado | Também aceito na entrada |
 | --- | --- | --- |
@@ -378,7 +378,7 @@ O módulo é `app/esquemas/viagem.py`. O pedido é a linha de `viagens`. Destino
 | `moeda` | `BRL` quando vem omitida | Ausente permanece `BRL`; outro código é recusado |
 | `atracoes`, `observacoes`, `link_da_imagem_de_capa`, `resumo_do_roteiro` | Opcionais. Vazio fica nulo | Ausente conserva; vazio ou nulo apaga |
 
-Os códigos antigos da faixa são `nao_definido`, `ate_3000`, `de_3000_a_5000`, `de_5000_a_8000`, `de_8000_a_12000` e `acima_12000`. Os códigos novos, por pessoa, são `ate_1000`, `de_1000_a_2500`, `de_2500_a_5000`, `de_5000_a_10000`, `acima_10000` e `personalizado`. Os rótulos do dicionário, como `até 3.000` e `Até R$ 1.000 por pessoa`, viram esses códigos. Uma faixa predefinida não recebe valor monetário. `personalizado` exige `orcamento_por_pessoa`, texto decimal maior que zero, com no máximo duas casas e doze dígitos no total, por exemplo `"1999.90"`. Número solto com ponto, como `10.5`, é recusado para não perder precisão. O valor é por pessoa e não é multiplicado por `quantidade_de_viajantes`. As colunas de texto não têm teto. `moeda` é `char(3)`; este contrato só aceita `BRL`.
+Os códigos antigos da faixa são `nao_definido`, `ate_3000`, `de_3000_a_5000`, `de_5000_a_8000`, `de_8000_a_12000` e `acima_12000`. Os códigos novos, por pessoa, são `ate_1000`, `de_1000_a_2500`, `de_2500_a_5000`, `de_5000_a_10000`, `acima_10000` e `personalizado`. Os rótulos do dicionário, como `até 3.000` e `Até R$ 1.000 por pessoa`, viram esses códigos. Uma faixa predefinida não recebe valor monetário. `personalizado` exige `orcamento_por_pessoa`, texto decimal maior que zero, com no máximo duas casas e doze dígitos no total, por exemplo `"1999.90"`. Número solto com ponto, como `10.5`, é recusado para não perder precisão. O valor é por pessoa e não é multiplicado por `quantidade_de_viajantes`. As colunas de texto não têm teto no banco; a entrada limita `local_de_partida` a 200, `atracoes` e `observacoes` a 2000, `resumo_do_roteiro` a 500 e `link_da_imagem_de_capa` a 2048 (só `https`). Dias vão de 1 a 30, viajantes de 1 a 50, e a data de início, na criação, de hoje a hoje + 2 anos. `moeda` é `char(3)`; este contrato só aceita `BRL`.
 
 `ViagemServico.atualizar` grava só `campos_informados`. Campo ausente conserva o valor. A moeda omitida permanece `BRL`.
 
@@ -418,7 +418,7 @@ O módulo é `app/esquemas/destino.py`. Cada destino pertence a uma viagem e pod
 | `quantidade_de_dias` | Opcional. Inteiro maior que zero | Ausente conserva; nulo apaga; zero ou negativo é recusado |
 | `pontos` | Opcional. Lista de `{nome, id_google, texto, local, cidade, pais}`. Vazia não grava ponto. A ordem da lista vira `ordem` | Ausente conserva. Lista substitui as seleções deste destino. Lista vazia remove todas. Nulo é recusado |
 
-O schema só confere o formato do identificador interno. Um Place ID em `id_lugar` responde `422`. A existência do lugar, a posse da viagem e a próxima posição ficam no serviço. O contrato não cria lugar, não grava cidade em `lugares` e não divide o nome em vários destinos. `nome_destino` continua sendo o texto dos fluxos já publicados; o serviço não o copia de `cidade`. A coluna de texto não tem teto. Sigla fora do catálogo, dias não positivos e tipo errado respondem `422`.
+O schema só confere o formato do identificador interno. Um Place ID em `id_lugar` responde `422`. A existência do lugar, a posse da viagem e a próxima posição ficam no serviço. O contrato não cria lugar, não grava cidade em `lugares` e não divide o nome em vários destinos. `nome_destino` continua sendo o texto dos fluxos já publicados; o serviço não o copia de `cidade`. A coluna de texto não tem teto no banco; a entrada limita nome, cidade e país a 120, Place ID a 300 e `pontos` a 20 itens. Sigla fora do catálogo, dias não positivos e tipo errado respondem `422`.
 
 `ReordenacaoDeDestinos` recebe `ids`, a lista de identificadores da viagem na ordem desejada. Não calcula a sequência. Lista incompleta, repetida ou de outra viagem continua sendo regra do serviço.
 
@@ -499,7 +499,7 @@ O módulo é `app/esquemas/dia_roteiro.py`. Cada dia pertence a uma proposta. O 
 | `data_dia` | Obrigatório, dia de calendário | Ausente conserva; nulo é recusado |
 | `titulo_do_dia` | Opcional. Vazio fica nulo | Ausente conserva; vazio ou nulo apaga |
 
-O `CHECK` é `numero_do_dia > 0`. O dicionário explica que 1 é o primeiro dia. O schema não completa a sequência, não procura lacuna e não consulta os outros dias da proposta. Os únicos `(id_proposta, numero_do_dia)` e `(id_proposta, data_dia)` continuam no banco. A fórmula `data_inicio + numero_do_dia - 1` continua em `DiaRoteiroServico`. A coluna de título não tem teto. A resposta não inclui paradas.
+O `CHECK` é `numero_do_dia > 0`. O dicionário explica que 1 é o primeiro dia. O schema não completa a sequência, não procura lacuna e não consulta os outros dias da proposta. Os únicos `(id_proposta, numero_do_dia)` e `(id_proposta, data_dia)` continuam no banco. A fórmula `data_inicio + numero_do_dia - 1` continua em `DiaRoteiroServico`. A coluna de título não tem teto no banco; a entrada limita `titulo_do_dia` a 200. A resposta não inclui paradas.
 
 `DiaRoteiroServico.atualizar` grava só `campos_informados`. Campo ausente conserva o valor.
 
@@ -534,7 +534,7 @@ O módulo é `app/esquemas/parada.py`. Cada parada pertence a um dia e pode apon
 
 Os códigos de `horario_visita` são os do `CHECK`: `ainda_nao_verificado`, `horario_desconhecido`, `dentro_do_horario` e `fora_do_horario`. O schema não cria lugar e não consulta o Google. A existência do lugar fica no serviço. O fim pode ser anterior ao início: o banco não compara os dois relógios.
 
-O `CHECK` de `ordem_no_dia` é maior que zero. O dicionário explica que 1 é a primeira parada do dia. O schema não numera e não consulta as outras paradas. O único `(id_do_dia, ordem_no_dia)` continua no banco. As colunas de texto não têm teto. A resposta não embute o dia, o lugar nem o trajeto.
+O `CHECK` de `ordem_no_dia` é maior que zero. O dicionário explica que 1 é a primeira parada do dia. O schema não numera e não consulta as outras paradas. O único `(id_do_dia, ordem_no_dia)` continua no banco. As colunas de texto não têm teto no banco; a entrada limita nome da parada a 200, cidade e país a 120 e comentário a 1000. A resposta não embute o dia, o lugar nem o trajeto.
 
 `ParadaServico.atualizar` grava só `campos_informados`. Campo ausente conserva o valor.
 

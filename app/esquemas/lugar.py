@@ -76,25 +76,45 @@ def _coordenadas_juntas(modelo: Any) -> Any:
     return modelo
 
 
+TETO_DO_NOME = 300
+TETO_DO_ENDERECO = 600
+TETO_DE_CIDADE_E_PAIS = 200
+
+
+def aparar(valor: str | None, teto: int) -> str | None:
+    """Corta texto vindo do Google que passe do teto do contrato (nome, endereço, cidade, país).
+
+    Não inventa nada: só encurta. Sem isso, um nome muito longo devolvido pelo Google
+    derrubaria a seleção ou a identificação com erro interno (AUD-09).
+    """
+
+    if valor is None or len(valor) <= teto:
+        return valor
+    return valor[:teto].rstrip()
+
+
 class CadastroDeLugar(EsquemaCadastro):
     """Lugar já reconhecido. Esta camada não consulta o Google."""
 
     id_google: str = Field(
+        max_length=TETO_DO_NOME,
         min_length=1,
         description="Código externo do lugar. A unicidade fica no serviço e no banco.",
         examples=["google-paris"],
     )
     nome_do_lugar: str = Field(
+        max_length=TETO_DO_NOME,
         min_length=1,
         description="Nome do lugar. Não fica em branco.",
         examples=["Paris"],
     )
     endereco_completo: TextoOpcional = Field(
+        max_length=TETO_DO_ENDERECO,
         default=None,
         description="Endereço. Vazio fica nulo.",
     )
-    cidade: TextoOpcional = Field(default=None, description="Cidade. Vazio fica nulo.")
-    pais: TextoOpcional = Field(default=None, description="País. Vazio fica nulo.")
+    cidade: TextoOpcional = Field(max_length=TETO_DE_CIDADE_E_PAIS, default=None, description="Cidade. Vazio fica nulo.")
+    pais: TextoOpcional = Field(max_length=TETO_DE_CIDADE_E_PAIS, default=None, description="País. Vazio fica nulo.")
     sigla_do_pais: str | None = Field(
         default=None,
         description="Duas letras, quando conhecidas. Vazio fica nulo.",
@@ -134,26 +154,31 @@ class AtualizacaoDeLugar(EsquemaAtualizacao):
     """Dados do catálogo. A data da consulta permanece a gravada."""
 
     id_google: str | None = Field(
+        max_length=TETO_DO_NOME,
         default=None,
         min_length=1,
         description="Código externo. Nulo não substitui o gravado.",
         examples=["google-paris"],
     )
     nome_do_lugar: str | None = Field(
+        max_length=TETO_DO_NOME,
         default=None,
         min_length=1,
         description="Nome. Nulo não substitui o gravado.",
         examples=["Paris"],
     )
     endereco_completo: TextoOpcional = Field(
+        max_length=TETO_DO_ENDERECO,
         default=None,
         description="Endereço. Ausente conserva; vazio ou nulo apaga.",
     )
     cidade: TextoOpcional = Field(
+        max_length=TETO_DE_CIDADE_E_PAIS,
         default=None,
         description="Cidade. Ausente conserva; vazio ou nulo apaga.",
     )
     pais: TextoOpcional = Field(
+        max_length=TETO_DE_CIDADE_E_PAIS,
         default=None,
         description="País. Ausente conserva; vazio ou nulo apaga.",
     )
