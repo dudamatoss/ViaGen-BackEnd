@@ -80,8 +80,7 @@ def _relogio_sem_fuso(valor: object) -> object:
     texto = valor.strip()
     if "T" in texto:
         texto = texto.split("T", 1)[1]
-    if texto.endswith("Z"):
-        texto = texto[:-1]
+    texto = re.sub(r"(?:Z|[+-]\d{2}(?::?\d{2})?)$", "", texto)
     if len(texto) > 8 and texto[2] == ":" and texto[5] == ":" and texto[8] in "+-":
         return texto[:8]
     if len(texto) > 5 and texto[2] == ":" and texto[5] in "+-":

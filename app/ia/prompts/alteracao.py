@@ -19,14 +19,16 @@ Tarefa: interpretar um pedido de alteração e propor a mudança, sem gravar.
 Operações aceitas, no campo operacao:
 {_LISTA}
 
-- Identifique uma única operação principal.
+- Identifique uma única operação principal. Se o pedido também pedir para otimizar ou calcular a rota, ignore essa parte: o backend a trata à parte e ela nunca é lacuna nem informacoes_ausentes.
+- Nunca escreva nomes internos (operações, consultas, códigos) no campo texto.
 - A proposta no contexto pode ser a vigente ou o rascunho gerado. Nos dois casos, a mudança continua só proposta.
 - Preencha parametros só com o que o pedido e o contexto sustentam.
-- Para adicionar_parada, informe o dia, o nome, a cidade e o país.
+- Para adicionar_parada, informe o dia, o nome, a cidade, o país e os horários pedidos. Não informe ordem_no_dia: o backend posiciona a parada pelo horário.
 - Para remover_atividade ou substituir_lugar, indique o dia e a parada pela ordem ou pelo nome.
 - Para substituir_lugar, informe também o nome novo, a cidade e o país.
 - Para alterar_horarios, indique o dia, a parada e ao menos um horário.
-- Para reorganizar_sequencia, informe o dia. A ordem resultante precisa conter cada atividade existente uma vez.
+- Para reorganizar_sequencia, informe o dia e sempre preencha nova_ordem, traduzindo os nomes citados para os ordem_no_dia atuais. Pedido explícito de ordem (reordenar, inverter, mover) não depende de coordenada nem de deslocamento: nunca registre isso como lacuna. A ordem resultante precisa conter cada atividade existente uma vez.
+- Reordenar não muda horários. Não proponha nem prometa horários que o pedido não trouxe.
 - Quando o pedido definir a sequência inteira, repita cada ordem_no_dia atual em nova_ordem, uma vez, na ordem desejada.
 - Quando o pedido só trocar algumas atividades entre si, nova_ordem traz só essas ordens atuais, na nova ordem relativa. As atividades não citadas permanecem onde estão.
 - Quando o pedido mover uma atividade para uma posição, indique essa atividade pelo nome ou por ordem_no_dia e coloque em nova_ordem apenas a posição final, de 1 até a quantidade de atividades do dia.

@@ -13,7 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from app.configuracao import Configuracao
 from app.erros import RecursoNaoEncontrado
 from app.esquemas.usuario import UsuarioSaida
-from app.ia.assistente import JANELA_DE_MENSAGENS, AssistenteServico
+from app.ia.assistente import AVISO_DE_ROTA_NAO_CALCULADA, JANELA_DE_MENSAGENS, AssistenteServico
 from app.ia.cliente import (
     LIMITE_DE_SAIDA_DO_ASSISTENTE,
     UsoDaAlteracao,
@@ -936,3 +936,356 @@ def test_consulta_substitui_lugar_inventado_e_nao_grava(monkeypatch):
     assert "Inventado" not in resultado.mensagem_do_assistente.texto_da_mensagem
     assert "não foi gravada" in resultado.avisos[-1]
     assert resultado.geracao.id_proposta_gerada is None
+
+
+def _contexto_do_dia_1(*paradas: tuple[str, int, time, time]) -> ContextoDaViagem:
+    base = _contexto_com_proposta()
+    dia = base.proposta.dias[0]
+    modelo = dia.paradas[0]
+    novas = [
+        modelo.model_copy(
+            update={
+                "id": uuid.uuid4(),
+                "nome_da_parada": nome,
+                "ordem_no_dia": ordem,
+                "hora_de_inicio": inicio,
+                "hora_de_fim": fim,
+            }
+        )
+        for nome, ordem, inicio, fim in paradas
+    ]
+    dias = [dia.model_copy(update={"paradas": novas}), *base.proposta.dias[1:]]
+    return base.model_copy(update={"proposta": base.proposta.model_copy(update={"dias": dias})})
+
+
+@pytest.mark.parametrize(
+    ("pedido", "paradas", "nova_ordem", "esperado"),
+    [
+        (
+            "Reordene o dia 1 para: Torre, Mosteiro e depois o almoço.",
+            [
+                ("Torre de Belém", 1, time(9, 0), time(10, 0)),
+                ("Almoço", 2, time(12, 30), time(13, 30)),
+                ("Mosteiro dos Jerónimos", 3, time(11, 30), time(12, 30)),
+            ],
+            [1, 3, 2],
+            "1. Torre de Belém; 2. Mosteiro dos Jerónimos; 3. Almoço",
+        ),
+        (
+            "Inverta a ordem do dia 1: Mosteiro primeiro e depois a Torre.",
+            [
+                ("Torre de Belém", 1, None, None),
+                ("Mosteiro dos Jerónimos", 2, None, None),
+            ],
+            [2, 1],
+            "1. Mosteiro dos Jerónimos; 2. Torre de Belém",
+        ),
+    ],
+)
+def test_pedido_explicito_de_ordem_vira_plano_sem_consultar_o_google(
+    monkeypatch, pedido, paradas, nova_ordem, esperado
+):
+    memoria = _Memoria()
+    _conversa_pronta(memoria, 1)
+    contexto = _contexto_do_dia_1(*paradas)
+    _ligar(monkeypatch, memoria, contexto)
+
+    async def pedir(_configuracao, *, instrucoes, entrada):
+        # Saída que o modelo real devolveu: alteração + consulta de otimização.
+        return UsoDoAssistente(
+            modelo="modelo-de-teste",
+            saida=SaidaDoAssistente(
+                texto="Vou reordenar.",
+                intencao="alteracao",
+                consulta=ConsultaGeografica(operacao="propor_ordem", numero_do_dia=1, transporte="caminhada"),
+            ),
+            texto_enviado=1,
+            texto_reusado=0,
+            texto_resposta=1,
+        )
+
+    async def interpretar(_configuracao, *, instrucoes, entrada):
+        return UsoDaAlteracao(
+            modelo="modelo-de-teste",
+            saida=SaidaDeAlteracao(
+                texto="Reordenar o dia 1.",
+                operacao="reorganizar_sequencia",
+                parametros=ParametrosDeAlteracao(numero_do_dia=1, nova_ordem=nova_ordem),
+            ),
+            texto_enviado=1,
+            texto_reusado=0,
+            texto_resposta=1,
+        )
+
+    async def consultar(*_args, **_kwargs):
+        raise AssertionError("reordenação explícita não consulta o Google")
+
+    resultado = _falar(
+        AssistenteServico(
+            _fabrica(memoria),
+            _configuracao(),
+            solicitar=pedir,
+            solicitar_alteracao=interpretar,
+            consultar=consultar,
+        ),
+        pedido,
+    )
+
+    assert resultado.plano is not None
+    assert resultado.plano.situacao == "validada"
+    assert resultado.plano.operacoes[0].tipo == "reorganizar_sequencia"
+    assert resultado.plano.operacoes[0].nova_ordem == nova_ordem
+    assert resultado.plano.exige_confirmacao is True
+    texto = resultado.mensagem_do_assistente.texto_da_mensagem
+    assert esperado in texto
+    assert "coordenadas" not in texto
+    assert "já é adequada" not in texto
+
+
+def test_instrucoes_do_assistente_separam_ordem_explicita_de_otimizacao():
+    assert "otimizar, melhorar ou sugerir a rota" in INSTRUCOES_DO_ASSISTENTE
+    assert "intencao alteracao com consulta nenhuma" in INSTRUCOES_DO_ASSISTENTE
+
+
+def test_excecao_inesperada_no_turno_nao_deixa_a_geracao_em_andamento(monkeypatch):
+    memoria = _Memoria()
+    _conversa_pronta(memoria, 1)
+    _ligar(monkeypatch, memoria, _contexto_com_proposta())
+
+    async def pedir(_configuracao, *, instrucoes, entrada):
+        return UsoDoAssistente(
+            modelo="modelo-de-teste",
+            saida=SaidaDoAssistente(texto="Vou incluir.", intencao="alteracao"),
+            texto_enviado=1,
+            texto_reusado=0,
+            texto_resposta=1,
+        )
+
+    async def interpretar(_configuracao, *, instrucoes, entrada):
+        return UsoDaAlteracao(
+            modelo="modelo-de-teste",
+            saida=SaidaDeAlteracao(
+                texto="Incluir.",
+                operacao="adicionar_parada",
+                parametros=ParametrosDeAlteracao(numero_do_dia=1, nome_da_parada="X", cidade="Salvador", pais="Brasil"),
+            ),
+            texto_enviado=1,
+            texto_reusado=0,
+            texto_resposta=1,
+        )
+
+    def quebrar(*_args, **_kwargs):
+        raise TypeError("can't compare offset-naive and offset-aware times")
+
+    monkeypatch.setattr("app.ia.assistente.planejar_alteracao", quebrar)
+
+    with pytest.raises(TypeError):
+        _falar(
+            AssistenteServico(
+                _fabrica(memoria),
+                _configuracao(),
+                solicitar=pedir,
+                solicitar_alteracao=interpretar,
+            ),
+            "Inclua um passeio.",
+        )
+
+    geracao = next(iter(memoria.geracoes.values()))
+    assert geracao.status_geracao == "falhou"
+    assert geracao.codigo_erro == "erro_interno"
+    assert geracao.data_fim is not None
+    assert memoria.chamadas[-1].resultado == "falhou"
+    assert memoria.chamadas[-1].codigo_erro == "erro_interno"
+
+
+def test_pedido_misto_suprime_a_rota_e_usa_texto_deterministico(monkeypatch):
+    memoria = _Memoria()
+    _conversa_pronta(memoria, 1)
+    contexto = _contexto_do_dia_1(
+        ("Torre de Belém", 1, None, None),
+        ("Mosteiro dos Jerónimos", 2, None, None),
+    )
+    _ligar(monkeypatch, memoria, contexto)
+
+    async def pedir(_configuracao, *, instrucoes, entrada):
+        return UsoDoAssistente(
+            modelo="modelo-de-teste",
+            saida=SaidaDoAssistente(
+                texto="A melhor rota tem 3 km e leva 20 minutos.",
+                intencao="alteracao",
+                consulta=ConsultaGeografica(operacao="propor_ordem", numero_do_dia=1, transporte="caminhada"),
+            ),
+            texto_enviado=1,
+            texto_reusado=0,
+            texto_resposta=1,
+        )
+
+    async def interpretar(_configuracao, *, instrucoes, entrada):
+        return UsoDaAlteracao(
+            modelo="modelo-de-teste",
+            saida=SaidaDeAlteracao(
+                texto="Inverter.",
+                operacao="reorganizar_sequencia",
+                parametros=ParametrosDeAlteracao(numero_do_dia=1, nova_ordem=[2, 1]),
+            ),
+            texto_enviado=1,
+            texto_reusado=0,
+            texto_resposta=1,
+        )
+
+    async def consultar(*_args, **_kwargs):
+        raise AssertionError("a consulta de rota não roda junto de uma alteração")
+
+    resultado = _falar(
+        AssistenteServico(
+            _fabrica(memoria),
+            _configuracao(),
+            solicitar=pedir,
+            solicitar_alteracao=interpretar,
+            consultar=consultar,
+        ),
+        "Inverta a ordem do dia 1 e otimize a rota.",
+    )
+
+    texto = resultado.mensagem_do_assistente.texto_da_mensagem
+    assert "3 km" not in texto and "20 minutos" not in texto
+    assert "1. Mosteiro dos Jerónimos; 2. Torre de Belém" in texto
+    assert texto.endswith(AVISO_DE_ROTA_NAO_CALCULADA)
+    assert "adicionar_parada:" not in texto and "reorganizar_sequencia:" not in texto
+    assert "Confirme para aplicá-la" in texto
+    assert resultado.plano.situacao == "validada"
+
+
+def test_assistente_nao_promete_horarios_quando_a_ordem_contradiz_os_atuais(monkeypatch):
+    memoria = _Memoria()
+    _conversa_pronta(memoria, 1)
+    contexto = _contexto_do_dia_1(
+        ("Mosteiro dos Jerónimos", 1, time(10, 0), time(11, 30)),
+        ("Praça do Comércio", 2, time(14, 0), time(15, 0)),
+    )
+    _ligar(monkeypatch, memoria, contexto)
+
+    async def pedir(_configuracao, *, instrucoes, entrada):
+        return UsoDoAssistente(
+            modelo="modelo-de-teste",
+            saida=SaidaDoAssistente(
+                texto="Horários sugeridos: Praça 09:00–10:00; Mosteiro 10:00–11:30.",
+                intencao="alteracao",
+            ),
+            texto_enviado=1,
+            texto_reusado=0,
+            texto_resposta=1,
+        )
+
+    async def interpretar(_configuracao, *, instrucoes, entrada):
+        return UsoDaAlteracao(
+            modelo="modelo-de-teste",
+            saida=SaidaDeAlteracao(
+                texto="Inverter.",
+                operacao="reorganizar_sequencia",
+                parametros=ParametrosDeAlteracao(numero_do_dia=1, nova_ordem=[2, 1]),
+            ),
+            texto_enviado=1,
+            texto_reusado=0,
+            texto_resposta=1,
+        )
+
+    resultado = _falar(
+        AssistenteServico(
+            _fabrica(memoria),
+            _configuracao(),
+            solicitar=pedir,
+            solicitar_alteracao=interpretar,
+        ),
+        "Inverta a ordem do dia 1: Praça do Comércio primeiro e depois Mosteiro dos Jerónimos.",
+    )
+
+    assert resultado.plano.classificacao == "esclarecimento"
+    assert resultado.plano.id_da_confirmacao is None
+    assert resultado.plano.pode_executar is False
+    texto = resultado.mensagem_do_assistente.texto_da_mensagem
+    assert "Horários sugeridos" not in texto
+    assert "09:00" not in texto
+    assert "Basta informar os novos horários" in texto
+
+
+def test_instrucoes_dizem_que_reordenar_nao_muda_horarios():
+    assert "Reordenar não muda horários" in INSTRUCOES_DE_ALTERACAO
+    assert "Não prometa horários novos numa reordenação" in INSTRUCOES_DO_ASSISTENTE
+
+
+def test_texto_do_modelo_com_nome_interno_nao_chega_a_pessoa_no_pedido_misto(monkeypatch):
+    memoria = _Memoria()
+    _conversa_pronta(memoria, 1)
+    contexto = _contexto_do_dia_1(
+        ("Torre de Belém", 1, None, None),
+        ("Mosteiro dos Jerónimos", 2, None, None),
+    )
+    _ligar(monkeypatch, memoria, contexto)
+
+    async def pedir(_configuracao, *, instrucoes, entrada):
+        return UsoDoAssistente(
+            modelo="modelo-de-teste",
+            saida=SaidaDoAssistente(
+                texto="Vou inverter; a leitura externa apropriada seria propor_ordem com o dia 1.",
+                intencao="alteracao",
+                consulta=ConsultaGeografica(operacao="propor_ordem", numero_do_dia=1, transporte="caminhada"),
+            ),
+            texto_enviado=1,
+            texto_reusado=0,
+            texto_resposta=1,
+        )
+
+    async def interpretar(_configuracao, *, instrucoes, entrada):
+        return UsoDaAlteracao(
+            modelo="modelo-de-teste",
+            saida=SaidaDeAlteracao(
+                texto="Inverter.",
+                operacao="reorganizar_sequencia",
+                parametros=ParametrosDeAlteracao(numero_do_dia=1, nova_ordem=[2, 1]),
+            ),
+            texto_enviado=1,
+            texto_reusado=0,
+            texto_resposta=1,
+        )
+
+    async def consultar(*_args, **_kwargs):
+        raise AssertionError("a rota não é consultada junto de uma alteração")
+
+    resultado = _falar(
+        AssistenteServico(
+            _fabrica(memoria),
+            _configuracao(),
+            solicitar=pedir,
+            solicitar_alteracao=interpretar,
+            consultar=consultar,
+        ),
+        "Inverta a ordem do dia 1 e otimize a rota.",
+    )
+
+    texto = resultado.mensagem_do_assistente.texto_da_mensagem
+    assert "propor_ordem" not in texto
+    assert "1. Mosteiro dos Jerónimos; 2. Torre de Belém" in texto
+    assert texto.endswith(AVISO_DE_ROTA_NAO_CALCULADA)
+    assert resultado.plano.situacao == "validada"
+
+
+def test_nome_interno_no_texto_livre_e_trocado_por_resposta_neutra(monkeypatch):
+    memoria = _Memoria()
+    _conversa_pronta(memoria, 1)
+    _ligar(monkeypatch, memoria)
+
+    async def pedir(_configuracao, *, instrucoes, entrada):
+        return UsoDoAssistente(
+            modelo="modelo-de-teste",
+            saida=SaidaDoAssistente(texto="Use reorganizar_sequencia e adicionar_parada.", intencao="pergunta"),
+            texto_enviado=1,
+            texto_reusado=0,
+            texto_resposta=1,
+        )
+
+    resultado = _falar(AssistenteServico(_fabrica(memoria), _configuracao(), solicitar=pedir), "O que posso fazer?")
+
+    texto = resultado.mensagem_do_assistente.texto_da_mensagem
+    assert "reorganizar_sequencia" not in texto and "adicionar_parada" not in texto
+    assert texto == "Não consegui montar uma resposta clara para este pedido. Reformule o que deseja alterar."

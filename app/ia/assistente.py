@@ -6,6 +6,7 @@ o texto livre. Lugar, trajeto e ordem não são gravados.
 
 import asyncio
 import logging
+import re
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -47,7 +48,7 @@ from app.ia.erros import (
 from app.ia.prompts.alteracao import montar_alteracao
 from app.ia.prompts.assistente import montar_assistente
 from app.ia.prompts.comum import Fala, PedidoPreparado, texto_de_usuario
-from app.ia.prompts.saida import RespostaEstruturadaInvalida
+from app.ia.prompts.saida import OPERACOES, RespostaEstruturadaInvalida
 from app.modelos.chamada_ia import ChamadaIA
 from app.modelos.conversa import Conversa
 from app.modelos.geracao import Geracao
@@ -87,6 +88,14 @@ _CODIGOS = {
     RespostaDaOpenAIInesperada: "resposta_inesperada",
     RespostaDaOpenAIIncompleta: "resposta_incompleta",
 }
+_NOMES_INTERNOS = re.compile(
+    r"\b(?:" + "|".join([*OPERACOES, "pesquisar_lugares", "medir_deslocamento", "propor_ordem"]) + r")\b"
+)
+_SEM_TEXTO_SEGURO = "Não consegui montar uma resposta clara para este pedido. Reformule o que deseja alterar."
+AVISO_DE_ROTA_NAO_CALCULADA = (
+    "A sugestão de rota pedida junto não foi calculada. "
+    "Peça a otimização do dia separadamente, depois desta alteração."
+)
 _travas: dict[uuid.UUID, asyncio.Lock] = {}
 _cadastro_de_travas = asyncio.Lock()
 
@@ -131,80 +140,90 @@ class AssistenteServico:
                 id_da_viagem,
                 mensagem,
             )
-            pedido = montar_assistente(contexto, mensagem, historico)
             try:
-                uso = await self._solicitar(
-                    self._configuracao,
-                    instrucoes=pedido.instrucoes,
-                    entrada=_entrada(pedido),
+                pedido = montar_assistente(contexto, mensagem, historico)
+                try:
+                    uso = await self._solicitar(
+                        self._configuracao,
+                        instrucoes=pedido.instrucoes,
+                        entrada=_entrada(pedido),
+                    )
+                except ErroDaOpenAI as erro:
+                    return await self._encerrar_provedor(id_da_viagem, conversa, geracao, fala_do_usuario, erro)
+                except RespostaEstruturadaInvalida:
+                    return await self._encerrar(
+                        id_da_viagem,
+                        conversa,
+                        geracao,
+                        fala_do_usuario,
+                        "bloqueada",
+                        "resposta_invalida",
+                        "recusada",
+                        None,
+                        "resposta_invalida",
+                    )
+                leitura = None
+                if uso.saida.intencao == "alteracao":
+                    leitura = await self._ler_pedido(contexto, mensagem, historico)
+                texto_verificado = None
+                rota_suprimida = (
+                    leitura is not None and uso.saida.consulta.operacao == "propor_ordem"
                 )
-            except ErroDaOpenAI as erro:
-                return await self._encerrar_provedor(id_da_viagem, conversa, geracao, fala_do_usuario, erro)
-            except RespostaEstruturadaInvalida:
-                return await self._encerrar(
-                    id_da_viagem,
-                    conversa,
-                    geracao,
-                    fala_do_usuario,
-                    "bloqueada",
-                    "resposta_invalida",
-                    "recusada",
-                    None,
-                    "resposta_invalida",
-                )
-            leitura = None
-            if uso.saida.intencao == "alteracao":
-                leitura = await self._ler_pedido(contexto, mensagem, historico)
-            texto_verificado = None
-            if uso.saida.consulta.operacao != "nenhuma":
-                fato = await self._consultar(self._configuracao, contexto, uso.saida.consulta)
-                texto_verificado = fato.texto
-            try:
-                turno = await self._responder(
-                    id_do_solicitante,
-                    id_da_viagem,
-                    conversa,
-                    geracao,
-                    fala_do_usuario,
-                    uso,
-                    contexto,
-                    leitura,
-                    texto_verificado,
-                )
-            except RecursoNaoEncontrado:
-                await self._encerrar(
-                    id_da_viagem,
-                    conversa,
-                    geracao,
-                    fala_do_usuario,
-                    "falhou",
-                    "viagem_indisponivel",
-                    "falhou",
-                    uso,
-                    "viagem_indisponivel",
-                )
-                raise
-            except (IntegrityError, OperationalError):
-                _registro.warning("falha ao gravar a resposta do assistente")
-                turno = await self._encerrar(
-                    id_da_viagem,
-                    conversa,
-                    geracao,
-                    fala_do_usuario,
-                    "falhou",
-                    "falha_de_gravacao",
-                    "concluida",
-                    uso,
-                    None,
-                )
-                if leitura is not None and leitura.resultado is not None:
-                    await self._gravar_complemento(id_da_viagem, geracao, leitura)
+                # Pedido de mudança vira plano com confirmação; a sugestão de rota não o substitui.
+                if uso.saida.consulta.operacao != "nenhuma" and not rota_suprimida:
+                    fato = await self._consultar(self._configuracao, contexto, uso.saida.consulta)
+                    texto_verificado = fato.texto
+                try:
+                    turno = await self._responder(
+                        id_do_solicitante,
+                        id_da_viagem,
+                        conversa,
+                        geracao,
+                        fala_do_usuario,
+                        uso,
+                        contexto,
+                        leitura,
+                        texto_verificado,
+                        rota_suprimida,
+                    )
+                except RecursoNaoEncontrado:
+                    await self._encerrar(
+                        id_da_viagem,
+                        conversa,
+                        geracao,
+                        fala_do_usuario,
+                        "falhou",
+                        "viagem_indisponivel",
+                        "falhou",
+                        uso,
+                        "viagem_indisponivel",
+                    )
+                    raise
+                except (IntegrityError, OperationalError):
+                    _registro.warning("falha ao gravar a resposta do assistente")
+                    turno = await self._encerrar(
+                        id_da_viagem,
+                        conversa,
+                        geracao,
+                        fala_do_usuario,
+                        "falhou",
+                        "falha_de_gravacao",
+                        "concluida",
+                        uso,
+                        None,
+                    )
+                    if leitura is not None and leitura.resultado is not None:
+                        await self._gravar_complemento(id_da_viagem, geracao, leitura)
+                    if leitura is None:
+                        return turno
+                    return turno.model_copy(update={"plano": leitura.plano})
                 if leitura is None:
-                    return turno
-                return turno.model_copy(update={"plano": leitura.plano})
-            if leitura is None:
-                return turno.model_copy(update={"plano": plano_de_conversa(uso.saida.intencao)})
-            return turno
+                    return turno.model_copy(update={"plano": plano_de_conversa(uso.saida.intencao)})
+                return turno
+            except Exception:
+                # Nenhuma exceção inesperada deixa a geração em andamento para sempre.
+                await self._encerrar_orfa(id_da_viagem, geracao)
+                raise
 
     async def _contexto(self, id_do_solicitante: uuid.UUID, id_da_viagem: uuid.UUID):
         async with self._fabrica() as sessao:
@@ -351,6 +370,7 @@ class AssistenteServico:
         contexto,
         leitura: _Leitura | None = None,
         texto_verificado: str | None = None,
+        rota_suprimida: bool = False,
     ) -> TurnoDoAssistenteSaida:
         async with self._fabrica() as sessao:
             if not await ViagemRepository(sessao).pertence_ao_usuario(
@@ -365,8 +385,20 @@ class AssistenteServico:
             agora = _agora()
             mensagens = MensagemRepository(sessao)
             texto = texto_verificado if texto_verificado is not None else uso.saida.texto
-            if leitura is not None and leitura.plano.resumo:
-                texto = f"{texto}\n\n{leitura.plano.resumo}"
+            if _NOMES_INTERNOS.search(texto):
+                # Nome de operação ou de consulta é interno: o texto livre não chega à pessoa.
+                texto = ""
+            if rota_suprimida:
+                # Sem consulta, o texto livre do modelo poderia afirmar rota não verificada.
+                texto = AVISO_DE_ROTA_NAO_CALCULADA
+                if leitura is not None and leitura.plano.resumo:
+                    texto = f"{leitura.plano.resumo}\n\n{texto}"
+            elif leitura is not None and leitura.plano.codigo == "horarios_conflitam_com_a_ordem":
+                # O texto livre poderia prometer horários que a reordenação não grava.
+                texto = leitura.plano.resumo
+            elif leitura is not None and leitura.plano.resumo:
+                texto = f"{texto}\n\n{leitura.plano.resumo}" if texto else leitura.plano.resumo
+            texto = texto.strip() or _SEM_TEXTO_SEGURO
             avisos = list(uso.saida.avisos)
             if texto_verificado is not None:
                 avisos.append("A consulta externa não foi gravada no roteiro.")
@@ -439,6 +471,26 @@ class AssistenteServico:
             erro,
             codigo,
         )
+
+    async def _encerrar_orfa(self, id_da_viagem: uuid.UUID, geracao: Geracao) -> None:
+        """Fecha como falhou a geração que ficou aberta por uma exceção inesperada."""
+
+        try:
+            async with self._fabrica() as sessao:
+                gravada = await GeracaoRepository(sessao).buscar_da_viagem(geracao.id, id_da_viagem)
+                if gravada is None or gravada.status_geracao not in ("pendente", "em_andamento"):
+                    return
+                gravada.status_geracao = "falhou"
+                gravada.codigo_erro = "erro_interno"
+                gravada.id_proposta_gerada = None
+                gravada.data_fim = _agora()
+                await GeracaoRepository(sessao).atualizar(gravada)
+                await ChamadaIARepository(sessao).adicionar(
+                    _chamada(gravada.id, "falhou", "erro_interno", None)
+                )
+                await sessao.commit()
+        except Exception:
+            _registro.warning("falha ao encerrar a geracao do assistente")
 
     async def _encerrar(
         self,

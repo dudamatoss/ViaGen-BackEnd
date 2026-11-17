@@ -209,7 +209,7 @@ def test_remover_substituir_reorganizar_e_transferir():
         ),
     )
     ordem = planejar_alteracao(
-        contexto,
+        _contexto([_parada("Mercado", 1, None, None), _parada("Farol", 2, None, None)]),
         _saida("reorganizar_sequencia", numero_do_dia=1, nova_ordem=[2, 1]),
     )
     mudanca = planejar_alteracao(
@@ -238,9 +238,9 @@ def test_remover_substituir_reorganizar_e_transferir():
 def test_reordenacao_natural_completa_a_ordem_e_recusa_a_ambigua():
     contexto = _contexto(
         [
-            _parada("Cristo Redentor", 1, time(9, 0), time(10, 0)),
-            _parada("Almoço", 2, time(12, 0), time(13, 0)),
-            _parada("Pão de Açúcar", 3, time(15, 0), time(16, 0)),
+            _parada("Cristo Redentor", 1, None, None),
+            _parada("Almoço", 2, None, None),
+            _parada("Pão de Açúcar", 3, None, None),
         ]
     )
     antes = [parada.nome_da_parada for parada in contexto.proposta.dias[0].paradas]
@@ -294,10 +294,10 @@ def test_reordenacao_natural_completa_a_ordem_e_recusa_a_ambigua():
     ao_ar_livre = planejar_alteracao(
         _contexto(
             [
-                _parada("Cristo Redentor", 1, time(9, 0), time(10, 0)),
-                _parada("Almoço", 2, time(12, 0), time(13, 0)),
-                _parada("Pão de Açúcar", 3, time(15, 0), time(16, 0)),
-                _parada("Museu do Amanhã", 4, time(16, 30), time(18, 0)),
+                _parada("Cristo Redentor", 1, None, None),
+                _parada("Almoço", 2, None, None),
+                _parada("Pão de Açúcar", 3, None, None),
+                _parada("Museu do Amanhã", 4, None, None),
             ]
         ),
         _saida("reorganizar_sequencia", numero_do_dia=1, nova_ordem=[1, 3, 2, 4]),
@@ -560,3 +560,410 @@ def test_cliente_de_alteracao_usa_o_schema_e_nao_guarda(monkeypatch):
     assert uso.saida.operacao == "adicionar_parada"
     assert "chave-de-teste" not in str(uso)
     esquecer_cliente()
+
+
+def _dia_alvo(contexto: ContextoDaViagem):
+    from app.servicos.aplicar_alteracao import DiaAlvo, ParadaAlvo
+
+    dia = contexto.proposta.dias[0]
+    return [
+        DiaAlvo(
+            id=dia.id,
+            numero_do_dia=1,
+            data_dia=dia.data_dia,
+            paradas=[
+                ParadaAlvo(
+                    id=item.id,
+                    id_do_dia=dia.id,
+                    ordem_no_dia=item.ordem_no_dia,
+                    nome_da_parada=item.nome_da_parada,
+                    cidade=item.cidade,
+                    pais=item.pais,
+                    id_lugar=None,
+                    hora_de_inicio=item.hora_de_inicio,
+                    hora_de_fim=item.hora_de_fim,
+                )
+                for item in dia.paradas
+            ],
+        )
+    ]
+
+
+def _dia_da_torre() -> ContextoDaViagem:
+    return _contexto(
+        [
+            _parada("Torre de Belém", 1, time(9, 0), time(10, 0)),
+            _parada("Almoço", 2, time(12, 30), time(13, 30)),
+        ]
+    )
+
+
+def test_inclusao_entra_na_posicao_do_horario_pedido_e_nao_no_fim():
+    # Pedido real: Mosteiro no dia 1, 11:30-12:30, logo depois da Torre.
+    # O modelo não devolve ordem_no_dia; antes o plano gravava adicionar_parada:1:3.
+    from app.servicos.aplicar_alteracao import aplicar
+
+    contexto = _dia_da_torre()
+    plano = planejar_alteracao(
+        contexto,
+        _saida(
+            "adicionar_parada",
+            numero_do_dia=1,
+            nome_da_parada="Mosteiro dos Jerónimos",
+            cidade="Salvador",
+            pais="Brasil",
+            hora_de_inicio=time(11, 30),
+            hora_de_fim=time(12, 30),
+        ),
+    )
+
+    assert plano.situacao == "validada"
+    assert plano.operacoes[0].ordem_no_dia == 2
+    assert plano.operacoes[0].referencia == "adicionar_parada:1:2"
+
+    efeito = aplicar(plano.operacoes[0], _dia_alvo(contexto))
+    ordenadas = sorted(efeito.dias[0].paradas, key=lambda item: item.ordem_no_dia)
+    assert [(item.ordem_no_dia, item.nome_da_parada, item.hora_de_inicio) for item in ordenadas] == [
+        (1, "Torre de Belém", time(9, 0)),
+        (2, "Mosteiro dos Jerónimos", time(11, 30)),
+        (3, "Almoço", time(12, 30)),
+    ]
+
+
+def test_inclusao_sem_horario_vai_para_o_fim_e_apos_o_ultimo_vai_para_o_fim():
+    contexto = _dia_da_torre()
+    sem_horario = planejar_alteracao(
+        contexto,
+        _saida("adicionar_parada", numero_do_dia=1, nome_da_parada="Passeio", cidade="Salvador", pais="Brasil"),
+    )
+    tarde = planejar_alteracao(
+        contexto,
+        _saida(
+            "adicionar_parada",
+            numero_do_dia=1,
+            nome_da_parada="Jantar",
+            cidade="Salvador",
+            pais="Brasil",
+            hora_de_inicio=time(20, 0),
+            hora_de_fim=time(21, 0),
+        ),
+    )
+
+    assert sem_horario.operacoes[0].ordem_no_dia == 3
+    assert tarde.operacoes[0].ordem_no_dia == 3
+
+
+def test_ordem_do_modelo_e_ignorada_quando_ha_horario_e_honrada_sem_ele():
+    contexto = _dia_da_torre()
+    com_horario = planejar_alteracao(
+        contexto,
+        _saida(
+            "adicionar_parada",
+            numero_do_dia=1,
+            nome_da_parada="Mosteiro dos Jerónimos",
+            cidade="Salvador",
+            pais="Brasil",
+            ordem_no_dia=3,
+            hora_de_inicio=time(11, 30),
+            hora_de_fim=time(12, 30),
+        ),
+    )
+    sem_horario = planejar_alteracao(
+        contexto,
+        _saida(
+            "adicionar_parada",
+            numero_do_dia=1,
+            nome_da_parada="Passeio",
+            cidade="Salvador",
+            pais="Brasil",
+            ordem_no_dia=2,
+        ),
+    )
+
+    assert com_horario.operacoes[0].ordem_no_dia == 2
+    assert sem_horario.operacoes[0].ordem_no_dia == 2
+
+
+def test_execucao_recusa_inclusao_que_ficaria_fora_da_ordem_cronologica():
+    from app.erros import ExecucaoRecusada
+    from app.esquemas.alteracao import OperacaoPlanejada
+    from app.servicos.aplicar_alteracao import MENSAGEM_CRONOLOGIA, aplicar
+
+    contexto = _dia_da_torre()
+    operacao = OperacaoPlanejada(
+        referencia="x",
+        tipo="adicionar_parada",
+        entidade="parada",
+        explicacao="x",
+        valida=True,
+        id_do_dia=contexto.proposta.dias[0].id,
+        ordem_no_dia=3,
+        nome_da_parada="Mosteiro dos Jerónimos",
+        cidade="Salvador",
+        pais="Brasil",
+        hora_de_inicio=time(11, 30),
+        hora_de_fim=time(12, 30),
+    )
+
+    with pytest.raises(ExecucaoRecusada) as erro:
+        aplicar(operacao, _dia_alvo(contexto))
+    assert str(erro.value) == MENSAGEM_CRONOLOGIA
+
+
+@pytest.mark.parametrize("texto", ["11:30:00.000+00:00", "11:30:00.5Z", "11:30+00:00", "11:30:00-03:00", "11:30:00Z"])
+def test_horario_do_modelo_com_fuso_nao_quebra_a_comparacao_com_o_roteiro(texto):
+    # Regressão: hora com fuso do modelo contra hora sem fuso gravada levantava TypeError.
+    contexto = _dia_da_torre()
+    plano = planejar_alteracao(
+        contexto,
+        _saida(
+            "adicionar_parada",
+            numero_do_dia=1,
+            nome_da_parada="Mosteiro dos Jerónimos",
+            cidade="Salvador",
+            pais="Brasil",
+            hora_de_inicio=texto,
+            hora_de_fim="12:30",
+        ),
+    )
+
+    assert plano.situacao == "validada"
+    assert plano.operacoes[0].ordem_no_dia == 2
+    inicio = plano.operacoes[0].hora_de_inicio
+    assert inicio.tzinfo is None
+    assert (inicio.hour, inicio.minute) == (11, 30)
+
+
+def test_helpers_cronologicos_aceitam_hora_com_e_sem_fuso():
+    from datetime import timezone
+
+    from app.servicos.aplicar_alteracao import encaixe_cronologico, posicao_cronologica
+
+    com_fuso = time(11, 30, tzinfo=timezone.utc)
+    horarios = [time(9, 0), time(12, 30)]
+    assert posicao_cronologica(horarios, com_fuso) == 1
+    assert posicao_cronologica([time(9, 0, tzinfo=timezone.utc), time(12, 30)], time(11, 30)) == 1
+    assert encaixe_cronologico(horarios, 1, com_fuso) is True
+    assert encaixe_cronologico(horarios, 2, com_fuso) is False
+
+
+def test_resumo_da_alteracao_validada_nao_expoe_identificador_interno():
+    plano = planejar_alteracao(
+        _dia_da_torre(),
+        _saida(
+            "adicionar_parada",
+            numero_do_dia=1,
+            nome_da_parada="Mosteiro dos Jerónimos",
+            cidade="Salvador",
+            pais="Brasil",
+            hora_de_inicio=time(11, 30),
+            hora_de_fim=time(12, 30),
+        ),
+    )
+
+    assert "adicionar_parada:" not in plano.resumo
+    assert "Confirme para aplicá-la" in plano.resumo
+    assert plano.referencia_de_confirmacao == "adicionar_parada:1:2"
+
+
+def test_instrucoes_pedem_nova_ordem_e_nao_a_posicao_na_inclusao():
+    assert "Não informe ordem_no_dia" in INSTRUCOES_DE_ALTERACAO
+    assert "sempre preencha nova_ordem" in INSTRUCOES_DE_ALTERACAO
+    assert "nunca registre isso como lacuna" in INSTRUCOES_DE_ALTERACAO
+
+
+def _dia_mosteiro_e_praca() -> ContextoDaViagem:
+    return _contexto(
+        [
+            _parada("Mosteiro dos Jerónimos", 1, time(10, 0), time(11, 30)),
+            _parada("Praça do Comércio", 2, time(14, 0), time(15, 0)),
+        ]
+    )
+
+
+def test_inverter_ordem_que_contradiz_horarios_vira_esclarecimento_sem_confirmacao():
+    # Caso real: horários atuais Mosteiro 10:00 / Praça 14:00; pedido: Praça primeiro.
+    plano = planejar_alteracao(
+        _dia_mosteiro_e_praca(),
+        _saida("reorganizar_sequencia", numero_do_dia=1, nova_ordem=[2, 1]),
+    )
+
+    assert plano.classificacao == "esclarecimento"
+    assert plano.situacao != "validada"
+    assert plano.codigo == "horarios_conflitam_com_a_ordem"
+    assert plano.operacoes == []
+    assert plano.exige_confirmacao is False
+    assert plano.referencia_de_confirmacao is None
+    assert "Basta informar os novos horários" in plano.resumo
+    assert "Nenhuma alteração foi executada" in plano.resumo
+
+
+def test_execucao_de_confirmacao_antiga_com_ordem_contraditoria_responde_409():
+    from app.erros import ExecucaoRecusada
+    from app.servicos.aplicar_alteracao import MENSAGEM_CRONOLOGIA, aplicar
+
+    contexto = _dia_mosteiro_e_praca()
+    operacao = OperacaoPlanejada(
+        referencia="reorganizar_sequencia:1:0",
+        tipo="reorganizar_sequencia",
+        entidade="dia",
+        explicacao="x",
+        valida=True,
+        id_do_dia=contexto.proposta.dias[0].id,
+        nova_ordem=[2, 1],
+    )
+
+    with pytest.raises(ExecucaoRecusada) as erro:
+        aplicar(operacao, _dia_alvo(contexto))
+    assert str(erro.value) == MENSAGEM_CRONOLOGIA
+
+
+def test_reordenacao_coerente_continua_aceita():
+    from app.servicos.aplicar_alteracao import aplicar
+
+    sem_horario = _contexto(
+        [
+            _parada("Mosteiro dos Jerónimos", 1, None, None),
+            _parada("Praça do Comércio", 2, None, None),
+        ]
+    )
+    plano = planejar_alteracao(
+        sem_horario,
+        _saida("reorganizar_sequencia", numero_do_dia=1, nova_ordem=[2, 1]),
+    )
+    assert plano.situacao == "validada"
+    assert plano.operacoes[0].nova_ordem == [2, 1]
+    assert "continuam os mesmos" in " ".join(plano.impactos)
+    efeito = aplicar(plano.operacoes[0], _dia_alvo(sem_horario))
+    ordenadas = sorted(efeito.dias[0].paradas, key=lambda item: item.ordem_no_dia)
+    assert [item.nome_da_parada for item in ordenadas] == ["Praça do Comércio", "Mosteiro dos Jerónimos"]
+
+    # Com horários, a ordem coerente com eles (só um deles muda de lugar) também passa.
+    coerente = _contexto(
+        [
+            _parada("A", 1, time(9, 0), time(10, 0)),
+            _parada("B", 2, time(9, 0), time(10, 0)),
+            _parada("C", 3, time(11, 0), time(12, 0)),
+        ]
+    )
+    troca = planejar_alteracao(
+        coerente,
+        _saida("reorganizar_sequencia", numero_do_dia=1, nova_ordem=[2, 1, 3]),
+    )
+    assert troca.situacao == "validada"
+
+
+def test_horario_que_tira_da_ordem_reposiciona_e_o_dia_termina_cronologico():
+    # Passo 1 real: Praça 14:00 -> 08:00 com Mosteiro 10:00 na ordem 1.
+    from app.servicos.aplicar_alteracao import aplicar, ordem_cronologica
+
+    contexto = _dia_mosteiro_e_praca()
+    plano = planejar_alteracao(
+        contexto,
+        _saida(
+            "alterar_horarios",
+            numero_do_dia=1,
+            nome_da_parada="Praça do Comércio",
+            hora_de_inicio=time(8, 0),
+            hora_de_fim=time(9, 0),
+        ),
+    )
+
+    assert plano.situacao == "validada"
+    operacao = plano.operacoes[0]
+    assert operacao.tipo == "alterar_horarios"
+    assert operacao.nova_ordem == [2, 1]
+    assert "1. Praça do Comércio; 2. Mosteiro dos Jerónimos" in plano.resumo
+    assert "recalculados" in " ".join(plano.impactos)
+    assert "continuam válidos" not in plano.resumo
+
+    efeito = aplicar(operacao, _dia_alvo(contexto))
+    ordenadas = sorted(efeito.dias[0].paradas, key=lambda item: item.ordem_no_dia)
+    assert [(item.ordem_no_dia, item.nome_da_parada, item.hora_de_inicio) for item in ordenadas] == [
+        (1, "Praça do Comércio", time(8, 0)),
+        (2, "Mosteiro dos Jerónimos", time(10, 0)),
+    ]
+    assert ordem_cronologica([item.hora_de_inicio for item in ordenadas])
+    assert efeito.retirar_trajetos is True
+
+
+def test_horario_que_nao_tira_da_ordem_nao_reposiciona_e_preserva_trajetos():
+    from app.servicos.aplicar_alteracao import aplicar
+
+    contexto = _dia_mosteiro_e_praca()
+    plano = planejar_alteracao(
+        contexto,
+        _saida(
+            "alterar_horarios",
+            numero_do_dia=1,
+            nome_da_parada="Praça do Comércio",
+            hora_de_inicio=time(15, 0),
+            hora_de_fim=time(16, 0),
+        ),
+    )
+
+    assert plano.situacao == "validada"
+    assert plano.operacoes[0].nova_ordem == []
+    assert aplicar(plano.operacoes[0], _dia_alvo(contexto)).retirar_trajetos is False
+
+
+def test_segundo_passo_que_coincide_com_a_cronologia_informa_a_ordem_atual():
+    # Depois do passo 1 o dia é Praça 08:00 (1) e Mosteiro 10:00 (2).
+    contexto = _contexto(
+        [
+            _parada("Praça do Comércio", 1, time(8, 0), time(9, 0)),
+            _parada("Mosteiro dos Jerónimos", 2, time(10, 0), time(11, 30)),
+        ]
+    )
+    plano = planejar_alteracao(
+        contexto,
+        _saida("reorganizar_sequencia", numero_do_dia=1, nova_ordem=[1, 2]),
+    )
+
+    assert plano.pode_executar is False
+    assert plano.codigo == "ordem_incompativel"
+    assert "já é a ordem deste dia" in plano.resumo
+    assert "1. Praça do Comércio; 2. Mosteiro dos Jerónimos" in plano.resumo
+
+
+def test_transferir_entra_na_posicao_do_horario_no_dia_de_destino():
+    from app.servicos.aplicar_alteracao import DiaAlvo, ParadaAlvo, aplicar, ordem_cronologica
+
+    def alvo(dia, ordem, nome, inicio, fim):
+        return ParadaAlvo(
+            id=uuid.uuid4(), id_do_dia=dia, ordem_no_dia=ordem, nome_da_parada=nome,
+            cidade="Salvador", pais="Brasil", id_lugar=None, hora_de_inicio=inicio, hora_de_fim=fim,
+        )
+
+    origem, destino = uuid.uuid4(), uuid.uuid4()
+    mover = alvo(origem, 1, "Almoço", time(12, 0), time(13, 0))
+    dias = [
+        DiaAlvo(id=origem, numero_do_dia=1, data_dia=date(2026, 12, 1), paradas=[mover]),
+        DiaAlvo(
+            id=destino,
+            numero_do_dia=2,
+            data_dia=date(2026, 12, 2),
+            paradas=[alvo(destino, 1, "Praia", time(9, 0), time(11, 0)), alvo(destino, 2, "Farol", time(14, 0), time(15, 0))],
+        ),
+    ]
+    operacao = OperacaoPlanejada(
+        referencia="x", tipo="transferir_entre_dias", entidade="parada", explicacao="x", valida=True,
+        id_do_dia=origem, id_da_parada=mover.id, numero_do_dia_destino=2, ordem_no_dia_destino=2,
+    )
+
+    efeito = aplicar(operacao, dias)
+    ordenadas = sorted(efeito.dias[1].paradas, key=lambda item: item.ordem_no_dia)
+    assert [item.nome_da_parada for item in ordenadas] == ["Praia", "Almoço", "Farol"]
+    assert [item.ordem_no_dia for item in ordenadas] == [1, 2, 3]
+    assert ordem_cronologica([item.hora_de_inicio for item in ordenadas])
+
+    fora = operacao.model_copy(update={"ordem_no_dia_destino": 3})
+    from app.erros import ExecucaoRecusada
+
+    with pytest.raises(ExecucaoRecusada):
+        aplicar(fora, dias)
+
+
+def test_instrucoes_ignoram_otimizacao_no_pedido_misto_e_proibem_nomes_internos():
+    assert "nunca é lacuna" in INSTRUCOES_DE_ALTERACAO
+    assert "Nunca escreva nomes internos" in INSTRUCOES_DE_ALTERACAO

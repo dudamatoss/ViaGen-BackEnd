@@ -158,13 +158,16 @@ def test_horario_sobreposto_nao_grava():
 
 
 def test_reorganiza_sem_perder_atividade():
+    dias = _dias()
+    for parada in dias[0].paradas:
+        parada.hora_de_inicio = parada.hora_de_fim = None
     efeito = aplicar(
         _operacao(
             tipo="reorganizar_sequencia",
             entidade="dia",
             nova_ordem=[3, 1, 2],
         ),
-        _dias(),
+        dias,
     )
 
     ordenadas = sorted(efeito.dias[0].paradas, key=lambda parada: parada.ordem_no_dia)

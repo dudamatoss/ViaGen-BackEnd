@@ -10,6 +10,11 @@ from pydantic import ValidationError
 from app.esquemas.alteracao import OperacaoPlanejada, PlanoDeAlteracao
 from app.ia.contexto import ContextoDaViagem, DiaDoContexto, ParadaDoContexto
 from app.ia.prompts.saida import ParadaCandidata, SaidaDeAlteracao, SaidaDeGeracao
+from app.servicos.aplicar_alteracao import (
+    ordem_apos_horario,
+    ordem_cronologica,
+    posicao_cronologica,
+)
 from app.ia.validacao import (
     CandidatoRejeitado,
     _cidades_permitidas,
@@ -137,11 +142,11 @@ def _adicionar(contexto: ContextoDaViagem, saida: SaidaDeAlteracao) -> PlanoDeAl
     parametros = saida.parametros
     if not _cidade_permitida(contexto, parametros.cidade or ""):
         return _interpretada(contexto, saida, dia, None, "destino_extra", "A cidade não pertence à viagem.")
+    ordenadas = sorted(dia.paradas, key=lambda item: item.ordem_no_dia)
     ordem = parametros.ordem_no_dia
-    if ordem is None:
-        ordem = max((parada.ordem_no_dia for parada in dia.paradas), default=0) + 1
-    elif any(parada.ordem_no_dia == ordem for parada in dia.paradas):
-        return _interpretada(contexto, saida, dia, None, "ordem_incompativel", "A ordem pedida já existe no dia.")
+    if parametros.hora_de_inicio is not None or ordem is None:
+        # Com horário, a posição é a cronológica e a ordem do modelo é ignorada.
+        ordem = _ordem_cronologica(dia, parametros.hora_de_inicio)
     if _conflito(dia, parametros.hora_de_inicio, parametros.hora_de_fim, None):
         return _interpretada(
             contexto,
@@ -179,6 +184,16 @@ def _adicionar(contexto: ContextoDaViagem, saida: SaidaDeAlteracao) -> PlanoDeAl
         [_IMPACTO, "Um lugar novo não é criado. O horário de visita não é marcado como verificado.", *avisos],
         avisos,
     )
+
+
+def _ordem_cronologica(dia: DiaDoContexto, inicio: time | None) -> int:
+    """Ordem em que uma atividade com este início entra no dia sem ficar atrás de outra mais tarde."""
+
+    ordenadas = sorted(dia.paradas, key=lambda item: item.ordem_no_dia)
+    indice = posicao_cronologica([item.hora_de_inicio for item in ordenadas], inicio)
+    if indice < len(ordenadas):
+        return ordenadas[indice].ordem_no_dia
+    return max((parada.ordem_no_dia for parada in dia.paradas), default=0) + 1
 
 
 def _sobre_parada(contexto: ContextoDaViagem, saida: SaidaDeAlteracao) -> PlanoDeAlteracao:
@@ -272,6 +287,20 @@ def _horarios(
     avisos = []
     if inicio is None or fim is None:
         avisos.append("Só um dos horários foi informado.")
+    nova_ordem = (
+        ordem_apos_horario(
+            [(item.ordem_no_dia, item.hora_de_inicio) for item in dia.paradas],
+            parada.ordem_no_dia,
+            inicio,
+        )
+        if parametros.hora_de_inicio is not None
+        else []
+    )
+    impactos = [_IMPACTO, *avisos]
+    if nova_ordem:
+        # O horário tira a atividade da ordem cronológica: a posição segue o horário.
+        explicacao = f"{explicacao} {_texto_da_ordem(dia, nova_ordem)}"
+        impactos.append("A ordem do dia muda pelo horário. Os deslocamentos do dia serão recalculados depois da confirmação.")
     return _validada(
         contexto,
         saida,
@@ -283,11 +312,12 @@ def _horarios(
             parada=parada,
             hora_de_inicio=inicio,
             hora_de_fim=fim,
+            nova_ordem=nova_ordem,
             explicacao=explicacao,
             codigo=None,
             valida=True,
         ),
-        [_IMPACTO, *avisos],
+        impactos,
         avisos,
     )
 
@@ -305,7 +335,7 @@ def _transferir(
         return _esclarecer(erro, saida)
     if destino.numero_do_dia == dia.numero_do_dia:
         return _esclarecer("dia_destino_igual", saida)
-    ordem = max((item.ordem_no_dia for item in destino.paradas), default=0) + 1
+    ordem = _ordem_cronologica(destino, parada.hora_de_inicio)
     if _conflito(destino, parada.hora_de_inicio, parada.hora_de_fim, None):
         return _interpretada(
             contexto,
@@ -337,7 +367,7 @@ def _transferir(
         ),
         [
             _IMPACTO,
-            "A parada iria para o fim do dia de destino. Os deslocamentos afetados são calculados de novo depois da confirmação.",
+            "A parada entra no dia de destino na posição do horário dela (no fim, sem horário). Os deslocamentos afetados são calculados de novo depois da confirmação.",
         ],
     )
 
@@ -378,8 +408,11 @@ def _reorganizar(contexto: ContextoDaViagem, saida: SaidaDeAlteracao) -> PlanoDe
             dia,
             None,
             "ordem_incompativel",
-            "A ordem pedida já é a ordem deste dia.",
+            f"A ordem pedida já é a ordem deste dia. {_texto_da_ordem_atual(dia, atuais)}",
         )
+    por_ordem = {parada.ordem_no_dia: parada for parada in dia.paradas}
+    if not ordem_cronologica([por_ordem[numero].hora_de_inicio for numero in completa]):
+        return _esclarecer("horarios_conflitam_com_a_ordem", saida)
     return _validada(
         contexto,
         saida,
@@ -394,7 +427,11 @@ def _reorganizar(contexto: ContextoDaViagem, saida: SaidaDeAlteracao) -> PlanoDe
             codigo=None,
             valida=True,
         ),
-        [_IMPACTO, "A ordem mudaria. Os deslocamentos afetados são calculados de novo depois da confirmação."],
+        [
+            _IMPACTO,
+            "A ordem mudaria. Os horários das atividades continuam os mesmos.",
+            "Os deslocamentos afetados são calculados de novo depois da confirmação.",
+        ],
     )
 
 
@@ -427,6 +464,12 @@ def _mover_atividade(atuais: list[int], origem: int, destino: int) -> list[int] 
     sequencia = [numero for numero in atuais if numero != origem]
     sequencia.insert(destino - 1, origem)
     return sequencia
+
+
+def _texto_da_ordem_atual(dia: DiaDoContexto, atuais: list[int]) -> str:
+    nomes = {parada.ordem_no_dia: parada.nome_da_parada for parada in dia.paradas}
+    linhas = [f"{indice}. {nomes.get(numero, str(numero))}" for indice, numero in enumerate(atuais, start=1)]
+    return f"Ordem atual do dia {dia.numero_do_dia}: {'; '.join(linhas)}."
 
 
 def _texto_da_ordem(dia: DiaDoContexto, completa: list[int]) -> str:
@@ -601,6 +644,10 @@ def _esclarecer(codigo: str, saida: SaidaDeAlteracao) -> PlanoDeAlteracao:
         "referencia_ambigua": "A referência casa com mais de uma atividade. Nada foi presumido.",
         "lugar_ambiguo": "O lugar casa com mais de um cadastro. Nada foi presumido.",
         "informacao_insuficiente": "Falta informação para identificar a alteração.",
+        "horarios_conflitam_com_a_ordem": (
+            "A ordem pedida contradiz os horários atuais das atividades, e reordenar não muda horários. "
+            "Basta informar os novos horários: a ordem do dia se ajusta pelos horários."
+        ),
         "operacao_nao_suportada": "A operação não está preparada.",
     }
     return _plano(
@@ -665,7 +712,7 @@ def _validada(
         referencia_de_confirmacao=operacao.referencia,
         resumo=(
             f"{operacao.explicacao} A alteração foi validada e ainda não foi executada. "
-            f"A confirmação precisa identificar a operação {operacao.referencia}."
+            "Confirme para aplicá-la ao roteiro."
         ),
         operacoes=[operacao],
         avisos=[*(avisos or []), *_textos(saida.avisos)],

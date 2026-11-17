@@ -16,6 +16,7 @@ MENSAGEM_PARADA = "A parada deste plano não está mais nesse dia."
 MENSAGEM_DIA = "O dia deste plano não está mais na proposta vigente."
 MENSAGEM_ORDEM = "A ordem pedida não cabe mais nas atividades deste dia."
 MENSAGEM_HORARIO = "O horário pedido não cabe mais no dia. A alteração não foi aplicada."
+MENSAGEM_CRONOLOGIA = "O horário pedido ficaria fora da ordem cronológica do dia. A alteração não foi aplicada."
 MENSAGEM_CIDADE = "A cidade desta alteração não pertence mais à viagem."
 MENSAGEM_LUGAR = "O lugar desta alteração não está mais no catálogo. Nenhum lugar foi inventado."
 MENSAGEM_INVALIDA = "Esta alteração não pode ser aplicada ao roteiro."
@@ -70,13 +71,74 @@ def aplicar(operacao: OperacaoPlanejada, dias: list[DiaAlvo]) -> EfeitoDaAlterac
     raise ExecucaoRecusada(MENSAGEM_INVALIDA)
 
 
+def _sem_fuso(valor: time | None) -> time | None:
+    """O roteiro guarda relógio sem fuso; comparar com hora com fuso levantaria TypeError."""
+
+    return None if valor is None else valor.replace(tzinfo=None)
+
+
+def ordem_cronologica(horarios: list[time | None]) -> bool:
+    """Os inícios com horário, na ordem do dia, nunca andam para trás."""
+
+    marcados = [_sem_fuso(item) for item in horarios if item is not None]
+    return all(anterior <= seguinte for anterior, seguinte in zip(marcados, marcados[1:]))
+
+
+def posicao_cronologica(horarios: list[time | None], inicio: time | None) -> int:
+    """Índice (base 0) em que a nova atividade entra sem ficar atrás de outra que começa depois."""
+
+    inicio = _sem_fuso(inicio)
+    if inicio is not None:
+        for indice, existente in enumerate(horarios):
+            if existente is not None and _sem_fuso(existente) > inicio:
+                return indice
+    return len(horarios)
+
+
+def encaixe_cronologico(horarios: list[time | None], indice: int, inicio: time | None) -> bool:
+    """Confere só os vizinhos com horário. Um dia já fora de ordem não trava a inclusão."""
+
+    inicio = _sem_fuso(inicio)
+    if inicio is None:
+        return True
+    antes = [_sem_fuso(item) for item in horarios[:indice] if item is not None]
+    depois = [_sem_fuso(item) for item in horarios[indice:] if item is not None]
+    return (not antes or antes[-1] <= inicio) and (not depois or inicio <= depois[0])
+
+
+def ordem_apos_horario(
+    paradas: list[tuple[int, time | None]],
+    ordem: int,
+    inicio: time | None,
+) -> list[int]:
+    """Nova sequência de ordens quando o horário tira a parada do lugar; vazia se ela fica onde está.
+
+    `paradas` traz (ordem_no_dia, início) de todas as atividades do dia, antes da mudança.
+    """
+
+    atuais = [item[0] for item in sorted(paradas, key=lambda item: item[0])]
+    outros = [item for item in sorted(paradas, key=lambda item: item[0]) if item[0] != ordem]
+    horarios = [item[1] for item in outros]
+    indice_atual = sum(1 for item in outros if item[0] < ordem)
+    if inicio is None or encaixe_cronologico(horarios, indice_atual, inicio):
+        return []
+    sequencia = [item[0] for item in outros]
+    sequencia.insert(posicao_cronologica(horarios, inicio), ordem)
+    return [] if sequencia == atuais else sequencia
+
+
 def _adicionar(operacao: OperacaoPlanejada, dias: list[DiaAlvo]) -> EfeitoDaAlteracao:
     dia = _exigir_dia(dias, operacao.id_do_dia)
     if not operacao.nome_da_parada or not operacao.cidade or not operacao.pais or operacao.ordem_no_dia is None:
         raise ExecucaoRecusada(MENSAGEM_INVALIDA)
-    if any(parada.ordem_no_dia == operacao.ordem_no_dia for parada in dia.paradas):
-        raise ExecucaoRecusada(MENSAGEM_ORDEM)
     _exigir_horario(dia, operacao.hora_de_inicio, operacao.hora_de_fim, None)
+    # A parada entra na posição pedida; as que estavam nela ou depois descem uma.
+    ordenadas = sorted(dia.paradas, key=lambda parada: parada.ordem_no_dia)
+    indice = sum(1 for parada in ordenadas if parada.ordem_no_dia < operacao.ordem_no_dia)
+    if not encaixe_cronologico([parada.hora_de_inicio for parada in ordenadas], indice, operacao.hora_de_inicio):
+        raise ExecucaoRecusada(MENSAGEM_CRONOLOGIA)
+    for parada in ordenadas[indice:]:
+        parada.ordem_no_dia += 1
     dia.paradas.append(
         ParadaAlvo(
             id=uuid.uuid4(),
@@ -119,7 +181,11 @@ def _horarios(operacao: OperacaoPlanejada, dias: list[DiaAlvo]) -> EfeitoDaAlter
     _exigir_horario(dia, operacao.hora_de_inicio, operacao.hora_de_fim, parada.id)
     parada.hora_de_inicio = operacao.hora_de_inicio
     parada.hora_de_fim = operacao.hora_de_fim
-    return EfeitoDaAlteracao(dias, [dia.id], False)
+    if not operacao.nova_ordem:
+        return EfeitoDaAlteracao(dias, [dia.id], False)
+    # O horário tirou a parada da ordem: ela é reposicionada na mesma operação.
+    _renumerar(dia, list(operacao.nova_ordem))
+    return EfeitoDaAlteracao(dias, [dia.id], True)
 
 
 def _reorganizar(operacao: OperacaoPlanejada, dias: list[DiaAlvo]) -> EfeitoDaAlteracao:
@@ -128,10 +194,19 @@ def _reorganizar(operacao: OperacaoPlanejada, dias: list[DiaAlvo]) -> EfeitoDaAl
     pedida = list(operacao.nova_ordem)
     if len(pedida) != len(por_ordem) or sorted(pedida) != sorted(por_ordem):
         raise ExecucaoRecusada(MENSAGEM_ORDEM)
+    _renumerar(dia, pedida)
+    return EfeitoDaAlteracao(dias, [dia.id], True)
+
+
+def _renumerar(dia: DiaAlvo, pedida: list[int]) -> None:
+    por_ordem = {parada.ordem_no_dia: parada for parada in dia.paradas}
+    if len(pedida) != len(por_ordem) or sorted(pedida) != sorted(por_ordem):
+        raise ExecucaoRecusada(MENSAGEM_ORDEM)
     sequencia = [por_ordem[numero] for numero in pedida]
+    if not ordem_cronologica([parada.hora_de_inicio for parada in sequencia]):
+        raise ExecucaoRecusada(MENSAGEM_CRONOLOGIA)
     for indice, parada in enumerate(sequencia, start=1):
         parada.ordem_no_dia = indice
-    return EfeitoDaAlteracao(dias, [dia.id], True)
 
 
 def _transferir(operacao: OperacaoPlanejada, dias: list[DiaAlvo]) -> EfeitoDaAlteracao:
@@ -143,9 +218,14 @@ def _transferir(operacao: OperacaoPlanejada, dias: list[DiaAlvo]) -> EfeitoDaAlt
     )
     if destino is None or destino.id == origem.id or operacao.ordem_no_dia_destino is None:
         raise ExecucaoRecusada(MENSAGEM_DIA)
-    if any(item.ordem_no_dia == operacao.ordem_no_dia_destino for item in destino.paradas):
-        raise ExecucaoRecusada(MENSAGEM_ORDEM)
     _exigir_horario(destino, parada.hora_de_inicio, parada.hora_de_fim, None)
+    # Entra na posição pedida (a do horário); as que estavam nela ou depois descem uma.
+    ordenadas = sorted(destino.paradas, key=lambda item: item.ordem_no_dia)
+    indice = sum(1 for item in ordenadas if item.ordem_no_dia < operacao.ordem_no_dia_destino)
+    if not encaixe_cronologico([item.hora_de_inicio for item in ordenadas], indice, parada.hora_de_inicio):
+        raise ExecucaoRecusada(MENSAGEM_CRONOLOGIA)
+    for item in ordenadas[indice:]:
+        item.ordem_no_dia += 1
     origem.paradas = [item for item in origem.paradas if item.id != parada.id]
     parada.id_do_dia = destino.id
     parada.ordem_no_dia = operacao.ordem_no_dia_destino
