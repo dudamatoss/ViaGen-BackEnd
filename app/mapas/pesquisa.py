@@ -21,6 +21,7 @@ _MASCARA_DA_BUSCA = ",".join(
         "places.addressComponents",
         "places.location",
         "places.primaryType",
+        "places.types",
         "places.primaryTypeDisplayName",
         "places.rating",
         "places.userRatingCount",
@@ -40,6 +41,7 @@ _MASCARA_DO_DETALHE = ",".join(
         "formattedAddress",
         "addressComponents",
         "location",
+        "types",
     )
 )
 _TIPOS = {
@@ -167,7 +169,7 @@ def _resultado(item: object) -> ResultadoDePesquisa | None:
         return None
     cidade, pais, sigla = _endereco(item.get("addressComponents"))
     latitude, longitude = _par(item.get("location"))
-    return ResultadoDePesquisa(
+    resultado = ResultadoDePesquisa(
         id_google=identificador.strip(),
         nome_do_lugar=nome,
         endereco_completo=_texto(item.get("formattedAddress")),
@@ -185,6 +187,8 @@ def _resultado(item: object) -> ResultadoDePesquisa | None:
         site=_texto(item.get("websiteUri")),
         fotografias=_fotos(item.get("photos")),
     )
+    resultado._tipos = _tipos_do_google(item.get("types"))
+    return resultado
 
 
 def _cadastro(item: object, id_esperado: str) -> CadastroDeLugar:
@@ -196,7 +200,7 @@ def _cadastro(item: object, id_esperado: str) -> CadastroDeLugar:
         raise RespostaDoGoogleMapsInesperada()
     cidade, pais, sigla = _endereco(item.get("addressComponents"))
     latitude, longitude = _par(item.get("location"))
-    return CadastroDeLugar(
+    cadastro = CadastroDeLugar(
         id_google=id_esperado,
         nome_do_lugar=nome,
         endereco_completo=_texto(item.get("formattedAddress")),
@@ -207,6 +211,14 @@ def _cadastro(item: object, id_esperado: str) -> CadastroDeLugar:
         longitude=longitude,
         tipo_busca="busca_de_texto_no_google",
     )
+    cadastro._tipos = _tipos_do_google(item.get("types"))
+    return cadastro
+
+
+def _tipos_do_google(valor: object) -> list[str]:
+    if not isinstance(valor, list):
+        return []
+    return [item.strip() for item in valor if isinstance(item, str) and item.strip()]
 
 
 def _texto(valor: object) -> str | None:

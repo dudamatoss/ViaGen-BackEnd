@@ -7,7 +7,7 @@ Destino, parada e viagem não entram na resposta. Não há consulta ao mapa.
 
 from typing import Annotated, Any
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, PrivateAttr, field_validator, model_validator
 from pydantic_core import PydanticCustomError
 
 from app.esquemas.base import EsquemaAtualizacao, EsquemaCadastro, EsquemaSaida
@@ -106,6 +106,14 @@ class CadastroDeLugar(EsquemaCadastro):
         description="Código do CHECK: busca de texto ou geocodificação.",
         examples=["busca_de_texto_no_google"],
     )
+
+    # Tipos do Google só para a identificação de paradas. Atributo privado: não é
+    # campo do contrato, não é validado e não é gravado em `lugares`.
+    _tipos: list[str] = PrivateAttr(default_factory=list)
+
+    @property
+    def tipos(self) -> list[str]:
+        return self._tipos
 
     @field_validator("tipo_busca", mode="before")
     @classmethod

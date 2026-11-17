@@ -177,6 +177,48 @@ def ponto_da_parada(
     return None
 
 
+_TIPOS_DE_AREA = frozenset(
+    {
+        "locality",
+        "country",
+        "postal_code",
+        "postal_town",
+        "administrative_area_level_1",
+        "administrative_area_level_2",
+        "administrative_area_level_3",
+        "administrative_area_level_4",
+        "administrative_area_level_5",
+        "administrative_area_level_6",
+        "administrative_area_level_7",
+    }
+)
+
+
+# O Google marca todo estabelecimento ou ponto de interesse com ao menos um destes tipos.
+_TIPOS_DE_PONTO = frozenset({"point_of_interest", "establishment", "tourist_attraction"})
+
+
+def e_area_administrativa(tipos: list[str] | None) -> bool:
+    """Cidade, região ou país nunca é ponto exato, mesmo com tipo de ponto de interesse.
+
+    Uma cidade turística (locality + tourist_attraction) continua sendo a cidade. A
+    exceção do ponto de interesse vale só para colloquial_area e para `political`,
+    que o Google também põe em parques e bairros. Sem tipos, nada é recusado.
+    """
+
+    if not tipos:
+        return False
+    conjunto = set(tipos)
+    if conjunto & _TIPOS_DE_AREA:
+        return True
+    if conjunto & _TIPOS_DE_PONTO:
+        return False
+    if "colloquial_area" in conjunto:
+        return True
+    # Só "political" (com ou sem "geocode"): área sem tipo mais específico.
+    return "political" in conjunto and conjunto <= {"political", "geocode"}
+
+
 def lugar_aceito(
     *,
     nome: str,
@@ -188,10 +230,13 @@ def lugar_aceito(
     parada: Parada,
     retangulo: Retangulo | None,
     exigir_nome: bool,
+    tipos: list[str] | None = None,
 ) -> bool:
     """Coordenada só entra se o lugar estiver na cidade da parada."""
 
     if latitude is None or longitude is None:
+        return False
+    if e_area_administrativa(tipos):
         return False
     if exigir_nome and not compativel(nome, parada.nome_da_parada):
         return False
@@ -226,6 +271,7 @@ def resultado_unico(
             parada=parada,
             retangulo=retangulo,
             exigir_nome=True,
+            tipos=resultado.tipos,
         )
     ]
     identificadores = {resultado.id_google for resultado in aceitos}
@@ -251,6 +297,7 @@ def cadastro_aceito(
         parada=parada,
         retangulo=retangulo,
         exigir_nome=False,
+        tipos=dados.tipos,
     )
 
 

@@ -3,7 +3,7 @@
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, PrivateAttr, field_validator, model_validator
 from pydantic_core import PydanticCustomError
 
 from app.esquemas.base import EsquemaCadastro, EsquemaSaida
@@ -96,6 +96,13 @@ class ResultadoDePesquisa(EsquemaSaida):
     site: str | None = None
     fotografias: list[FotoDeLugar] = Field(default_factory=list)
     ja_cadastrado: bool = False
+    # Tipos do Google só para a identificação de paradas. Atributo privado: não entra
+    # no JSON, no OpenAPI nem na validação, então o contrato da pesquisa não muda.
+    _tipos: list[str] = PrivateAttr(default_factory=list)
+
+    @property
+    def tipos(self) -> list[str]:
+        return self._tipos
 
 
 class PedidoDeSelecao(EsquemaCadastro):
