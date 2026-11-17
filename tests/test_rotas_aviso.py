@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from app.configuracao import Configuracao
 from app.erros import MENSAGEM_NAO_AUTENTICADO, MENSAGEM_NAO_ENCONTRADO, RecursoNaoEncontrado
-from app.esquemas.aviso_roteiro import AtualizacaoDeAvisoRoteiro, AvisoRoteiroSaida, CadastroDeAvisoRoteiro
+from app.esquemas.aviso_roteiro import AvisoRoteiroSaida
 from app.esquemas.usuario import UsuarioSaida
 from app.main import criar_aplicacao
 from app.rotas.assistente import obter_servico_de_aviso
@@ -111,93 +111,53 @@ def _caminho(viagem: uuid.UUID = _VIAGEM, proposta: uuid.UUID = _PROPOSTA) -> st
     return f"/viagens/{viagem}/propostas/{proposta}/avisos"
 
 
-def test_aviso_da_propria_proposta(monkeypatch):
+def test_aviso_e_so_de_leitura_e_nao_aceita_escrita_publica(monkeypatch):
+    """AUD-16: o aviso do roteiro nasce da validação do servidor, não de um cliente."""
+
     avisos = AsyncMock(spec=AvisoRoteiroServico)
-    avisos.cadastrar.return_value = _aviso()
     avisos.listar.return_value = [_aviso()]
     avisos.buscar.return_value = _aviso()
-    avisos.atualizar.return_value = _aviso()
 
     with _cliente(monkeypatch, avisos) as cliente:
-        criado = cliente.post(_caminho(), headers=_cabecalho(), json=_corpo())
         lista = cliente.get(_caminho(), headers=_cabecalho())
         consulta = cliente.get(f"{_caminho()}/{_AVISO}", headers=_cabecalho())
+        criado = cliente.post(_caminho(), headers=_cabecalho(), json=_corpo())
         alterado = cliente.patch(
-            f"{_caminho()}/{_AVISO}",
-            headers=_cabecalho(),
-            json={"mensagem": "Falta o segundo dia."},
+            f"{_caminho()}/{_AVISO}", headers=_cabecalho(), json={"mensagem": "Falta o segundo dia."}
         )
+        excluido = cliente.delete(f"{_caminho()}/{_AVISO}", headers=_cabecalho())
         solto = cliente.get(f"/avisos/{_AVISO}", headers=_cabecalho())
         ausente = cliente.get(_caminho())
 
-    assert criado.status_code == 201
     assert lista.status_code == 200
     assert lista.json()[0]["id"] == str(_AVISO)
     assert consulta.status_code == 200
-    assert alterado.status_code == 200
+    assert avisos.listar.await_args.args[:3] == (_CONTA, _VIAGEM, _PROPOSTA)
+    assert avisos.buscar.await_args.args == (_CONTA, _VIAGEM, _PROPOSTA, _AVISO)
+    for resposta in (criado, alterado, excluido):
+        assert resposta.status_code == 405
     assert solto.status_code == 404
     assert ausente.status_code == 401
     assert ausente.json()["mensagem"] == MENSAGEM_NAO_AUTENTICADO
     assert ausente.headers["www-authenticate"] == "Bearer"
-    assert isinstance(avisos.cadastrar.await_args.args[3], CadastroDeAvisoRoteiro)
-    assert avisos.cadastrar.await_args.args[:3] == (_CONTA, _VIAGEM, _PROPOSTA)
-    assert avisos.listar.await_args.args[:3] == (_CONTA, _VIAGEM, _PROPOSTA)
-    assert avisos.buscar.await_args.args == (_CONTA, _VIAGEM, _PROPOSTA, _AVISO)
-    assert isinstance(avisos.atualizar.await_args.args[4], AtualizacaoDeAvisoRoteiro)
-    assert avisos.atualizar.await_args.args[4].mensagem == "Falta o segundo dia."
-    assert "id_chamada" not in avisos.atualizar.await_args.args[4].model_fields_set
+    avisos.cadastrar.assert_not_called()
+    avisos.atualizar.assert_not_called()
+    avisos.excluir.assert_not_called()
 
 
-def test_aviso_de_outra_conta_e_vinculo_indevido(monkeypatch):
+def test_aviso_de_outra_conta_responde_nao_encontrado(monkeypatch):
     avisos = AsyncMock(spec=AvisoRoteiroServico)
-    avisos.cadastrar.side_effect = RecursoNaoEncontrado()
     avisos.buscar.side_effect = RecursoNaoEncontrado()
     avisos.listar.side_effect = RecursoNaoEncontrado()
-    avisos.atualizar.side_effect = RecursoNaoEncontrado()
-    avisos.excluir.side_effect = RecursoNaoEncontrado()
 
     with _cliente(monkeypatch, avisos) as cliente:
-        proposta_alheia = cliente.post(
-            _caminho(_OUTRA),
-            headers=_cabecalho(),
-            json=_corpo(id_chamada=str(_CHAMADA), id_parada=str(_PARADA)),
-        )
-        dono = cliente.post(
-            _caminho(),
-            headers=_cabecalho(),
-            json=_corpo(id_da_proposta=str(_OUTRA), id_do_usuario=str(_OUTRA)),
-        )
-        consulta = cliente.get(
-            f"{_caminho()}/{_AVISO}",
-            headers=_cabecalho(_OUTRA),
-        )
+        consulta = cliente.get(f"{_caminho()}/{_AVISO}", headers=_cabecalho(_OUTRA))
         lista = cliente.get(_caminho(_VIAGEM, _OUTRA), headers=_cabecalho())
-        alteracao = cliente.patch(
-            f"{_caminho(_OUTRA)}/{_AVISO}",
-            headers=_cabecalho(),
-            json={"id_chamada": str(_CHAMADA)},
-        )
-        exclusao = cliente.delete(
-            f"{_caminho()}/{_AVISO}",
-            headers=_cabecalho(_OUTRA),
-        )
-        invalido = cliente.get(
-            _caminho(),
-            headers={"Authorization": "Bearer nao-e-um-token"},
-        )
+        invalido = cliente.get(_caminho(), headers={"Authorization": "Bearer nao-e-um-token"})
 
-    for resposta in (proposta_alheia, consulta, lista, alteracao, exclusao):
+    for resposta in (consulta, lista):
         assert resposta.status_code == 404
         assert resposta.json()["mensagem"] == MENSAGEM_NAO_ENCONTRADO
-    assert dono.status_code == 422
-    assert str(_OUTRA) not in dono.text
     assert invalido.status_code == 401
-    assert avisos.cadastrar.await_args.args[:2] == (_CONTA, _OUTRA)
-    assert avisos.cadastrar.await_args.args[3].id_chamada == _CHAMADA
-    assert avisos.cadastrar.await_args.args[3].id_parada == _PARADA
     assert avisos.buscar.await_args.args[0] == _OUTRA
     assert avisos.listar.await_args.args[:3] == (_CONTA, _VIAGEM, _OUTRA)
-    assert avisos.atualizar.await_args.args[:2] == (_CONTA, _OUTRA)
-    assert avisos.atualizar.await_args.args[4].id_chamada == _CHAMADA
-    assert avisos.excluir.await_args.args == (_OUTRA, _VIAGEM, _PROPOSTA, _AVISO)
-    avisos.cadastrar.assert_awaited_once()

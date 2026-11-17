@@ -53,7 +53,7 @@ Em desenvolvimento, a API sobe com:
 uvicorn app.main:criar_aplicacao --factory --reload
 ```
 
-O endereço local é `http://127.0.0.1:8000`. Não há prefixo `/v1`. `/docs` e `/openapi.json` existem com `VIAGEN_AMBIENTE=local`.
+O endereço local é `http://127.0.0.1:8000`. Não há prefixo `/v1`. `/docs` e `/openapi.json` existem com `VIAGEN_AMBIENTE=local`. O BFF não usa nenhuma rota de escrita removida no lote B (`POST/GET /lugares`, `DELETE /lugares/{id}`, `POST .../mensagens`, `POST .../geracoes`, `POST .../chamadas-ia`, `POST/PATCH/DELETE .../avisos`).
 
 | Variável | Onde | Papel |
 | --- | --- | --- |
@@ -184,13 +184,12 @@ Leitura `200`, criação `201`, alteração parcial `200`, substituição pontua
 | `GET`, `PATCH`, `DELETE` | `.../dias/{dia}` | `AtualizacaoDeDiaRoteiro` | `DiaRoteiroSaida` |
 | `POST`, `GET` | `.../paradas` | `CadastroDeParada` | `ParadaSaida` ou lista |
 | `GET`, `PATCH`, `DELETE` | `.../paradas/{parada}` | `AtualizacaoDeParada` | `ParadaSaida` |
-| `POST`, `GET` | `/lugares` | `CadastroDeLugar` | `LugarSaida` ou lista |
 | `POST` | `/lugares/pesquisa` | `PedidoDePesquisa` | lista de `ResultadoDePesquisa`. Não grava |
 | `POST` | `/paises/pesquisa` | `{"termo"}` | lista de `PaisSaida`. Não grava |
 | `POST` | `/cidades/pesquisa` | `{"termo", "sigla_do_pais"}` | lista de `CidadeSaida`. Não grava |
 | `POST` | `/pontos-turisticos/pesquisa` | `termo`, `sigla_do_pais`, `cidade` e `id_google_cidade` | lista de `PontoTuristicoSaida`. Não grava |
 | `POST` | `/lugares/selecao` | `{"id_google"}` | `SelecaoDeLugar` |
-| `GET`, `DELETE` | `/lugares/{id}` | — | `LugarSaida` ou vazio. Não há `PATCH` publicado |
+| `GET` | `/lugares/{id}` | — | `LugarSaida`. Não há `POST`, lista, `PATCH` nem `DELETE` em `/lugares` (AUD-01): o servidor grava o catálogo |
 | `POST` | `.../trajetos` | `CadastroDeTrajeto` | `TrajetoSaida` |
 | `POST` | `.../trajetos/trecho` | `PedidoDeTrecho` | `TrechoCalculado` |
 | `POST` | `.../trajetos/calculo` | `PedidoDoDia` | `CalculoDoDia` |
@@ -199,16 +198,16 @@ Leitura `200`, criação `201`, alteração parcial `200`, substituição pontua
 | `POST` | `.../dias/{dia}/otimizacao` | `PedidoDoDia` | `PropostaDeOrdem`. Não grava |
 | `POST`, `GET` | `/viagens/{viagem}/conversa` | sem corpo | `ConversaSaida` ou `null` |
 | `GET`, `DELETE` | `.../conversa/{conversa}` | — | `ConversaSaida` ou vazio |
-| `POST`, `GET` | `.../mensagens` | `CadastroDeMensagem` | `MensagemSaida` ou lista |
+| `GET` | `.../mensagens` | — | lista de `MensagemSaida`. Não há `POST`: a fala é gravada pelo servidor no turno do assistente (AUD-16) |
 | `GET` | `.../mensagens/{mensagem}` | — | `MensagemSaida` |
 | `POST` | `/viagens/{viagem}/assistente` | `{"texto"}`, 1 a 4000 caracteres | `TurnoDoAssistenteSaida` |
 | `POST` | `.../geracoes/roteiro` | sem corpo | `GeracaoDeRoteiroSaida` |
-| `POST`, `GET` | `.../geracoes` | `CadastroDeGeracao` | `GeracaoSaida` ou lista |
+| `GET` | `.../geracoes` | — | lista de `GeracaoSaida`. Não há `POST` genérico; use `.../geracoes/roteiro` |
 | `GET` | `.../geracoes/{geracao}` | — | `GeracaoSaida` |
-| `POST`, `GET` | `.../chamadas-ia` | contrato da chamada | `ChamadaIASaida` ou lista |
+| `GET` | `.../chamadas-ia` | — | lista de `ChamadaIASaida`. Só leitura |
 | `GET` | `.../chamadas-ia/{chamada}` | — | `ChamadaIASaida` |
-| `POST`, `GET` | `.../propostas/{proposta}/avisos` | contrato do aviso | `AvisoRoteiroSaida` ou lista |
-| `GET`, `PATCH`, `DELETE` | `.../avisos/{aviso}` | atualização parcial | `AvisoRoteiroSaida` |
+| `GET` | `.../propostas/{proposta}/avisos` | — | lista de `AvisoRoteiroSaida`. Só leitura |
+| `GET` | `.../avisos/{aviso}` | — | `AvisoRoteiroSaida`. Não há `PATCH` nem `DELETE` |
 
 Os caminhos de dia, parada, trajeto e otimização começam em `/viagens/{viagem}/propostas/{proposta}/dias/{dia}`.
 

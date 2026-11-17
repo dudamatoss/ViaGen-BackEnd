@@ -314,6 +314,68 @@ def test_selecao_grava_o_lugar_novo_uma_vez(monkeypatch):
     servico._catalogo.cadastrar.assert_awaited_once()
 
 
+def _selecao_com_google_divergente(monkeypatch):
+    """Serviço real, Google simulado devolvendo outro `id_google`, e repositório sem o lugar."""
+
+    from app.esquemas.lugar import CadastroDeLugar
+
+    chamadas = {"detalhe": 0}
+    outro = CadastroDeLugar(
+        id_google="ChIJ-de-outro-lugar",
+        nome_do_lugar="Outro lugar",
+        tipo_busca="busca_de_texto_no_google",
+    )
+
+    async def detalhe(_configuracao, _identificador):
+        chamadas["detalhe"] += 1
+        return outro
+
+    monkeypatch.setattr("app.servicos.pesquisa_lugar.detalhar_lugar", detalhe)
+    sessao = AsyncMock()
+    servico = PesquisaLugarServico(sessao)
+    servico._lugares = AsyncMock()
+    servico._lugares.buscar_por_id_google.return_value = None
+    servico._catalogo = AsyncMock()
+    return servico, sessao, chamadas
+
+
+def test_selecao_recusa_quando_o_google_devolve_outro_id_e_nao_grava(monkeypatch):
+    """AUD-01: o catálogo só recebe o lugar que o Google confirma para o código pedido."""
+
+    servico, sessao, chamadas = _selecao_com_google_divergente(monkeypatch)
+
+    with pytest.raises(RespostaDoGoogleMapsInesperada):
+        asyncio.run(servico.selecionar("ChIJ-pedido", _configuracao()))
+
+    assert chamadas["detalhe"] == 1
+    servico._catalogo.cadastrar.assert_not_called()
+    servico._lugares.adicionar.assert_not_called()
+    sessao.commit.assert_not_called()
+    sessao.add.assert_not_called()
+
+
+def test_endpoint_de_selecao_responde_502_quando_o_google_diverge(monkeypatch):
+    async def conexao_proibida(**_parametros):
+        raise AssertionError("o teste não deve conectar ao banco")
+
+    monkeypatch.setattr(psycopg.AsyncConnection, "connect", conexao_proibida)
+    servico, sessao, _chamadas = _selecao_com_google_divergente(monkeypatch)
+    aplicacao = criar_aplicacao(_configuracao())
+    aplicacao.dependency_overrides[obter_servico_de_pesquisa] = lambda: servico
+    aplicacao.dependency_overrides[obter_servico_de_usuario] = lambda: _usuarios()
+
+    with TestClient(aplicacao, raise_server_exceptions=False) as cliente:
+        token = criar_token_de_acesso(_CONTA, _configuracao())
+        cliente.headers["Authorization"] = f"Bearer {token}"
+        resposta = cliente.post("/lugares/selecao", json={"id_google": "ChIJ-pedido"})
+
+    assert resposta.status_code == 502
+    assert resposta.json()["codigo"] == "mapas_resposta"
+    assert "ChIJ-de-outro-lugar" not in resposta.text
+    servico._catalogo.cadastrar.assert_not_called()
+    sessao.commit.assert_not_called()
+
+
 def test_endpoint_exige_token_e_nao_expoe_a_chave(monkeypatch):
     async def conexao_proibida(**_parametros):
         raise AssertionError("a pesquisa não deve conectar ao banco neste teste")

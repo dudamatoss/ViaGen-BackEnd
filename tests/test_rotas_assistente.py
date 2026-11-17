@@ -10,10 +10,10 @@ from fastapi.testclient import TestClient
 
 from app.configuracao import Configuracao
 from app.erros import MENSAGEM_NAO_AUTENTICADO, MENSAGEM_NAO_ENCONTRADO, Conflito, RecursoNaoEncontrado
-from app.esquemas.chamada_ia import CadastroDeChamadaIA, ChamadaIASaida
+from app.esquemas.chamada_ia import ChamadaIASaida
 from app.esquemas.conversa import ConversaSaida
-from app.esquemas.geracao import CadastroDeGeracao, GeracaoSaida
-from app.esquemas.mensagem import CadastroDeMensagem, MensagemSaida
+from app.esquemas.geracao import GeracaoSaida
+from app.esquemas.mensagem import MensagemSaida
 from app.esquemas.usuario import UsuarioSaida
 from app.main import criar_aplicacao
 from app.rotas.assistente import (
@@ -257,198 +257,107 @@ def test_excluir_conversa_alheia_e_segunda_conversa(monkeypatch):
     conversas.existe.assert_not_called()
 
 
-def test_mensagens_proprias_e_uuids_de_outra_conta(monkeypatch):
+def test_mensagens_sao_so_de_leitura_e_nao_aceitam_escrita_publica(monkeypatch):
+    """AUD-16: a fala do assistente (ou do usuário) só é gravada pelo servidor."""
+
     mensagens = AsyncMock(spec=MensagemServico)
-    mensagens.cadastrar.return_value = _mensagem()
     mensagens.listar.return_value = [_mensagem()]
     mensagens.buscar.return_value = _mensagem()
+    caminho = f"/viagens/{_VIAGEM}/conversa/{_CONVERSA}/mensagens"
 
     with _cliente(monkeypatch, mensagens=mensagens) as cliente:
-        criada = cliente.post(
-            f"/viagens/{_VIAGEM}/conversa/{_CONVERSA}/mensagens",
+        lista = cliente.get(caminho, headers=_cabecalho())
+        consulta = cliente.get(f"{caminho}/{_MENSAGEM}", headers=_cabecalho())
+        como_assistente = cliente.post(
+            caminho,
             headers=_cabecalho(),
-            json=_corpo_da_mensagem(),
+            json=_corpo_da_mensagem(quem_escreveu="assistente", texto_da_mensagem="forjada"),
         )
-        lista = cliente.get(
-            f"/viagens/{_VIAGEM}/conversa/{_CONVERSA}/mensagens",
-            headers=_cabecalho(),
+        como_usuario = cliente.post(caminho, headers=_cabecalho(), json=_corpo_da_mensagem())
+        alteracao = cliente.patch(
+            f"{caminho}/{_MENSAGEM}", headers=_cabecalho(), json={"texto_da_mensagem": "x"}
         )
-        consulta = cliente.get(
-            f"/viagens/{_VIAGEM}/conversa/{_CONVERSA}/mensagens/{_MENSAGEM}",
-            headers=_cabecalho(),
-        )
-        dono = cliente.post(
-            f"/viagens/{_VIAGEM}/conversa/{_CONVERSA}/mensagens",
-            headers=_cabecalho(),
-            json=_corpo_da_mensagem(id_da_conversa=str(_OUTRA), id_do_usuario=str(_OUTRA)),
-        )
+        exclusao = cliente.delete(f"{caminho}/{_MENSAGEM}", headers=_cabecalho())
         solta = cliente.get(f"/mensagens/{_MENSAGEM}", headers=_cabecalho())
 
-    assert criada.status_code == 201
     assert lista.status_code == 200
     assert lista.json()[0]["texto_da_mensagem"] == "Olá"
     assert consulta.status_code == 200
-    assert dono.status_code == 422
-    assert str(_OUTRA) not in dono.text
-    assert solta.status_code == 404
-    assert isinstance(mensagens.cadastrar.await_args.args[3], CadastroDeMensagem)
-    assert mensagens.cadastrar.await_args.args[:3] == (_CONTA, _VIAGEM, _CONVERSA)
     assert mensagens.buscar.await_args.args == (_CONTA, _VIAGEM, _CONVERSA, _MENSAGEM)
-
-    mensagens.cadastrar.side_effect = RecursoNaoEncontrado()
-    mensagens.buscar.side_effect = RecursoNaoEncontrado()
-    mensagens.listar.side_effect = RecursoNaoEncontrado()
-    with _cliente(monkeypatch, mensagens=mensagens) as cliente:
-        alheia = cliente.post(
-            f"/viagens/{_VIAGEM}/conversa/{_CONVERSA}/mensagens",
-            headers=_cabecalho(_OUTRA),
-            json=_corpo_da_mensagem(id_da_geracao=str(_GERACAO)),
-        )
-        outra_conversa = cliente.get(
-            f"/viagens/{_OUTRA}/conversa/{_CONVERSA}/mensagens/{_MENSAGEM}",
-            headers=_cabecalho(),
-        )
-        alteracao = cliente.patch(
-            f"/viagens/{_VIAGEM}/conversa/{_CONVERSA}/mensagens/{_MENSAGEM}",
-            headers=_cabecalho(_OUTRA),
-            json={"texto_da_mensagem": "invasão"},
-        )
-        exclusao = cliente.delete(
-            f"/viagens/{_OUTRA}/conversa/{_CONVERSA}/mensagens/{_MENSAGEM}",
-            headers=_cabecalho(),
-        )
-
-    assert alheia.status_code == 404
-    assert outra_conversa.status_code == 404
-    assert alteracao.status_code == 405
-    assert exclusao.status_code == 405
-    assert mensagens.cadastrar.await_args.args[:3] == (_OUTRA, _VIAGEM, _CONVERSA)
-    assert mensagens.cadastrar.await_args.args[3].id_da_geracao == _GERACAO
-    assert mensagens.buscar.await_args.args[:2] == (_CONTA, _OUTRA)
+    for resposta in (como_assistente, como_usuario, alteracao, exclusao):
+        assert resposta.status_code == 405
+    assert solta.status_code == 404
+    mensagens.cadastrar.assert_not_called()
     mensagens.atualizar.assert_not_called()
     mensagens.excluir.assert_not_called()
 
+    mensagens.listar.side_effect = RecursoNaoEncontrado()
+    mensagens.buscar.side_effect = RecursoNaoEncontrado()
+    with _cliente(monkeypatch, mensagens=mensagens) as cliente:
+        outra_viagem = cliente.get(
+            f"/viagens/{_OUTRA}/conversa/{_CONVERSA}/mensagens/{_MENSAGEM}",
+            headers=_cabecalho(),
+        )
+        alheia = cliente.get(caminho, headers=_cabecalho(_OUTRA))
 
-def test_geracao_propria_e_vinculos_de_outro_contexto(monkeypatch):
+    assert outra_viagem.status_code == 404
+    assert alheia.status_code == 404
+
+
+def test_geracoes_sao_so_de_leitura_e_nao_aceitam_cadastro_generico(monkeypatch):
     geracoes = AsyncMock(spec=GeracaoServico)
-    geracoes.cadastrar.return_value = _geracao()
     geracoes.buscar.return_value = _geracao()
     geracoes.listar.return_value = [_geracao()]
 
     with _cliente(monkeypatch, geracoes=geracoes) as cliente:
+        lista = cliente.get(f"/viagens/{_VIAGEM}/geracoes", headers=_cabecalho())
+        consulta = cliente.get(f"/viagens/{_VIAGEM}/geracoes/{_GERACAO}", headers=_cabecalho())
         criada = cliente.post(
-            f"/viagens/{_VIAGEM}/geracoes",
-            headers=_cabecalho(),
-            json=_corpo_da_geracao(),
-        )
-        consulta = cliente.get(
-            f"/viagens/{_VIAGEM}/geracoes/{_GERACAO}",
-            headers=_cabecalho(),
-        )
-        dono = cliente.post(
-            f"/viagens/{_VIAGEM}/geracoes",
-            headers=_cabecalho(),
-            json=_corpo_da_geracao(id_da_viagem=str(_OUTRA), id_do_usuario=str(_OUTRA)),
+            f"/viagens/{_VIAGEM}/geracoes", headers=_cabecalho(), json=_corpo_da_geracao()
         )
         solta = cliente.get(f"/geracoes/{_GERACAO}", headers=_cabecalho())
 
-    assert criada.status_code == 201
-    assert criada.json()["status_geracao"] == "pendente"
+    assert lista.status_code == 200
     assert consulta.status_code == 200
-    assert dono.status_code == 422
-    assert solta.status_code == 404
-    assert isinstance(geracoes.cadastrar.await_args.args[2], CadastroDeGeracao)
+    assert consulta.json()["status_geracao"] == "pendente"
     assert geracoes.buscar.await_args.args == (_CONTA, _VIAGEM, _GERACAO)
+    assert criada.status_code == 405
+    assert solta.status_code == 404
+    geracoes.cadastrar.assert_not_called()
 
-    geracoes.cadastrar.side_effect = [RecursoNaoEncontrado(), Conflito(), RecursoNaoEncontrado()]
     geracoes.buscar.side_effect = RecursoNaoEncontrado()
     with _cliente(monkeypatch, geracoes=geracoes) as cliente:
-        viagem_alheia = cliente.post(
-            f"/viagens/{_OUTRA}/geracoes",
-            headers=_cabecalho(),
-            json=_corpo_da_geracao(id_mensagem=str(_MENSAGEM), id_proposta_gerada=str(_PROPOSTA)),
-        )
-        proposta_ocupada = cliente.post(
-            f"/viagens/{_VIAGEM}/geracoes",
-            headers=_cabecalho(),
-            json=_corpo_da_geracao(id_proposta_gerada=str(_PROPOSTA)),
-        )
         leitura = cliente.get(
-            f"/viagens/{_VIAGEM}/geracoes/{_GERACAO}",
-            headers=_cabecalho(_OUTRA),
+            f"/viagens/{_VIAGEM}/geracoes/{_GERACAO}", headers=_cabecalho(_OUTRA)
         )
 
-    assert viagem_alheia.status_code == 404
-    assert proposta_ocupada.status_code == 409
     assert leitura.status_code == 404
-    pedido = geracoes.cadastrar.await_args_list[-2].args
-    assert pedido[:2] == (_CONTA, _OUTRA)
-    assert pedido[2].id_mensagem == _MENSAGEM
-    assert pedido[2].id_proposta_gerada == _PROPOSTA
-    assert geracoes.cadastrar.await_args.args[2].id_proposta_gerada == _PROPOSTA
     assert geracoes.buscar.await_args.args[0] == _OUTRA
 
 
-def test_chamada_propria_nao_escolhe_aviso_nem_geracao_alheia(monkeypatch):
+def test_chamadas_sao_so_de_leitura_e_nao_aceitam_cadastro_publico(monkeypatch):
     chamadas = AsyncMock(spec=ChamadaIAServico)
-    chamadas.cadastrar.return_value = _chamada()
     chamadas.buscar.return_value = _chamada()
     chamadas.listar.return_value = [_chamada()]
+    caminho = f"/viagens/{_VIAGEM}/geracoes/{_GERACAO}/chamadas-ia"
 
     with _cliente(monkeypatch, chamadas=chamadas) as cliente:
-        criada = cliente.post(
-            f"/viagens/{_VIAGEM}/geracoes/{_GERACAO}/chamadas-ia",
-            headers=_cabecalho(),
-            json=_corpo_da_chamada(),
-        )
-        consulta = cliente.get(
-            f"/viagens/{_VIAGEM}/geracoes/{_GERACAO}/chamadas-ia/{_CHAMADA}",
-            headers=_cabecalho(),
-        )
-        lista = cliente.get(
-            f"/viagens/{_VIAGEM}/geracoes/{_GERACAO}/chamadas-ia",
-            headers=_cabecalho(),
-        )
-        aviso = cliente.post(
-            f"/viagens/{_VIAGEM}/geracoes/{_GERACAO}/chamadas-ia",
-            headers=_cabecalho(),
-            json=_corpo_da_chamada(id_aviso=str(_AVISO), id_do_usuario=str(_OUTRA)),
-        )
+        consulta = cliente.get(f"{caminho}/{_CHAMADA}", headers=_cabecalho())
+        lista = cliente.get(caminho, headers=_cabecalho())
+        criada = cliente.post(caminho, headers=_cabecalho(), json=_corpo_da_chamada())
         solta = cliente.get(f"/chamadas-ia/{_CHAMADA}", headers=_cabecalho())
-        aviso_solto = cliente.post(
-            f"/viagens/{_VIAGEM}/propostas/{_PROPOSTA}/avisos",
-            headers=_cabecalho(),
-            json={"id_chamada": str(_CHAMADA)},
-        )
 
-    assert criada.status_code == 201
     assert consulta.status_code == 200
     assert consulta.json()["custo_dolar"] == "0.001200"
     assert lista.status_code == 200
-    assert aviso.status_code == 422
-    assert str(_AVISO) not in aviso.text
-    assert solta.status_code == 404
-    assert aviso_solto.status_code == 422
-    assert str(_CHAMADA) not in aviso_solto.text
-    assert isinstance(chamadas.cadastrar.await_args.args[3], CadastroDeChamadaIA)
-    assert chamadas.cadastrar.await_args.args[:3] == (_CONTA, _VIAGEM, _GERACAO)
     assert chamadas.buscar.await_args.args == (_CONTA, _VIAGEM, _GERACAO, _CHAMADA)
-    chamadas.cadastrar.assert_awaited_once()
+    assert criada.status_code == 405
+    assert solta.status_code == 404
+    chamadas.cadastrar.assert_not_called()
 
-    chamadas.cadastrar.side_effect = RecursoNaoEncontrado()
     chamadas.buscar.side_effect = RecursoNaoEncontrado()
     with _cliente(monkeypatch, chamadas=chamadas) as cliente:
-        geracao_alheia = cliente.post(
-            f"/viagens/{_OUTRA}/geracoes/{_GERACAO}/chamadas-ia",
-            headers=_cabecalho(),
-            json=_corpo_da_chamada(),
-        )
-        leitura = cliente.get(
-            f"/viagens/{_VIAGEM}/geracoes/{_GERACAO}/chamadas-ia/{_CHAMADA}",
-            headers=_cabecalho(_OUTRA),
-        )
+        leitura = cliente.get(f"{caminho}/{_CHAMADA}", headers=_cabecalho(_OUTRA))
 
-    assert geracao_alheia.status_code == 404
     assert leitura.status_code == 404
-    assert chamadas.cadastrar.await_args.args[:3] == (_CONTA, _OUTRA, _GERACAO)
     assert chamadas.buscar.await_args.args[0] == _OUTRA

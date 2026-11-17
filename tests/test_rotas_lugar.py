@@ -2,28 +2,24 @@
 
 import uuid
 from datetime import datetime, timezone
-from decimal import Decimal
 from unittest.mock import AsyncMock
 
 import psycopg
 from fastapi.testclient import TestClient
-from sqlalchemy.exc import IntegrityError
 
 from app.configuracao import Configuracao
 from app.erros import (
-    MENSAGEM_NAO_AUTENTICADO,
-    MENSAGEM_CONFLITO,
-    MENSAGEM_DADOS_INVALIDOS,
     MENSAGEM_ERRO_INTERNO,
     MENSAGEM_NAO_ENCONTRADO,
-    Conflito,
     RecursoNaoEncontrado,
 )
-from app.esquemas.lugar import CadastroDeLugar, LugarSaida
+from app.esquemas.lugar import LugarSaida
 from app.esquemas.usuario import UsuarioSaida
+from app.esquemas.pesquisa_lugar import SelecaoDeLugar
 from app.main import criar_aplicacao
-from app.rotas.lugar import obter_servico_de_lugar
+from app.rotas.lugar import obter_servico_de_lugar, obter_servico_de_pesquisa
 from app.servicos.lugar import LugarServico
+from app.servicos.pesquisa_lugar import PesquisaLugarServico
 from app.servicos.usuario import UsuarioServico, obter_servico_de_usuario
 from app.tokens import criar_token_de_acesso
 
@@ -136,111 +132,6 @@ def test_dependencia_monta_o_servico_com_a_sessao_recebida():
     assert servico._sessao is sessao
 
 
-def test_cadastro_bem_sucedido_devolve_o_lugar(monkeypatch):
-    servico = _servico()
-
-    with _cliente(servico, monkeypatch) as cliente:
-        resposta = cliente.post("/lugares", json=_pedido())
-
-    assert resposta.status_code == 201
-    assert resposta.json() == _saida().para_json()
-    assert "viagens" not in resposta.json()
-    argumento = servico.cadastrar.await_args.args[0]
-    assert isinstance(argumento, CadastroDeLugar)
-    assert argumento.id_google == "google-paris"
-    assert argumento.latitude is None
-    assert argumento.longitude is None
-    servico.cadastrar.assert_awaited_once()
-
-
-def test_cadastro_grava_o_par_de_coordenadas(monkeypatch):
-    servico = _servico()
-
-    with _cliente(servico, monkeypatch) as cliente:
-        resposta = cliente.post(
-            "/lugares",
-            json=_pedido(latitude="48.856600", longitude="2.352200"),
-        )
-
-    assert resposta.status_code == 201
-    argumento = servico.cadastrar.await_args.args[0]
-    assert argumento.latitude == Decimal("48.856600")
-    assert argumento.longitude == Decimal("2.352200")
-
-
-def test_cadastro_recusa_corpo_invalido_sem_chamar_o_servico(monkeypatch):
-    servico = _servico()
-
-    with _cliente(servico, monkeypatch) as cliente:
-        nome = cliente.post("/lugares", json=_pedido(nome_do_lugar="  "))
-        tipo = cliente.post("/lugares", json=_pedido(tipo_busca="mapa"))
-        coordenada = cliente.post("/lugares", json=_pedido(latitude="48.856600"))
-        sigla = cliente.post("/lugares", json=_pedido(sigla_do_pais="FRA"))
-
-    assert nome.status_code == 422
-    assert nome.json()["codigo"] == "dados_invalidos"
-    assert nome.json()["mensagem"] == MENSAGEM_DADOS_INVALIDOS
-    assert nome.json()["campos"] == [{"campo": "nome_do_lugar", "mensagem": "tamanho inválido"}]
-    assert tipo.status_code == 422
-    assert tipo.json()["campos"] == [{"campo": "tipo_busca", "mensagem": "valor não permitido"}]
-    assert "mapa" not in tipo.text
-    assert coordenada.status_code == 422
-    assert coordenada.json()["campos"][0]["mensagem"] == "valor inválido"
-    assert sigla.status_code == 422
-    assert sigla.json()["campos"] == [{"campo": "sigla_do_pais", "mensagem": "tamanho inválido"}]
-    servico.cadastrar.assert_not_called()
-
-
-def test_cadastro_recusa_campo_controlado_pelo_sistema(monkeypatch):
-    servico = _servico()
-    proibidos = ("id", "data_consulta")
-
-    with _cliente(servico, monkeypatch) as cliente:
-        respostas = {
-            campo: cliente.post("/lugares", json=_pedido(**{campo: "valor-de-fora"}))
-            for campo in proibidos
-        }
-
-    for campo, resposta in respostas.items():
-        assert resposta.status_code == 422
-        assert resposta.json()["campos"] == [
-            {"campo": campo, "mensagem": "campo não reconhecido"},
-        ]
-        assert "valor-de-fora" not in resposta.text
-    servico.cadastrar.assert_not_called()
-
-
-def test_cadastro_com_codigo_duplicado_responde_conflito(monkeypatch):
-    servico = _servico()
-    servico.cadastrar.side_effect = Conflito()
-
-    with _cliente(servico, monkeypatch) as cliente:
-        resposta = cliente.post("/lugares", json=_pedido())
-
-    assert resposta.status_code == 409
-    assert resposta.json() == {"codigo": "conflito", "mensagem": MENSAGEM_CONFLITO}
-    assert "google-paris" not in resposta.text
-
-
-def test_listagem_devolve_a_pagina_e_a_vazia(monkeypatch):
-    servico = _servico()
-
-    with _cliente(servico, monkeypatch) as cliente:
-        pagina = cliente.get("/lugares?limite=2&deslocamento=5")
-        servico.listar.return_value = []
-        vazia = cliente.get("/lugares")
-        fora = cliente.get("/lugares?limite=101")
-
-    assert pagina.status_code == 200
-    assert pagina.json() == [_saida().para_json()]
-    assert servico.listar.await_args_list[0].kwargs == {"limite": 2, "deslocamento": 5}
-    assert vazia.status_code == 200
-    assert vazia.json() == []
-    assert servico.listar.await_args_list[1].kwargs == {"limite": 20, "deslocamento": 0}
-    assert fora.status_code == 422
-    assert fora.json()["codigo"] == "dados_invalidos"
-
-
 def test_consulta_de_lugar_existente_e_inexistente(monkeypatch):
     servico = _servico()
 
@@ -259,46 +150,6 @@ def test_consulta_de_lugar_existente_e_inexistente(monkeypatch):
     assert invalido.json()["campos"][0]["mensagem"] == "formato inválido"
 
 
-def test_exclusao_bem_sucedida_nao_tem_corpo(monkeypatch):
-    servico = _servico()
-
-    with _cliente(servico, monkeypatch) as cliente:
-        resposta = cliente.delete(f"/lugares/{_IDENTIFICADOR}")
-
-    assert resposta.status_code == 204
-    assert resposta.content == b""
-    servico.excluir.assert_awaited_once_with(_IDENTIFICADOR)
-
-
-def test_exclusao_de_lugar_ausente_responde_nao_encontrado(monkeypatch):
-    servico = _servico()
-    servico.excluir.side_effect = RecursoNaoEncontrado()
-
-    with _cliente(servico, monkeypatch) as cliente:
-        resposta = cliente.delete(f"/lugares/{_IDENTIFICADOR}")
-
-    assert resposta.status_code == 404
-    assert resposta.json() == {"codigo": "nao_encontrado", "mensagem": MENSAGEM_NAO_ENCONTRADO}
-
-
-def test_exclusao_de_lugar_referenciado_responde_conflito_sem_sql(monkeypatch):
-    servico = _servico()
-    servico.excluir.side_effect = IntegrityError(
-        "DELETE FROM lugares WHERE id = %(id)s",
-        {"id": str(_IDENTIFICADOR)},
-        Exception("update or delete on table lugares violates foreign key"),
-    )
-
-    with _cliente(servico, monkeypatch) as cliente:
-        resposta = cliente.delete(f"/lugares/{_IDENTIFICADOR}")
-
-    assert resposta.status_code == 409
-    assert resposta.json() == {"codigo": "conflito", "mensagem": MENSAGEM_CONFLITO}
-    assert "DELETE" not in resposta.text
-    assert "foreign key" not in resposta.text
-    assert "segredo-de-teste" not in resposta.text
-
-
 def test_falha_inesperada_nao_revela_o_detalhe(monkeypatch):
     servico = _servico()
     servico.buscar.side_effect = RuntimeError("id_google=google-paris")
@@ -309,28 +160,6 @@ def test_falha_inesperada_nao_revela_o_detalhe(monkeypatch):
     assert resposta.status_code == 500
     assert resposta.json() == {"codigo": "erro_interno", "mensagem": MENSAGEM_ERRO_INTERNO}
     assert "google-paris" not in resposta.text
-
-
-def test_openapi_do_catalogo_nao_publica_alteracao_nem_filtro(monkeypatch):
-    servico = _servico()
-
-    with _cliente(servico, monkeypatch) as cliente:
-        documento = cliente.get("/openapi.json").json()
-
-    lista = documento["paths"]["/lugares"]
-    item = documento["paths"]["/lugares/{identificador}"]
-    assert set(lista) == {"get", "post"}
-    assert set(item) == {"get", "delete"}
-    assert lista["get"]["tags"] == ["Lugar"]
-    parametros = {parametro["name"] for parametro in lista["get"]["parameters"]}
-    assert parametros == {"limite", "deslocamento"}
-    pedido = documento["components"]["schemas"]["CadastroDeLugar"]["properties"]
-    assert "id" not in pedido
-    assert "data_consulta" not in pedido
-    assert "data_consulta" in documento["components"]["schemas"]["LugarSaida"]["properties"]
-    assert any("HTTPBearer" in esquema for esquema in lista["get"]["security"])
-    assert "patch" not in item
-    assert "put" not in item
 
 
 def test_catalogo_exige_token_e_as_duas_contas_leem_o_mesmo_lugar(monkeypatch):
@@ -361,24 +190,63 @@ def test_catalogo_exige_token_e_as_duas_contas_leem_o_mesmo_lugar(monkeypatch):
     servico.atualizar.assert_not_called()
 
 
-def test_lugar_referenciado_nao_e_apagado_por_nenhuma_das_contas(monkeypatch):
+def test_openapi_do_catalogo_e_somente_leitura(monkeypatch):
     servico = _servico()
-    servico.excluir.side_effect = IntegrityError(
-        "DELETE FROM lugares",
-        {},
-        Exception("foreign key"),
-    )
-    token_da_outra = criar_token_de_acesso(_OUTRA, _configuracao())
 
     with _cliente(servico, monkeypatch) as cliente:
-        propria = cliente.delete(f"/lugares/{_IDENTIFICADOR}")
+        documento = cliente.get("/openapi.json").json()
+
+    caminhos = {c for c in documento["paths"] if c.startswith("/lugares")}
+    assert caminhos == {"/lugares/pesquisa", "/lugares/selecao", "/lugares/{identificador}"}
+    assert set(documento["paths"]["/lugares/{identificador}"]) == {"get"}
+    assert set(documento["paths"]["/lugares/pesquisa"]) == {"post"}
+    assert set(documento["paths"]["/lugares/selecao"]) == {"post"}
+    item = documento["paths"]["/lugares/{identificador}"]["get"]
+    assert item["tags"] == ["Lugar"]
+    assert any("HTTPBearer" in esquema for esquema in item["security"])
+    assert "CadastroDeLugar" not in documento.get("components", {}).get("schemas", {})
+
+
+def test_escrita_publica_no_catalogo_nao_existe_com_token_valido(monkeypatch):
+    """AUD-01: cadastrar, apagar e listar o catálogo global não têm rota."""
+
+    servico = _servico()
+    with _cliente(servico, monkeypatch) as cliente:
+        respostas = {
+            "post /lugares": cliente.post("/lugares", json=_pedido()),
+            "get /lugares": cliente.get("/lugares"),
+            "delete /lugares/id": cliente.delete(f"/lugares/{_IDENTIFICADOR}"),
+            "patch /lugares/id": cliente.patch(f"/lugares/{_IDENTIFICADOR}", json={"nome_do_lugar": "x"}),
+            "put /lugares/id": cliente.put(f"/lugares/{_IDENTIFICADOR}", json=_pedido()),
+        }
+        token = criar_token_de_acesso(_OUTRA, _configuracao())
         alheia = cliente.delete(
-            f"/lugares/{_IDENTIFICADOR}",
-            headers={"Authorization": f"Bearer {token_da_outra}"},
+            f"/lugares/{_IDENTIFICADOR}", headers={"Authorization": f"Bearer {token}"}
         )
 
-    assert propria.status_code == 409
-    assert alheia.status_code == 409
-    assert propria.json()["codigo"] == "conflito"
-    assert "foreign key" not in propria.text
-    assert servico.excluir.await_count == 2
+    for nome, resposta in respostas.items():
+        assert resposta.status_code in {404, 405}, nome
+    assert alheia.status_code in {404, 405}
+    servico.cadastrar.assert_not_called()
+    servico.listar.assert_not_called()
+    servico.excluir.assert_not_called()
+    servico.atualizar.assert_not_called()
+
+
+def test_selecao_de_lugar_pesquisado_segue_funcionando(monkeypatch):
+    """O servidor grava o catálogo a partir do Google (AUD-01): a seleção é a via pública."""
+
+    pesquisa = AsyncMock(spec=PesquisaLugarServico)
+    pesquisa.selecionar.return_value = SelecaoDeLugar(lugar=_saida(), criado=True)
+
+    with _cliente(_servico(), monkeypatch) as cliente:
+        cliente.app.dependency_overrides[obter_servico_de_pesquisa] = lambda: pesquisa
+        resposta = cliente.post("/lugares/selecao", json={"id_google": "google-paris"})
+        sem_corpo_valido = cliente.post("/lugares/selecao", json=_pedido())
+
+    assert resposta.status_code == 200
+    assert resposta.json()["criado"] is True
+    assert resposta.json()["lugar"] == _saida().para_json()
+    assert pesquisa.selecionar.await_args.args[0] == "google-paris"
+    assert sem_corpo_valido.status_code == 422
+    pesquisa.selecionar.assert_awaited_once()

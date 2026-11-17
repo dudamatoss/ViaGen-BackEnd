@@ -155,3 +155,34 @@ def test_rotas_publicadas_separam_acesso_livre_e_token(monkeypatch):
                 assert resposta.status_code == 401, (metodo, caminho, resposta.status_code, resposta.text)
                 assert resposta.json()["codigo"] == "nao_autenticado"
                 assert resposta.headers["www-authenticate"] == "Bearer"
+
+
+_REMOVIDAS = {
+    ("/lugares", "get"),
+    ("/lugares", "post"),
+    ("/lugares/{identificador}", "delete"),
+    ("/viagens/{id_da_viagem}/conversa/{id_da_conversa}/mensagens", "post"),
+    ("/viagens/{id_da_viagem}/geracoes", "post"),
+    ("/viagens/{id_da_viagem}/geracoes/{id_da_geracao}/chamadas-ia", "post"),
+    ("/viagens/{id_da_viagem}/propostas/{id_da_proposta}/avisos", "post"),
+    ("/viagens/{id_da_viagem}/propostas/{id_da_proposta}/avisos/{id_do_aviso}", "patch"),
+    ("/viagens/{id_da_viagem}/propostas/{id_da_proposta}/avisos/{id_do_aviso}", "delete"),
+}
+
+
+def test_escritas_internas_nao_estao_publicadas(monkeypatch):
+    """AUD-01 e AUD-16: só o servidor grava lugar, mensagem, geração, chamada e aviso."""
+
+    with _cliente(monkeypatch) as cliente:
+        documento = cliente.get("/openapi.json").json()
+
+    publicadas = {
+        (caminho, metodo) for caminho, metodos in documento["paths"].items() for metodo in metodos
+    }
+    assert publicadas.isdisjoint(_REMOVIDAS)
+    # As leituras que o BFF usa continuam publicadas.
+    assert ("/lugares/{identificador}", "get") in publicadas
+    assert ("/lugares/selecao", "post") in publicadas
+    assert ("/viagens/{id_da_viagem}/assistente", "post") in publicadas
+    assert ("/viagens/{id_da_viagem}/geracoes/roteiro", "post") in publicadas
+    assert ("/viagens/{id_da_viagem}/conversa/{id_da_conversa}/mensagens", "get") in publicadas

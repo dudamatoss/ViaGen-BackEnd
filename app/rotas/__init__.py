@@ -3,14 +3,16 @@
 As operações publicadas são `GET /health`, o cadastro e o login da conta,
 `GET /auth/me`, a consulta e a alteração da própria conta em
 `/usuarios/{identificador}`, o planejamento em `/viagens` e o catálogo em
-`/lugares`, a pesquisa de países, cidades e pontos turísticos em
-`/paises/pesquisa`, `/cidades/pesquisa` e `/pontos-turisticos/pesquisa`,
-e o assistente em `/viagens`. Preferências, avisos, configuração,
-viagem, destino, proposta, dia, parada, trajeto, conversa, mensagem,
-geração, chamada à IA e aviso de roteiro usam o id do token. A geração de
-rascunho fica em `POST /viagens/{id_da_viagem}/geracoes/roteiro`. O turno
-do assistente fica em `POST /viagens/{id_da_viagem}/assistente`. O catálogo
-exige o token e não tem dono. Não há prefixo `/v1`.
+`/lugares` (só `GET /lugares/{id}`, pesquisa e seleção), a pesquisa de países,
+cidades e pontos turísticos em `/paises/pesquisa`, `/cidades/pesquisa` e
+`/pontos-turisticos/pesquisa`, e o assistente em `/viagens`. Preferências,
+avisos, configuração, viagem, destino, proposta, dia, parada, trajeto,
+conversa, mensagem, geração, chamada à IA e aviso de roteiro usam o id do
+token. A geração de rascunho fica em `POST /viagens/{id_da_viagem}/geracoes/roteiro`.
+O turno do assistente fica em `POST /viagens/{id_da_viagem}/assistente`. O
+catálogo exige o token e não tem dono. Lugar, mensagem, geração, chamada à IA
+e aviso não têm rota pública de escrita: só o servidor grava (AUD-01 e AUD-16).
+Não há prefixo `/v1`.
 """
 
 from fastapi import FastAPI

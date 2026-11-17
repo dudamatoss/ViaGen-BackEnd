@@ -61,7 +61,7 @@ As suítes usam cliente e documento falsos. Nenhuma delas chama a rede do Google
 
 A pesquisa não grava. Avaliação, horário, telefone, site, foto e categoria não cabem em `lugares`. Eles voltam só na resposta. `id_google` já existe e é único: cada resultado diz se esse código já está no catálogo.
 
-`POST /lugares/selecao` recebe somente o `id_google`. Se a linha existe, a resposta reutiliza o cadastro e não chama o Google. Se não existe, Place Details lê nome, endereço, componentes e coordenada, grava `tipo_busca` `busca_de_texto_no_google` e devolve `criado` verdadeiro. Quando o componente de país traz a sigla ISO, o nome gravado é o do catálogo em português: `BR` vira `Brasil`, e não o `longText` em inglês. Código desconhecido no Google responde `404`.
+`POST /lugares/selecao` recebe somente o `id_google`. Se a linha existe, a resposta reutiliza o cadastro e não chama o Google. Se não existe, Place Details lê nome, endereço, componentes e coordenada, grava `tipo_busca` `busca_de_texto_no_google` e devolve `criado` verdadeiro. Quando o componente de país traz a sigla ISO, o nome gravado é o do catálogo em português: `BR` vira `Brasil`, e não o `longText` em inglês. Código desconhecido no Google responde `404`. Se o Google devolve um `id_google` diferente do pedido, a seleção responde `502` `mapas_resposta` e nada é gravado (`tests/test_pesquisa_lugar.py`).
 
 Não há cache. A questão 17 continua sem prazo aprovado, então a linha já gravada não é atualizada nesta etapa.
 

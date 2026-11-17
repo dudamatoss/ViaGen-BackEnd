@@ -68,6 +68,20 @@ def _configuracao() -> Configuracao:
     )
 
 
+def _semear_lugar(nome: str, latitude: str, longitude: str) -> dict:
+    with psycopg.connect(dbname=BANCO, autocommit=True) as conexao:
+        linha = conexao.execute(
+            """
+            INSERT INTO lugares (id_google, nome_do_lugar, cidade, pais, sigla_do_pais,
+                                 latitude, longitude, tipo_busca)
+            VALUES (%s, %s, 'Salvador', 'Brasil', 'BR', %s, %s, 'geocodificacao')
+            RETURNING id
+            """,
+            (f"{PREFIXO}{uuid.uuid4().hex}", nome, latitude, longitude),
+        ).fetchone()
+    return {"id": str(linha[0]), "nome_do_lugar": nome}
+
+
 def _contar_trajetos(id_do_dia: str) -> int:
     with psycopg.connect(dbname=BANCO) as conexao:
         with conexao.cursor() as cursor:
@@ -223,22 +237,9 @@ def test_planejamento_assistente_otimizacao_e_isolamento(cliente: TestClient, mo
         ("Igreja", "-12.980000", "-38.520000"),
         ("Mercado", "-12.960000", "-38.500000"),
     ):
-        resposta = cliente.post(
-            "/lugares",
-            headers=cabecalho,
-            json={
-                "id_google": f"{PREFIXO}{uuid.uuid4().hex}",
-                "nome_do_lugar": nome,
-                "cidade": "Salvador",
-                "pais": "Brasil",
-                "sigla_do_pais": "BR",
-                "latitude": latitude,
-                "longitude": longitude,
-                "tipo_busca": "geocodificacao",
-            },
-        )
-        assert resposta.status_code == 201, resposta.text
-        lugares.append(resposta.json())
+        # AUD-01: não há rota pública de cadastro. Só o servidor grava o catálogo,
+        # então o teste semeia a linha direto no banco isolado.
+        lugares.append(_semear_lugar(nome, latitude, longitude))
 
     viagem = cliente.post(
         f"/usuarios/{conta['id']}/viagens",
@@ -419,6 +420,18 @@ def test_planejamento_assistente_otimizacao_e_isolamento(cliente: TestClient, mo
     assert "Farol" in _texto_do_assistente(contexto)
     assert contexto.json()["geracao"]["id_proposta_gerada"] is None
     assert contexto.json()["plano"]["executada"] is False
+    # AUD-16: a fala do assistente foi gravada pelo servidor e não há rota pública para forjá-la.
+    id_da_conversa = contexto.json()["conversa"]["id"]
+    caminho_das_mensagens = f"/viagens/{id_da_viagem}/conversa/{id_da_conversa}/mensagens"
+    gravadas = cliente.get(caminho_das_mensagens, headers=cabecalho)
+    assert gravadas.status_code == 200, gravadas.text
+    assert "assistente" in {mensagem["quem_escreveu"] for mensagem in gravadas.json()}
+    forjada = cliente.post(
+        caminho_das_mensagens,
+        headers=cabecalho,
+        json={"quem_escreveu": "assistente", "texto_da_mensagem": "forjada"},
+    )
+    assert forjada.status_code == 405
     assert "Salvador" in vistos[0]
     assert "Farol" in vistos[0]
     assert pesquisas["total"] == 0
