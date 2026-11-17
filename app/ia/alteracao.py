@@ -9,7 +9,13 @@ from pydantic import ValidationError
 
 from app.esquemas.alteracao import OperacaoPlanejada, PlanoDeAlteracao
 from app.ia.contexto import ContextoDaViagem, DiaDoContexto, ParadaDoContexto
-from app.ia.prompts.saida import ParadaCandidata, SaidaDeAlteracao, SaidaDeGeracao
+from app.ia.prompts.saida import (
+    OPERACOES,
+    ParadaCandidata,
+    ParametrosDeAlteracao,
+    SaidaDeAlteracao,
+    SaidaDeGeracao,
+)
 from app.servicos.aplicar_alteracao import (
     ordem_apos_horario,
     ordem_cronologica,
@@ -72,11 +78,21 @@ def plano_de_confirmacao_solta() -> PlanoDeAlteracao:
     return _plano(
         classificacao="esclarecimento",
         codigo="confirmacao_insuficiente",
-        resumo=(
-            "A confirmação não identifica qual operação deve ser executada. "
-            "Nenhuma alteração foi executada."
-        ),
+        resumo="Não há nenhuma alteração aguardando confirmação. Nenhuma alteração foi executada.",
         informacoes_ausentes=["operacao_a_confirmar"],
+    )
+
+
+def plano_de_confirmacao_pendente() -> PlanoDeAlteracao:
+    """A pessoa digitou 'sim' com uma alteração aguardando: a confirmação é o botão do cartão."""
+
+    return _plano(
+        classificacao="esclarecimento",
+        codigo="confirmacao_pendente",
+        resumo=(
+            "Para aplicar, use o botão Confirmar alterações no cartão. "
+            "Para desistir, use Cancelar."
+        ),
     )
 
 
@@ -97,7 +113,7 @@ def plano_de_falha_na_leitura(codigo: str) -> PlanoDeAlteracao:
     return _plano(
         classificacao="esclarecimento",
         codigo=codigo,
-        resumo="Não foi possível interpretar a alteração. Nenhuma alteração foi executada.",
+        resumo="Não consegui analisar o pedido agora. Tente de novo em instantes. Nenhuma alteração foi executada.",
     )
 
 
@@ -107,22 +123,345 @@ def plano_de_resposta_invalida() -> PlanoDeAlteracao:
     return _plano(
         classificacao="esclarecimento",
         codigo="resposta_invalida",
-        resumo="A interpretação veio em formato inválido. Nenhuma alteração foi executada.",
+        resumo="Não consegui entender a alteração pedida. Diga a atividade e o novo horário. Nenhuma alteração foi executada.",
     )
 
 
-def planejar_alteracao(contexto: ContextoDaViagem, saida: SaidaDeAlteracao) -> PlanoDeAlteracao:
+_HORA = r"(?:[01]?\d|2[0-3])(?:[:h][0-5]\d|h|\s*horas?)"
+# Só vale como janela o par ligado por conector de intervalo: "14:30 às 15:30", "14h a 15h",
+# "14h-15h", "14 horas às 15 horas", "até". "de 12:00 para 13:00" (mover) não é janela.
+_JANELA_CITADA = re.compile(
+    rf"(?<![\d:])({_HORA})(?:\s+(?:às|as|até|ate|a)\s+|\s*[-–—]\s*)({_HORA})(?![\d:])",
+    re.IGNORECASE,
+)
+# Hora cheia sem sufixo só com o "das" na frente ("das 14 às 15"): "de 10 a 12" pode ser outra coisa.
+_JANELA_DE_HORA_CHEIA = re.compile(
+    r"\bdas\s+(\d{1,2})\s+(?:às|as|até|ate)\s+(\d{1,2})(?![\d:/])",
+    re.IGNORECASE,
+)
+_MOVER_HORARIO = re.compile(
+    rf"\bde\s+({_HORA})\s+(?:para|pra)\s+(?:(?:as|às)\s+)?({_HORA})(?![\d:])",
+    re.IGNORECASE,
+)
+_CAMPOS_INTERNOS = (
+    "numero_do_dia", "numero_do_dia_destino", "ordem_no_dia", "ordem_no_dia_destino",
+    "nome_da_parada", "nome_novo", "hora_de_inicio", "hora_de_fim", "nova_ordem",
+    "informacoes_ausentes", "operacao", "parametros",
+)
+# Nome de operação, de consulta ou de campo do contrato: interno, nunca exibido à pessoa.
+NOMES_INTERNOS = re.compile(
+    r"\b(?:" + "|".join([*OPERACOES, "pesquisar_lugares", "medir_deslocamento", "propor_ordem", *_CAMPOS_INTERNOS])
+    + r"|id_\w+)\b",
+    re.IGNORECASE,
+)
+# "para as 14h", "para 14:30", "para as 14 horas". "para 2 horas" (sem às/as) é duração, não horário.
+_PARA_HORA_CURTA = re.compile(
+    r"\bpara\s+(?:(?:as|às)\s+)?((?:[01]?\d|2[0-3])(?:[:h][0-5]\d|h))(?![\d:])", re.IGNORECASE
+)
+_PARA_HORA_POR_EXTENSO = re.compile(
+    r"\bpara\s+(?:as|às)\s+((?:[01]?\d|2[0-3])\s*horas?)\b", re.IGNORECASE
+)
+_NEGACAO = re.compile(r"\b(?:nao|nunca|jamais|sem)\b")
+_DURACAO = re.compile(r"\bduracao\b|\bdurar\b|\bdure\b|\bduram\b|\bdurando\b|\bpor \d+\s*horas?\b")
+_OUTRO_DIA = re.compile(
+    r"\bamanha\b|\boutro dia\b|\bdia seguinte\b|\bproximo dia\b|\bontem\b"
+    r"|\b(?:segunda|terca|quarta|quinta|sexta)(?:-feira)?\b|\bsabado\b|\bdomingo\b"
+)
+_FIM_DE_ORACAO_NORMAL = re.compile(r"[.;,!?\n]")
+
+
+def _novos_inicios_citados(texto: str) -> list[time]:
+    achados = [*_PARA_HORA_CURTA.findall(texto), *_PARA_HORA_POR_EXTENSO.findall(texto)]
+    horas = [_hora_do_texto(item) for item in achados]
+    return [hora for hora in horas if hora is not None]
+_VERBO_DE_HORARIO = re.compile(
+    r"\b(?:mude|mudar|altere|alterar|ajuste|ajustar|remarque|remarcar)\b"
+)
+_OPERACOES_COM_JANELA = frozenset({"alterar_horarios", "adicionar_parada"})
+
+
+def _hora_do_texto(texto: str) -> time | None:
+    achado = re.match(r"(\d{1,2})(?:[:h](\d{2}))?", texto.strip().lower())
+    if achado is None:
+        return None
+    hora = int(achado.group(1))
+    minuto = int(achado.group(2) or 0)
+    return time(hora, minuto) if hora < 24 and minuto < 60 else None
+
+
+# Janela dita sobre o horário de funcionamento do lugar ("ele abre das 9h às 17h") não é o pedido.
+_FUNCIONAMENTO = re.compile(
+    r"\b(?:abre|abrem|aberto|aberta|abertos|abertas|funciona|funcionam|funcionamento|fecha|fecham|fechado|fechada)\b"
+)
+_FIM_DE_ORACAO = re.compile(r"[.;,!?\n]")
+
+
+def _janelas_citadas(texto: str) -> list[tuple[time, time]]:
+    achados = [*_JANELA_CITADA.finditer(texto), *_JANELA_DE_HORA_CHEIA.finditer(texto)]
+    janelas = []
+    for achado in achados:
+        oracao = _FIM_DE_ORACAO.split(texto[: achado.start()])[-1]
+        if _FUNCIONAMENTO.search(_normalizar(oracao)):
+            continue
+        inicio, fim = _hora_do_texto(achado.group(1)), _hora_do_texto(achado.group(2))
+        if inicio is not None and fim is not None:
+            janelas.append((inicio, fim))
+    return janelas
+
+
+def _com_horarios_da_mensagem(saida: SaidaDeAlteracao, mensagem: str | None) -> SaidaDeAlteracao:
+    """'Das X às Y' dito pela pessoa corrige o fim que o modelo omitiu ou errou.
+
+    Só atua quando o modelo não deu fim, deu fim <= início (o erro visto) ou concorda com o início
+    da janela. Um horário válido diferente do que a pessoa disse não é sobrescrito às cegas.
+    """
+
+    if saida.operacao not in _OPERACOES_COM_JANELA or not mensagem:
+        return saida
+    janelas = _janelas_citadas(mensagem)
+    if len(janelas) != 1 or janelas[0][1] <= janelas[0][0]:
+        return saida
+    inicio_do_modelo = saida.parametros.hora_de_inicio
+    fim_do_modelo = saida.parametros.hora_de_fim
+    corrige = (
+        fim_do_modelo is None
+        or (inicio_do_modelo is not None and fim_do_modelo <= inicio_do_modelo)
+        or inicio_do_modelo == janelas[0][0]
+    )
+    if not corrige:
+        return saida
+    parametros = saida.parametros.model_copy(
+        update={"hora_de_inicio": janelas[0][0], "hora_de_fim": janelas[0][1]}
+    )
+    return saida.model_copy(update={"parametros": parametros})
+
+
+def _deslocado(parada: ParadaDoContexto, novo_inicio: time) -> time | None:
+    """Fim da atividade deslocada para `novo_inicio`, mantendo a duração.
+
+    Passando da meia-noite devolve o próprio início, e a validação de fim <= início recusa.
+    """
+
+    if parada.hora_de_inicio is None or parada.hora_de_fim is None:
+        return None
+    duracao = (
+        parada.hora_de_fim.hour * 60
+        + parada.hora_de_fim.minute
+        - parada.hora_de_inicio.hour * 60
+        - parada.hora_de_inicio.minute
+    )
+    if duracao <= 0:
+        return None
+    fim = novo_inicio.hour * 60 + novo_inicio.minute + duracao
+    if fim >= 24 * 60:
+        return novo_inicio
+    return time(fim // 60, fim % 60)
+
+
+def _com_alvo_da_mensagem(
+    contexto: ContextoDaViagem,
+    saida: SaidaDeAlteracao,
+    mensagem: str | None,
+) -> SaidaDeAlteracao:
+    """Completa dia, atividade e horário quando a fala os dá sem ambiguidade.
+
+    Preenche o que o interpretador deixou vazio: com o nome exato de uma única atividade e um
+    horário inequívoco (janela ou "de A para B"), o pedido não vira esclarecimento. "De A para B"
+    desloca a atividade: o início passa a ser B e a duração é mantida.
+    """
+
+    if saida.operacao != "alterar_horarios" or not mensagem or contexto.proposta is None:
+        return saida
+    parametros = saida.parametros
+    mudancas: dict[str, object] = {}
+    if parametros.nome_da_parada is None or parametros.numero_do_dia is None:
+        achada = _unica_atividade_citada(contexto, mensagem)
+        if achada is not None and parametros.numero_do_dia in (None, achada[0].numero_do_dia):
+            dia, parada = achada
+            if parametros.nome_da_parada is None:
+                mudancas["nome_da_parada"] = parada.nome_da_parada
+            if parametros.numero_do_dia is None:
+                mudancas["numero_do_dia"] = dia.numero_do_dia
+            if parametros.ordem_no_dia is None:
+                # Fixa a atividade exata: "Museu" também casa com "Museu de arte" pelo nome.
+                mudancas["ordem_no_dia"] = parada.ordem_no_dia
+    parametros = parametros.model_copy(update=mudancas) if mudancas else parametros
+    tem_janela = bool(_janelas_citadas(mensagem))
+    if (
+        not tem_janela
+        and not _MOVER_HORARIO.search(mensagem)
+        and parametros.hora_de_inicio is None
+        and parametros.hora_de_fim is None
+        and len(_novos_inicios_citados(mensagem)) == 1
+    ):
+        mudancas["hora_de_inicio"] = _novos_inicios_citados(mensagem)[0]
+    movimentos = [] if tem_janela else _MOVER_HORARIO.findall(mensagem)
+    if len(movimentos) == 1:
+        novo_inicio = _hora_do_texto(movimentos[0][1])
+        if novo_inicio is not None:
+            parada = _parada_dos_parametros(contexto, saida, parametros)
+            if parada is not None:
+                mudancas["hora_de_inicio"] = novo_inicio
+                mudancas["hora_de_fim"] = _deslocado(parada, novo_inicio)
+            elif parametros.hora_de_inicio is None and parametros.hora_de_fim is None:
+                mudancas["hora_de_inicio"] = novo_inicio
+    if not mudancas:
+        return saida
+    parametros = saida.parametros.model_copy(update=mudancas)
+    completa = (
+        parametros.nome_da_parada is not None
+        and parametros.numero_do_dia is not None
+        and (parametros.hora_de_inicio is not None or parametros.hora_de_fim is not None)
+    )
+    return saida.model_copy(
+        update={
+            "parametros": parametros,
+            "informacoes_ausentes": [] if completa else saida.informacoes_ausentes,
+        }
+    )
+
+
+_VERBOS_DE_ALTERACAO = (
+    "mude|muda|mudar|altere|alterar|ajuste|ajustar|remarque|remarcar|inclua|incluir|adicione|adicionar"
+    "|acrescente|acrescentar|remova|remover|retire|retirar|tire|tirar|exclua|excluir|apague|apagar"
+    "|troque|trocar|substitua|substituir|reordene|reordenar|reorganize|reorganizar|inverta|inverter"
+    "|mova|mover|transfira|transferir|passe"
+)
+_PEDIDO_DE_ALTERACAO = re.compile(
+    rf"\b(?P<verbo>{_VERBOS_DE_ALTERACAO})\b"
+    rf"|\b(?:quero|queria|gostaria de|preciso|desejo|vou querer)\s+(?:\w+\s+){{0,2}}?(?P<infinitivo>(?:{_VERBOS_DE_ALTERACAO}))\b"
+)
+
+
+# Substantivo do roteiro: com ele (ou o nome de uma atividade) o verbo é mesmo pedido de alteração.
+_ALVO_DO_ROTEIRO = re.compile(
+    r"\b(?:atividades?|paradas?|passeios?|horarios?|roteiro|ordem|programacao|dias?\s+\d+)\b"
+)
+
+
+def _nomes_das_atividades(contexto: ContextoDaViagem | None) -> list[str]:
+    if contexto is None or contexto.proposta is None:
+        return []
+    nomes = {
+        _normalizar(parada.nome_da_parada)
+        for dia in contexto.proposta.dias
+        for parada in dia.paradas
+    }
+    return sorted((nome for nome in nomes if len(nome) >= 4), key=len, reverse=True)
+
+
+def pedido_de_alteracao(mensagem: str, contexto: ContextoDaViagem | None = None) -> bool:
+    """A fala pede para mudar, incluir, remover, reordenar ou trocar algo DO ROTEIRO.
+
+    Usado para cancelar a pendente anterior quando o modelo não classificou o pedido como alteração.
+    Exige verbo de alteração e um alvo do roteiro na fala (nome de atividade do contexto ou um
+    substantivo como atividade, passeio, horário, "dia N", roteiro, ordem). Pergunta e negação antes
+    do verbo, na mesma oração, não contam: "passe pelo museu" ou "ajuste o texto" não cancelam nada.
+    """
+
+    if "?" in mensagem:
+        return False
+    normal = _normalizar(mensagem)
+    if not (_ALVO_DO_ROTEIRO.search(normal) or any(nome in normal for nome in _nomes_das_atividades(contexto))):
+        return False
+    for achado in _PEDIDO_DE_ALTERACAO.finditer(normal):
+        antes = _FIM_DE_ORACAO_NORMAL.split(normal[: achado.start()])[-1]
+        if not _NEGACAO.search(antes):
+            return True
+    return False
+
+
+def saida_de_horario_inequivoco(contexto: ContextoDaViagem, mensagem: str) -> SaidaDeAlteracao | None:
+    """Pedido claro de mudar o horário de uma atividade de nome único: dispensa a classificação do modelo.
+
+    Exige verbo de mudança, nada de pergunta, o nome exato de UMA atividade e um horário inequívoco
+    (janela, "de A para B" ou "para as X"). O resto (dia, ordem, horários) o planejador completa.
+    """
+
+    if contexto.proposta is None or "?" in mensagem:
+        return None
+    normal = _normalizar(mensagem)
+    verbo = _VERBO_DE_HORARIO.search(normal)
+    if verbo is None or _DURACAO.search(normal):
+        return None
+    # Negação antes do verbo, na mesma oração: "não mude o almoço para as 14h" é o oposto do pedido.
+    antes_do_verbo = _FIM_DE_ORACAO_NORMAL.split(normal[: verbo.start()])[-1]
+    if _NEGACAO.search(antes_do_verbo):
+        return None
+    achada = _unica_atividade_citada(contexto, mensagem)
+    if achada is None:
+        return None
+    # Outro dia na fala é troca de dia (transferir): fica com o interpretador. Os nomes das
+    # atividades saem antes ("Museu do Amanhã" não é "amanhã").
+    sem_nomes = normal
+    for nome in _nomes_das_atividades(contexto):
+        sem_nomes = sem_nomes.replace(nome, " ")
+    if _OUTRO_DIA.search(sem_nomes) or any(
+        int(numero) != achada[0].numero_do_dia for numero in re.findall(r"\bdia\s+(\d+)", sem_nomes)
+    ):
+        return None
+    janelas = _janelas_citadas(mensagem)
+    if janelas:
+        inequivoco = len(janelas) == 1 and janelas[0][1] > janelas[0][0]
+    elif _MOVER_HORARIO.search(mensagem):
+        inequivoco = len(_MOVER_HORARIO.findall(mensagem)) == 1
+    else:
+        inequivoco = len(_novos_inicios_citados(mensagem)) == 1
+    if not inequivoco:
+        return None
+    return SaidaDeAlteracao(
+        texto="Alterar o horário.",
+        operacao="alterar_horarios",
+        parametros=ParametrosDeAlteracao(),
+    )
+
+
+def _parada_dos_parametros(contexto: ContextoDaViagem, saida: SaidaDeAlteracao, parametros):
+    dia = next(
+        (item for item in contexto.proposta.dias if item.numero_do_dia == parametros.numero_do_dia),
+        None,
+    )
+    if dia is None:
+        return None
+    parada, _erro = _achar_parada(dia, saida.model_copy(update={"parametros": parametros}))
+    return parada
+
+
+def _unica_atividade_citada(contexto: ContextoDaViagem, mensagem: str):
+    texto = _normalizar(mensagem)
+    achadas = [
+        (dia, parada, _normalizar(parada.nome_da_parada))
+        for dia in contexto.proposta.dias
+        for parada in dia.paradas
+        if len(_normalizar(parada.nome_da_parada)) >= 4 and _normalizar(parada.nome_da_parada) in texto
+    ]
+    # "Museu" contido em "Museu de arte" não é uma segunda atividade: vale o nome mais específico.
+    achadas = [
+        item for item in achadas
+        if not any(item[2] != outro[2] and item[2] in outro[2] for outro in achadas)
+    ]
+    if len(achadas) != 1:
+        return None
+    return achadas[0][0], achadas[0][1]
+
+
+def planejar_alteracao(
+    contexto: ContextoDaViagem,
+    saida: SaidaDeAlteracao,
+    mensagem: str | None = None,
+) -> PlanoDeAlteracao:
     """Resolve a operação no contexto autorizado. Não escreve no banco."""
 
+    saida = _com_horarios_da_mensagem(saida, mensagem)
+    saida = _com_alvo_da_mensagem(contexto, saida, mensagem)
     if saida.informacoes_ausentes:
         return _plano(
             classificacao="esclarecimento",
             codigo="informacao_insuficiente",
             resumo="Falta informação para identificar a alteração. Nenhuma alteração foi executada.",
-            informacoes_ausentes=list(saida.informacoes_ausentes),
-            avisos=_textos(saida.avisos),
-            justificativa=saida.texto,
-        )
+            informacoes_ausentes=[item for item in saida.informacoes_ausentes if not NOMES_INTERNOS.search(item.casefold())],
+            avisos=[],
+            )
     proposta = contexto.proposta
     if proposta is None:
         return plano_sem_proposta()
@@ -177,13 +516,20 @@ def _adicionar(contexto: ContextoDaViagem, saida: SaidaDeAlteracao) -> PlanoDeAl
             hora_de_inicio=parametros.hora_de_inicio,
             hora_de_fim=parametros.hora_de_fim,
             id_do_lugar=lugar,
-            explicacao=f"Incluir {_curto(parametros.nome_da_parada)} no dia {dia.numero_do_dia}.",
+            explicacao=_explicacao_da_inclusao(parametros, dia),
             codigo=None,
             valida=True,
         ),
         [_IMPACTO, "Um lugar novo não é criado. O horário de visita não é marcado como verificado.", *avisos],
         avisos,
     )
+
+
+def _explicacao_da_inclusao(parametros, dia: DiaDoContexto) -> str:
+    texto = f"Incluir {_curto(parametros.nome_da_parada)} no dia {dia.numero_do_dia}"
+    if parametros.hora_de_inicio is not None and parametros.hora_de_fim is not None:
+        texto += f", das {_hora(parametros.hora_de_inicio)} às {_hora(parametros.hora_de_fim)}"
+    return texto + "."
 
 
 def _ordem_cronologica(dia: DiaDoContexto, inicio: time | None) -> int:
@@ -275,13 +621,18 @@ def _horarios(
     parametros = saida.parametros
     inicio = parametros.hora_de_inicio if parametros.hora_de_inicio is not None else parada.hora_de_inicio
     fim = parametros.hora_de_fim if parametros.hora_de_fim is not None else parada.hora_de_fim
+    if parametros.hora_de_inicio is not None and parametros.hora_de_fim is None:
+        # Novo início sem fim informado desloca a atividade e mantém a duração.
+        deslocado = _deslocado(parada, parametros.hora_de_inicio)
+        if deslocado is not None:
+            fim = deslocado
     explicacao = (
         f"Mudar o horário de {parada.nome_da_parada} no dia {dia.numero_do_dia}. "
         f"Horário atual: {_hora(parada.hora_de_inicio)}–{_hora(parada.hora_de_fim)}. "
         f"Horário pedido: {_hora(inicio)}–{_hora(fim)}."
     )
-    if inicio is not None and fim is not None and fim < inicio:
-        return _interpretada(contexto, saida, dia, parada, "horario_invalido", explicacao)
+    if inicio is not None and fim is not None and fim <= inicio:
+        return _esclarecer("horario_invalido", saida)
     if _conflito(dia, inicio, fim, parada.id):
         return _interpretada(contexto, saida, dia, parada, "horarios_sobrepostos", explicacao)
     avisos = []
@@ -490,7 +841,7 @@ def _adaptar(contexto: ContextoDaViagem, saida: SaidaDeAlteracao) -> PlanoDeAlte
     try:
         validar_candidato(contexto, embrulho)
     except CandidatoRejeitado as erro:
-        return _interpretada(contexto, saida, None, None, erro.codigo, "O candidato não confere com a viagem.")
+        return _interpretada(contexto, saida, None, None, erro.codigo, "O roteiro proposto não confere com a viagem.")
     return _validada(
         contexto,
         saida,
@@ -649,14 +1000,14 @@ def _esclarecer(codigo: str, saida: SaidaDeAlteracao) -> PlanoDeAlteracao:
             "Basta informar os novos horários: a ordem do dia se ajusta pelos horários."
         ),
         "operacao_nao_suportada": "A operação não está preparada.",
+        "horario_invalido": "O horário final precisa ser depois do inicial.",
     }
     return _plano(
         classificacao="esclarecimento",
         codigo=codigo,
         resumo=f"{textos.get(codigo, 'A alteração não ficou clara.')} Nenhuma alteração foi executada.",
         informacoes_ausentes=[codigo],
-        avisos=_textos(saida.avisos),
-        justificativa=saida.texto,
+        avisos=[],
     )
 
 
@@ -691,9 +1042,8 @@ def _interpretada(
         codigo=codigo,
         resumo=f"{explicacao} A alteração não foi validada e não foi executada.",
         operacoes=[operacao],
-        avisos=[explicacao, *_textos(saida.avisos)],
+        avisos=[explicacao],
         impactos=[_IMPACTO],
-        justificativa=saida.texto,
     )
 
 
@@ -710,14 +1060,10 @@ def _validada(
         situacao="validada",
         exige_confirmacao=True,
         referencia_de_confirmacao=operacao.referencia,
-        resumo=(
-            f"{operacao.explicacao} A alteração foi validada e ainda não foi executada. "
-            "Confirme para aplicá-la ao roteiro."
-        ),
+        resumo=operacao.explicacao,
         operacoes=[operacao],
-        avisos=[*(avisos or []), *_textos(saida.avisos)],
+        avisos=[*(avisos or [])],
         impactos=impactos,
-        justificativa=saida.texto,
     )
 
 
@@ -750,7 +1096,7 @@ def _montar(saida: SaidaDeAlteracao, **campos) -> OperacaoPlanejada:
         duracao_em_minutos=_minutos(hora_inicio, hora_fim),
         nova_ordem=list(campos.pop("nova_ordem", [])),
         explicacao=campos.pop("explicacao"),
-        justificativa=_curto(saida.texto, 240),
+        justificativa="",
         valida=campos.pop("valida"),
         codigo=campos.pop("codigo"),
     )
@@ -792,10 +1138,6 @@ def _plano(**campos) -> PlanoDeAlteracao:
             }
         )
     return plano
-
-
-def _textos(valores: list[str]) -> list[str]:
-    return [_curto(valor, 200) for valor in valores if valor.strip()]
 
 
 def _curto(texto: str | None, limite: int = 120) -> str:

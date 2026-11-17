@@ -16,10 +16,31 @@ MENSAGEM_PARADA = "A parada deste plano não está mais nesse dia."
 MENSAGEM_DIA = "O dia deste plano não está mais na proposta vigente."
 MENSAGEM_ORDEM = "A ordem pedida não cabe mais nas atividades deste dia."
 MENSAGEM_HORARIO = "O horário pedido não cabe mais no dia. A alteração não foi aplicada."
+MENSAGEM_JANELA = "O horário final precisa ser depois do inicial. A alteração não foi aplicada."
 MENSAGEM_CRONOLOGIA = "O horário pedido ficaria fora da ordem cronológica do dia. A alteração não foi aplicada."
 MENSAGEM_CIDADE = "A cidade desta alteração não pertence mais à viagem."
 MENSAGEM_LUGAR = "O lugar desta alteração não está mais no catálogo. Nenhum lugar foi inventado."
 MENSAGEM_INVALIDA = "Esta alteração não pode ser aplicada ao roteiro."
+MENSAGEM_EXPIRADA = "Esta alteração expirou. Peça a alteração de novo para confirmá-la."
+PERGUNTA_DE_CONFIRMACAO = "Tem certeza de que deseja aplicar essas mudanças ao seu roteiro?"
+
+# Motivo estruturado do 409, por mensagem fixa. Mensagem fora da lista vira "invalida".
+MOTIVOS_DE_RECUSA = {
+    MENSAGEM_JA_EXECUTADA: "ja_executada",
+    MENSAGEM_CANCELADA: "cancelada",
+    MENSAGEM_ROTEIRO_MUDOU: "roteiro_mudou",
+    MENSAGEM_PROPOSTA: "proposta_trocada",
+    MENSAGEM_EXPIRADA: "expirada",
+    MENSAGEM_CRONOLOGIA: "cronologia",
+    MENSAGEM_HORARIO: "horario",
+    MENSAGEM_JANELA: "horario_invalido",
+    MENSAGEM_ORDEM: "ordem",
+    MENSAGEM_PARADA: "parada",
+    MENSAGEM_DIA: "dia",
+    MENSAGEM_CIDADE: "cidade",
+    MENSAGEM_LUGAR: "lugar",
+    MENSAGEM_INVALIDA: "invalida",
+}
 
 
 @dataclass
@@ -68,7 +89,7 @@ def aplicar(operacao: OperacaoPlanejada, dias: list[DiaAlvo]) -> EfeitoDaAlterac
         return _reorganizar(operacao, copia)
     if operacao.tipo == "transferir_entre_dias":
         return _transferir(operacao, copia)
-    raise ExecucaoRecusada(MENSAGEM_INVALIDA)
+    raise ExecucaoRecusada(MENSAGEM_INVALIDA, "invalida")
 
 
 def _sem_fuso(valor: time | None) -> time | None:
@@ -130,13 +151,13 @@ def ordem_apos_horario(
 def _adicionar(operacao: OperacaoPlanejada, dias: list[DiaAlvo]) -> EfeitoDaAlteracao:
     dia = _exigir_dia(dias, operacao.id_do_dia)
     if not operacao.nome_da_parada or not operacao.cidade or not operacao.pais or operacao.ordem_no_dia is None:
-        raise ExecucaoRecusada(MENSAGEM_INVALIDA)
+        raise ExecucaoRecusada(MENSAGEM_INVALIDA, "invalida")
     _exigir_horario(dia, operacao.hora_de_inicio, operacao.hora_de_fim, None)
     # A parada entra na posição pedida; as que estavam nela ou depois descem uma.
     ordenadas = sorted(dia.paradas, key=lambda parada: parada.ordem_no_dia)
     indice = sum(1 for parada in ordenadas if parada.ordem_no_dia < operacao.ordem_no_dia)
     if not encaixe_cronologico([parada.hora_de_inicio for parada in ordenadas], indice, operacao.hora_de_inicio):
-        raise ExecucaoRecusada(MENSAGEM_CRONOLOGIA)
+        raise ExecucaoRecusada(MENSAGEM_CRONOLOGIA, "cronologia")
     for parada in ordenadas[indice:]:
         parada.ordem_no_dia += 1
     dia.paradas.append(
@@ -167,7 +188,7 @@ def _substituir(operacao: OperacaoPlanejada, dias: list[DiaAlvo]) -> EfeitoDaAlt
     dia = _exigir_dia(dias, operacao.id_do_dia)
     parada = _exigir_parada(dia, operacao.id_da_parada)
     if not operacao.nome_novo or not operacao.cidade or not operacao.pais:
-        raise ExecucaoRecusada(MENSAGEM_INVALIDA)
+        raise ExecucaoRecusada(MENSAGEM_INVALIDA, "invalida")
     parada.nome_da_parada = operacao.nome_novo
     parada.cidade = operacao.cidade
     parada.pais = operacao.pais
@@ -193,7 +214,7 @@ def _reorganizar(operacao: OperacaoPlanejada, dias: list[DiaAlvo]) -> EfeitoDaAl
     por_ordem = {parada.ordem_no_dia: parada for parada in dia.paradas}
     pedida = list(operacao.nova_ordem)
     if len(pedida) != len(por_ordem) or sorted(pedida) != sorted(por_ordem):
-        raise ExecucaoRecusada(MENSAGEM_ORDEM)
+        raise ExecucaoRecusada(MENSAGEM_ORDEM, "ordem")
     _renumerar(dia, pedida)
     return EfeitoDaAlteracao(dias, [dia.id], True)
 
@@ -201,10 +222,10 @@ def _reorganizar(operacao: OperacaoPlanejada, dias: list[DiaAlvo]) -> EfeitoDaAl
 def _renumerar(dia: DiaAlvo, pedida: list[int]) -> None:
     por_ordem = {parada.ordem_no_dia: parada for parada in dia.paradas}
     if len(pedida) != len(por_ordem) or sorted(pedida) != sorted(por_ordem):
-        raise ExecucaoRecusada(MENSAGEM_ORDEM)
+        raise ExecucaoRecusada(MENSAGEM_ORDEM, "ordem")
     sequencia = [por_ordem[numero] for numero in pedida]
     if not ordem_cronologica([parada.hora_de_inicio for parada in sequencia]):
-        raise ExecucaoRecusada(MENSAGEM_CRONOLOGIA)
+        raise ExecucaoRecusada(MENSAGEM_CRONOLOGIA, "cronologia")
     for indice, parada in enumerate(sequencia, start=1):
         parada.ordem_no_dia = indice
 
@@ -217,13 +238,13 @@ def _transferir(operacao: OperacaoPlanejada, dias: list[DiaAlvo]) -> EfeitoDaAlt
         None,
     )
     if destino is None or destino.id == origem.id or operacao.ordem_no_dia_destino is None:
-        raise ExecucaoRecusada(MENSAGEM_DIA)
+        raise ExecucaoRecusada(MENSAGEM_DIA, "dia")
     _exigir_horario(destino, parada.hora_de_inicio, parada.hora_de_fim, None)
     # Entra na posição pedida (a do horário); as que estavam nela ou depois descem uma.
     ordenadas = sorted(destino.paradas, key=lambda item: item.ordem_no_dia)
     indice = sum(1 for item in ordenadas if item.ordem_no_dia < operacao.ordem_no_dia_destino)
     if not encaixe_cronologico([item.hora_de_inicio for item in ordenadas], indice, parada.hora_de_inicio):
-        raise ExecucaoRecusada(MENSAGEM_CRONOLOGIA)
+        raise ExecucaoRecusada(MENSAGEM_CRONOLOGIA, "cronologia")
     for item in ordenadas[indice:]:
         item.ordem_no_dia += 1
     origem.paradas = [item for item in origem.paradas if item.id != parada.id]
@@ -237,14 +258,14 @@ def _transferir(operacao: OperacaoPlanejada, dias: list[DiaAlvo]) -> EfeitoDaAlt
 def _exigir_dia(dias: list[DiaAlvo], identificador: uuid.UUID | None) -> DiaAlvo:
     dia = next((item for item in dias if item.id == identificador), None)
     if dia is None:
-        raise ExecucaoRecusada(MENSAGEM_DIA)
+        raise ExecucaoRecusada(MENSAGEM_DIA, "dia")
     return dia
 
 
 def _exigir_parada(dia: DiaAlvo, identificador: uuid.UUID | None) -> ParadaAlvo:
     parada = next((item for item in dia.paradas if item.id == identificador), None)
     if parada is None:
-        raise ExecucaoRecusada(MENSAGEM_PARADA)
+        raise ExecucaoRecusada(MENSAGEM_PARADA, "parada")
     return parada
 
 
@@ -254,15 +275,15 @@ def _exigir_horario(
     fim: time | None,
     ignorar: uuid.UUID | None,
 ) -> None:
-    if inicio is not None and fim is not None and fim < inicio:
-        raise ExecucaoRecusada(MENSAGEM_HORARIO)
+    if inicio is not None and fim is not None and fim <= inicio:
+        raise ExecucaoRecusada(MENSAGEM_JANELA, "horario_invalido")
     if inicio is None or fim is None:
         return
     for parada in dia.paradas:
         if parada.id == ignorar or parada.hora_de_inicio is None or parada.hora_de_fim is None:
             continue
         if inicio < parada.hora_de_fim and parada.hora_de_inicio < fim:
-            raise ExecucaoRecusada(MENSAGEM_HORARIO)
+            raise ExecucaoRecusada(MENSAGEM_HORARIO, "horario")
 
 
 def _compactar(dia: DiaAlvo) -> None:

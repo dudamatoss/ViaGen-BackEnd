@@ -36,6 +36,7 @@ class Configuracao(BaseSettings):
     viagen_jwt_segredo: str = Field(default="", repr=False)
     viagen_jwt_algoritmo: str = ALGORITMO_JWT
     viagen_jwt_minutos: int = MINUTOS_JWT
+    viagen_confirmacao_minutos: int = 30
     openai_api_key: str = Field(default="", repr=False)
     openai_model: str = ""
     openai_timeout: float = PRAZO_PADRAO_OPENAI
@@ -70,6 +71,13 @@ class Configuracao(BaseSettings):
     def minutos_validos(cls, valor: int) -> int:
         if not 1 <= valor <= 1440:
             raise ValueError("expiração jwt fora do limite")
+        return valor
+
+    @field_validator("viagen_confirmacao_minutos")
+    @classmethod
+    def validade_da_confirmacao_valida(cls, valor: int) -> int:
+        if not 1 <= valor <= 1440:
+            raise ValueError("validade da confirmação fora do limite")
         return valor
 
     @field_validator("openai_api_key", "openai_model", "google_maps_api_key")

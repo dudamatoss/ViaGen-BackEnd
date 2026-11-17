@@ -1,6 +1,7 @@
 """Grava o plano validado. Não executa a operação e não altera parada."""
 
 import uuid
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -8,6 +9,7 @@ from app.esquemas.alteracao import OperacaoPlanejada, PlanoDeAlteracao
 from app.ia.contexto import ContextoDaViagem
 from app.modelos.confirmacao import Confirmacao
 from app.repositorios.confirmacao import ConfirmacaoRepository
+from app.servicos.aplicar_alteracao import PERGUNTA_DE_CONFIRMACAO
 from app.servicos.estado_do_roteiro import estado_do_roteiro
 
 TIPOS_EXECUTAVEIS = frozenset(
@@ -76,13 +78,20 @@ async def gravar_plano(
     id_da_geracao: uuid.UUID | None,
     contexto: ContextoDaViagem,
     plano: PlanoDeAlteracao,
+    validade: timedelta | None = None,
 ) -> PlanoDeAlteracao:
-    """Persiste a confirmação pendente e devolve o plano que o cliente pode aprovar."""
+    """Persiste a confirmação pendente e devolve o plano que o cliente pode aprovar.
+
+    As pendentes anteriores da conta nesta viagem são canceladas na mesma transação:
+    só existe uma alteração aguardando confirmação.
+    """
 
     operacao = operacao_executavel(plano)
     proposta = contexto.proposta
     if operacao is None or proposta is None:
         return plano
+    agora = datetime.now(timezone.utc)
+    await ConfirmacaoRepository(sessao).cancelar_pendentes(id_da_viagem, id_do_usuario, agora)
     linha = Confirmacao(
         id_do_usuario=id_do_usuario,
         id_da_viagem=id_da_viagem,
@@ -110,10 +119,16 @@ async def gravar_plano(
         explicacao=operacao.explicacao,
         justificativa=operacao.justificativa or "",
         estado=estado_do_roteiro(proposta.id, proposta.dias),
+        data_criacao=agora,
     )
     await ConfirmacaoRepository(sessao).adicionar(linha)
     return plano.model_copy(
-        update={"id_da_confirmacao": linha.id, "pode_executar": True}
+        update={
+            "id_da_confirmacao": linha.id,
+            "pode_executar": True,
+            "expira_em": None if validade is None else agora + validade,
+            "pergunta_de_confirmacao": PERGUNTA_DE_CONFIRMACAO,
+        }
     )
 
 
@@ -143,8 +158,14 @@ def operacao_da_linha(linha: Confirmacao) -> OperacaoPlanejada:
     )
 
 
-def plano_da_linha(linha: Confirmacao, *, executada: bool) -> PlanoDeAlteracao:
+def plano_da_linha(
+    linha: Confirmacao,
+    *,
+    executada: bool,
+    validade: timedelta | None = None,
+) -> PlanoDeAlteracao:
     operacao = operacao_da_linha(linha)
+    pendente = linha.situacao == "pendente"
     return PlanoDeAlteracao(
         classificacao="alteracao",
         situacao="validada",
@@ -155,4 +176,10 @@ def plano_da_linha(linha: Confirmacao, *, executada: bool) -> PlanoDeAlteracao:
         id_da_confirmacao=linha.id,
         resumo=operacao.explicacao,
         operacoes=[operacao],
+        expira_em=(
+            linha.data_criacao + validade
+            if pendente and validade is not None and linha.data_criacao is not None
+            else None
+        ),
+        pergunta_de_confirmacao=PERGUNTA_DE_CONFIRMACAO if pendente else None,
     )

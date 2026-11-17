@@ -406,3 +406,196 @@ def test_nova_proposta_exibida_tira_as_pendentes_da_proposta_anterior(monkeypatc
 
     assert _rodar(servico.listar_pendentes(_CONTA, _VIAGEM)) == []
     assert mundo.linha.situacao == "pendente"
+
+
+# ---- confirmação única: validade e motivos do 409 ---------------------------
+
+from datetime import datetime, timedelta, timezone  # noqa: E402
+
+from app.erros import tratar_execucao_recusada  # noqa: E402
+from app.servicos.aplicar_alteracao import MENSAGEM_CANCELADA, MENSAGEM_PROPOSTA  # noqa: E402
+
+
+def _motivo_de(coro) -> str | None:
+    with pytest.raises(ExecucaoRecusada) as erro:
+        _rodar(coro)
+    return erro.value.motivo
+
+
+def test_motivos_estruturados_do_409(monkeypatch):
+    mundo = _Mundo()
+    _ligar(monkeypatch, mundo)
+    servico = _servico(mundo, calcular=None)
+
+    mundo.parada.nome_da_parada = "Outro nome"
+    assert _motivo_de(servico.confirmar(_CONTA, _VIAGEM, _CONFIRMACAO)) == "roteiro_mudou"
+    mundo.parada.nome_da_parada = "Pão de Açúcar"
+
+    mundo.atual = True
+
+    async def outra_proposta(_self, _id):
+        return type("Proposta", (), {"id": uuid.uuid4(), "atual": True})()
+
+    monkeypatch.setattr(PropostaRepository, "buscar_exibida", outra_proposta)
+    assert _motivo_de(servico.confirmar(_CONTA, _VIAGEM, _CONFIRMACAO)) == "proposta_trocada"
+    monkeypatch.undo()
+    _ligar(monkeypatch, mundo)
+
+    _rodar(servico.confirmar(_CONTA, _VIAGEM, _CONFIRMACAO))
+    assert _motivo_de(servico.confirmar(_CONTA, _VIAGEM, _CONFIRMACAO)) == "ja_executada"
+    assert _motivo_de(servico.cancelar(_CONTA, _VIAGEM, _CONFIRMACAO)) == "ja_executada"
+    assert mundo.commits == 1  # idempotente: a segunda chamada não grava
+
+
+def test_cancelada_responde_409_com_motivo_e_nao_executa(monkeypatch):
+    mundo = _Mundo()
+    _ligar(monkeypatch, mundo)
+    servico = _servico(mundo, calcular=None)
+
+    _rodar(servico.cancelar(_CONTA, _VIAGEM, _CONFIRMACAO))
+
+    assert _motivo_de(servico.confirmar(_CONTA, _VIAGEM, _CONFIRMACAO)) == "cancelada"
+    assert _motivo_de(servico.cancelar(_CONTA, _VIAGEM, _CONFIRMACAO)) == "cancelada"
+    assert mundo.parada.hora_de_inicio == time(9, 0)
+
+
+def test_expirada_some_da_lista_e_responde_409_expirada(monkeypatch):
+    mundo = _Mundo()
+    _ligar(monkeypatch, mundo)
+    servico = _servico(mundo, calcular=None)
+    agora = datetime.now(timezone.utc)
+
+    mundo.linha.data_criacao = agora - timedelta(minutes=5)
+    vigente = _rodar(servico.listar_pendentes(_CONTA, _VIAGEM))
+    assert len(vigente) == 1
+    assert vigente[0].expira_em is not None
+    assert vigente[0].expira_em - mundo.linha.data_criacao == timedelta(minutes=30)
+    assert vigente[0].pergunta_de_confirmacao == "Tem certeza de que deseja aplicar essas mudanças ao seu roteiro?"
+
+    mundo.linha.data_criacao = agora - timedelta(minutes=31)
+    assert _rodar(servico.listar_pendentes(_CONTA, _VIAGEM)) == []
+    assert _motivo_de(servico.confirmar(_CONTA, _VIAGEM, _CONFIRMACAO)) == "expirada"
+    assert mundo.parada.hora_de_inicio == time(9, 0)
+    assert mundo.commits == 0
+    # Desistir de uma expirada continua possível.
+    assert _rodar(servico.cancelar(_CONTA, _VIAGEM, _CONFIRMACAO)).plano.pergunta_de_confirmacao is None
+
+
+def test_validade_configuravel(monkeypatch):
+    mundo = _Mundo()
+    _ligar(monkeypatch, mundo)
+    servico = _servico(mundo, calcular=None)
+    servico._configuracao = servico._configuracao.model_copy(update={"viagen_confirmacao_minutos": 2})
+    mundo.linha.data_criacao = datetime.now(timezone.utc) - timedelta(minutes=3)
+
+    assert _motivo_de(servico.confirmar(_CONTA, _VIAGEM, _CONFIRMACAO)) == "expirada"
+
+
+def test_corpo_do_409_traz_o_motivo_sem_mudar_codigo_nem_mensagem():
+    import json
+
+    resposta = _rodar(tratar_execucao_recusada(None, ExecucaoRecusada(MENSAGEM_CANCELADA, "cancelada")))
+    corpo = json.loads(resposta.body)
+
+    assert resposta.status_code == 409
+    assert corpo == {"codigo": "execucao_recusada", "motivo": "cancelada", "mensagem": MENSAGEM_CANCELADA}
+    sem_motivo = json.loads(_rodar(tratar_execucao_recusada(None, ExecucaoRecusada(MENSAGEM_PROPOSTA))).body)
+    assert "motivo" not in sem_motivo
+
+
+def test_nova_confirmacao_cancela_as_pendentes_anteriores_na_mesma_transacao():
+    from unittest.mock import AsyncMock, MagicMock
+
+    from app.esquemas.alteracao import OperacaoPlanejada, PlanoDeAlteracao
+    from app.servicos.confirmacao_de_alteracao import gravar_plano
+
+    anterior = Confirmacao(id=uuid.uuid4(), situacao="pendente")
+    sessao = AsyncMock()
+    sessao.add = MagicMock()
+    sessao.execute.return_value = MagicMock(scalars=lambda: MagicMock(all=lambda: [anterior]))
+    mundo = _Mundo()
+    operacao = OperacaoPlanejada(
+        referencia="alterar_horarios:1:1", tipo="alterar_horarios", entidade="parada", explicacao="Mudar.",
+        valida=True, id_do_dia=_DIA, id_da_parada=_PARADA, hora_de_inicio=time(8, 0), hora_de_fim=time(9, 0),
+    )
+    plano = PlanoDeAlteracao(
+        classificacao="alteracao", situacao="validada", exige_confirmacao=True, resumo="Mudar.", operacoes=[operacao]
+    )
+    from app.ia.contexto import PropostaDoContexto
+
+    proposta = PropostaDoContexto(
+        id=_PROPOSTA, numero_da_proposta=1, status_exibicao="aprovado", atual=True,
+        data_inicio=date(2026, 11, 16), data_de_termino=date(2026, 11, 16), quantidade_de_dias=1, dias=[], avisos=[],
+    )
+    contexto = MagicMock(proposta=proposta)
+
+    resultado = _rodar(
+        gravar_plano(sessao, _CONTA, _VIAGEM, None, contexto, plano, validade=timedelta(minutes=30))
+    )
+
+    assert anterior.situacao == "cancelada"
+    assert anterior.data_cancelamento is not None
+    novo = sessao.add.call_args.args[0]
+    assert novo.situacao == "pendente"
+    assert resultado.pode_executar is True
+    assert resultado.expira_em - novo.data_criacao == timedelta(minutes=30)
+    sessao.commit.assert_not_called()  # a transação é de quem chamou
+    assert mundo.commits == 0
+
+
+# ---- ordem das travas e motivo explícito -------------------------------------
+
+
+def _registrar_travas(monkeypatch, mundo):
+    travas: list[str] = []
+    original_conversa = ConversaRepository.bloquear_da_viagem
+    original_confirmacao = ConfirmacaoRepository.bloquear
+
+    async def conversa(self, id_da_viagem):
+        travas.append("conversa")
+        return await original_conversa(self, id_da_viagem)
+
+    async def confirmacao(self, identificador):
+        travas.append("confirmacao")
+        return await original_confirmacao(self, identificador)
+
+    monkeypatch.setattr(ConversaRepository, "bloquear_da_viagem", conversa)
+    monkeypatch.setattr(ConfirmacaoRepository, "bloquear", confirmacao)
+    return travas
+
+
+@pytest.mark.parametrize("acao", ["confirmar", "cancelar"])
+def test_confirmar_e_cancelar_travam_a_conversa_antes_da_confirmacao(monkeypatch, acao):
+    # O turno do assistente trava conversa e depois confirmações. A mesma ordem aqui evita deadlock.
+    mundo = _Mundo()
+    _ligar(monkeypatch, mundo)
+    travas = _registrar_travas(monkeypatch, mundo)
+    servico = _servico(mundo, calcular=None)
+
+    _rodar(getattr(servico, acao)(_CONTA, _VIAGEM, _CONFIRMACAO))
+
+    assert travas[:2] == ["conversa", "confirmacao"]
+
+
+def test_turno_do_assistente_trava_a_conversa_antes_das_confirmacoes():
+    # Contrato da ordem: _responder bloqueia a conversa e só depois grava o plano (cancelar_pendentes).
+    import inspect
+
+    from app.ia.assistente import AssistenteServico
+
+    codigo = inspect.getsource(AssistenteServico._responder)
+    assert codigo.index("bloquear_da_viagem") < codigo.index("gravar_plano")
+
+
+def test_toda_mensagem_de_recusa_tem_motivo_e_o_raise_passa_o_motivo():
+    import re
+    from pathlib import Path
+
+    from app.servicos import aplicar_alteracao as modulo
+
+    mensagens = {nome: valor for nome, valor in vars(modulo).items() if nome.startswith("MENSAGEM_")}
+    assert mensagens
+    assert set(mensagens.values()) == set(modulo.MOTIVOS_DE_RECUSA)
+    for caminho in ("app/servicos/aplicar_alteracao.py", "app/servicos/execucao_de_alteracao.py"):
+        texto = (Path(__file__).resolve().parents[1] / caminho).read_text()
+        assert not re.findall(r"ExecucaoRecusada\(MENSAGEM_\w+\)", texto), caminho

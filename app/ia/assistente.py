@@ -7,9 +7,10 @@ o texto livre. Lugar, trajeto e ordem não são gravados.
 import asyncio
 import logging
 import re
+import unicodedata
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -23,13 +24,17 @@ from app.esquemas.geracao import GeracaoSaida
 from app.esquemas.mensagem import MensagemSaida
 from app.esquemas.alteracao import PlanoDeAlteracao
 from app.ia.alteracao import (
+    NOMES_INTERNOS,
     confirmacao_solta,
+    pedido_de_alteracao,
     planejar_alteracao,
+    plano_de_confirmacao_pendente,
     plano_de_confirmacao_solta,
     plano_de_conversa,
     plano_de_falha_na_leitura,
     plano_de_resposta_invalida,
     plano_sem_proposta,
+    saida_de_horario_inequivoco,
 )
 from app.ia.cliente import UsoDaAlteracao, UsoDoAssistente, solicitar_alteracao, solicitar_assistente
 from app.ia.consulta import aplicar_consulta
@@ -48,20 +53,149 @@ from app.ia.erros import (
 from app.ia.prompts.alteracao import montar_alteracao
 from app.ia.prompts.assistente import montar_assistente
 from app.ia.prompts.comum import Fala, PedidoPreparado, texto_de_usuario
-from app.ia.prompts.saida import OPERACOES, RespostaEstruturadaInvalida
+from app.ia.prompts.saida import RespostaEstruturadaInvalida
 from app.modelos.chamada_ia import ChamadaIA
 from app.modelos.conversa import Conversa
 from app.modelos.geracao import Geracao
 from app.modelos.mensagem import Mensagem
 from app.repositorios.chamada_ia import ChamadaIARepository
+from app.repositorios.confirmacao import ConfirmacaoRepository
 from app.repositorios.conversa import ConversaRepository
 from app.repositorios.geracao import GeracaoRepository
 from app.repositorios.mensagem import MensagemRepository
 from app.repositorios.viagem import ViagemRepository
-from app.servicos.confirmacao_de_alteracao import gravar_plano
+from app.servicos.confirmacao_de_alteracao import gravar_plano, operacao_executavel
+from app.servicos.execucao_de_alteracao import ExecucaoDeAlteracao
 
 _registro = logging.getLogger("viagen.ia")
 JANELA_DE_MENSAGENS = 20
+
+
+def _normal(texto: str) -> str:
+    decomposto = unicodedata.normalize("NFKD", texto.casefold())
+    return "".join(letra for letra in decomposto if not unicodedata.combining(letra))
+
+
+# Objeto de um pedido de confirmar: a alteração, não um dado de passeio ("horário de funcionamento").
+_OBJETO_DA_CONFIRMACAO = re.compile(
+    r"\b(?:alteracao|alteracoes|mudancas?|roteiro|ordem|proposta|plano"
+    r"|horarios?(?!\s+de\s+(?:funcionamento|abertura|fechamento|visita)))\b"
+)
+_OFERTA_DE_APLICAR = re.compile(
+    r"\btem certeza\b|\b(?:pode|posso) aplicar\b"
+    r"|\baplic\w*\s+(?:(?:a|as|o|os|essa|essas|esse|esses|esta|estas|este|estes)\s+)?"
+    r"(?:alteracao|alteracoes|mudancas?|ordem|horarios?|proposta)\b"
+)
+
+
+def _pede_confirmacao(sugestao: str) -> bool:
+    normal = _normal(sugestao)
+    if _OFERTA_DE_APLICAR.search(normal):
+        return True
+    if not re.search(r"\bconfirm\w*", normal):
+        return False
+    palavras = [palavra for palavra in re.findall(r"\w+", normal) if palavra != "sim"]
+    return len(palavras) <= 1 or _OBJETO_DA_CONFIRMACAO.search(normal) is not None
+
+
+def _sem_pedido_de_confirmacao(sugestoes: list[str]) -> list[str]:
+    return [item for item in sugestoes if not _pede_confirmacao(item)]
+
+
+_VERBOS_DO_CHIP_POR_OPERACAO = {
+    "reorganizar_sequencia": {"reordenar", "reordene", "reorganizar", "reorganize", "inverter", "inverta", "ordenar", "ordene"},
+    "adicionar_parada": {"incluir", "inclua", "adicionar", "adicione", "acrescentar", "acrescente"},
+    "remover_atividade": {"remover", "remova", "retirar", "retire", "excluir", "exclua", "apagar", "apague"},
+    "substituir_lugar": {"substituir", "substitua", "trocar", "troque"},
+    "alterar_horarios": {
+        "alterar", "altere", "altera", "mudar", "mude", "muda", "ajustar", "ajuste",
+        "remarcar", "remarque", "horario", "horarios",
+    },
+    "transferir_entre_dias": {"mover", "mova", "transferir", "transfira"},
+}
+_VERBOS_DE_MUDAR = {"alterar", "altere", "altera", "mudar", "mude", "muda", "ajustar", "ajuste"}
+_MUDAR_DE_DIA = re.compile(r"\bde dia\b|\bpara (?:o )?dia\b|\bpara outro dia\b")
+_VERBOS_DE_PEDIDO_DE_INFORMACAO = frozenset(
+    {
+        "indicar", "indique", "informar", "informe", "especificar", "especifique", "esclarecer",
+        "esclareca", "dizer", "diga", "escolher", "escolha", "detalhar", "detalhe", "qual", "quais",
+    }
+)
+_PEDIDO_DE_ROTA = re.compile(
+    r"\botimiz\w*|\bmelhor (?:rota|caminho|trajeto|ordem)\b|\brota\b|\bcaminho\b|\btrajeto\b"
+    r"|\bdeslocament\w*|\bmenor (?:distancia|tempo)\b"
+)
+
+
+def _pediu_rota(mensagem: str) -> bool:
+    return _PEDIDO_DE_ROTA.search(_normal(mensagem)) is not None
+
+
+def _sugestoes_do_turno(
+    sugestoes: list[str],
+    leitura: "_Leitura | None",
+    executavel: bool,
+    ausentes: list[str] | None = None,
+) -> list[str]:
+    if leitura is not None and leitura.plano.codigo in _CODIGOS_DE_CONFIRMACAO_DIGITADA:
+        return []
+    filtradas = [
+        item
+        for item in _sem_pedido_de_confirmacao(list(sugestoes))
+        if not NOMES_INTERNOS.search(item)
+    ]
+    if leitura is None:
+        return filtradas
+    filtradas = [item for item in filtradas if not _OFERTA_DE_PROPOR.search(_normal(item))]
+    if executavel:
+        filtradas = _sem_pedido_de_informacao(filtradas, ausentes or [])
+        return _sem_repeticao_da_operacao(filtradas, leitura)
+    return _sem_repeticao_da_operacao(filtradas, leitura)
+
+
+_OFERTA_DE_PROPOR = re.compile(r"\bpropo\w*|\bproposta\w*")
+
+
+def _sem_pedido_de_informacao(sugestoes: list[str], ausentes: list[str]) -> list[str]:
+    """Com o cartão pronto não falta dado: chip que pede informação ou repete lacuna do modelo sai."""
+
+    lacunas = [_normal(item).strip() for item in ausentes if len(item.strip()) >= 6]
+    mantidas = []
+    for item in sugestoes:
+        normal = _normal(item).strip()
+        palavras = re.findall(r"\w+", normal)
+        if palavras and palavras[0] in _VERBOS_DE_PEDIDO_DE_INFORMACAO:
+            continue
+        if any(lacuna in normal or normal in lacuna for lacuna in lacunas):
+            continue
+        mantidas.append(item)
+    return mantidas
+
+
+def _operacao_do_chip(sugestao: str) -> str | None:
+    normal = _normal(sugestao)
+    palavras = re.findall(r"\w+", normal)
+    if not palavras:
+        return None
+    if palavras[0] in _VERBOS_DE_MUDAR and _MUDAR_DE_DIA.search(normal):
+        return "transferir_entre_dias"
+    for operacao, verbos in _VERBOS_DO_CHIP_POR_OPERACAO.items():
+        if palavras[0] in verbos:
+            return operacao
+    return None
+
+
+def _sem_repeticao_da_operacao(sugestoes: list[str], leitura: "_Leitura") -> list[str]:
+    """Chip que recomeça a mesma operação (recusada ou já no cartão) só repete o pedido."""
+
+    operacao = None
+    if leitura.plano.operacoes:
+        operacao = leitura.plano.operacoes[0].tipo
+    elif isinstance(leitura.origem, UsoDaAlteracao):
+        operacao = leitura.origem.saida.operacao
+    if operacao is None:
+        return sugestoes
+    return [item for item in sugestoes if _operacao_do_chip(item) != operacao]
 
 
 @dataclass
@@ -88,10 +222,9 @@ _CODIGOS = {
     RespostaDaOpenAIInesperada: "resposta_inesperada",
     RespostaDaOpenAIIncompleta: "resposta_incompleta",
 }
-_NOMES_INTERNOS = re.compile(
-    r"\b(?:" + "|".join([*OPERACOES, "pesquisar_lugares", "medir_deslocamento", "propor_ordem"]) + r")\b"
-)
 _SEM_TEXTO_SEGURO = "Não consegui montar uma resposta clara para este pedido. Reformule o que deseja alterar."
+_CODIGOS_DE_CONFIRMACAO_DIGITADA = frozenset({"confirmacao_pendente", "confirmacao_insuficiente"})
+TEXTO_DE_ALTERACAO_PREPARADA = "Preparei esta alteração para o seu roteiro. Nada foi aplicado ainda."
 AVISO_DE_ROTA_NAO_CALCULADA = (
     "A sugestão de rota pedida junto não foi calculada. "
     "Peça a otimização do dia separadamente, depois desta alteração."
@@ -163,14 +296,35 @@ class AssistenteServico:
                         "resposta_invalida",
                     )
                 leitura = None
-                if uso.saida.intencao == "alteracao":
+                confirmacao_digitada = confirmacao_solta(mensagem)
+                if confirmacao_digitada:
+                    # 'sim' não executa nada: a confirmação é o botão do cartão.
+                    leitura = await self._leitura_da_confirmacao_digitada(id_do_solicitante, id_da_viagem)
+                elif (forcada := saida_de_horario_inequivoco(contexto, mensagem)) is not None:
+                    # Pedido claro de mudar o horário de uma atividade única: não depende de o modelo
+                    # classificar como alteração nem de ele interpretar o pedido.
+                    leitura = _Leitura(plano=planejar_alteracao(contexto, forcada, mensagem))
+                elif uso.saida.intencao == "alteracao":
                     leitura = await self._ler_pedido(contexto, mensagem, historico)
                 texto_verificado = None
                 rota_suprimida = (
-                    leitura is not None and uso.saida.consulta.operacao == "propor_ordem"
+                    leitura is not None
+                    and not confirmacao_digitada
+                    and uso.saida.consulta.operacao == "propor_ordem"
+                )
+                executavel_previsto = (
+                    leitura is not None
+                    and contexto.proposta is not None
+                    and operacao_executavel(leitura.plano) is not None
                 )
                 # Pedido de mudança vira plano com confirmação; a sugestão de rota não o substitui.
-                if uso.saida.consulta.operacao != "nenhuma" and not rota_suprimida:
+                # Com cartão, a fala é só a frase fixa: consulta externa nenhuma entra nela.
+                if (
+                    uso.saida.consulta.operacao != "nenhuma"
+                    and not rota_suprimida
+                    and not confirmacao_digitada
+                    and not executavel_previsto
+                ):
                     fato = await self._consultar(self._configuracao, contexto, uso.saida.consulta)
                     texto_verificado = fato.texto
                 try:
@@ -184,7 +338,11 @@ class AssistenteServico:
                         contexto,
                         leitura,
                         texto_verificado,
-                        rota_suprimida,
+                        rota_suprimida and _pediu_rota(mensagem),
+                        # Novo pedido de alteração: classificado pelo modelo, desvio inequívoco ou
+                        # detector de verbo. "sim" e perguntas não cancelam.
+                        cancelar_pendentes=not confirmacao_digitada
+                        and (leitura is not None or pedido_de_alteracao(mensagem, contexto)),
                     )
                 except RecursoNaoEncontrado:
                     await self._encerrar(
@@ -300,6 +458,19 @@ class AssistenteServico:
             ]
             return conversa, historico, geracao, fala
 
+    async def _leitura_da_confirmacao_digitada(
+        self,
+        id_do_solicitante: uuid.UUID,
+        id_da_viagem: uuid.UUID,
+    ) -> _Leitura:
+        pendentes = await ExecucaoDeAlteracao(self._fabrica, self._configuracao).listar_pendentes(
+            id_do_solicitante,
+            id_da_viagem,
+        )
+        if pendentes:
+            return _Leitura(plano=plano_de_confirmacao_pendente())
+        return _Leitura(plano=plano_de_confirmacao_solta())
+
     async def _ler_pedido(self, contexto, mensagem: str, historico: list[Fala]) -> _Leitura:
         if confirmacao_solta(mensagem):
             return _Leitura(plano=plano_de_confirmacao_solta())
@@ -331,7 +502,7 @@ class AssistenteServico:
                 resultado="recusada",
                 codigo="resposta_invalida",
             )
-        plano = planejar_alteracao(contexto, uso.saida)
+        plano = planejar_alteracao(contexto, uso.saida, mensagem)
         if plano.situacao == "validada":
             return _Leitura(plano=plano, origem=uso, resultado="concluida")
         return _Leitura(
@@ -371,6 +542,7 @@ class AssistenteServico:
         leitura: _Leitura | None = None,
         texto_verificado: str | None = None,
         rota_suprimida: bool = False,
+        cancelar_pendentes: bool = False,
     ) -> TurnoDoAssistenteSaida:
         async with self._fabrica() as sessao:
             if not await ViagemRepository(sessao).pertence_ao_usuario(
@@ -385,21 +557,39 @@ class AssistenteServico:
             agora = _agora()
             mensagens = MensagemRepository(sessao)
             texto = texto_verificado if texto_verificado is not None else uso.saida.texto
-            if _NOMES_INTERNOS.search(texto):
+            if NOMES_INTERNOS.search(texto):
                 # Nome de operação ou de consulta é interno: o texto livre não chega à pessoa.
                 texto = ""
-            if rota_suprimida:
-                # Sem consulta, o texto livre do modelo poderia afirmar rota não verificada.
-                texto = AVISO_DE_ROTA_NAO_CALCULADA
-                if leitura is not None and leitura.plano.resumo:
-                    texto = f"{leitura.plano.resumo}\n\n{texto}"
-            elif leitura is not None and leitura.plano.codigo == "horarios_conflitam_com_a_ordem":
-                # O texto livre poderia prometer horários que a reordenação não grava.
-                texto = leitura.plano.resumo
-            elif leitura is not None and leitura.plano.resumo:
-                texto = f"{texto}\n\n{leitura.plano.resumo}" if texto else leitura.plano.resumo
+            executavel = (
+                leitura is not None
+                and contexto.proposta is not None
+                and operacao_executavel(leitura.plano) is not None
+            )
+            if leitura is not None:
+                # Turno de alteração: a fala é montada pelo backend. O texto livre do modelo
+                # poderia pedir confirmação, prometer horário ou chamar de proposta o que foi recusado.
+                # Com cartão, a fala é só a frase fixa: o resumo da alteração já está no cartão.
+                if executavel:
+                    texto = TEXTO_DE_ALTERACAO_PREPARADA
+                else:
+                    partes = [texto_verificado or "", leitura.plano.resumo]
+                    if rota_suprimida:
+                        partes.append(AVISO_DE_ROTA_NAO_CALCULADA)
+                    texto = "\n\n".join(parte for parte in partes if parte)
             texto = texto.strip() or _SEM_TEXTO_SEGURO
-            avisos = list(uso.saida.avisos)
+            # Aviso do modelo num turno de alteração repete "é só proposta" em linguagem técnica;
+            # o plano traz os avisos do backend. Nos demais turnos só sai o que cita o backend.
+            avisos = (
+                []
+                if leitura is not None
+                else [
+                    aviso
+                    for aviso in uso.saida.avisos
+                    if "backend" not in _normal(aviso) and not NOMES_INTERNOS.search(aviso)
+                ]
+            )
+            if executavel and rota_suprimida:
+                avisos.append(AVISO_DE_ROTA_NAO_CALCULADA)
             if texto_verificado is not None:
                 avisos.append("A consulta externa não foi gravada no roteiro.")
             resposta = Mensagem(
@@ -423,6 +613,10 @@ class AssistenteServico:
             await GeracaoRepository(sessao).atualizar(gravada)
             conversa_gravada.data_atualizacao = agora
             await ConversaRepository(sessao).atualizar(conversa_gravada)
+            if cancelar_pendentes:
+                # Novo pedido de alteração (mesmo recusado): a pendente anterior não pode ser
+                # confirmada por engano. A conversa já está travada; a ordem é conversa -> confirmações.
+                await ConfirmacaoRepository(sessao).cancelar_pendentes(id_da_viagem, id_do_solicitante, agora)
             plano = None if leitura is None else leitura.plano
             if plano is not None:
                 plano = await gravar_plano(
@@ -432,7 +626,11 @@ class AssistenteServico:
                     gravada.id,
                     contexto,
                     plano,
+                    validade=timedelta(minutes=self._configuracao.viagen_confirmacao_minutos),
                 )
+                if plano.pode_executar and resposta.texto_da_mensagem != TEXTO_DE_ALTERACAO_PREPARADA:
+                    # Invariante: com cartão válido a fala é sempre a frase fixa, qualquer que seja o caminho.
+                    resposta.texto_da_mensagem = TEXTO_DE_ALTERACAO_PREPARADA
             await sessao.commit()
             return _turno(
                 conversa_gravada,
@@ -440,8 +638,12 @@ class AssistenteServico:
                 resposta,
                 gravada,
                 chamada,
-                list(uso.saida.sugestoes),
-                list(uso.saida.informacoes_ausentes),
+                _sugestoes_do_turno(
+                    uso.saida.sugestoes, leitura, executavel, list(uso.saida.informacoes_ausentes)
+                ),
+                []
+                if executavel
+                else [item for item in uso.saida.informacoes_ausentes if not NOMES_INTERNOS.search(item)],
                 avisos,
                 plano,
             )

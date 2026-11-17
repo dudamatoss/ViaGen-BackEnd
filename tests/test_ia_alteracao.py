@@ -186,7 +186,8 @@ def test_adicionar_parada_valida_sem_gravar():
     assert plano.operacoes[0].id_do_lugar is None
     assert plano.operacoes[0].duracao_em_minutos == 120
     assert plano.operacoes[0].ordem_no_dia == 2
-    assert "não foi executada" in plano.resumo
+    assert "Incluir Passeio de barco" in plano.resumo
+    assert "Confirme" not in plano.resumo
     assert [parada.nome_da_parada for dia in contexto.proposta.dias for parada in dia.paradas] == antes
 
 
@@ -762,7 +763,7 @@ def test_resumo_da_alteracao_validada_nao_expoe_identificador_interno():
     )
 
     assert "adicionar_parada:" not in plano.resumo
-    assert "Confirme para aplicá-la" in plano.resumo
+    assert "Confirme" not in plano.resumo
     assert plano.referencia_de_confirmacao == "adicionar_parada:1:2"
 
 
@@ -967,3 +968,716 @@ def test_transferir_entra_na_posicao_do_horario_no_dia_de_destino():
 def test_instrucoes_ignoram_otimizacao_no_pedido_misto_e_proibem_nomes_internos():
     assert "nunca é lacuna" in INSTRUCOES_DE_ALTERACAO
     assert "Nunca escreva nomes internos" in INSTRUCOES_DE_ALTERACAO
+
+
+# ---- horário final do pedido ------------------------------------------------
+
+
+def _horarios_do_pedido(mensagem, **parametros):
+    contexto = _contexto(
+        [
+            _parada("Mosteiro dos Jerónimos", 1, time(10, 0), time(11, 30)),
+            _parada("Praça do Comércio", 2, time(8, 0), time(9, 0)),
+        ]
+    )
+    return planejar_alteracao(
+        contexto,
+        _saida("alterar_horarios", numero_do_dia=1, nome_da_parada="Praça do Comércio", **parametros),
+        mensagem,
+    )
+
+
+@pytest.mark.parametrize(
+    "devolvido",
+    [
+        {"hora_de_inicio": time(14, 30), "hora_de_fim": time(14, 30)},  # fim copiado do início (gravado antes)
+        {"hora_de_inicio": time(14, 30)},  # fim ausente (virava 14:30–09:00)
+    ],
+)
+def test_fim_dito_pela_pessoa_vale_mais_que_o_devolvido_pelo_modelo(devolvido):
+    plano = _horarios_do_pedido("Mude o horário da Praça do Comércio para 14:30 às 15:30.", **devolvido)
+
+    assert plano.situacao == "validada"
+    operacao = plano.operacoes[0]
+    assert (operacao.hora_de_inicio, operacao.hora_de_fim) == (time(14, 30), time(15, 30))
+    assert "14:30–15:30" in plano.resumo
+
+
+@pytest.mark.parametrize(
+    "parametros",
+    [
+        {"hora_de_inicio": time(14, 30), "hora_de_fim": time(14, 30)},
+    ],
+)
+def test_fim_igual_ou_antes_do_inicio_vira_esclarecimento_sem_confirmacao(parametros):
+    plano = _horarios_do_pedido("Mude o horário da Praça do Comércio para as 14:30.", **parametros)
+
+    assert plano.classificacao == "esclarecimento"
+    assert plano.codigo == "horario_invalido"
+    assert "O horário final precisa ser depois do inicial." in plano.resumo
+    assert plano.operacoes == [] and plano.pode_executar is False
+
+
+def test_execucao_recusa_fim_igual_ou_antes_do_inicio_com_motivo():
+    from app.erros import ExecucaoRecusada
+    from app.servicos.aplicar_alteracao import MENSAGEM_JANELA, MOTIVOS_DE_RECUSA, aplicar
+
+    contexto = _dia_mosteiro_e_praca()
+    praca = contexto.proposta.dias[0].paradas[1]
+    operacao = OperacaoPlanejada(
+        referencia="x", tipo="alterar_horarios", entidade="parada", explicacao="x", valida=True,
+        id_do_dia=contexto.proposta.dias[0].id, id_da_parada=praca.id,
+        hora_de_inicio=time(14, 30), hora_de_fim=time(14, 30),
+    )
+
+    with pytest.raises(ExecucaoRecusada) as erro:
+        aplicar(operacao, _dia_alvo(contexto))
+    assert str(erro.value) == MENSAGEM_JANELA
+    assert MOTIVOS_DE_RECUSA[MENSAGEM_JANELA] == "horario_invalido"
+
+
+def test_so_um_horario_citado_nao_sobrescreve_o_modelo():
+    plano = _horarios_do_pedido(
+        "Mude a Praça do Comércio para as 14:30.", hora_de_inicio=time(14, 30), hora_de_fim=time(15, 30)
+    )
+
+    assert (plano.operacoes[0].hora_de_inicio, plano.operacoes[0].hora_de_fim) == (time(14, 30), time(15, 30))
+
+
+def test_inclusao_traz_o_horario_pedido_no_resumo():
+    plano = planejar_alteracao(
+        _dia_da_torre(),
+        _saida(
+            "adicionar_parada",
+            numero_do_dia=1,
+            nome_da_parada="Mosteiro dos Jerónimos",
+            cidade="Salvador",
+            pais="Brasil",
+            hora_de_inicio=time(11, 30),
+            hora_de_fim=time(12, 30),
+        ),
+    )
+
+    assert plano.resumo == "Incluir Mosteiro dos Jerónimos no dia 1, das 11:30 às 12:30."
+
+
+@pytest.mark.parametrize(
+    ("mensagem", "janela"),
+    [
+        ("Mude a Praça do Comércio das 14:30 às 15:30.", (time(14, 30), time(15, 30))),
+        ("Mude a Praça do Comércio para 14:30 às 15:30.", (time(14, 30), time(15, 30))),
+        ("Mude a Praça do Comércio para 14h-15h.", (time(14, 0), time(15, 0))),
+        ("Mude a Praça do Comércio para 14h a 15h30.", (time(14, 0), time(15, 30))),
+        ("Mude a Praça do Comércio para 14:30 – 15:30.", (time(14, 30), time(15, 30))),
+        ("Mude a Praça do Comércio, às 13:00 até 14:00.", (time(13, 0), time(14, 0))),
+        ("Mude a Praça do Comércio de 08:00 para 13:00 às 14:00.", (time(13, 0), time(14, 0))),
+    ],
+)
+def test_guarda_de_horario_atua_so_com_conector_de_intervalo(mensagem, janela):
+    # O interpretador devolveu um fim errado; a janela dita pela pessoa prevalece.
+    plano = _horarios_do_pedido(mensagem, hora_de_inicio=janela[0], hora_de_fim=janela[0])
+
+    assert plano.situacao == "validada"
+    assert (plano.operacoes[0].hora_de_inicio, plano.operacoes[0].hora_de_fim) == janela
+
+
+@pytest.mark.parametrize(
+    "mensagem",
+    [
+        "Mude a Praça do Comércio de 08:00 para 13:00.",
+        "Mude a Praça do Comércio de 12:00 pra 13:00.",
+        "Troque a Praça do Comércio das 12:00 pelo das 13:00.",
+        "Mude a Praça do Comércio para as 13:00.",
+    ],
+)
+def test_mover_nao_vira_janela_e_vale_o_que_o_interpretador_devolveu(mensagem):
+    # "de 12:00 para 13:00" é início atual -> novo início, não a janela 12:00–13:00.
+    plano = _horarios_do_pedido(mensagem, hora_de_inicio=time(13, 0), hora_de_fim=time(14, 0))
+
+    assert plano.situacao == "validada"
+    assert (plano.operacoes[0].hora_de_inicio, plano.operacoes[0].hora_de_fim) == (time(13, 0), time(14, 0))
+
+
+def test_mover_desloca_a_atividade_mantendo_a_duracao_mesmo_com_fim_errado_do_interpretador():
+    # Praça 08:00–09:00 (1 h): "de 08:00 para 13:00" -> 13:00–14:00.
+    plano = _horarios_do_pedido("Mude a Praça do Comércio de 08:00 para 13:00.", hora_de_inicio=time(13, 0), hora_de_fim=time(13, 0))
+
+    assert plano.situacao == "validada"
+    assert (plano.operacoes[0].hora_de_inicio, plano.operacoes[0].hora_de_fim) == (time(13, 0), time(14, 0))
+
+
+def test_duas_janelas_na_fala_nao_sao_sobrescritas():
+    plano = _horarios_do_pedido(
+        "Mude das 14:00 às 15:00 ou das 16:00 às 17:00.", hora_de_inicio=time(13, 0), hora_de_fim=time(14, 0)
+    )
+
+    assert (plano.operacoes[0].hora_de_inicio, plano.operacoes[0].hora_de_fim) == (time(13, 0), time(14, 0))
+
+
+# ---- janela em hora cheia, inclusão e alvo pela fala -------------------------
+
+
+@pytest.mark.parametrize(
+    ("mensagem", "janela"),
+    [
+        ("Mude a Praça do Comércio das 14 às 15.", (time(14, 0), time(15, 0))),
+        ("Mude a Praça do Comércio para 14 horas às 15 horas.", (time(14, 0), time(15, 0))),
+        ("Mude a Praça do Comércio das 14 horas até 15 horas.", (time(14, 0), time(15, 0))),
+        ("Mude a Praça do Comércio das 12h às 13h30.", (time(12, 0), time(13, 30))),
+    ],
+)
+def test_guarda_reconhece_hora_cheia(mensagem, janela):
+    plano = _horarios_do_pedido(mensagem, hora_de_inicio=janela[0], hora_de_fim=janela[0])
+
+    assert plano.situacao == "validada"
+    assert (plano.operacoes[0].hora_de_inicio, plano.operacoes[0].hora_de_fim) == janela
+
+
+@pytest.mark.parametrize("mensagem", ["Mude a Praça do Comércio de 10 a 12 pessoas.", "Mude a Praça do Comércio nos dias 1 a 3."])
+def test_numero_sem_horario_nao_vira_janela(mensagem):
+    plano = _horarios_do_pedido(mensagem, hora_de_inicio=time(13, 0), hora_de_fim=time(14, 0))
+
+    assert (plano.operacoes[0].hora_de_inicio, plano.operacoes[0].hora_de_fim) == (time(13, 0), time(14, 0))
+
+
+def test_inclusao_preserva_o_fim_dito_pela_pessoa():
+    plano = planejar_alteracao(
+        _dia_da_torre(),
+        _saida(
+            "adicionar_parada",
+            numero_do_dia=1,
+            nome_da_parada="Mosteiro dos Jerónimos",
+            cidade="Salvador",
+            pais="Brasil",
+            hora_de_inicio=time(10, 30),
+            hora_de_fim=time(10, 30),  # o modelo repetiu o início
+        ),
+        "Inclua o Mosteiro dos Jerónimos no dia 1, das 10:30 às 11:30.",
+    )
+
+    assert plano.situacao == "validada"
+    assert (plano.operacoes[0].hora_de_inicio, plano.operacoes[0].hora_de_fim) == (time(10, 30), time(11, 30))
+    assert plano.resumo == "Incluir Mosteiro dos Jerónimos no dia 1, das 10:30 às 11:30."
+
+
+def _dia_do_elevador() -> ContextoDaViagem:
+    return _contexto(
+        [
+            _parada("Castelo de São Jorge", 1, time(10, 0), time(12, 0)),
+            _parada("Elevador de Santa Justa", 2, time(16, 0), time(17, 0)),
+        ]
+    )
+
+
+@pytest.mark.parametrize(
+    "devolvido",
+    [
+        {},  # o interpretador não preencheu nada
+        {"nome_da_parada": "Elevador de Santa Justa"},  # sem o dia
+        {"numero_do_dia": 1},  # sem a atividade
+    ],
+)
+def test_de_x_para_y_com_nome_exato_resolve_o_alvo_e_desloca_mantendo_a_duracao(devolvido):
+    saida = SaidaDeAlteracao(
+        texto="Mudar o horário.",
+        operacao="alterar_horarios",
+        parametros=ParametrosDeAlteracao(**devolvido),
+        informacoes_ausentes=["numero_do_dia"],
+    )
+
+    plano = planejar_alteracao(
+        _dia_do_elevador(), saida, "Mude o horário do Elevador de Santa Justa de 16:00 para 15:00."
+    )
+
+    assert plano.situacao == "validada"
+    operacao = plano.operacoes[0]
+    assert (operacao.nome_da_parada, operacao.numero_do_dia) == ("Elevador de Santa Justa", 1)
+    assert (operacao.hora_de_inicio, operacao.hora_de_fim) == (time(15, 0), time(16, 0))  # duração de 1 h mantida
+    assert plano.resumo.startswith("Mudar o horário de Elevador de Santa Justa no dia 1.")
+
+
+def test_nome_ambiguo_ou_ausente_continua_esclarecimento():
+    saida = SaidaDeAlteracao(
+        texto="Mudar.",
+        operacao="alterar_horarios",
+        parametros=ParametrosDeAlteracao(),
+        informacoes_ausentes=["numero_do_dia"],
+    )
+    duplicado = _contexto(
+        [
+            _parada("Elevador de Santa Justa", 1, time(9, 0), time(10, 0)),
+            _parada("Elevador de Santa Justa", 2, time(16, 0), time(17, 0)),
+        ]
+    )
+
+    ambiguo = planejar_alteracao(duplicado, saida, "Mude o Elevador de Santa Justa de 16:00 para 15:00.")
+    sem_nome = planejar_alteracao(_dia_do_elevador(), saida, "Mude o horário de 16:00 para 15:00.")
+
+    assert ambiguo.classificacao == "esclarecimento" and sem_nome.classificacao == "esclarecimento"
+
+
+def test_nome_mais_especifico_vence_o_nome_contido_nele():
+    contexto = _contexto(
+        [
+            _parada("Museu", 1, time(9, 0), time(10, 0)),
+            _parada("Museu de arte", 2, time(11, 0), time(12, 0)),
+        ]
+    )
+    saida = SaidaDeAlteracao(texto="x", operacao="alterar_horarios", parametros=ParametrosDeAlteracao())
+
+    plano = planejar_alteracao(contexto, saida, "Mude o horário do Museu de arte de 11:00 para 11:30.")
+
+    assert plano.operacoes[0].nome_da_parada == "Museu de arte"
+    assert plano.operacoes[0].hora_de_inicio == time(11, 30)
+
+
+# ---- última rodada: funcionamento, deslocamento, avisos do modelo ------------
+
+
+def _museu(fim=None):
+    return _contexto([_parada("Museu", 1, time(10, 0), fim), _parada("Café", 2, time(12, 0), time(13, 0))])
+
+
+@pytest.mark.parametrize(
+    "mensagem",
+    [
+        "Mude o museu para as 15h, ele funciona das 9h às 17h.",
+        "Mude o Museu para as 15h; ele abre das 9h às 17h",
+        "Mude o Museu para as 15h, o horário de funcionamento é das 9h às 17h.",
+    ],
+)
+def test_janela_de_funcionamento_do_lugar_nao_vira_o_pedido(mensagem):
+    saida = _saida("alterar_horarios", numero_do_dia=1, nome_da_parada="Museu", hora_de_inicio=time(15, 0))
+
+    plano = planejar_alteracao(_museu(), saida, mensagem)
+
+    assert plano.situacao == "validada"
+    assert plano.operacoes[0].hora_de_inicio == time(15, 0)
+    assert plano.operacoes[0].hora_de_fim is None
+    assert "09:00" not in plano.resumo and "17:00" not in plano.resumo
+
+
+def test_inclusao_com_janela_de_funcionamento_na_fala_fica_so_com_o_inicio_pedido():
+    plano = planejar_alteracao(
+        _dia_da_torre(),
+        _saida(
+            "adicionar_parada",
+            numero_do_dia=1,
+            nome_da_parada="Museu X",
+            cidade="Salvador",
+            pais="Brasil",
+            hora_de_inicio=time(14, 0),
+        ),
+        "Inclua o Museu X às 14h; ele abre das 9h às 17h.",
+    )
+
+    assert plano.situacao == "validada"
+    assert (plano.operacoes[0].hora_de_inicio, plano.operacoes[0].hora_de_fim) == (time(14, 0), None)
+
+
+def test_janela_antes_da_frase_de_funcionamento_continua_valendo():
+    plano = _horarios_do_pedido(
+        "Mude a Praça do Comércio das 14:30 às 15:30, o museu abre às 9h.", hora_de_inicio=time(14, 30)
+    )
+
+    assert (plano.operacoes[0].hora_de_inicio, plano.operacoes[0].hora_de_fim) == (time(14, 30), time(15, 30))
+
+
+def test_janela_nao_sobrescreve_horario_valido_diferente_do_modelo():
+    plano = _horarios_do_pedido(
+        "Mude a Praça do Comércio das 14:00 às 15:00.", hora_de_inicio=time(13, 0), hora_de_fim=time(14, 0)
+    )
+
+    assert (plano.operacoes[0].hora_de_inicio, plano.operacoes[0].hora_de_fim) == (time(13, 0), time(14, 0))
+
+
+def _atividade_unica(nome, inicio, fim):
+    return _contexto([_parada(nome, 1, inicio, fim), _parada("Café", 2, time(6, 0), time(7, 0))])
+
+
+@pytest.mark.parametrize(
+    ("nome", "inicio", "fim", "mensagem", "esperado"),
+    [
+        ("Jantar", time(19, 0), time(21, 0), "Mude o horário do Jantar de 19h para 20h.", (time(20, 0), time(22, 0))),
+        (
+            "Castelo", time(10, 0), time(12, 0),
+            "Mude o horário do Castelo de 10:00 para 10:30.", (time(10, 30), time(12, 30)),
+        ),
+    ],
+)
+def test_de_a_para_b_desloca_a_atividade_mantendo_a_duracao(nome, inicio, fim, mensagem, esperado):
+    saida = _saida("alterar_horarios", numero_do_dia=1, nome_da_parada=nome, hora_de_inicio=esperado[0])
+
+    plano = planejar_alteracao(_atividade_unica(nome, inicio, fim), saida, mensagem)
+
+    assert plano.situacao == "validada"
+    assert (plano.operacoes[0].hora_de_inicio, plano.operacoes[0].hora_de_fim) == esperado
+
+
+def test_deslocamento_que_passa_da_meia_noite_vira_esclarecimento():
+    saida = _saida("alterar_horarios", numero_do_dia=1, nome_da_parada="Ceia", hora_de_inicio=time(23, 0))
+
+    plano = planejar_alteracao(
+        _atividade_unica("Ceia", time(22, 0), time(23, 30)), saida, "Mude o horário da Ceia de 22:00 para 23:00."
+    )
+
+    assert plano.classificacao == "esclarecimento" and plano.codigo == "horario_invalido"
+
+
+def test_deslocamento_que_cruza_outra_atividade_segue_a_validacao_existente():
+    contexto = _contexto(
+        [_parada("Passeio", 1, time(9, 0), time(10, 0)), _parada("Almoço", 2, time(10, 30), time(12, 0))]
+    )
+    saida = _saida("alterar_horarios", numero_do_dia=1, nome_da_parada="Passeio", hora_de_inicio=time(10, 0))
+
+    plano = planejar_alteracao(contexto, saida, "Mude o horário do Passeio de 09:00 para 10:00.")
+
+    assert plano.situacao == "interpretada" and plano.codigo == "horarios_sobrepostos"
+
+
+def test_avisos_e_justificativa_do_modelo_nao_entram_no_plano():
+    notas = [
+        "o valor enviado ao parâmetro precisa ser validado pelo backend",
+        "Os horários no candidato foram mantidos conforme o contexto de origem, sem nova validação temporal",
+        "Não foi incluído o horário de fim porque o pedido não o informou",
+        "Não foi possível propor um candidato seguro porque o formato do horário informado é ambíguo no histórico.",
+    ]
+    saida = SaidaDeAlteracao(
+        texto="Nota técnica do modelo sobre a validação do backend.",
+        operacao="adicionar_parada",
+        parametros=ParametrosDeAlteracao(
+            numero_do_dia=1, nome_da_parada="Passeio de barco", cidade="Salvador", pais="Brasil",
+            hora_de_inicio=time(16, 0), hora_de_fim=time(17, 0),
+        ),
+        avisos=notas,
+    )
+
+    plano = planejar_alteracao(_dia_da_torre(), saida)
+
+    assert plano.situacao == "validada"
+    assert plano.avisos == [
+        "O lugar não está no catálogo desta viagem e não será criado agora.",
+    ]
+    assert plano.operacoes[0].justificativa == ""
+    textos = " ".join([*plano.avisos, *plano.impactos, plano.resumo])
+    assert "backend" not in textos and "candidato" not in textos
+    refugo = planejar_alteracao(
+        _dia_da_torre(), saida.model_copy(update={"informacoes_ausentes": ["dia"]})
+    )
+    assert refugo.avisos == []
+
+
+# ---- pedido inequívoco, novo início desloca, nomes internos -------------------
+
+from app.ia.alteracao import NOMES_INTERNOS, saida_de_horario_inequivoco  # noqa: E402
+
+
+def _roteiro_do_museu() -> ContextoDaViagem:
+    return _contexto(
+        [
+            _parada("Museu", 1, time(16, 0), time(17, 30)),
+            _parada("Café", 2, time(8, 0), time(9, 0)),
+        ]
+    )
+
+
+def test_novo_inicio_sem_fim_desloca_mantendo_a_duracao():
+    # 'Mude o Museu para as 15h': 16:00–17:30 vira 15:00–16:30 (antes ficava 15:00–17:30).
+    saida = _saida("alterar_horarios", numero_do_dia=1, nome_da_parada="Museu", hora_de_inicio=time(15, 0))
+
+    plano = planejar_alteracao(_roteiro_do_museu(), saida, "Mude o Museu para as 15h.")
+
+    assert plano.situacao == "validada"
+    assert (plano.operacoes[0].hora_de_inicio, plano.operacoes[0].hora_de_fim) == (time(15, 0), time(16, 30))
+
+
+def test_novo_inicio_que_passa_da_meia_noite_vira_esclarecimento():
+    contexto = _contexto([_parada("Show", 1, time(20, 0), time(23, 0))])
+    saida = _saida("alterar_horarios", numero_do_dia=1, nome_da_parada="Show", hora_de_inicio=time(22, 0))
+
+    plano = planejar_alteracao(contexto, saida, "Mude o Show para as 22h.")
+
+    assert plano.classificacao == "esclarecimento" and plano.codigo == "horario_invalido"
+
+
+@pytest.mark.parametrize(
+    "mensagem",
+    [
+        "Mude o horário do Museu das 14 às 15.",
+        "Mude o Museu para as 15h.",
+        "Mude o horário do Museu de 16:00 para 15:00.",
+        "Altere o Museu para 14:30 às 15:30.",
+    ],
+)
+def test_pedido_de_horario_inequivoco_e_detectado(mensagem):
+    saida = saida_de_horario_inequivoco(_roteiro_do_museu(), mensagem)
+
+    assert saida is not None and saida.operacao == "alterar_horarios"
+    plano = planejar_alteracao(_roteiro_do_museu(), saida, mensagem)
+    assert plano.situacao == "validada" and plano.operacoes[0].nome_da_parada == "Museu"
+
+
+@pytest.mark.parametrize(
+    "mensagem",
+    [
+        "Posso mudar o Museu para as 15h?",  # pergunta
+        "O Museu abre das 9h às 17h.",  # sem verbo de mudança
+        "Mude o horário para as 15h.",  # sem nome de atividade
+        "Mude o horário do Museu.",  # sem horário
+        "Mude o Museu das 14 às 15 ou das 16 às 17.",  # duas janelas
+        "Mude o Museu para as 15h ou para as 16h.",  # dois horários soltos
+        "Mude o Museu e o Café para as 15h.",  # duas atividades
+    ],
+)
+def test_pedido_ambiguo_ou_incompleto_nao_dispensa_o_modelo(mensagem):
+    assert saida_de_horario_inequivoco(_roteiro_do_museu(), mensagem) is None
+
+
+def test_nome_repetido_no_roteiro_nao_e_inequivoco():
+    contexto = _contexto([_parada("Museu", 1, time(9, 0), time(10, 0)), _parada("Museu", 2, time(16, 0), time(17, 0))])
+
+    assert saida_de_horario_inequivoco(contexto, "Mude o Museu para as 15h.") is None
+
+
+def test_nomes_internos_nao_ficam_nas_lacunas_do_plano():
+    saida = SaidaDeAlteracao(
+        texto="x", operacao="alterar_horarios", parametros=ParametrosDeAlteracao(),
+        informacoes_ausentes=["numero_do_dia", "dia da viagem", "id_da_parada", "hora_de_inicio"],
+    )
+
+    plano = planejar_alteracao(_roteiro_do_museu(), saida, "Mude o horário.")
+
+    assert plano.informacoes_ausentes == ["dia da viagem"]
+    for interno in ("numero_do_dia", "ID_DA_PARADA", "nome_da_parada", "reorganizar_sequencia", "propor_ordem"):
+        assert NOMES_INTERNOS.search(interno)
+    assert NOMES_INTERNOS.search("o dia da viagem") is None
+
+
+# ---- limites do desvio determinístico ----------------------------------------
+
+
+def _roteiro_do_almoco() -> ContextoDaViagem:
+    return _contexto(
+        [
+            _parada("Almoço", 1, time(12, 0), time(13, 0)),
+            _parada("Museu", 2, time(16, 0), time(17, 30)),
+            _parada("Passeio", 3, time(18, 0), time(19, 0)),
+        ]
+    )
+
+
+@pytest.mark.parametrize(
+    "mensagem",
+    [
+        "Não mude o almoço para as 14h.",  # negação: é o oposto do pedido
+        "Nunca mude o Almoço para as 14h",
+        "Por favor, sem mudar... não altere o Almoço para as 14h.",
+        "Mude o Museu para 2 horas de duração.",  # duração, não horário
+        "Mude o Museu para que dure 2 horas.",
+        "Mude o Museu para as 14h por 2 horas.",
+        "Mude o Passeio para as 14h do dia 3.",  # troca de dia
+        "Mude o Passeio para as 14h amanhã.",
+        "Mude o Passeio para as 14h na sexta-feira.",
+        "Mude o Passeio para as 14h em outro dia.",
+    ],
+)
+def test_desvio_nao_forca_negacao_duracao_nem_troca_de_dia(mensagem):
+    assert saida_de_horario_inequivoco(_roteiro_do_almoco(), mensagem) is None
+
+
+@pytest.mark.parametrize(
+    ("mensagem", "nome", "inicio"),
+    [
+        ("Mude o Museu para as 14h.", "Museu", time(14, 0)),
+        ("Mude o Museu do dia 1 para as 14h.", "Museu", time(14, 0)),  # o mesmo dia não é troca de dia
+        ("Não gostei. Mude o Almoço para as 14h.", "Almoço", time(14, 0)),  # negação em outra oração
+        ("Mude o Passeio para as 14 horas.", "Passeio", time(14, 0)),
+        ("Mude o Passeio para 14:30.", "Passeio", time(14, 30)),
+    ],
+)
+def test_desvio_continua_valendo_nos_pedidos_claros(mensagem, nome, inicio):
+    saida = saida_de_horario_inequivoco(_roteiro_do_almoco(), mensagem)
+
+    assert saida is not None
+    plano = planejar_alteracao(_roteiro_do_almoco(), saida, mensagem)
+    assert plano.operacoes and plano.operacoes[0].nome_da_parada == nome
+    assert plano.operacoes[0].hora_de_inicio == inicio
+
+
+# ---- detector de pedido de alteração (para cancelar pendentes) ---------------
+
+from app.ia.alteracao import pedido_de_alteracao  # noqa: E402
+
+
+@pytest.mark.parametrize(
+    "mensagem",
+    [
+        "Mude o horário da atividade para as 11h.",  # a frase do Tester (alvo ambíguo)
+        "Altere o roteiro do dia 2.",
+        "Ajuste o Museu.",
+        "Remarque o almoço.",
+        "Inclua um museu no dia 2.",
+        "Adicione um passeio.",
+        "Acrescente um jantar.",
+        "Remova o Mercado.",
+        "Retire o passeio de barco.",
+        "Tire o Museu do dia 1.",
+        "Exclua a visita.",
+        "Troque o almoço por outro.",
+        "Substitua o hotel.",
+        "Reordene o dia 1.",
+        "Inverta a ordem do dia 1.",
+        "Mova o Museu para o dia 2.",
+        "Passe o Museu para o dia 2.",
+        "Quero mudar o almoço.",
+        "Quero trocar o hotel por outro.",
+        "Gostaria de remover o Museu.",
+        "Preciso alterar o horário.",
+        "Não gostei. Mude o Almoço.",  # negação em outra oração
+    ],
+)
+def test_detector_reconhece_pedido_de_alteracao(mensagem):
+    assert pedido_de_alteracao(mensagem, _roteiro_do_detector()) is True
+
+
+def _roteiro_do_detector() -> ContextoDaViagem:
+    return _contexto(
+        [
+            _parada("Almoço", 1, time(12, 0), time(13, 0)),
+            _parada("Museu", 2, time(16, 0), time(17, 30)),
+            _parada("Mercado", 3, time(18, 0), time(19, 0)),
+            _parada("Hotel", 4, time(20, 0), time(21, 0)),
+            _parada("Jantar", 5, time(21, 0), time(22, 0)),
+            _parada("Visita", 6, time(22, 0), time(23, 0)),
+        ]
+    )
+
+
+@pytest.mark.parametrize(
+    "mensagem",
+    [
+        "Passe pelo museu.",
+        "Passe no mercado antes.",
+        "Tire uma foto no mirante.",
+        "Inclua mais detalhes na resposta.",
+        "Troque ideia comigo sobre restaurantes.",
+        "Apague essa mensagem.",
+        "Ajuste o texto.",
+    ],
+)
+def test_detector_exige_alvo_do_roteiro_alem_do_verbo(mensagem):
+    # Verbo de alteração sem atividade do roteiro nem substantivo do roteiro não cancela pendente.
+    contexto = _contexto([_parada("Castelo", 1, time(9, 0), time(10, 0))])
+
+    assert pedido_de_alteracao(mensagem) is False
+    assert pedido_de_alteracao(mensagem, contexto) is False
+
+
+@pytest.mark.parametrize(
+    "mensagem",
+    [
+        "Passe o Castelo para o dia 2.",  # nome de atividade do contexto
+        "Passe o passeio para o dia 2.",  # substantivo do roteiro
+        "Ajuste o horário.",
+        "Troque a ordem do roteiro.",
+        "Remova a parada do dia 3.",
+        "Mude a programação.",
+    ],
+)
+def test_detector_aceita_verbo_com_atividade_ou_substantivo_do_roteiro(mensagem):
+    contexto = _contexto([_parada("Castelo", 1, time(9, 0), time(10, 0))])
+
+    assert pedido_de_alteracao(mensagem, contexto) is True
+
+
+def test_nome_de_atividade_com_palavra_de_outro_dia_nao_veta_o_desvio():
+    contexto = _contexto([_parada("Museu do Amanhã", 1, time(9, 0), time(10, 0)), _parada("Café", 2, time(12, 0), time(13, 0))])
+
+    forcada = saida_de_horario_inequivoco(contexto, "Mude o Museu do Amanhã para as 16h.")
+    assert forcada is not None
+    plano = planejar_alteracao(contexto, forcada, "Mude o Museu do Amanhã para as 16h.")
+    assert plano.operacoes[0].nome_da_parada == "Museu do Amanhã"
+    assert plano.operacoes[0].hora_de_inicio == time(16, 0)
+    # 'amanhã' fora do nome continua sendo outro dia.
+    assert saida_de_horario_inequivoco(contexto, "Mude o Museu do Amanhã para as 16h de amanhã.") is None
+    assert saida_de_horario_inequivoco(contexto, "Mude o Museu do Amanhã para as 16h no dia 2.") is None
+
+
+@pytest.mark.parametrize(
+    "mensagem",
+    [
+        "O Museu abre às 9h?",
+        "Posso mudar o almoço?",
+        "Não mude o almoço.",
+        "Nunca troque o hotel.",
+        "Sem mudar nada, o que ver à noite",
+        "Não quero trocar o almoço.",
+        "sim",
+        "pode aplicar",
+        "O que ver no dia 2.",
+        "Obrigado!",
+    ],
+)
+def test_detector_ignora_pergunta_negacao_e_confirmacao(mensagem):
+    assert pedido_de_alteracao(mensagem) is False
+
+
+# ---- mensagens ao usuário sem jargão -----------------------------------------
+
+
+def test_resposta_invalida_do_modelo_vira_mensagem_clara_e_mantem_o_codigo():
+    from app.ia.alteracao import plano_de_falha_na_leitura, plano_de_resposta_invalida
+
+    invalida = plano_de_resposta_invalida()
+    falha = plano_de_falha_na_leitura("prazo_esgotado")
+
+    assert invalida.codigo == "resposta_invalida"
+    assert invalida.resumo == (
+        "Não consegui entender a alteração pedida. Diga a atividade e o novo horário. "
+        "Nenhuma alteração foi executada."
+    )
+    assert falha.resumo == (
+        "Não consegui analisar o pedido agora. Tente de novo em instantes. Nenhuma alteração foi executada."
+    )
+    assert invalida.pode_executar is False and falha.pode_executar is False
+
+
+def test_mensagens_ao_usuario_nao_trazem_jargao_tecnico():
+    import re
+
+    from app.ia.alteracao import (
+        plano_de_confirmacao_pendente,
+        plano_de_confirmacao_solta,
+        plano_de_falha_na_leitura,
+        plano_de_resposta_invalida,
+        plano_sem_proposta,
+    )
+
+    jargao = re.compile(r"interpreta|formato|par[aâ]metro|payload|schema|json|candidato|backend", re.IGNORECASE)
+    textos = [
+        plano.resumo
+        for plano in (
+            plano_de_resposta_invalida(),
+            plano_de_falha_na_leitura("prazo_esgotado"),
+            plano_de_confirmacao_pendente(),
+            plano_de_confirmacao_solta(),
+            plano_sem_proposta(),
+        )
+    ]
+    textos.append(
+        planejar_alteracao(
+            _contexto(),
+            SaidaDeAlteracao(
+                texto="x", operacao="remover_atividade", parametros=ParametrosDeAlteracao(), informacoes_ausentes=["dia"]
+            ),
+        ).resumo
+    )
+    textos.append(
+        planejar_alteracao(
+            _contexto(),
+            SaidaDeAlteracao(
+                texto="x", operacao="remover_atividade", parametros=ParametrosDeAlteracao(numero_do_dia=9, nome_da_parada="Farol")
+            ),
+        ).resumo
+    )
+    assert textos and not [texto for texto in textos if jargao.search(texto)]

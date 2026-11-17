@@ -2,7 +2,7 @@
 
 import logging
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -32,12 +32,14 @@ from app.repositorios.viagem import ViagemRepository
 from app.servicos.aplicar_alteracao import (
     MENSAGEM_CANCELADA,
     MENSAGEM_CIDADE,
+    MENSAGEM_EXPIRADA,
     MENSAGEM_INVALIDA,
     MENSAGEM_JA_EXECUTADA,
     MENSAGEM_LUGAR,
     MENSAGEM_ORDEM,
     MENSAGEM_PROPOSTA,
     MENSAGEM_ROTEIRO_MUDOU,
+    MOTIVOS_DE_RECUSA,
     DiaAlvo,
     ParadaAlvo,
     aplicar,
@@ -65,6 +67,13 @@ class ExecucaoDeAlteracao:
         self._configuracao = configuracao
         self._calcular = calcular
 
+    @property
+    def validade(self) -> timedelta:
+        return timedelta(minutes=self._configuracao.viagen_confirmacao_minutos)
+
+    def _expirada(self, linha) -> bool:
+        return linha.data_criacao is not None and datetime.now(timezone.utc) > linha.data_criacao + self.validade
+
     async def listar_pendentes(
         self,
         id_do_usuario: uuid.UUID,
@@ -86,12 +95,36 @@ class ExecucaoDeAlteracao:
             _dias, _paradas, alvos = await _carregar_alvos(sessao, proposta.id)
             estado = estado_do_roteiro(proposta.id, alvos)
             return [
-                plano_da_linha(linha, executada=False)
+                plano_da_linha(linha, executada=False, validade=self.validade)
                 for linha in linhas
-                if linha.id_proposta == proposta.id and linha.estado == estado
+                if linha.id_proposta == proposta.id
+                and linha.estado == estado
+                and not self._expirada(linha)
             ]
 
     async def cancelar(
+        self,
+        id_do_usuario: uuid.UUID,
+        id_da_viagem: uuid.UUID,
+        id_da_confirmacao: uuid.UUID,
+    ) -> ResultadoDaExecucao:
+        try:
+            return await self._cancelar(id_do_usuario, id_da_viagem, id_da_confirmacao)
+        except ExecucaoRecusada as erro:
+            raise _com_motivo(erro) from None
+
+    async def confirmar(
+        self,
+        id_do_usuario: uuid.UUID,
+        id_da_viagem: uuid.UUID,
+        id_da_confirmacao: uuid.UUID,
+    ) -> ResultadoDaExecucao:
+        try:
+            return await self._confirmar(id_do_usuario, id_da_viagem, id_da_confirmacao)
+        except ExecucaoRecusada as erro:
+            raise _com_motivo(erro) from None
+
+    async def _cancelar(
         self,
         id_do_usuario: uuid.UUID,
         id_da_viagem: uuid.UUID,
@@ -114,7 +147,7 @@ class ExecucaoDeAlteracao:
                 mensagem=mensagem,
             )
 
-    async def confirmar(
+    async def _confirmar(
         self,
         id_do_usuario: uuid.UUID,
         id_da_viagem: uuid.UUID,
@@ -122,29 +155,31 @@ class ExecucaoDeAlteracao:
     ) -> ResultadoDaExecucao:
         async with self._fabrica() as sessao:
             linha = await self._linha_pendente(sessao, id_do_usuario, id_da_viagem, id_da_confirmacao)
+            if self._expirada(linha):
+                raise ExecucaoRecusada(MENSAGEM_EXPIRADA, "expirada")
             proposta = await PropostaRepository(sessao).buscar_exibida(id_da_viagem)
             if proposta is None or proposta.id != linha.id_proposta:
-                raise ExecucaoRecusada(MENSAGEM_PROPOSTA)
+                raise ExecucaoRecusada(MENSAGEM_PROPOSTA, "proposta_trocada")
             _dias_orm, paradas_orm, alvos = await _carregar_alvos(sessao, linha.id_proposta)
             if estado_do_roteiro(proposta.id, alvos) != linha.estado:
-                raise ExecucaoRecusada(MENSAGEM_ROTEIRO_MUDOU)
+                raise ExecucaoRecusada(MENSAGEM_ROTEIRO_MUDOU, "roteiro_mudou")
             operacao = operacao_da_linha(linha)
             if operacao.tipo in {"adicionar_parada", "substituir_lugar"}:
                 viagem = await ViagemRepository(sessao).buscar_do_usuario(id_da_viagem, id_do_usuario)
                 destinos = await _paginar(DestinoRepository(sessao).listar, id_da_viagem)
                 if viagem is None or not _cidade_permitida(operacao.cidade or "", viagem, destinos):
-                    raise ExecucaoRecusada(MENSAGEM_CIDADE)
+                    raise ExecucaoRecusada(MENSAGEM_CIDADE, "cidade")
             if operacao.id_do_lugar is not None and not await LugarRepository(sessao).existe(
                 operacao.id_do_lugar
             ):
-                raise ExecucaoRecusada(MENSAGEM_LUGAR)
+                raise ExecucaoRecusada(MENSAGEM_LUGAR, "lugar")
             try:
                 efeito = aplicar(operacao, alvos)
                 if efeito.retirar_trajetos:
                     await self._retirar_trajetos(sessao, paradas_orm, efeito.afetados)
                 await self._sincronizar(sessao, paradas_orm, efeito)
             except IntegrityError:
-                raise ExecucaoRecusada(MENSAGEM_ORDEM) from None
+                raise ExecucaoRecusada(MENSAGEM_ORDEM, "ordem") from None
             agora = datetime.now(timezone.utc)
             linha.situacao = "executada"
             linha.data_execucao = agora
@@ -154,7 +189,7 @@ class ExecucaoDeAlteracao:
             try:
                 await sessao.commit()
             except IntegrityError:
-                raise ExecucaoRecusada(MENSAGEM_ORDEM) from None
+                raise ExecucaoRecusada(MENSAGEM_ORDEM, "ordem") from None
             plano = plano_da_linha(linha, executada=True)
             ids_para_medir = [
                 dia.id
@@ -177,6 +212,9 @@ class ExecucaoDeAlteracao:
     async def _linha_pendente(self, sessao, id_do_usuario, id_da_viagem, id_da_confirmacao):
         if not await ViagemRepository(sessao).pertence_ao_usuario(id_da_viagem, id_do_usuario):
             raise RecursoNaoEncontrado()
+        # Ordem de travas igual à do turno do assistente: conversa primeiro, confirmação depois.
+        # Invertida, um turno e uma confirmação simultâneos poderiam se travar um ao outro.
+        await ConversaRepository(sessao).bloquear_da_viagem(id_da_viagem)
         linha = await ConfirmacaoRepository(sessao).bloquear(id_da_confirmacao)
         if (
             linha is None
@@ -185,11 +223,11 @@ class ExecucaoDeAlteracao:
         ):
             raise RecursoNaoEncontrado()
         if linha.situacao == "executada":
-            raise ExecucaoRecusada(MENSAGEM_JA_EXECUTADA)
+            raise ExecucaoRecusada(MENSAGEM_JA_EXECUTADA, "ja_executada")
         if linha.situacao == "cancelada":
-            raise ExecucaoRecusada(MENSAGEM_CANCELADA)
+            raise ExecucaoRecusada(MENSAGEM_CANCELADA, "cancelada")
         if linha.situacao != "pendente":
-            raise ExecucaoRecusada(MENSAGEM_INVALIDA)
+            raise ExecucaoRecusada(MENSAGEM_INVALIDA, "invalida")
         return linha
 
     async def _retirar_trajetos(self, sessao, paradas, dias_afetados) -> None:
@@ -305,6 +343,12 @@ class ExecucaoDeAlteracao:
                 PedidoDoDia(),
                 self._configuracao,
             )
+
+
+def _com_motivo(erro: ExecucaoRecusada) -> ExecucaoRecusada:
+    if erro.motivo is None:
+        erro.motivo = MOTIVOS_DE_RECUSA.get(str(erro), "invalida")
+    return erro
 
 
 def _alvos(dias_orm, paradas_orm) -> list[DiaAlvo]:

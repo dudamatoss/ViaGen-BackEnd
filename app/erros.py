@@ -109,8 +109,9 @@ class Conflito(Exception):
 class ExecucaoRecusada(Exception):
     """A confirmação não pode alterar o roteiro. A mensagem é fixa e segura."""
 
-    def __init__(self, mensagem: str) -> None:
+    def __init__(self, mensagem: str, motivo: str | None = None) -> None:
         super().__init__(mensagem)
+        self.motivo = motivo
 
 
 class NaoAutenticado(Exception):
@@ -132,8 +133,11 @@ def resposta_erro(
     codigo: str,
     mensagem: str,
     campos: list[dict[str, str]] | None = None,
+    motivo: str | None = None,
 ) -> JSONResponse:
     corpo: dict[str, Any] = {"codigo": codigo, "mensagem": mensagem}
+    if motivo:
+        corpo["motivo"] = motivo
     if campos:
         corpo["campos"] = campos
     return JSONResponse(status_code=status, content=corpo)
@@ -202,7 +206,7 @@ async def tratar_conflito(_pedido: Request, _erro: Exception) -> JSONResponse:
 
 
 async def tratar_execucao_recusada(_pedido: Request, erro: Exception) -> JSONResponse:
-    return resposta_erro(409, "execucao_recusada", str(erro))
+    return resposta_erro(409, "execucao_recusada", str(erro), motivo=getattr(erro, "motivo", None))
 
 
 async def tratar_nao_autenticado(_pedido: Request, _erro: Exception) -> JSONResponse:

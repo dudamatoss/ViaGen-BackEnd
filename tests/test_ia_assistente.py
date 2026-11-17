@@ -3,6 +3,7 @@
 import asyncio
 import uuid
 from datetime import date, datetime, time, timezone
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import psycopg
@@ -13,7 +14,12 @@ from sqlalchemy.exc import IntegrityError
 from app.configuracao import Configuracao
 from app.erros import RecursoNaoEncontrado
 from app.esquemas.usuario import UsuarioSaida
-from app.ia.assistente import AVISO_DE_ROTA_NAO_CALCULADA, JANELA_DE_MENSAGENS, AssistenteServico
+from app.ia.assistente import (
+    AVISO_DE_ROTA_NAO_CALCULADA,
+    JANELA_DE_MENSAGENS,
+    TEXTO_DE_ALTERACAO_PREPARADA,
+    AssistenteServico,
+)
 from app.ia.cliente import (
     LIMITE_DE_SAIDA_DO_ASSISTENTE,
     UsoDaAlteracao,
@@ -45,6 +51,7 @@ from app.ia.prompts.saida import (
     SaidaDeAlteracao,
     SaidaDoAssistente,
 )
+from app.repositorios.confirmacao import ConfirmacaoRepository
 from app.repositorios.dia_roteiro import DiaRoteiroRepository
 from app.repositorios.lugar import LugarRepository
 from app.repositorios.parada import ParadaRepository
@@ -97,6 +104,10 @@ class _Sessao:
 
     def add(self, item: object) -> None:
         self.novos.append(item)
+
+    async def execute(self, _consulta):
+        # Consultas de confirmações pendentes: a memória não guarda nenhuma.
+        return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: []))
 
     async def flush(self) -> None:
         for item in self.novos:
@@ -785,7 +796,7 @@ def test_alteracao_validada_nao_grava_roteiro(monkeypatch):
     assert resultado.plano.exige_confirmacao is True
     assert resultado.plano.operacoes[0].tipo == "adicionar_parada"
     assert resultado.mensagem_do_assistente is not None
-    assert "não foi executada" in resultado.mensagem_do_assistente.texto_da_mensagem
+    assert "Nada foi aplicado ainda" in resultado.mensagem_do_assistente.texto_da_mensagem
     assert "fala-1" in leituras[0]["entrada"][1]["content"]
     assert "passeio de barco" not in leituras[0]["instrucoes"]
     assert INSTRUCOES_DE_ALTERACAO in leituras[0]["instrucoes"]
@@ -1037,7 +1048,8 @@ def test_pedido_explicito_de_ordem_vira_plano_sem_consultar_o_google(
     assert resultado.plano.operacoes[0].nova_ordem == nova_ordem
     assert resultado.plano.exige_confirmacao is True
     texto = resultado.mensagem_do_assistente.texto_da_mensagem
-    assert esperado in texto
+    assert esperado in resultado.plano.resumo
+    assert texto == "Preparei esta alteração para o seu roteiro. Nada foi aplicado ainda."
     assert "coordenadas" not in texto
     assert "já é adequada" not in texto
 
@@ -1149,10 +1161,12 @@ def test_pedido_misto_suprime_a_rota_e_usa_texto_deterministico(monkeypatch):
 
     texto = resultado.mensagem_do_assistente.texto_da_mensagem
     assert "3 km" not in texto and "20 minutos" not in texto
-    assert "1. Mosteiro dos Jerónimos; 2. Torre de Belém" in texto
-    assert texto.endswith(AVISO_DE_ROTA_NAO_CALCULADA)
+    assert "1. Mosteiro dos Jerónimos; 2. Torre de Belém" in resultado.plano.resumo
+    assert texto == TEXTO_DE_ALTERACAO_PREPARADA
+    assert AVISO_DE_ROTA_NAO_CALCULADA in resultado.avisos
     assert "adicionar_parada:" not in texto and "reorganizar_sequencia:" not in texto
-    assert "Confirme para aplicá-la" in texto
+    assert "Nada foi aplicado ainda" in texto
+    assert "Confirme" not in texto
     assert resultado.plano.situacao == "validada"
 
 
@@ -1265,8 +1279,9 @@ def test_texto_do_modelo_com_nome_interno_nao_chega_a_pessoa_no_pedido_misto(mon
 
     texto = resultado.mensagem_do_assistente.texto_da_mensagem
     assert "propor_ordem" not in texto
-    assert "1. Mosteiro dos Jerónimos; 2. Torre de Belém" in texto
-    assert texto.endswith(AVISO_DE_ROTA_NAO_CALCULADA)
+    assert "1. Mosteiro dos Jerónimos; 2. Torre de Belém" in resultado.plano.resumo
+    assert texto == TEXTO_DE_ALTERACAO_PREPARADA
+    assert AVISO_DE_ROTA_NAO_CALCULADA in resultado.avisos
     assert resultado.plano.situacao == "validada"
 
 
@@ -1289,3 +1304,955 @@ def test_nome_interno_no_texto_livre_e_trocado_por_resposta_neutra(monkeypatch):
     texto = resultado.mensagem_do_assistente.texto_da_mensagem
     assert "reorganizar_sequencia" not in texto and "adicionar_parada" not in texto
     assert texto == "Não consegui montar uma resposta clara para este pedido. Reformule o que deseja alterar."
+
+
+# ---- uma única confirmação, no cartão --------------------------------------
+
+_CHIPS_DE_CONFIRMACAO = [
+    "Confirmar a mudança proposta",
+    "Ver o dia 2",
+    "Tem certeza?",
+    "Aplicar a alteração",
+    "Confirmar essa nova ordem do dia 2",
+    "Pode aplicar",
+    "Confirmo",
+    "Mostrar restaurantes perto",
+]
+
+
+def _assistente_que_diz(texto: str, intencao: str = "alteracao", sugestoes=None, consulta=None):
+    async def pedir(_configuracao, *, instrucoes, entrada):
+        return UsoDoAssistente(
+            modelo="modelo-de-teste",
+            saida=SaidaDoAssistente(
+                texto=texto,
+                intencao=intencao,
+                sugestoes=list(sugestoes or []),
+                consulta=consulta or ConsultaGeografica(),
+            ),
+            texto_enviado=1,
+            texto_reusado=0,
+            texto_resposta=1,
+        )
+
+    return pedir
+
+
+def _interpretador(operacao, **parametros):
+    chamadas = []
+
+    async def interpretar(_configuracao, *, instrucoes, entrada):
+        chamadas.append(1)
+        return UsoDaAlteracao(
+            modelo="modelo-de-teste",
+            saida=SaidaDeAlteracao(
+                texto="Interpretado.",
+                operacao=operacao,
+                parametros=ParametrosDeAlteracao(**parametros),
+            ),
+            texto_enviado=1,
+            texto_reusado=0,
+            texto_resposta=1,
+        )
+
+    return interpretar, chamadas
+
+
+def test_turno_com_confirmacao_tem_fala_fixa_sem_pergunta_e_chips_filtrados(monkeypatch):
+    memoria = _Memoria()
+    _conversa_pronta(memoria, 1)
+    _ligar(monkeypatch, memoria, _contexto_com_proposta())
+    interpretar, _chamadas = _interpretador(
+        "adicionar_parada",
+        numero_do_dia=2,
+        nome_da_parada="Passeio de barco",
+        cidade="Salvador",
+        pais="Brasil",
+        hora_de_inicio=time(14, 0),
+        hora_de_fim=time(16, 0),
+    )
+    pedir = _assistente_que_diz(
+        "Deseja confirmar essa alteração para registrarmos no roteiro? Tem certeza?",
+        sugestoes=_CHIPS_DE_CONFIRMACAO,
+    )
+
+    resultado = _falar(
+        AssistenteServico(_fabrica(memoria), _configuracao(), solicitar=pedir, solicitar_alteracao=interpretar),
+        "Inclua um passeio de barco no dia 2, das 14:00 às 16:00.",
+    )
+
+    texto = resultado.mensagem_do_assistente.texto_da_mensagem
+    assert texto == "Preparei esta alteração para o seu roteiro. Nada foi aplicado ainda."
+    for proibido in ("confirm", "certeza", "Deseja", "proposta", "Confirme"):
+        assert proibido.casefold() not in texto.casefold()
+    assert resultado.sugestoes == ["Ver o dia 2", "Mostrar restaurantes perto"]
+    plano = resultado.plano
+    assert plano.pode_executar is True and plano.id_da_confirmacao is not None
+    assert plano.pergunta_de_confirmacao == "Tem certeza de que deseja aplicar essas mudanças ao seu roteiro?"
+    assert plano.expira_em is not None
+    assert plano.resumo == "Incluir Passeio de barco no dia 2, das 14:00 às 16:00."
+
+
+def test_chips_de_confirmacao_sao_filtrados_em_turno_de_pergunta(monkeypatch):
+    memoria = _Memoria()
+    _conversa_pronta(memoria, 1)
+    _ligar(monkeypatch, memoria)
+    pedir = _assistente_que_diz("Visite o centro.", intencao="pergunta", sugestoes=_CHIPS_DE_CONFIRMACAO)
+
+    resultado = _falar(AssistenteServico(_fabrica(memoria), _configuracao(), solicitar=pedir), "O que ver?")
+
+    assert resultado.sugestoes == ["Ver o dia 2", "Mostrar restaurantes perto"]
+
+
+def test_recusa_nao_fala_em_proposta_nem_oferece_confirmar(monkeypatch):
+    memoria = _Memoria()
+    _conversa_pronta(memoria, 1)
+    contexto = _contexto_do_dia_1(
+        ("Mosteiro dos Jerónimos", 1, time(10, 0), time(11, 30)),
+        ("Praça do Comércio", 2, time(14, 0), time(15, 0)),
+    )
+    _ligar(monkeypatch, memoria, contexto)
+    interpretar, _chamadas = _interpretador("reorganizar_sequencia", numero_do_dia=1, nova_ordem=[2, 1])
+    pedir = _assistente_que_diz(
+        "A mudança é apenas proposta e ainda não foi gravada. Quer confirmar?",
+        sugestoes=["Confirmar essa nova ordem do dia 2", "Informar novos horários"],
+    )
+
+    resultado = _falar(
+        AssistenteServico(_fabrica(memoria), _configuracao(), solicitar=pedir, solicitar_alteracao=interpretar),
+        "Inverta a ordem do dia 1: Praça do Comércio primeiro e depois Mosteiro dos Jerónimos.",
+    )
+
+    texto = resultado.mensagem_do_assistente.texto_da_mensagem
+    assert "proposta" not in texto.casefold() and "confirm" not in texto.casefold()
+    assert "Nenhuma alteração foi executada" in texto
+    assert resultado.sugestoes == ["Informar novos horários"]
+    assert resultado.plano.pode_executar is False and resultado.plano.id_da_confirmacao is None
+
+
+def test_sim_sem_alteracao_pendente_diz_que_nao_ha_o_que_confirmar(monkeypatch):
+    memoria = _Memoria()
+    _conversa_pronta(memoria, 1)
+    _ligar(monkeypatch, memoria, _contexto_com_proposta())
+    interpretar, leituras = _interpretador("remover_atividade", numero_do_dia=1, nome_da_parada="Mercado")
+    pedir = _assistente_que_diz("Posso confirmar para você?", sugestoes=_CHIPS_DE_CONFIRMACAO)
+
+    resultado = _falar(
+        AssistenteServico(_fabrica(memoria), _configuracao(), solicitar=pedir, solicitar_alteracao=interpretar),
+        "sim",
+    )
+
+    assert leituras == []
+    assert resultado.mensagem_do_assistente.texto_da_mensagem == (
+        "Não há nenhuma alteração aguardando confirmação. Nenhuma alteração foi executada."
+    )
+    assert resultado.sugestoes == []
+    assert resultado.plano.id_da_confirmacao is None and resultado.plano.pode_executar is False
+
+
+def test_sim_com_alteracao_pendente_orienta_o_botao_sem_novo_cartao_nem_execucao(monkeypatch):
+    from app.esquemas.alteracao import PlanoDeAlteracao
+    from app.servicos.execucao_de_alteracao import ExecucaoDeAlteracao
+
+    memoria = _Memoria()
+    _conversa_pronta(memoria, 1)
+    contexto = _contexto_com_proposta()
+    _ligar(monkeypatch, memoria, contexto)
+    _proibir_roteiro(monkeypatch)
+    interpretar, leituras = _interpretador("remover_atividade", numero_do_dia=1, nome_da_parada="Mercado")
+    pendente = PlanoDeAlteracao(
+        classificacao="alteracao", situacao="validada", exige_confirmacao=True, pode_executar=True,
+        id_da_confirmacao=uuid.uuid4(), resumo="Retirar Mercado do dia 1.",
+    )
+
+    async def listar(_self, _usuario, _viagem):
+        return [pendente]
+
+    monkeypatch.setattr(ExecucaoDeAlteracao, "listar_pendentes", listar)
+    pedir = _assistente_que_diz("Confirmo para você.", sugestoes=["Confirmar a mudança proposta"])
+
+    for frase in ("sim", "Confirmo", "pode aplicar"):
+        resultado = _falar(
+            AssistenteServico(_fabrica(memoria), _configuracao(), solicitar=pedir, solicitar_alteracao=interpretar),
+            frase,
+        )
+
+        assert resultado.mensagem_do_assistente.texto_da_mensagem == (
+            "Para aplicar, use o botão Confirmar alterações no cartão. Para desistir, use Cancelar."
+        )
+        assert resultado.sugestoes == []
+        assert resultado.plano.id_da_confirmacao is None and resultado.plano.pode_executar is False
+    assert leituras == []
+    assert len(contexto.proposta.dias[0].paradas) == 2
+
+
+def test_horario_final_do_pedido_chega_ao_cartao(monkeypatch):
+    memoria = _Memoria()
+    _conversa_pronta(memoria, 1)
+    contexto = _contexto_do_dia_1(
+        ("Mosteiro dos Jerónimos", 1, time(10, 0), time(11, 30)),
+        ("Praça do Comércio", 2, time(8, 0), time(9, 0)),
+    )
+    _ligar(monkeypatch, memoria, contexto)
+    interpretar, _c = _interpretador(
+        "alterar_horarios",
+        numero_do_dia=1,
+        nome_da_parada="Praça do Comércio",
+        hora_de_inicio=time(14, 30),
+        hora_de_fim=time(14, 30),  # o que o interpretador devolveu e foi gravado antes
+    )
+    pedir = _assistente_que_diz("Posso propor 14:30 às 15:30.")
+
+    resultado = _falar(
+        AssistenteServico(_fabrica(memoria), _configuracao(), solicitar=pedir, solicitar_alteracao=interpretar),
+        "Mude o horário da Praça do Comércio para 14:30 às 15:30.",
+    )
+
+    operacao = resultado.plano.operacoes[0]
+    assert (operacao.hora_de_inicio, operacao.hora_de_fim) == (time(14, 30), time(15, 30))
+    assert "14:30–15:30" in resultado.plano.resumo
+
+
+def test_instrucoes_proibem_pedir_confirmacao_em_texto():
+    assert "a confirmação é um botão da interface" in INSTRUCOES_DO_ASSISTENTE
+    assert "a confirmação é um botão da interface" in INSTRUCOES_DE_ALTERACAO
+    assert "hora_de_inicio X e hora_de_fim Y" in INSTRUCOES_DE_ALTERACAO
+
+
+# ---- ajustes pós-revisão: chips, avisos, rota, fala e alvo -------------------
+
+from app.ia.assistente import _pede_confirmacao  # noqa: E402
+
+
+@pytest.mark.parametrize(
+    "chip",
+    [
+        "Confirmar horário de funcionamento do museu",
+        "O que se pode fazer à noite em Lisboa?",
+        "Confirmar reserva",
+        "Aplicar filtro de acessibilidade",
+        "Confirmar abertura do museu",
+        "Ver o dia 2",
+        "Mostrar restaurantes perto",
+    ],
+)
+def test_chips_legitimos_nao_sao_filtrados(chip):
+    assert _pede_confirmacao(chip) is False
+
+
+@pytest.mark.parametrize(
+    "chip",
+    [
+        "Confirmar a mudança proposta",
+        "Confirmar essa nova ordem do dia 2",
+        "Confirmar o novo horário",
+        "Confirmar as alterações",
+        "Confirmar",
+        "Sim, confirmar",
+        "Confirmo",
+        "Tem certeza?",
+        "Pode aplicar",
+        "Posso aplicar essa mudança?",
+        "Aplicar a alteração",
+    ],
+)
+def test_chips_de_confirmar_ou_aplicar_alteracao_sao_filtrados(chip):
+    assert _pede_confirmacao(chip) is True
+
+
+def test_avisos_tecnicos_do_modelo_nao_chegam_ao_turno_de_alteracao_nem_citam_o_backend(monkeypatch):
+    memoria = _Memoria()
+    _conversa_pronta(memoria, 1)
+    _ligar(monkeypatch, memoria, _contexto_com_proposta())
+    interpretar, _c = _interpretador(
+        "remover_atividade", numero_do_dia=1, nome_da_parada="Mercado"
+    )
+
+    async def pedir(_configuracao, *, instrucoes, entrada):
+        return UsoDoAssistente(
+            modelo="modelo-de-teste",
+            saida=SaidaDoAssistente(
+                texto="x",
+                intencao="alteracao",
+                avisos=[
+                    "Não há confirmação de gravação; a alteração permanece apenas como proposta.",
+                    "A alteração permanece apenas como proposta até a validação do backend.",
+                ],
+            ),
+            texto_enviado=1,
+            texto_reusado=0,
+            texto_resposta=1,
+        )
+
+    resultado = _falar(
+        AssistenteServico(_fabrica(memoria), _configuracao(), solicitar=pedir, solicitar_alteracao=interpretar),
+        "Remova o Mercado do dia 1.",
+    )
+
+    assert resultado.avisos == []
+    assert "backend" not in str(resultado.model_dump()).casefold()
+
+
+def test_aviso_com_backend_sai_tambem_fora_de_alteracao(monkeypatch):
+    memoria = _Memoria()
+    _conversa_pronta(memoria, 1)
+    _ligar(monkeypatch, memoria)
+
+    async def pedir(_configuracao, *, instrucoes, entrada):
+        return UsoDoAssistente(
+            modelo="modelo-de-teste",
+            saida=SaidaDoAssistente(
+                texto="Visite o centro.", intencao="pergunta",
+                avisos=["Depende da validação do backend.", "Confirme o horário no local."],
+            ),
+            texto_enviado=1, texto_reusado=0, texto_resposta=1,
+        )
+
+    resultado = _falar(AssistenteServico(_fabrica(memoria), _configuracao(), solicitar=pedir), "O que ver?")
+
+    assert resultado.avisos == ["Confirme o horário no local."]
+
+
+def test_fala_persistida_com_confirmacao_e_so_a_frase_fixa(monkeypatch):
+    memoria = _Memoria()
+    _conversa_pronta(memoria, 1)
+    _ligar(monkeypatch, memoria, _contexto_com_proposta())
+    interpretar, _c = _interpretador("remover_atividade", numero_do_dia=1, nome_da_parada="Mercado")
+
+    resultado = _falar(
+        AssistenteServico(
+            _fabrica(memoria), _configuracao(),
+            solicitar=_assistente_que_diz("Vou retirar."), solicitar_alteracao=interpretar,
+        ),
+        "Remova o Mercado do dia 1.",
+    )
+
+    assert resultado.mensagem_do_assistente.texto_da_mensagem == TEXTO_DE_ALTERACAO_PREPARADA
+    assert memoria.mensagens[-1].texto_da_mensagem == TEXTO_DE_ALTERACAO_PREPARADA
+    assert resultado.plano.resumo.startswith("Retirar Mercado")  # o resumo vai no cartão
+
+
+@pytest.mark.parametrize(
+    ("pedido", "avisa"),
+    [
+        ("Reordene o dia 1: Mosteiro primeiro e depois a Torre.", False),
+        ("Inverta a ordem do dia 1.", False),
+        ("Inverta a ordem do dia 1 e otimize a rota.", True),
+        ("Inverta a ordem do dia 1 para reduzir o deslocamento.", True),
+        ("Inverta a ordem e sugira o melhor caminho.", True),
+    ],
+)
+def test_aviso_de_rota_so_aparece_quando_a_pessoa_pediu_rota(monkeypatch, pedido, avisa):
+    memoria = _Memoria()
+    _conversa_pronta(memoria, 1)
+    contexto = _contexto_do_dia_1(("Torre de Belém", 1, None, None), ("Mosteiro dos Jerónimos", 2, None, None))
+    _ligar(monkeypatch, memoria, contexto)
+    interpretar, _c = _interpretador("reorganizar_sequencia", numero_do_dia=1, nova_ordem=[2, 1])
+    # O modelo pediu a consulta de rota mesmo sem a pessoa pedir.
+    pedir = _assistente_que_diz(
+        "x", consulta=ConsultaGeografica(operacao="propor_ordem", numero_do_dia=1, transporte="caminhada")
+    )
+
+    async def consultar(*_args, **_kwargs):
+        raise AssertionError("não consulta rota junto de uma alteração")
+
+    resultado = _falar(
+        AssistenteServico(
+            _fabrica(memoria), _configuracao(), solicitar=pedir, solicitar_alteracao=interpretar, consultar=consultar
+        ),
+        pedido,
+    )
+
+    texto = resultado.mensagem_do_assistente.texto_da_mensagem
+    assert (AVISO_DE_ROTA_NAO_CALCULADA in resultado.avisos) is avisa
+    assert AVISO_DE_ROTA_NAO_CALCULADA not in texto
+    assert resultado.plano.operacoes[0].tipo == "reorganizar_sequencia"
+
+
+def test_recusa_remove_chips_que_repetem_a_operacao_recusada(monkeypatch):
+    memoria = _Memoria()
+    _conversa_pronta(memoria, 1)
+    contexto = _contexto_do_dia_1(
+        ("Mosteiro dos Jerónimos", 1, time(10, 0), time(11, 30)),
+        ("Praça do Comércio", 2, time(14, 0), time(15, 0)),
+    )
+    _ligar(monkeypatch, memoria, contexto)
+    interpretar, _c = _interpretador("reorganizar_sequencia", numero_do_dia=1, nova_ordem=[2, 1])
+    pedir = _assistente_que_diz(
+        "x",
+        sugestoes=[
+            "Reordenar o dia 1 com a Praça antes do Mosteiro",
+            "Inverter a ordem do dia 1",
+            "Informar novos horários",
+            "Ver restaurantes perto",
+        ],
+    )
+
+    resultado = _falar(
+        AssistenteServico(_fabrica(memoria), _configuracao(), solicitar=pedir, solicitar_alteracao=interpretar),
+        "Inverta a ordem do dia 1: Praça do Comércio primeiro e depois Mosteiro dos Jerónimos.",
+    )
+
+    assert resultado.plano.codigo == "horarios_conflitam_com_a_ordem"
+    assert resultado.sugestoes == ["Informar novos horários", "Ver restaurantes perto"]
+
+
+def test_chips_da_mesma_operacao_do_cartao_saem_e_os_outros_ficam(monkeypatch):
+    memoria = _Memoria()
+    _conversa_pronta(memoria, 1)
+    contexto = _contexto_do_dia_1(("Torre de Belém", 1, None, None), ("Mosteiro dos Jerónimos", 2, None, None))
+    _ligar(monkeypatch, memoria, contexto)
+    interpretar, _c = _interpretador("reorganizar_sequencia", numero_do_dia=1, nova_ordem=[2, 1])
+
+    resultado = _falar(
+        AssistenteServico(
+            _fabrica(memoria), _configuracao(),
+            solicitar=_assistente_que_diz("x", sugestoes=["Reordenar o dia 2", "Ver restaurantes perto"]),
+            solicitar_alteracao=interpretar,
+        ),
+        "Inverta a ordem do dia 1.",
+    )
+
+    assert resultado.plano.pode_executar is True
+    assert resultado.sugestoes == ["Ver restaurantes perto"]
+
+
+def test_mude_o_horario_do_elevador_de_16_para_15_vira_cartao_mesmo_com_lacuna_do_modelo(monkeypatch):
+    memoria = _Memoria()
+    _conversa_pronta(memoria, 1)
+    contexto = _contexto_do_dia_1(
+        ("Castelo de São Jorge", 1, time(10, 0), time(12, 0)),
+        ("Elevador de Santa Justa", 2, time(16, 0), time(17, 0)),
+    )
+    _ligar(monkeypatch, memoria, contexto)
+
+    async def interpretar(_configuracao, *, instrucoes, entrada):
+        return UsoDaAlteracao(
+            modelo="modelo-de-teste",
+            saida=SaidaDeAlteracao(
+                texto="Falta o dia.",
+                operacao="alterar_horarios",
+                parametros=ParametrosDeAlteracao(),
+                informacoes_ausentes=["numero_do_dia", "nome_da_parada"],
+            ),
+            texto_enviado=1, texto_reusado=0, texto_resposta=1,
+        )
+
+    resultado = _falar(
+        AssistenteServico(
+            _fabrica(memoria), _configuracao(),
+            solicitar=_assistente_que_diz("Qual dia?"), solicitar_alteracao=interpretar,
+        ),
+        "Mude o horário do Elevador de Santa Justa de 16:00 para 15:00.",
+    )
+
+    operacao = resultado.plano.operacoes[0]
+    assert resultado.plano.pode_executar is True
+    assert (operacao.nome_da_parada, operacao.hora_de_inicio, operacao.hora_de_fim) == (
+        "Elevador de Santa Justa", time(15, 0), time(16, 0),
+    )
+    assert "Falta informação" not in resultado.mensagem_do_assistente.texto_da_mensagem
+
+
+# ---- última rodada: chips por palavra, fala exata, lacunas ------------------
+
+
+def test_chips_por_palavra_inteira_e_mudar_de_dia_e_transferir():
+    from app.ia.assistente import _operacao_do_chip
+
+    assert _operacao_do_chip("Alternativas de restaurante perto") is None
+    assert _operacao_do_chip("Mudar de dia a Praça do Comércio") == "transferir_entre_dias"
+    assert _operacao_do_chip("Mudar a Praça para o dia 2") == "transferir_entre_dias"
+    assert _operacao_do_chip("Mudar o horário da Praça") == "alterar_horarios"
+    assert _operacao_do_chip("Altere o horário do Mosteiro") == "alterar_horarios"
+    assert _operacao_do_chip("Reordenar o dia 1") == "reorganizar_sequencia"
+    assert _operacao_do_chip("Incluir um museu") == "adicionar_parada"
+    assert _operacao_do_chip("Ajuda para escolher") is None
+
+
+def test_recusa_de_horario_remove_so_chips_de_horario(monkeypatch):
+    memoria = _Memoria()
+    _conversa_pronta(memoria, 1)
+    contexto = _contexto_do_dia_1(
+        ("Mosteiro dos Jerónimos", 1, time(10, 0), time(11, 30)),
+        ("Praça do Comércio", 2, time(14, 0), time(15, 0)),
+    )
+    _ligar(monkeypatch, memoria, contexto)
+    interpretar, _c = _interpretador(
+        "alterar_horarios", numero_do_dia=1, nome_da_parada="Praça do Comércio",
+        hora_de_inicio=time(14, 30), hora_de_fim=time(14, 30),
+    )
+    pedir = _assistente_que_diz(
+        "x",
+        sugestoes=[
+            "Mudar o horário da Praça do Comércio",
+            "Altere o horário do Mosteiro",
+            "Alternativas de restaurante perto",
+            "Mudar de dia a Praça do Comércio",
+        ],
+    )
+
+    resultado = _falar(
+        AssistenteServico(_fabrica(memoria), _configuracao(), solicitar=pedir, solicitar_alteracao=interpretar),
+        "Pode mudar a Praça do Comércio para as 14:30?",
+    )
+
+    assert resultado.plano.codigo == "horario_invalido"
+    assert resultado.sugestoes == ["Alternativas de restaurante perto", "Mudar de dia a Praça do Comércio"]
+
+
+def test_notas_tecnicas_do_modelo_nao_aparecem_no_cartao(monkeypatch):
+    memoria = _Memoria()
+    _conversa_pronta(memoria, 1)
+    _ligar(monkeypatch, memoria, _contexto_com_proposta())
+
+    async def interpretar(_configuracao, *, instrucoes, entrada):
+        return UsoDaAlteracao(
+            modelo="modelo-de-teste",
+            saida=SaidaDeAlteracao(
+                texto="o valor enviado ao parâmetro precisa ser validado pelo backend",
+                operacao="remover_atividade",
+                parametros=ParametrosDeAlteracao(numero_do_dia=1, nome_da_parada="Mercado"),
+                avisos=["Os horários no candidato foram mantidos conforme o contexto de origem."],
+            ),
+            texto_enviado=1, texto_reusado=0, texto_resposta=1,
+        )
+
+    resultado = _falar(
+        AssistenteServico(
+            _fabrica(memoria), _configuracao(),
+            solicitar=_assistente_que_diz("x"), solicitar_alteracao=interpretar,
+        ),
+        "Remova o Mercado do dia 1.",
+    )
+
+    plano = resultado.plano
+    assert plano.pode_executar is True
+    assert plano.avisos == []
+    assert plano.operacoes[0].justificativa == ""
+    assert "backend" not in str(plano.model_dump()).casefold()
+
+
+def test_com_cartao_a_fala_e_sempre_a_frase_fixa_em_qualquer_caminho(monkeypatch):
+    memoria = _Memoria()
+    _conversa_pronta(memoria, 1)
+    _ligar(monkeypatch, memoria, _contexto_com_proposta())
+    consultas = []
+
+    async def consultar(_configuracao, _contexto, consulta):
+        consultas.append(consulta.operacao)
+        return ResultadoDaConsulta("Para preparar essa alteração com segurança, preciso localizar a parada.", True)
+
+    interpretar, _c = _interpretador("remover_atividade", numero_do_dia=1, nome_da_parada="Mercado")
+    pedir = _assistente_que_diz(
+        "Para preparar essa alteração com segurança, preciso localizar a parada exata.",
+        consulta=ConsultaGeografica(operacao="pesquisar_lugares", texto="mercado"),
+    )
+
+    resultado = _falar(
+        AssistenteServico(
+            _fabrica(memoria), _configuracao(), solicitar=pedir, solicitar_alteracao=interpretar, consultar=consultar
+        ),
+        "Remova o Mercado do dia 1.",
+    )
+
+    assert resultado.plano.pode_executar is True
+    assert resultado.mensagem_do_assistente.texto_da_mensagem == TEXTO_DE_ALTERACAO_PREPARADA
+    assert consultas == []
+
+
+def test_invariante_da_fala_mesmo_se_o_caminho_do_texto_divergir(monkeypatch):
+    # Força o caminho em que o texto seria montado como recusa, mas o plano grava o cartão.
+    memoria = _Memoria()
+    _conversa_pronta(memoria, 1)
+    _ligar(monkeypatch, memoria, _contexto_com_proposta())
+    monkeypatch.setattr("app.ia.assistente.operacao_executavel", lambda _plano: None)
+    interpretar, _c = _interpretador("remover_atividade", numero_do_dia=1, nome_da_parada="Mercado")
+
+    resultado = _falar(
+        AssistenteServico(
+            _fabrica(memoria), _configuracao(),
+            solicitar=_assistente_que_diz("Preciso localizar a parada exata."), solicitar_alteracao=interpretar,
+        ),
+        "Remova o Mercado do dia 1.",
+    )
+
+    assert resultado.plano.pode_executar is True
+    assert resultado.mensagem_do_assistente.texto_da_mensagem == TEXTO_DE_ALTERACAO_PREPARADA
+    assert memoria.mensagens[-1].texto_da_mensagem == TEXTO_DE_ALTERACAO_PREPARADA
+
+
+def test_com_cartao_nao_ha_chips_de_lacuna_nem_informacoes_ausentes(monkeypatch):
+    memoria = _Memoria()
+    _conversa_pronta(memoria, 1)
+    _ligar(monkeypatch, memoria, _contexto_com_proposta())
+    interpretar, _c = _interpretador("remover_atividade", numero_do_dia=1, nome_da_parada="Mercado")
+
+    async def pedir(_configuracao, *, instrucoes, entrada):
+        return UsoDoAssistente(
+            modelo="modelo-de-teste",
+            saida=SaidaDoAssistente(
+                texto="x",
+                intencao="alteracao",
+                sugestoes=[
+                    "Indicar o dia da Praça do Comércio, se houver mais de um dia",
+                    "dia da Praça do Comércio no roteiro atual",
+                    "Informar o horário",
+                    "Ver o dia 2",
+                ],
+                informacoes_ausentes=["dia da Praça do Comércio no roteiro atual"],
+            ),
+            texto_enviado=1, texto_reusado=0, texto_resposta=1,
+        )
+
+    resultado = _falar(
+        AssistenteServico(_fabrica(memoria), _configuracao(), solicitar=pedir, solicitar_alteracao=interpretar),
+        "Remova o Mercado do dia 1.",
+    )
+
+    assert resultado.plano.pode_executar is True
+    assert resultado.sugestoes == ["Ver o dia 2"]
+    assert resultado.informacoes_ausentes == []
+
+
+def test_praca_unica_com_lacuna_do_modelo_vira_cartao_em_hora_cheia(monkeypatch):
+    # 'Mude o horário da Praça do Comércio das 14 às 15.' virava esclarecimento (dia/atividade).
+    memoria = _Memoria()
+    _conversa_pronta(memoria, 1)
+    contexto = _contexto_do_dia_1(
+        ("Mosteiro dos Jerónimos", 1, time(10, 0), time(11, 30)),
+        ("Praça do Comércio", 2, time(8, 0), time(9, 0)),
+    )
+    _ligar(monkeypatch, memoria, contexto)
+
+    async def interpretar(_configuracao, *, instrucoes, entrada):
+        return UsoDaAlteracao(
+            modelo="modelo-de-teste",
+            saida=SaidaDeAlteracao(
+                texto="Preciso localizar a Praça do Comércio.",
+                operacao="alterar_horarios",
+                parametros=ParametrosDeAlteracao(),
+                informacoes_ausentes=["dia"],
+            ),
+            texto_enviado=1, texto_reusado=0, texto_resposta=1,
+        )
+
+    resultado = _falar(
+        AssistenteServico(
+            _fabrica(memoria), _configuracao(),
+            solicitar=_assistente_que_diz("Qual dia?"), solicitar_alteracao=interpretar,
+        ),
+        "Mude o horário da Praça do Comércio das 14 às 15.",
+    )
+
+    operacao = resultado.plano.operacoes[0]
+    assert resultado.plano.pode_executar is True
+    assert (operacao.nome_da_parada, operacao.hora_de_inicio, operacao.hora_de_fim) == (
+        "Praça do Comércio", time(14, 0), time(15, 0),
+    )
+    assert resultado.mensagem_do_assistente.texto_da_mensagem == TEXTO_DE_ALTERACAO_PREPARADA
+
+
+def test_atividade_repetida_continua_esclarecimento_mesmo_com_horario_inequivoco(monkeypatch):
+    memoria = _Memoria()
+    _conversa_pronta(memoria, 1)
+    contexto = _contexto_do_dia_1(
+        ("Praça do Comércio", 1, time(8, 0), time(9, 0)),
+        ("Praça do Comércio", 2, time(10, 0), time(11, 0)),
+    )
+    _ligar(monkeypatch, memoria, contexto)
+
+    async def interpretar(_configuracao, *, instrucoes, entrada):
+        return UsoDaAlteracao(
+            modelo="modelo-de-teste",
+            saida=SaidaDeAlteracao(
+                texto="x", operacao="alterar_horarios", parametros=ParametrosDeAlteracao(),
+                informacoes_ausentes=["dia"],
+            ),
+            texto_enviado=1, texto_reusado=0, texto_resposta=1,
+        )
+
+    resultado = _falar(
+        AssistenteServico(
+            _fabrica(memoria), _configuracao(),
+            solicitar=_assistente_que_diz("x"), solicitar_alteracao=interpretar,
+        ),
+        "Mude o horário da Praça do Comércio das 14 às 15.",
+    )
+
+    assert resultado.plano.classificacao == "esclarecimento" and resultado.plano.pode_executar is False
+
+
+# ---- reteste real: pedido inequívoco, nomes internos, pendentes e chips -------
+
+
+def _servico_com(memoria, pedir, interpretar=None):
+    return AssistenteServico(_fabrica(memoria), _configuracao(), solicitar=pedir, solicitar_alteracao=interpretar)
+
+
+@pytest.mark.parametrize(
+    ("pedido", "nome", "janela"),
+    [
+        ("Mude o horário do Cristo Redentor das 14:30 às 15:30.", "Cristo Redentor", (time(14, 30), time(15, 30))),
+        ("Mude o horário da Praça do Comércio das 14 às 15.", "Praça do Comércio", (time(14, 0), time(15, 0))),
+    ],
+)
+def test_pedido_de_horario_com_atividade_unica_gera_cartao_mesmo_se_o_modelo_classificar_como_pergunta(
+    monkeypatch, pedido, nome, janela
+):
+    # No reteste real a 1ª chamada devolveu esclarecimento e o interpretador nem rodou (1 chamada só).
+    memoria = _Memoria()
+    _conversa_pronta(memoria, 6)
+    contexto = _contexto_do_dia_1(
+        ("Cristo Redentor", 1, time(9, 0), time(10, 0)),
+        ("Praça do Comércio", 2, time(11, 0), time(12, 0)),
+    )
+    _ligar(monkeypatch, memoria, contexto)
+    interpretar, chamadas = _interpretador("remover_atividade", numero_do_dia=1, nome_da_parada="Cristo Redentor")
+    pedir = _assistente_que_diz(
+        "Preciso do dia da viagem para alterar com segurança.",
+        intencao="esclarecimento",
+        sugestoes=["Informar o dia da viagem", "Ver o dia 2"],
+    )
+
+    resultado = _falar(_servico_com(memoria, pedir, interpretar), pedido)
+
+    operacao = resultado.plano.operacoes[0]
+    assert chamadas == []  # o interpretador nem precisou
+    assert resultado.plano.pode_executar is True
+    assert operacao.tipo == "alterar_horarios" and operacao.nome_da_parada == nome
+    assert (operacao.hora_de_inicio, operacao.hora_de_fim) == janela
+    assert resultado.mensagem_do_assistente.texto_da_mensagem == TEXTO_DE_ALTERACAO_PREPARADA
+    assert resultado.sugestoes == ["Ver o dia 2"]
+    assert resultado.informacoes_ausentes == []
+    assert len(memoria.chamadas) == 1
+
+
+def test_nome_repetido_nao_dispensa_o_modelo_e_segue_a_conversa(monkeypatch):
+    memoria = _Memoria()
+    _conversa_pronta(memoria, 1)
+    contexto = _contexto_do_dia_1(
+        ("Praça do Comércio", 1, time(8, 0), time(9, 0)),
+        ("Praça do Comércio", 2, time(10, 0), time(11, 0)),
+    )
+    _ligar(monkeypatch, memoria, contexto)
+    interpretar, chamadas = _interpretador("remover_atividade", numero_do_dia=1, nome_da_parada="Praça do Comércio")
+
+    resultado = _falar(
+        _servico_com(memoria, _assistente_que_diz("Qual delas?", intencao="esclarecimento"), interpretar),
+        "Mude o horário da Praça do Comércio das 14 às 15.",
+    )
+
+    assert resultado.plano.pode_executar is False
+    assert chamadas == []
+
+
+def test_nomes_internos_de_campo_nao_aparecem_em_fala_avisos_lacunas_nem_chips(monkeypatch):
+    memoria = _Memoria()
+    _conversa_pronta(memoria, 1)
+    _ligar(monkeypatch, memoria)
+
+    async def pedir(_configuracao, *, instrucoes, entrada):
+        return UsoDoAssistente(
+            modelo="modelo-de-teste",
+            saida=SaidaDoAssistente(
+                texto="Preciso do numero_do_dia e do id_da_parada.",
+                intencao="esclarecimento",
+                sugestoes=["Informar numero_do_dia", "Informar o dia da viagem", "Enviar hora_de_inicio"],
+                informacoes_ausentes=["numero_do_dia", "id_da_parada", "dia da viagem"],
+                avisos=["O campo nome_da_parada está ausente", "Confirme o horário no local."],
+            ),
+            texto_enviado=1, texto_reusado=0, texto_resposta=1,
+        )
+
+    resultado = _falar(_servico_com(memoria, pedir), "Quero mudar algo.")
+
+    tudo = str(resultado.model_dump(mode="json"))
+    for interno in ("numero_do_dia", "id_da_parada", "hora_de_inicio", "nome_da_parada"):
+        assert interno not in tudo
+    assert resultado.sugestoes == ["Informar o dia da viagem"]
+    assert resultado.informacoes_ausentes == ["dia da viagem"]
+    assert resultado.avisos == ["Confirme o horário no local."]
+    assert resultado.mensagem_do_assistente.texto_da_mensagem.startswith("Não consegui montar uma resposta clara")
+
+
+def _gravar_cancelamentos(monkeypatch):
+    chamadas = []
+    original = ConfirmacaoRepository.cancelar_pendentes
+
+    async def gravar(self, id_da_viagem, id_do_usuario, agora):
+        chamadas.append((id_da_viagem, id_do_usuario))
+        return await original(self, id_da_viagem, id_do_usuario, agora)
+
+    monkeypatch.setattr(ConfirmacaoRepository, "cancelar_pendentes", gravar)
+    return chamadas
+
+
+def test_novo_pedido_de_alteracao_cancela_as_pendentes_mesmo_quando_recusado(monkeypatch):
+    memoria = _Memoria()
+    _conversa_pronta(memoria, 1)
+    contexto = _contexto_do_dia_1(
+        ("Mosteiro dos Jerónimos", 1, time(10, 0), time(11, 30)),
+        ("Praça do Comércio", 2, time(14, 0), time(15, 0)),
+    )
+    _ligar(monkeypatch, memoria, contexto)
+    cancelamentos = _gravar_cancelamentos(monkeypatch)
+    interpretar, _c = _interpretador("reorganizar_sequencia", numero_do_dia=1, nova_ordem=[2, 1])
+
+    resultado = _falar(
+        _servico_com(memoria, _assistente_que_diz("x"), interpretar),
+        "Inverta a ordem do dia 1: Praça do Comércio primeiro e depois Mosteiro dos Jerónimos.",
+    )
+
+    assert resultado.plano.pode_executar is False  # recusado
+    assert cancelamentos  # a pendente anterior não fica à mercê de um clique errado
+
+
+def test_pedido_inequivoco_de_horario_tambem_cancela_as_pendentes(monkeypatch):
+    memoria = _Memoria()
+    _conversa_pronta(memoria, 1)
+    _ligar(monkeypatch, memoria, _contexto_do_dia_1(("Museu", 1, time(16, 0), time(17, 30)), ("Café", 2, time(8, 0), time(9, 0))))
+    cancelamentos = _gravar_cancelamentos(monkeypatch)
+
+    _falar(_servico_com(memoria, _assistente_que_diz("x", intencao="pergunta")), "Mude o Museu para as 15h.")
+
+    assert cancelamentos
+
+
+@pytest.mark.parametrize("frase", ["sim", "pode aplicar", "O que ver no dia 2?"])
+def test_sim_e_perguntas_nao_cancelam_pendentes(monkeypatch, frase):
+    memoria = _Memoria()
+    _conversa_pronta(memoria, 1)
+    _ligar(monkeypatch, memoria, _contexto_com_proposta())
+    cancelamentos = _gravar_cancelamentos(monkeypatch)
+
+    _falar(_servico_com(memoria, _assistente_que_diz("x", intencao="pergunta")), frase)
+
+    assert cancelamentos == []
+
+
+def test_chips_de_propor_e_da_mesma_operacao_do_cartao_saem(monkeypatch):
+    memoria = _Memoria()
+    _conversa_pronta(memoria, 1)
+    _ligar(monkeypatch, memoria, _contexto_com_proposta())
+    interpretar, _c = _interpretador("remover_atividade", numero_do_dia=1, nome_da_parada="Mercado")
+    pedir = _assistente_que_diz(
+        "x",
+        sugestoes=[
+            "Se quiser, posso propor a alteração do horário",
+            "Remover essa parada do dia 1",
+            "Reordenar o dia 1 com a Praça",
+            "Ver a proposta de roteiro",
+            "Ver restaurantes perto",
+        ],
+    )
+
+    resultado = _falar(_servico_com(memoria, pedir, interpretar), "Remova o Mercado do dia 1.")
+
+    assert resultado.plano.pode_executar is True
+    assert resultado.sugestoes == ["Reordenar o dia 1 com a Praça", "Ver restaurantes perto"]
+
+
+def test_chips_de_propor_saem_tambem_da_recusa_mas_ficam_em_pergunta(monkeypatch):
+    memoria = _Memoria()
+    _conversa_pronta(memoria, 1)
+    _ligar(monkeypatch, memoria)
+    chips = ["Ver a proposta de roteiro", "Ver restaurantes perto"]
+
+    pergunta = _falar(_servico_com(memoria, _assistente_que_diz("x", intencao="pergunta", sugestoes=chips)), "O que ver?")
+
+    assert pergunta.sugestoes == chips
+
+
+@pytest.mark.parametrize(
+    ("frase", "cancela"),
+    [
+        ("Não mude o Almoço para as 14h.", False),  # negação: não é pedido
+        ("Mude o Museu para 2 horas de duração.", True),  # é pedido de alteração, mas o desvio não força
+        ("Mude o Passeio para as 14h do dia 3.", True),
+    ],
+)
+def test_frase_fora_do_desvio_nao_forca_cartao(monkeypatch, frase, cancela):
+    memoria = _Memoria()
+    _conversa_pronta(memoria, 1)
+    contexto = _contexto_do_dia_1(
+        ("Almoço", 1, time(12, 0), time(13, 0)),
+        ("Museu", 2, time(16, 0), time(17, 30)),
+        ("Passeio", 3, time(18, 0), time(19, 0)),
+    )
+    _ligar(monkeypatch, memoria, contexto)
+    cancelamentos = _gravar_cancelamentos(monkeypatch)
+    interpretar, chamadas = _interpretador("remover_atividade", numero_do_dia=1, nome_da_parada="Almoço")
+
+    resultado = _falar(
+        _servico_com(memoria, _assistente_que_diz("Entendi.", intencao="pergunta"), interpretar), frase
+    )
+
+    assert resultado.plano.pode_executar is False and resultado.plano.id_da_confirmacao is None
+    assert resultado.plano.operacoes == []
+    assert chamadas == []  # o modelo disse que não é alteração e o desvio não se aplicou
+    # Cancelar a pendente é decisão do detector de pedido de alteração, não do desvio.
+    assert bool(cancelamentos) is cancela
+
+
+@pytest.mark.parametrize(
+    ("frase", "cancela"),
+    [
+        ("Mude o horário da atividade para as 11h.", True),  # F5 do Tester: alvo ambíguo, modelo diz pergunta
+        ("Quero trocar o almoço por outro.", True),
+        ("O Museu abre às 9h?", False),
+        ("Não mude o almoço.", False),
+        ("sim", False),
+        ("O que ver à noite no dia 2.", False),
+    ],
+)
+def test_pendente_so_e_cancelada_por_novo_pedido_de_alteracao(monkeypatch, frase, cancela):
+    memoria = _Memoria()
+    _conversa_pronta(memoria, 1)
+    contexto = _contexto_do_dia_1(
+        ("Almoço", 1, time(12, 0), time(13, 0)),
+        ("Museu", 2, time(16, 0), time(17, 30)),
+    )
+    _ligar(monkeypatch, memoria, contexto)
+    cancelamentos = _gravar_cancelamentos(monkeypatch)
+
+    resultado = _falar(
+        _servico_com(memoria, _assistente_que_diz("Qual atividade?", intencao="esclarecimento")), frase
+    )
+
+    assert bool(cancelamentos) is cancela
+    assert resultado.plano.pode_executar is False  # sem cartão novo nestes casos
+
+
+def test_museu_do_amanha_vira_cartao_pelo_desvio(monkeypatch):
+    memoria = _Memoria()
+    _conversa_pronta(memoria, 1)
+    contexto = _contexto_do_dia_1(
+        ("Museu do Amanhã", 1, time(14, 0), time(15, 0)),
+        ("Café", 2, time(8, 0), time(9, 0)),
+    )
+    _ligar(monkeypatch, memoria, contexto)
+
+    resultado = _falar(
+        _servico_com(memoria, _assistente_que_diz("Qual?", intencao="pergunta")),
+        "Mude o museu do amanhã para as 16h.",
+    )
+
+    operacao = resultado.plano.operacoes[0]
+    assert resultado.plano.pode_executar is True
+    assert (operacao.nome_da_parada, operacao.hora_de_inicio, operacao.hora_de_fim) == (
+        "Museu do Amanhã", time(16, 0), time(17, 0),
+    )
+
+
+@pytest.mark.parametrize("frase", ["Passe pelo museu.", "Tire uma foto no mirante.", "Ajuste o texto."])
+def test_verbo_sem_alvo_do_roteiro_nao_cancela_pendente(monkeypatch, frase):
+    memoria = _Memoria()
+    _conversa_pronta(memoria, 1)
+    contexto = _contexto_do_dia_1(("Almoço", 1, time(12, 0), time(13, 0)), ("Hotel", 2, time(16, 0), time(17, 0)))
+    _ligar(monkeypatch, memoria, contexto)
+    cancelamentos = _gravar_cancelamentos(monkeypatch)
+
+    _falar(_servico_com(memoria, _assistente_que_diz("Ok.", intencao="pergunta")), frase)
+
+    assert cancelamentos == []

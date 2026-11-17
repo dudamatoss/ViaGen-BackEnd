@@ -5,7 +5,7 @@ não grava parada. `executada` só fica verdadeiro no endpoint de confirmação.
 """
 
 import uuid
-from datetime import time
+from datetime import datetime, time
 from typing import Literal
 
 from pydantic import Field
@@ -74,3 +74,11 @@ class PlanoDeAlteracao(EsquemaSaida):
     informacoes_ausentes: list[str] = Field(default_factory=list)
     avisos: list[str] = Field(default_factory=list)
     impactos: list[str] = Field(default_factory=list)
+    expira_em: datetime | None = Field(
+        default=None,
+        description="Instante em que a confirmação pendente deixa de valer. Só vem com `pode_executar`.",
+    )
+    pergunta_de_confirmacao: str | None = Field(
+        default=None,
+        description="Texto fixo do componente de confirmação. Só vem com `pode_executar`.",
+    )

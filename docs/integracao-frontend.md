@@ -563,3 +563,36 @@ Cada `POST /viagens/{id}/destinos` envia, além de `nome_destino`:
 A ordem dos destinos continua sendo a ordem dos `POST` bem-sucedidos. Um destino que falha não entra em `chavesDestinosSalvos` e é reenviado na tentativa seguinte. Destino já salvo não é reenviado. A viagem já criada também não é recriada: o meio gravado no primeiro `POST` permanece. O Place ID não vai em `id_lugar`. A seleção não chama `POST /lugares/selecao`.
 
 `GET /viagens/{id}/destinos` devolve os mesmos campos e `pontos`. Destino antigo volta com os campos novos nulos e `pontos` vazio. A página do roteiro continua mostrando o país ligado ao lugar interno, quando esse lugar existe.
+
+## 16. Confirmação única da alteração do assistente em 17 de novembro de 2026
+
+A confirmação é um componente só: o cartão do plano. O texto do assistente nunca pede confirmação.
+
+| Item | Contrato |
+| --- | --- |
+| Fala do turno com alteração preparada | Só a frase fixa "Preparei esta alteração para o seu roteiro. Nada foi aplicado ainda." (é o que fica no histórico). O `resumo` do plano descreve só a alteração (inclusões trazem o horário) e aparece no cartão. Sem pergunta, sem "confirme" |
+| Turno recusado ou pedindo esclarecimento | A fala é o `resumo` da recusa. Não fala em "proposta" nem oferece confirmar |
+| `sugestoes` | O backend remove, em todos os turnos, sugestão que peça ou ofereça confirmar/aplicar a alteração ("Confirmar a mudança", "Confirmar o novo horário", "Confirmo", "tem certeza", "pode/posso aplicar"). "Confirmar horário de funcionamento do museu" fica. Em turno de alteração saem também os chips com "propor/proposta" e os que recomeçam a mesma operação (a recusada ou a do cartão); nome interno de campo nunca vai em chip |
+| Pendentes | Todo novo pedido de alteração, inclusive o recusado ou que vira esclarecimento, cancela as pendentes anteriores da viagem. "sim" digitado e perguntas não cancelam |
+| `avisos` e `informacoes_ausentes` | Em turno de alteração o backend não repassa os avisos do modelo (o plano traz só os determinísticos). Com cartão (`pode_executar`), `informacoes_ausentes` vem vazio e sugestões que pedem informação ("Indicar o dia…") saem. Nos demais turnos, aviso que cita o backend é removido |
+| Aviso de rota não calculada | Só aparece quando a pessoa pediu rota, caminho, trajeto, deslocamento ou otimização junto da alteração. Com cartão ele vai em `avisos` (a fala fica exatamente a frase fixa); em turno recusado vai no fim da fala |
+| Plano com `pode_executar` | Traz, além dos campos anteriores, `pergunta_de_confirmacao` ("Tem certeza de que deseja aplicar essas mudanças ao seu roteiro?") e `expira_em` (ISO 8601). Os dois são aditivos e nulos nos demais planos |
+| Botões | Confirmar alterações: `POST /viagens/{id}/confirmacoes/{id}/execucao`. Cancelar: `POST .../cancelamento`. Os dois sem corpo |
+| Uma só pendente | Gravar uma alteração cancela, na mesma transação, as pendentes anteriores da conta nessa viagem. Nunca há dois cartões |
+| Validade | `VIAGEN_CONFIRMACAO_MINUTOS` (padrão 30), contada de `data_criacao`. A listagem `GET /viagens/{id}/confirmacoes` oculta as expiradas e as obsoletas |
+| "sim", "confirmo", "pode aplicar" digitados | Não executam e não criam cartão. Com pendente válida: "Para aplicar, use o botão Confirmar alterações no cartão. Para desistir, use Cancelar." (`plano.codigo` `confirmacao_pendente`). Sem pendente: "Não há nenhuma alteração aguardando confirmação." (`confirmacao_insuficiente`). Sem sugestões |
+
+O `409` mantém `codigo` `execucao_recusada` e a `mensagem`, e ganha `motivo` (aditivo):
+
+| `motivo` | Quando |
+| --- | --- |
+| `ja_executada` | A alteração já foi executada. Repetir o pedido não grava de novo |
+| `cancelada` | A alteração foi cancelada |
+| `expirada` | Passou a validade. Cancelar uma expirada continua permitido |
+| `roteiro_mudou` | O roteiro mudou depois do plano |
+| `proposta_trocada` | A proposta exibida não é mais a do plano |
+| `cronologia` | O resultado ficaria fora da ordem cronológica do dia |
+| `horario_invalido` | O horário final não é depois do inicial |
+| `horario`, `ordem`, `parada`, `dia`, `cidade`, `lugar`, `invalida` | Demais recusas da execução |
+
+Horário pedido: "das X às Y" vale como início X e fim Y mesmo se o modelo devolver outro fim. Fim igual ou anterior ao início vira esclarecimento (`plano.codigo` `horario_invalido`: "O horário final precisa ser depois do inicial.") e a execução recusa com o mesmo motivo.
