@@ -337,3 +337,72 @@ def test_confirma_o_rascunho_exibido_sem_marcar_vigente(monkeypatch):
     assert resultado.plano.executada is True
     assert mundo.commits == 1
     assert mundo.parada.hora_de_inicio == time(8, 0)
+
+
+def _segunda_pendente(mundo: _Mundo) -> Confirmacao:
+    outra = Confirmacao(
+        id=uuid.uuid4(),
+        id_do_usuario=_CONTA,
+        id_da_viagem=_VIAGEM,
+        id_proposta=_PROPOSTA,
+        situacao="pendente",
+        tipo="alterar_horarios",
+        entidade="parada",
+        referencia="alterar_horarios:1:2",
+        id_do_dia=_DIA,
+        id_da_parada=_PARADA,
+        numero_do_dia=1,
+        ordem_no_dia=1,
+        nome_da_parada="Pão de Açúcar",
+        hora_de_inicio=time(10, 0),
+        hora_de_fim=time(11, 0),
+        explicacao="Outro horário.",
+        justificativa="",
+        estado=mundo.linha.estado,
+    )
+    return outra
+
+
+def _listar_todas(monkeypatch, linhas):
+    async def pendentes(_self, *_args):
+        return [linha for linha in linhas if linha.situacao == "pendente"]
+
+    async def bloquear(_self, identificador):
+        return next((linha for linha in linhas if linha.id == identificador), None)
+
+    monkeypatch.setattr(ConfirmacaoRepository, "bloquear", bloquear)
+
+    monkeypatch.setattr(ConfirmacaoRepository, "listar_pendentes", pendentes)
+
+
+def test_apos_executar_uma_as_outras_pendentes_obsoletas_saem_da_lista(monkeypatch):
+    mundo = _Mundo()
+    _ligar(monkeypatch, mundo)
+    outra = _segunda_pendente(mundo)
+    _listar_todas(monkeypatch, [mundo.linha, outra])
+    servico = _servico(mundo, calcular=None)
+
+    antes = _rodar(servico.listar_pendentes(_CONTA, _VIAGEM))
+    assert {plano.id_da_confirmacao for plano in antes} == {_CONFIRMACAO, outra.id}
+
+    _rodar(servico.confirmar(_CONTA, _VIAGEM, _CONFIRMACAO))
+
+    assert _rodar(servico.listar_pendentes(_CONTA, _VIAGEM)) == []
+    with pytest.raises(ExecucaoRecusada) as erro:
+        _rodar(servico.confirmar(_CONTA, _VIAGEM, outra.id))
+    assert str(erro.value) == MENSAGEM_ROTEIRO_MUDOU
+
+
+def test_nova_proposta_exibida_tira_as_pendentes_da_proposta_anterior(monkeypatch):
+    mundo = _Mundo()
+    _ligar(monkeypatch, mundo)
+    servico = _servico(mundo, calcular=None)
+    assert len(_rodar(servico.listar_pendentes(_CONTA, _VIAGEM))) == 1
+
+    async def nova(_self, _id):
+        return type("Proposta", (), {"id": uuid.uuid4(), "atual": False})()
+
+    monkeypatch.setattr(PropostaRepository, "buscar_exibida", nova)
+
+    assert _rodar(servico.listar_pendentes(_CONTA, _VIAGEM)) == []
+    assert mundo.linha.situacao == "pendente"

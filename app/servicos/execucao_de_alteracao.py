@@ -77,7 +77,19 @@ class ExecucaoDeAlteracao:
                 id_da_viagem,
                 id_do_usuario,
             )
-            return [plano_da_linha(linha, executada=False) for linha in linhas]
+            if not linhas:
+                return []
+            # Só vale o que ainda pode ser executado: mesma proposta exibida e mesmo estado.
+            proposta = await PropostaRepository(sessao).buscar_exibida(id_da_viagem)
+            if proposta is None:
+                return []
+            _dias, _paradas, alvos = await _carregar_alvos(sessao, proposta.id)
+            estado = estado_do_roteiro(proposta.id, alvos)
+            return [
+                plano_da_linha(linha, executada=False)
+                for linha in linhas
+                if linha.id_proposta == proposta.id and linha.estado == estado
+            ]
 
     async def cancelar(
         self,
@@ -113,12 +125,7 @@ class ExecucaoDeAlteracao:
             proposta = await PropostaRepository(sessao).buscar_exibida(id_da_viagem)
             if proposta is None or proposta.id != linha.id_proposta:
                 raise ExecucaoRecusada(MENSAGEM_PROPOSTA)
-            dias_orm = await _paginar(
-                DiaRoteiroRepository(sessao).listar,
-                linha.id_proposta,
-            )
-            paradas_orm = await ParadaRepository(sessao).listar_dos_dias([dia.id for dia in dias_orm])
-            alvos = _alvos(dias_orm, paradas_orm)
+            _dias_orm, paradas_orm, alvos = await _carregar_alvos(sessao, linha.id_proposta)
             if estado_do_roteiro(proposta.id, alvos) != linha.estado:
                 raise ExecucaoRecusada(MENSAGEM_ROTEIRO_MUDOU)
             operacao = operacao_da_linha(linha)
@@ -338,6 +345,12 @@ def _cidade_permitida(cidade: str, viagem, destinos) -> bool:
     nomes.discard("")
     alvo = _normalizar(cidade)
     return any(_compativel(alvo, nome) for nome in nomes)
+
+
+async def _carregar_alvos(sessao, id_da_proposta):
+    dias_orm = await _paginar(DiaRoteiroRepository(sessao).listar, id_da_proposta)
+    paradas_orm = await ParadaRepository(sessao).listar_dos_dias([dia.id for dia in dias_orm])
+    return dias_orm, paradas_orm, _alvos(dias_orm, paradas_orm)
 
 
 async def _paginar(listar, identificador):
