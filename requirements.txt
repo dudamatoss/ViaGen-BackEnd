@@ -9,3 +9,6 @@ pyjwt==2.15.1
 pwdlib[argon2]==0.3.1
 openai==3.45.0
 httpx==0.28.1
+# Dependência transitiva do FastAPI, fixada acima da versão com ReDoS no
+# cabeçalho traceparent (CVE-2026-126360 / GHSA-mf5v-w3w3-f6cg).
+opentelemetry-api>=1.45.2
