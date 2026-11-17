@@ -76,7 +76,7 @@ def test_monta_os_meios_sem_otimizar_e_sem_a_chave():
     assert a_pe["travelMode"] == "WALK"
     assert "routingPreference" not in a_pe
     assert "optimizeWaypointOrder" not in a_pe
-    assert "routes.polyline.encodedPolyline" in mascara_pe
+    assert "routes.legs.polyline.encodedPolyline" in mascara_pe
     assert carro["travelMode"] == "DRIVE"
     assert carro["routingPreference"] == "TRAFFIC_UNAWARE"
     assert carro["routeModifiers"] == {"avoidTolls": True}
@@ -278,7 +278,7 @@ def test_dia_substitui_os_trechos_consecutivos_numa_chamada(monkeypatch):
 
     assert [trecho.distancia_em_metros for trecho in resultado.trechos] == [100, 200]
     assert resultado.trechos[0].polilinha is None
-    assert chamadas[0][1]["incluir_linha"] is False
+    assert chamadas[0][1]["incluir_linha"] is True
     assert chamadas[0][0][4] == "bicicleta"
     assert len(chamadas[0][0][3]) == 1
     servico._trajetos.excluir.assert_awaited_once_with(antigo.id)
@@ -460,3 +460,106 @@ def _usuarios() -> AsyncMock:
 
     servico.buscar_autenticado.side_effect = conta
     return servico
+
+
+# ---- polilinha por perna ----------------------------------------------------
+
+
+def test_mascara_pede_a_linha_por_perna_e_so_quando_o_calculo_pede():
+    origem, destino = _ponto("38.71", "-9.13"), _ponto("38.72", "-9.14")
+    _corpo, com_linha = montar_rota(origem, destino, [], "carro", evitar_pedagios=False, partida=None, incluir_linha=True)
+    _corpo, sem_linha = montar_rota(origem, destino, [], "carro", evitar_pedagios=False, partida=None, incluir_linha=False)
+
+    assert "routes.legs.polyline.encodedPolyline" in com_linha.split(",")
+    assert "routes.polyline.encodedPolyline" not in com_linha.split(",")
+    assert "polyline" not in sem_linha
+
+
+def test_leitura_devolve_a_linha_de_cada_perna():
+    corpo = {
+        "routes": [
+            {
+                "legs": [
+                    {"distanceMeters": 100, "duration": "60s", "polyline": {"encodedPolyline": "perna-um"}},
+                    {"distanceMeters": 200, "duration": "90s", "polyline": {"encodedPolyline": "perna-dois"}},
+                    {"distanceMeters": 300, "duration": "30s", "polyline": {"encodedPolyline": "perna-tres"}},
+                ],
+                "polyline": {"encodedPolyline": "rota-inteira"},
+            }
+        ]
+    }
+
+    medidas = ler_rota(corpo, 3, True)
+
+    assert [medida.polilinha for medida in medidas] == ["perna-um", "perna-dois", "perna-tres"]
+    assert [medida.distancia_em_metros for medida in medidas] == [100, 200, 300]
+    assert all(medida.polilinha is None for medida in ler_rota(corpo, 3, False))
+
+
+def test_perna_sem_linha_fica_nula_sem_quebrar_a_medida_nem_herdar_a_da_rota():
+    corpo = {
+        "routes": [
+            {
+                "legs": [
+                    {"distanceMeters": 100, "duration": "60s", "polyline": {"encodedPolyline": "perna-um"}},
+                    {"distanceMeters": 200, "duration": "90s"},
+                    {"distanceMeters": 300, "duration": "30s", "polyline": {"encodedPolyline": "  "}},
+                ],
+                "polyline": {"encodedPolyline": "rota-inteira"},
+            }
+        ]
+    }
+
+    medidas = ler_rota(corpo, 3, True)
+
+    assert [medida.polilinha for medida in medidas] == ["perna-um", None, None]
+    assert [medida.tempo_em_segundos for medida in medidas] == [60, 90, 30]
+
+
+def test_trecho_unico_continua_igual_com_linha_da_perna_ou_da_rota():
+    da_perna = {"routes": [{"legs": [{"distanceMeters": 10, "duration": "5s", "polyline": {"encodedPolyline": "perna"}}]}]}
+    da_rota = {"routes": [{"legs": [{"distanceMeters": 10, "duration": "5s"}], "polyline": {"encodedPolyline": "rota"}}]}
+    sem_linha = {"routes": [{"legs": [{"distanceMeters": 10, "duration": "5s"}]}]}
+
+    assert ler_rota(da_perna, 1, True)[0].polilinha == "perna"
+    assert ler_rota(da_rota, 1, True)[0].polilinha == "rota"
+    assert ler_rota(sem_linha, 1, True)[0].polilinha is None
+
+
+def test_calculo_do_dia_pede_a_linha_e_devolve_uma_polilinha_por_trecho(monkeypatch):
+    servico, sessao = _servico()
+    lugares = [uuid.uuid4() for _ in range(3)]
+    paradas = [_parada(ordem, lugar) for ordem, lugar in enumerate(lugares, start=1)]
+    servico._viagens.buscar_do_usuario.return_value = _Viagem("carro")
+    servico._paradas.listar.return_value = paradas
+    servico._lugares.buscar_por_ids.return_value = [
+        _lugar(lugar, str(38 + indice / 100), str(-9 - indice / 100)) for indice, lugar in enumerate(lugares)
+    ]
+    servico._trajetos.listar_por_saidas.return_value = []
+    chamadas = []
+
+    async def medir(*args, **kwargs):
+        chamadas.append((args, kwargs))
+        return [TrechoMedido(100, 60, "linha-um"), TrechoMedido(200, 90, None)]
+
+    monkeypatch.setattr("app.servicos.deslocamento.calcular_no_google", medir)
+    resultado = asyncio.run(
+        servico.calcular_dia(_CONTA, _VIAGEM, _PROPOSTA, _DIA, PedidoDoDia(), _configuracao())
+    )
+
+    assert chamadas[0][1]["incluir_linha"] is True
+    assert chamadas[0][0][4] == "carro"
+    assert [trecho.polilinha for trecho in resultado.trechos] == ["linha-um", None]
+    assert [trecho.distancia_em_metros for trecho in resultado.trechos] == [100, 200]
+    assert "polilinha" not in resultado.trechos[0].trajeto.model_dump()
+
+
+def test_polilinha_nao_e_gravada_em_trajetos():
+    from app.modelos.trajeto import Trajeto as ModeloDeTrajeto
+    from app.servicos.deslocamento import _medir
+
+    assert not hasattr(ModeloDeTrajeto, "polilinha")
+    assert "polilinha" not in ModeloDeTrajeto.__table__.columns
+    linha = ModeloDeTrajeto(id=uuid.uuid4())
+    _medir(linha, TrechoMedido(1, 2, "linha"), "carro")
+    assert "linha" not in {str(valor) for valor in vars(linha).values()}

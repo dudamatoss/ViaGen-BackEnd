@@ -9,7 +9,8 @@ from app.mapas.erros import RespostaDoGoogleMapsInesperada, RotaDoGoogleNaoEncon
 
 _URL = "https://routes.googleapis.com/directions/v2:computeRoutes"
 _MASCARA = "routes.distanceMeters,routes.duration,routes.legs.distanceMeters,routes.legs.duration"
-_MASCARA_COM_LINHA = _MASCARA + ",routes.polyline.encodedPolyline"
+# A linha vem por perna (cada trecho tem a sua). Não se pede a linha da rota inteira.
+_MASCARA_COM_LINHA = _MASCARA + ",routes.legs.polyline.encodedPolyline"
 _MODOS = {
     "carro": "DRIVE",
     "caminhada": "WALK",
@@ -125,10 +126,12 @@ def ler_rota(corpo: object, trechos_esperados: int, incluir_linha: bool) -> list
     pernas = rota.get("legs")
     if not isinstance(pernas, list) or len(pernas) != trechos_esperados:
         raise RotaDoGoogleNaoEncontrada()
-    linha = _linha(rota.get("polyline")) if incluir_linha else None
+    # Com uma só perna a linha da rota é a da perna: resposta antiga continua valendo.
+    linha_unica = _linha(rota.get("polyline")) if incluir_linha and trechos_esperados == 1 else None
     medidas = []
-    for indice, perna in enumerate(pernas):
-        medida = _perna(perna, linha if indice == 0 else None)
+    for perna in pernas:
+        linha = _linha(perna.get("polyline")) if incluir_linha and isinstance(perna, dict) else None
+        medida = _perna(perna, linha or linha_unica)
         if medida is None:
             raise RotaDoGoogleNaoEncontrada()
         medidas.append(medida)

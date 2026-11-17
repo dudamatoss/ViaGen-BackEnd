@@ -97,7 +97,7 @@ A rota não grava. Escolher uma sugestão não chama `POST /lugares/selecao` e n
 
 ## Deslocamento
 
-O cálculo usa `computeRoutes`, uma chamada por operação, com a ordem já gravada. Esse cálculo não usa `computeRouteMatrix` e não pede `optimizeWaypointOrder`. A máscara do dia pede distância e duração da rota e de cada trecho. A máscara do trecho único acrescenta a polilinha codificada. Ela volta na resposta e não é gravada: `trajetos` não tem coluna para o desenho.
+O cálculo usa `computeRoutes`, uma chamada por operação, com a ordem já gravada. Esse cálculo não usa `computeRouteMatrix` e não pede `optimizeWaypointOrder`. A máscara pede distância e duração da rota e de cada trecho, e `routes.legs.polyline.encodedPolyline`: a polilinha codificada (precisão 5) de cada perna, devolvida em `trechos[i].polilinha` no cálculo do dia e do trecho (nulo se o Google não devolver a da perna; nunca se reaproveita a da rota inteira em várias pernas). Ela volta na resposta e não é gravada: `trajetos` não tem coluna para o desenho. A consulta da IA (`app/ia/consulta.py`) não pede linha. Custo: a página de cobrança do Compute Routes não lista campo de polilinha entre os gatilhos de Pro ou Enterprise (só "traffic information on polylines", recurso distinto, que não é usado), então pedir a linha não muda o SKU pelo que está documentado; o que muda é o tamanho da resposta. Dias com 11 a 25 paradas intermediárias já são cobrados como Pro por conta dos waypoints, com ou sem linha.
 
 Os meios enviados à Routes API são `carro`, `caminhada`, `bicicleta` e `transporte_publico`. Quem escolhe é `viagens.meio_de_locomocao`, como a seção seguinte descreve. Carro usa `TRAFFIC_UNAWARE`. Distância fica em metros e tempo em segundos, como as colunas do trajeto.
 

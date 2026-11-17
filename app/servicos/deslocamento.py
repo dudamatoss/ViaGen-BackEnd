@@ -127,7 +127,7 @@ class DeslocamentoServico(Servico):
                 transporte,
                 evitar_pedagios=evitar_pedagios,
                 partida=partida,
-                incluir_linha=False,
+                incluir_linha=True,
             )
             if len(medidas) != len(cadeia) - 1:
                 raise CalculoDeRotaRecusado("O Google não devolveu um trecho para cada parada seguida.")

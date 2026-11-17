@@ -49,7 +49,7 @@ class PedidoDoDia(_PedidoDeCalculo):
 
 
 class TrechoCalculado(EsquemaSaida):
-    """Medida gravada. A polilinha só volta no cálculo de um trecho e não é persistida."""
+    """Medida gravada. A polilinha do trecho volta no cálculo do trecho e do dia e não é persistida."""
 
     transporte: str
     distancia_em_metros: int
