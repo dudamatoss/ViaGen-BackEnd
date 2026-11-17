@@ -218,7 +218,7 @@ def test_openapi_do_cadastro_omite_senha_e_as_outras_operacoes(monkeypatch):
 
     operacao = documento["paths"]["/usuarios"]["post"]
     assert set(documento["paths"]["/usuarios"]) == {"post"}
-    assert set(documento["paths"]["/usuarios/{identificador}"]) == {"get", "patch"}
+    assert set(documento["paths"]["/usuarios/{identificador}"]) == {"get", "patch", "delete"}
     assert operacao["tags"] == ["Conta"]
     assert operacao["summary"] == "Cadastrar usuário"
     assert "201" in operacao["responses"]
@@ -240,6 +240,8 @@ def test_openapi_do_cadastro_omite_senha_e_as_outras_operacoes(monkeypatch):
         "pais_onde_mora",
         "caminho_da_foto",
         "data_aceite_termos",
+        "aceitou_termos",
+        "versao_dos_termos",
     }
     assert "id" not in pedido
     assert "senha_protegida" not in pedido
@@ -288,3 +290,24 @@ def test_registro_com_email_duplicado_ou_corrida_responde_conflito(monkeypatch):
     assert "INSERT" not in corrida.text
     assert "duplicate key" not in corrida.text
     assert "pessoa@exemplo.com" not in repetido.text
+
+
+def test_cadastro_sem_aceite_aponta_o_campo_aceitou_termos(monkeypatch):
+    """O1: o 422 do aceite ausente ou falso aponta `aceitou_termos`, não o corpo inteiro."""
+
+    servico = _servico()
+    sem = _pedido()
+    sem.pop("data_aceite_termos")
+
+    with _cliente(servico, monkeypatch) as cliente:
+        ausente = cliente.post("/auth/registrar", json=sem)
+        falso = cliente.post("/auth/registrar", json={**sem, "aceitou_termos": False})
+        data_invalida = cliente.post("/auth/registrar", json=_pedido(data_aceite_termos="2026-11-03T19:00:00"))
+        pela_data = cliente.post("/auth/registrar", json=_pedido())
+
+    for resposta in (ausente, falso):
+        assert resposta.status_code == 422
+        assert resposta.json()["campos"] == [{"campo": "aceitou_termos", "mensagem": "valor inválido"}]
+    assert [c["campo"] for c in data_invalida.json()["campos"]] == ["data_aceite_termos"]  # só o erro real
+    assert pela_data.status_code == 201
+    servico.cadastrar.assert_awaited_once()

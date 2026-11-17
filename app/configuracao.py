@@ -1,5 +1,6 @@
 """Configuração lida do ambiente. Não há credencial neste arquivo."""
 
+import re
 import ipaddress
 from functools import lru_cache
 from urllib.parse import urlsplit
@@ -9,6 +10,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ALGORITMO_JWT = "HS256"
 MINUTOS_JWT = 30
+VERSAO_DOS_TERMOS_PADRAO = "2026-11-17"
 TAMANHO_MINIMO_DO_SEGREDO_JWT = 32
 PRAZO_PADRAO_OPENAI = 30.0
 PRAZO_MINIMO_OPENAI = 1.0
@@ -113,6 +115,8 @@ class Configuracao(Limites):
     viagen_jwt_minutos: int = MINUTOS_JWT
     viagen_jwt_emissor: str = "viagen-api"
     viagen_jwt_audiencia: str = "viagen-bff"
+    # Versão vigente dos termos de uso; precisa coincidir com a constante da página que o FE exibe.
+    viagen_versao_dos_termos: str = VERSAO_DOS_TERMOS_PADRAO
     viagen_confirmacao_minutos: int = 30
     openai_api_key: str = Field(default="", repr=False)
     openai_model: str = ""
@@ -150,6 +154,13 @@ class Configuracao(Limites):
         if not texto or len(texto) > 80:
             raise ValueError("emissor ou audiência do token inválido")
         return texto
+
+    @field_validator("viagen_versao_dos_termos")
+    @classmethod
+    def versao_dos_termos_valida(cls, valor: str) -> str:
+        if re.fullmatch(r"[0-9A-Za-z._-]{1,40}", valor) is None:
+            raise ValueError("versão dos termos inválida")
+        return valor
 
     @field_validator("viagen_jwt_minutos")
     @classmethod

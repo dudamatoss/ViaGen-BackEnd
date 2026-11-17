@@ -17,6 +17,7 @@ from app.persistencia import criar_fabrica_de_sessoes, criar_motor
 from app.servicos.usuario import UsuarioServico
 from app.servicos.viagem import ViagemServico
 from tests.test_auditoria_persistencia import BANCO, _contar_linhas, _garantir_banco
+from tests.apoio_de_conta import excluir_conta_de_teste
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -64,10 +65,10 @@ def test_faixa_isolamento_e_ausencia_de_filhos_no_banco_isolado():
     motor = criar_motor(_configuracao())
     fabrica = criar_fabrica_de_sessoes(motor)
 
-    async def limpar(contas: UsuarioServico, identificadores: list[uuid.UUID]) -> None:
+    async def limpar(sessao, contas: UsuarioServico, identificadores: list[uuid.UUID]) -> None:
         for identificador in identificadores:
             if await contas.existe(identificador, identificador):
-                await contas.excluir(identificador, identificador)
+                await excluir_conta_de_teste(sessao, identificador)
 
     async def executar() -> None:
         criadas: list[uuid.UUID] = []
@@ -180,7 +181,7 @@ def test_faixa_isolamento_e_ausencia_de_filhos_no_banco_isolado():
                 await servico.excluir(dona.id, antiga)
         finally:
             async with fabrica() as sessao:
-                await limpar(UsuarioServico(sessao), criadas)
+                await limpar(sessao, UsuarioServico(sessao), criadas)
             await motor.dispose()
 
     asyncio.run(executar())
@@ -190,10 +191,10 @@ def test_orcamento_personalizado_persiste_e_respeita_o_dono():
     motor = criar_motor(_configuracao())
     fabrica = criar_fabrica_de_sessoes(motor)
 
-    async def limpar(contas: UsuarioServico, identificadores: list[uuid.UUID]) -> None:
+    async def limpar(sessao, contas: UsuarioServico, identificadores: list[uuid.UUID]) -> None:
         for identificador in identificadores:
             if await contas.existe(identificador, identificador):
-                await contas.excluir(identificador, identificador)
+                await excluir_conta_de_teste(sessao, identificador)
 
     async def executar() -> None:
         criadas: list[uuid.UUID] = []
@@ -309,7 +310,7 @@ def test_orcamento_personalizado_persiste_e_respeita_o_dono():
                 assert antiga.meio_de_locomocao is None
         finally:
             async with fabrica() as sessao:
-                await limpar(UsuarioServico(sessao), criadas)
+                await limpar(sessao, UsuarioServico(sessao), criadas)
             await motor.dispose()
 
     asyncio.run(executar())

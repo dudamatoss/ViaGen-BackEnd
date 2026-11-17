@@ -13,11 +13,13 @@ from app.ip_do_cliente import ip_do_cliente
 from app.erros import MENSAGEM_NAO_AUTENTICADO, CredenciaisInvalidas
 from app.esquemas.usuario import (
     AcessoSaida,
+    AlteracaoDeSenha,
     CadastroDeUsuario,
     CredenciaisDeAcesso,
     UsuarioSaida,
 )
 from app.rotas.dados_da_conta import roteador as roteador_dos_dados
+from app.rotas.reautenticacao import conferindo_a_senha_atual
 from app.servicos.usuario import UsuarioServico, obter_servico_de_usuario
 
 roteador = APIRouter(tags=["Conta"])
@@ -66,7 +68,7 @@ async def cadastrar_usuario(
 
     ip = ip_do_cliente(pedido, pedido.app.state.configuracao)
     pedido.app.state.limitador.registrar_cadastro(dados.email, ip)
-    return await servico.cadastrar(dados)
+    return await servico.cadastrar(dados, pedido.app.state.configuracao)
 
 
 _RESPOSTAS_DO_LOGIN = {
@@ -151,6 +153,61 @@ async def consultar_conta_autenticada(
     """Devolve a conta do token. O id não vem do cliente. Sem senha e sem hash."""
 
     return usuario
+
+
+@roteador.post(
+    "/auth/logout",
+    status_code=204,
+    summary="Sair da conta",
+    responses=_RESPOSTAS_DA_CONTA_AUTENTICADA,
+)
+async def sair_da_conta(
+    usuario: UsuarioSaida = Depends(obter_usuario_atual),
+    servico: UsuarioServico = Depends(obter_servico_de_usuario),
+) -> None:
+    """Encerra **todas** as sessões da conta (sobe `versao_do_token`). O token usado deixa de valer.
+
+    Sem lista de tokens, não existe "sair só neste aparelho". Token já inválido: 401.
+    """
+
+    await servico.encerrar_sessoes(usuario.id)
+
+
+_RESPOSTAS_DA_SENHA = {
+    **_RESPOSTAS_DA_CONTA_AUTENTICADA,
+    403: {
+        "description": "A senha atual não confere. Não é sessão inválida.",
+        "content": {
+            "application/json": {
+                "example": {"codigo": "senha_atual_incorreta", "mensagem": "A senha atual não confere."}
+            }
+        },
+    },
+    429: {"description": "Muitas tentativas. Veja `Retry-After`."},
+}
+
+
+@roteador.post(
+    "/auth/senha",
+    status_code=200,
+    response_model=AcessoSaida,
+    summary="Trocar a senha",
+    responses=_RESPOSTAS_DA_SENHA,
+)
+async def trocar_a_senha(
+    dados: AlteracaoDeSenha,
+    pedido: Request,
+    usuario: UsuarioSaida = Depends(obter_usuario_atual),
+    servico: UsuarioServico = Depends(obter_servico_de_usuario),
+) -> AcessoSaida:
+    """Exige a senha atual, aplica a política do cadastro e derruba as outras sessões.
+
+    Devolve um token novo para a sessão atual continuar. Senha atual errada: 403
+    `senha_atual_incorreta` e conta como falha de login (429 com `Retry-After`).
+    """
+
+    async with conferindo_a_senha_atual(pedido, usuario.email):
+        return await servico.alterar_senha(usuario.id, dados, pedido.app.state.configuracao)
 
 
 roteador.include_router(roteador_dos_dados)

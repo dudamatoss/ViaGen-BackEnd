@@ -26,6 +26,7 @@ from app.servicos.proposta import PropostaServico
 from app.servicos.usuario import UsuarioServico
 from app.servicos.viagem import ViagemServico
 from tests.test_auditoria_persistencia import BANCO, _contar_linhas, _garantir_banco
+from tests.apoio_de_conta import excluir_conta_de_teste
 
 registrar_modelos()
 
@@ -93,7 +94,7 @@ def test_posse_consumo_unicidade_e_aviso_no_banco_isolado():
             contas = UsuarioServico(sessao)
             for identificador in identificadores:
                 if await contas.existe(identificador, identificador):
-                    await contas.excluir(identificador, identificador)
+                    await excluir_conta_de_teste(sessao, identificador)
 
     async def executar() -> None:
         criadas: list[uuid.UUID] = []

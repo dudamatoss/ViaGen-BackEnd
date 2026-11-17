@@ -5,7 +5,7 @@ alvo. Se os dois diferem, o serviço responde como recurso inexistente e
 não lê a outra conta.
 """
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from fastapi.exceptions import RequestValidationError
 
 from app.autenticacao import obter_usuario_atual
@@ -22,7 +22,8 @@ from app.esquemas.preferencia import (
     PreferenciaSaida,
 )
 from app.esquemas.tipos import Identificador
-from app.esquemas.usuario import AtualizacaoDeUsuario, UsuarioSaida
+from app.esquemas.usuario import AtualizacaoDeUsuario, ExclusaoDeConta, UsuarioSaida
+from app.rotas.reautenticacao import conferindo_a_senha_atual
 from app.rotas.dependencias import Pagina, paginacao
 from app.servicos.base import dependencia_do_servico
 from app.servicos.configuracao import ConfiguracaoServico
@@ -115,12 +116,65 @@ async def consultar_usuario(
 async def atualizar_usuario(
     identificador: Identificador,
     dados: AtualizacaoDeUsuario,
+    pedido: Request,
     usuario: UsuarioSaida = Depends(obter_usuario_atual),
     servico: UsuarioServico = Depends(obter_servico_de_usuario),
 ) -> UsuarioSaida:
-    """Grava só os campos enviados. Campo interno e senha ficam fora do contrato."""
+    """Grava só os campos enviados. Campo interno e senha ficam fora do contrato.
 
-    return await servico.atualizar(usuario.id, identificador, dados)
+    Trocar o `email` exige `senha_atual` (422 se falta, 403 `senha_atual_incorreta` se errada, e a
+    falha conta no limitador do login). A senha é conferida antes da unicidade (409).
+    """
+
+    troca_o_email = (
+        identificador == usuario.id
+        and dados.foi_informado("email")
+        and dados.email.lower() != usuario.email.lower()
+    )
+    if not troca_o_email:
+        return await servico.atualizar(usuario.id, identificador, dados)
+    async with conferindo_a_senha_atual(pedido, usuario.email):
+        return await servico.atualizar(usuario.id, identificador, dados)
+
+
+_RESPOSTAS_DA_EXCLUSAO = {
+    **_RESPOSTAS_DE_AUSENCIA,
+    403: {
+        "description": "A senha atual não confere.",
+        "content": {
+            "application/json": {
+                "example": {"codigo": "senha_atual_incorreta", "mensagem": "A senha atual não confere."}
+            }
+        },
+    },
+    429: {"description": "Muitas tentativas. Veja `Retry-After`."},
+}
+
+
+@roteador.delete(
+    "/usuarios/{identificador}",
+    status_code=204,
+    summary="Excluir a própria conta",
+    responses=_RESPOSTAS_DA_EXCLUSAO,
+)
+async def excluir_usuario(
+    identificador: Identificador,
+    dados: ExclusaoDeConta,
+    pedido: Request,
+    usuario: UsuarioSaida = Depends(obter_usuario_atual),
+    servico: UsuarioServico = Depends(obter_servico_de_usuario),
+) -> None:
+    """Exclui a conta e, em cascata, tudo que é dela (viagens, roteiros, conversas, avisos...).
+
+    Exige a senha atual no corpo. O catálogo de lugares fica intacto. Conta alheia: 404. A
+    exclusão é física e não alcança cópias de segurança já feitas.
+    """
+
+    if identificador != usuario.id:
+        await servico.excluir(usuario.id, identificador, dados.senha_atual)  # 404, sem ler a outra conta
+        return
+    async with conferindo_a_senha_atual(pedido, usuario.email):
+        await servico.excluir(usuario.id, identificador, dados.senha_atual)
 
 
 @roteador.post(

@@ -17,6 +17,7 @@ from app.servicos.conversa import ConversaServico
 from app.servicos.usuario import UsuarioServico
 from app.servicos.viagem import ViagemServico
 from tests.test_auditoria_persistencia import BANCO, _contar_linhas, _garantir_banco
+from tests.apoio_de_conta import excluir_conta_de_teste
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -68,7 +69,7 @@ def test_uma_conversa_por_viagem_no_banco_isolado():
             contas = UsuarioServico(sessao)
             for identificador in identificadores:
                 if await contas.existe(identificador, identificador):
-                    await contas.excluir(identificador, identificador)
+                    await excluir_conta_de_teste(sessao, identificador)
 
     async def executar() -> None:
         criadas: list[uuid.UUID] = []

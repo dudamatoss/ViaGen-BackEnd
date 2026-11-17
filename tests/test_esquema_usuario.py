@@ -58,13 +58,19 @@ def test_cadastro_aceita_dados_validos_e_opcionais():
 
 
 def test_cadastro_exige_os_campos_obrigatorios():
-    for campo in ("nome_completo", "email", "senha", "data_aceite_termos"):
+    for campo in ("nome_completo", "email", "senha"):
         dados = _cadastro()
         dados.pop(campo)
         with pytest.raises(ValidationError) as erro:
             CadastroDeUsuario.model_validate(dados)
         assert _tipo(erro.value) == "missing"
         assert erro.value.errors()[0]["loc"] == (campo,)
+
+    # B1: o aceite vem de `aceitou_termos` ou de `data_aceite_termos` (campo antigo); sem os dois, recusa
+    dados = _cadastro()
+    dados.pop("data_aceite_termos")
+    with pytest.raises(ValidationError):
+        CadastroDeUsuario.model_validate(dados)
 
 
 def test_rejeita_email_em_formato_invalido_sem_repetir_o_valor():
@@ -189,10 +195,12 @@ def test_saida_serializa_os_instantes_e_omite_senha_e_hash():
         "pais_onde_mora": "Brasil",
         "caminho_da_foto": None,
         "data_aceite_termos": "2026-11-03T19:00:00Z",
+        "versao_dos_termos": "legado",
         "data_criacao": "2026-11-03T19:00:00Z",
         "data_atualizacao": "2026-11-03T19:00:00Z",
     }
     assert "senha" not in corpo
+    assert "versao_do_token" not in corpo  # interno
     assert "senha_protegida" not in corpo
     assert "uma-frase-de-exemplo" not in str(corpo)
     assert "scrypt" not in str(corpo)

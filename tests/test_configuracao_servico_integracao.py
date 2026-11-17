@@ -14,6 +14,7 @@ from app.persistencia import criar_fabrica_de_sessoes, criar_motor, registrar_mo
 from app.servicos.configuracao import ConfiguracaoServico
 from app.servicos.usuario import UsuarioServico
 from tests.test_auditoria_persistencia import BANCO, _contar_linhas, _garantir_banco
+from tests.apoio_de_conta import excluir_conta_de_teste
 
 registrar_modelos()
 
@@ -49,7 +50,7 @@ def test_padroes_duplicidade_e_isolamento_no_banco_isolado():
         async with fabrica() as sessao:
             contas = UsuarioServico(sessao)
             if await contas.existe(identificador, identificador):
-                await contas.excluir(identificador, identificador)
+                await excluir_conta_de_teste(sessao, identificador)
 
     async def executar() -> None:
         criada_id = None

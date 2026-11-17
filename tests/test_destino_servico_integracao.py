@@ -20,6 +20,7 @@ from app.servicos.destino import DestinoServico
 from app.servicos.usuario import UsuarioServico
 from app.servicos.viagem import ViagemServico
 from tests.test_auditoria_persistencia import BANCO, _contar_linhas, _garantir_banco
+from tests.apoio_de_conta import excluir_conta_de_teste
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -71,7 +72,7 @@ def test_ordem_lugar_e_isolamento_no_banco_isolado():
             contas = UsuarioServico(sessao)
             for identificador in identificadores:
                 if await contas.existe(identificador, identificador):
-                    await contas.excluir(identificador, identificador)
+                    await excluir_conta_de_teste(sessao, identificador)
 
     async def limpar_lugares(identificadores: list[uuid.UUID]) -> None:
         async with fabrica() as sessao:
@@ -298,7 +299,7 @@ def test_permanencia_e_autorizacao_no_banco_isolado():
                 contas = UsuarioServico(sessao)
                 for identificador in contas_criadas:
                     if await contas.existe(identificador, identificador):
-                        await contas.excluir(identificador, identificador)
+                        await excluir_conta_de_teste(sessao, identificador)
             await motor.dispose()
 
     asyncio.run(executar())
@@ -401,7 +402,7 @@ def test_pontos_ficam_no_destino_certo_e_a_troca_remove_um():
                 contas = UsuarioServico(sessao)
                 for identificador in contas_criadas:
                     if await contas.existe(identificador, identificador):
-                        await contas.excluir(identificador, identificador)
+                        await excluir_conta_de_teste(sessao, identificador)
             await motor.dispose()
 
     asyncio.run(executar())

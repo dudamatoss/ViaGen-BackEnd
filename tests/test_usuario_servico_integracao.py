@@ -55,7 +55,7 @@ def test_cadastro_email_e_exclusao_no_banco_isolado():
         async with fabrica() as sessao:
             servico = UsuarioServico(sessao)
             if await servico.existe(identificador, identificador):
-                await servico.excluir(identificador, identificador)
+                await servico.excluir(identificador, identificador, "segredo-de-teste")
 
     async def executar() -> None:
         criada_id = None
@@ -98,7 +98,7 @@ def test_cadastro_email_e_exclusao_no_banco_isolado():
 
                 sessao.add(Preferencia(id_do_usuario=criada.id, estilo_de_viagem="cultural"))
                 await sessao.commit()
-                await servico.excluir(criada.id, criada.id)
+                await servico.excluir(criada.id, criada.id, "segredo-de-teste")
                 criada_id = None
                 contas = (await sessao.execute(text("SELECT count(*) FROM usuarios"))).scalar_one()
                 preferencias = (

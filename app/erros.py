@@ -82,6 +82,7 @@ _MENSAGENS_DE_TIPO = {
     "value_error": "valor inválido",
     "caractere_nulo": "caractere inválido",
     "senha_fraca": "senha muito comum ou previsível",
+    "aceite_obrigatorio": "valor inválido",
     "data_fora_da_faixa": "data fora da faixa permitida",
     "url_invalida": "endereço inválido",
 }
@@ -152,6 +153,25 @@ class CredenciaisInvalidas(Exception):
         super().__init__(mensagem)
 
 
+class DadosInvalidos(Exception):
+    """Dado recusado pelo serviço (422 `dados_invalidos`), com o campo e uma mensagem fixa e segura.
+
+    Para regras que só se conferem com a conta na mão (senha nova fraca, senha atual ausente,
+    versão dos termos desatualizada). Nunca leva o valor recebido.
+    """
+
+    def __init__(self, campo: str, mensagem: str) -> None:
+        super().__init__(mensagem)
+        self.campo = campo
+
+
+class SenhaAtualIncorreta(Exception):
+    """A senha atual enviada não confere (403 `senha_atual_incorreta`). Não é sessão inválida."""
+
+    def __init__(self, mensagem: str = "A senha atual não confere.") -> None:
+        super().__init__(mensagem)
+
+
 def resposta_erro(
     status: int,
     codigo: str,
@@ -172,13 +192,18 @@ def _nome_do_campo(local: tuple[Any, ...]) -> str:
     return ".".join(partes) if partes else "corpo"
 
 
+# Erros de validação do modelo inteiro (sem campo no `loc`) que pertencem a um campo conhecido.
+_CAMPO_DO_TIPO = {"aceite_obrigatorio": "aceitou_termos"}
+
+
 def _campos_invalidos(erros: list[dict[str, Any]]) -> list[dict[str, str]]:
     campos = []
     for erro in erros:
         tipo = str(erro.get("type", ""))
+        nome = _nome_do_campo(tuple(erro.get("loc", ())))
         campos.append(
             {
-                "campo": _nome_do_campo(tuple(erro.get("loc", ()))),
+                "campo": _CAMPO_DO_TIPO.get(tipo, nome) if nome == "corpo" else nome,
                 "mensagem": _MENSAGENS_DE_TIPO.get(tipo, "valor inválido"),
             }
         )
@@ -246,6 +271,16 @@ async def tratar_credenciais_invalidas(_pedido: Request, _erro: Exception) -> JS
     return resposta_erro(401, "credenciais_invalidas", MENSAGEM_CREDENCIAIS_INVALIDAS)
 
 
+async def tratar_dados_invalidos(_pedido: Request, erro: Exception) -> JSONResponse:
+    campo = getattr(erro, "campo", "corpo")
+    return resposta_erro(422, "dados_invalidos", MENSAGEM_DADOS_INVALIDOS, [{"campo": campo, "mensagem": str(erro)}])
+
+
+async def tratar_senha_atual_incorreta(_pedido: Request, erro: Exception) -> JSONResponse:
+    registrar_evento("senha_atual_incorreta")
+    return resposta_erro(403, "senha_atual_incorreta", str(erro))
+
+
 async def tratar_limite_excedido(_pedido: Request, erro: Exception) -> JSONResponse:
     resposta = resposta_erro(429, "limite_excedido", str(erro) or MENSAGEM_LIMITE_EXCEDIDO)
     espera = getattr(erro, "espera", None)
@@ -306,6 +341,8 @@ def registrar_tratadores(aplicacao: FastAPI) -> None:
     aplicacao.add_exception_handler(CoordenadasAusentes, tratar_coordenadas_ausentes)
     aplicacao.add_exception_handler(CalculoDeRotaRecusado, tratar_calculo_recusado)
     aplicacao.add_exception_handler(Conflito, tratar_conflito)
+    aplicacao.add_exception_handler(DadosInvalidos, tratar_dados_invalidos)
+    aplicacao.add_exception_handler(SenhaAtualIncorreta, tratar_senha_atual_incorreta)
     aplicacao.add_exception_handler(LimiteExcedido, tratar_limite_excedido)
     aplicacao.add_exception_handler(LimiteDeNegocio, tratar_limite_de_negocio)
     aplicacao.add_exception_handler(DataError, tratar_dado_invalido_do_banco)

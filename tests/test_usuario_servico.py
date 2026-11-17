@@ -268,7 +268,7 @@ def test_atualizar_conta_inexistente_ou_de_outro_nao_grava():
 def test_atualizar_para_email_de_outra_conta_nao_grava():
     async def executar() -> None:
         servico, sessao, repositorio = _servico()
-        pessoa = _usuario()
+        pessoa = _usuario(senha_protegida=proteger_senha("segredo-de-teste"))
         outra = _usuario(email="outra@exemplo.com")
         repositorio.buscar_por_id.return_value = pessoa
         repositorio.buscar_id_por_email.return_value = outra.id
@@ -277,7 +277,7 @@ def test_atualizar_para_email_de_outra_conta_nao_grava():
             await servico.atualizar(
                 pessoa.id,
                 pessoa.id,
-                _atualizacao(email="Outra@Exemplo.com"),
+                _atualizacao(email="Outra@Exemplo.com", senha_atual="segredo-de-teste"),
             )
 
         repositorio.atualizar.assert_not_called()
@@ -289,19 +289,20 @@ def test_atualizar_para_email_de_outra_conta_nao_grava():
 def test_excluir_a_propria_conta_grava_e_a_ausente_nao():
     async def executar() -> None:
         servico, sessao, repositorio = _servico()
-        pessoa = _usuario()
+        pessoa = _usuario(senha_protegida=proteger_senha("segredo-de-teste"))
+        repositorio.buscar_por_id.return_value = pessoa
         repositorio.excluir.return_value = pessoa
 
-        await servico.excluir(pessoa.id, pessoa.id)
+        await servico.excluir(pessoa.id, pessoa.id, "segredo-de-teste")
         repositorio.excluir.assert_awaited_once_with(pessoa.id)
         sessao.commit.assert_awaited_once()
 
-        repositorio.excluir.return_value = None
+        repositorio.buscar_por_id.return_value = None
         with pytest.raises(RecursoNaoEncontrado):
-            await servico.excluir(pessoa.id, pessoa.id)
+            await servico.excluir(pessoa.id, pessoa.id, "segredo-de-teste")
 
         with pytest.raises(RecursoNaoEncontrado):
-            await servico.excluir(uuid.uuid4(), pessoa.id)
+            await servico.excluir(uuid.uuid4(), pessoa.id, "segredo-de-teste")
 
         assert sessao.commit.await_count == 1
         sessao.rollback.assert_not_called()

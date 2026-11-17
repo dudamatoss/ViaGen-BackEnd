@@ -16,6 +16,7 @@ from app.persistencia import criar_fabrica_de_sessoes, criar_motor
 from app.servicos.preferencia import PreferenciaServico
 from app.servicos.usuario import UsuarioServico
 from tests.test_auditoria_persistencia import BANCO, _contar_linhas, _garantir_banco
+from tests.apoio_de_conta import excluir_conta_de_teste
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -47,7 +48,7 @@ def test_codigos_duplicidade_e_isolamento_no_banco_isolado():
         async with fabrica() as sessao:
             contas = UsuarioServico(sessao)
             if await contas.existe(identificador, identificador):
-                await contas.excluir(identificador, identificador)
+                await excluir_conta_de_teste(sessao, identificador)
 
     async def executar() -> None:
         criada_id = None
@@ -104,7 +105,7 @@ def test_codigos_duplicidade_e_isolamento_no_banco_isolado():
                 with pytest.raises(RecursoNaoEncontrado):
                     await servico.buscar(uuid.uuid4(), criada.id)
 
-                await contas.excluir(criada.id, criada.id)
+                await excluir_conta_de_teste(sessao, criada.id)
                 criada_id = None
                 quantidade = (
                     await sessao.execute(text("SELECT count(*) FROM preferencias"))

@@ -8,7 +8,7 @@ do e-mail e posse da conta ficam no serviço.
 import re
 from typing import Literal
 
-from pydantic import Field, ValidationInfo, field_validator
+from pydantic import Field, ValidationInfo, field_validator, model_validator
 from pydantic_core import PydanticCustomError
 
 from app.esquemas.base import EsquemaAtualizacao, EsquemaCadastro, EsquemaSaida
@@ -75,15 +75,48 @@ class CadastroDeUsuario(EsquemaCadastro):
         description="Caminho do arquivo da foto, sem o conteúdo da imagem.",
         examples=["fotos/perfil"],
     )
-    data_aceite_termos: Instante = Field(
-        description="Instante em que a pessoa aceitou os termos.",
+    data_aceite_termos: Instante | None = Field(
+        default=None,
+        description=(
+            "Campo antigo, aceito só na transição (B1) e **ignorado**: o servidor grava a própria hora. "
+            "A presença dele vale como aceite. Sai no Lote H."
+        ),
         examples=["2026-11-03T19:00:00Z"],
+    )
+    aceitou_termos: bool | None = Field(
+        default=None,
+        description=(
+            "`true` quando a pessoa marcou o aceite dos termos. A hora gravada é a do servidor. "
+            "Na transição, pode ser trocado por `data_aceite_termos`; `false` é recusado."
+        ),
+        examples=[True],
+    )
+    versao_dos_termos: str | None = Field(
+        default=None,
+        pattern=r"^[0-9A-Za-z._-]{1,40}$",
+        description=(
+            "Versão dos termos exibida à pessoa. Precisa ser igual à vigente; senão 422. "
+            "Ausente na transição grava a vigente."
+        ),
+        examples=["2026-11-17"],
     )
 
     @field_validator("email", mode="before")
     @classmethod
     def _formato_do_email(cls, valor: object) -> object:
         return _email(valor)
+
+    @model_validator(mode="after")
+    def _exigir_o_aceite(self) -> "CadastroDeUsuario":
+        """B1: vale `aceitou_termos: true` ou, na transição, a presença de `data_aceite_termos`.
+
+        O erro tem tipo próprio (`aceite_obrigatorio`); `app/erros.py` o aponta para o campo
+        `aceitou_termos` em vez de `corpo` (O1).
+        """
+
+        if self.aceitou_termos is False or (self.aceitou_termos is None and self.data_aceite_termos is None):
+            raise PydanticCustomError("aceite_obrigatorio", "valor inválido")
+        return self
 
     @field_validator("senha")
     @classmethod
@@ -132,6 +165,15 @@ class AtualizacaoDeUsuario(EsquemaAtualizacao):
         description="Caminho da foto. Ausente conserva; vazio ou nulo apaga.",
         examples=["fotos/perfil"],
     )
+    senha_atual: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=128,
+        description=(
+            "Senha atual. Exigida só quando `email` difere do atual; nunca é gravada nem devolvida. "
+            "Ausente nesse caso: 422; errada: 403 `senha_atual_incorreta`."
+        ),
+    )
 
     @field_validator("nome_completo", mode="before")
     @classmethod
@@ -159,6 +201,7 @@ class UsuarioSaida(EsquemaSaida):
     pais_onde_mora: str | None
     caminho_da_foto: str | None
     data_aceite_termos: Instante
+    versao_dos_termos: str = "legado"
     data_criacao: Instante
     data_atualizacao: Instante
     # Interno: o token confere esta versão; nunca sai no JSON.
@@ -202,3 +245,20 @@ class AcessoSaida(EsquemaSaida):
         examples=[1800],
     )
     usuario: UsuarioSaida
+
+
+class AlteracaoDeSenha(ModeloApi):
+    """Troca de senha: a atual e a nova. A nova segue a política do cadastro (conferida no serviço)."""
+
+    senha_atual: str = Field(min_length=1, max_length=128, description="Senha atual da conta.")
+    senha_nova: str = Field(
+        min_length=8,
+        max_length=128,
+        description="Senha nova, de 8 a 128 caracteres, diferente da atual e fora da lista de senhas comuns.",
+    )
+
+
+class ExclusaoDeConta(ModeloApi):
+    """Exclusão da própria conta: pede a senha atual."""
+
+    senha_atual: str = Field(min_length=1, max_length=128, description="Senha atual da conta.")

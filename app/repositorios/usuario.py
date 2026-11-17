@@ -2,7 +2,7 @@
 
 import uuid
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modelos.usuario import Usuario
@@ -69,6 +69,23 @@ class UsuarioRepository:
     async def atualizar(self, usuario: Usuario) -> Usuario:
         await self._sessao.flush()
         return usuario
+
+    async def incrementar_versao_do_token(self, identificador: uuid.UUID, **valores: object) -> int | None:
+        """Sobe `versao_do_token` em um único UPDATE (com outras colunas, se houver) e devolve a nova versão.
+
+        A versão devolvida é a do `RETURNING` do próprio UPDATE, nunca uma releitura. A entidade
+        carregada na sessão é atualizada com o que o banco gravou.
+        """
+
+        consulta = (
+            update(Usuario)
+            .where(Usuario.id == identificador)
+            .values(versao_do_token=Usuario.versao_do_token + 1, **valores)
+            .returning(Usuario.versao_do_token)
+            .execution_options(synchronize_session="fetch")
+        )
+        resultado = await self._sessao.execute(consulta)
+        return resultado.scalar_one_or_none()
 
     async def excluir(self, identificador: uuid.UUID) -> Usuario | None:
         usuario = await self.buscar_por_id(identificador)

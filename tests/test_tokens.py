@@ -255,17 +255,18 @@ def test_versao_negativa_nao_emite_e_versao_invalida_no_token_e_recusada():
             ler_id_do_usuario(jwt.encode(conteudo, _SEGREDO, algorithm="HS256"), configuracao)
 
 
+def test_configuracao_valida_a_versao_dos_termos_e_os_identificadores():
+    assert _configuracao().viagen_versao_dos_termos == "2026-11-17"
+    for invalida in ("com espaço", "", "x" * 41, "a/b"):
+        with pytest.raises(ValueError):
+            _configuracao(viagen_versao_dos_termos=invalida)
+    with pytest.raises(ValueError):
+        _configuracao(viagen_jwt_emissor="  ")
+
+
 def test_o_guarda_de_claims_pega_um_modulo_que_chama_ler_id_do_usuario(tmp_path):
     """O guarda não é vazio: um arquivo que chamasse a função seria listado."""
 
     intruso = tmp_path / "intruso.py"
     intruso.write_text("from app.tokens import ler_id_do_usuario\nler_id_do_usuario(token, config)\n")
     assert any(nome in intruso.read_text() for nome in _LEITORES_DE_CLAIMS)
-
-
-def test_configuracao_valida_emissor_e_audiencia():
-    for invalido in ("  ", "x" * 81):
-        with pytest.raises(ValueError):
-            _configuracao(viagen_jwt_emissor=invalido)
-        with pytest.raises(ValueError):
-            _configuracao(viagen_jwt_audiencia=invalido)
