@@ -51,6 +51,7 @@ class ConexaoFalsa:
 
 def _configuracao(**alteracoes):
     dados = {
+        "viagen_ambiente": "local",
         "viagen_banco_host": "localhost",
         "viagen_banco_porta": 5432,
         "viagen_banco_nome": "viagen",
@@ -190,3 +191,43 @@ def test_comando_informa_banco_indisponivel(monkeypatch, capsys):
     assert codigo == 1
     assert "Não foi possível conectar ao banco viagen" in saida.err
     assert "segredo-de-teste" not in saida.err
+
+
+def _sem_segredo_no_padrao_producao():
+    # Banco válido, sem VIAGEN_AMBIENTE e sem segredo: o padrão `producao` exige o segredo.
+    Configuracao(
+        _env_file=None,
+        viagen_banco_host="localhost",
+        viagen_banco_porta=5432,
+        viagen_banco_nome="viagen",
+        viagen_banco_usuario="usuario_de_teste",
+        viagen_banco_senha="segredo-de-teste",
+    )
+
+
+def test_comando_aponta_o_segredo_jwt_e_nao_o_banco_quando_ele_falta(monkeypatch, capsys):
+    monkeypatch.delenv("VIAGEN_AMBIENTE", raising=False)
+    monkeypatch.delenv("VIAGEN_JWT_SEGREDO", raising=False)
+    monkeypatch.setattr("app.verificar_banco.carregar_configuracao", _sem_segredo_no_padrao_producao)
+
+    codigo = main()
+    saida = capsys.readouterr()
+
+    assert codigo == 1
+    assert "VIAGEN_JWT_SEGREDO" in saida.err
+    assert "VIAGEN_AMBIENTE=local" in saida.err
+    assert "VIAGEN_BANCO_" not in saida.err
+    assert "segredo-de-teste" not in saida.err + saida.out
+
+
+def test_comando_ia_aponta_o_segredo_jwt_quando_ele_falta(monkeypatch, capsys):
+    monkeypatch.delenv("VIAGEN_AMBIENTE", raising=False)
+    monkeypatch.delenv("VIAGEN_JWT_SEGREDO", raising=False)
+    monkeypatch.setattr("app.ia.verificar.carregar_configuracao", _sem_segredo_no_padrao_producao)
+    from app.ia.verificar import main as verificar_ia
+
+    assert verificar_ia() == 1
+    saida = capsys.readouterr()
+    assert "VIAGEN_JWT_SEGREDO" in saida.err
+    assert "VIAGEN_BANCO_" not in saida.err
+    assert "segredo-de-teste" not in saida.err + saida.out

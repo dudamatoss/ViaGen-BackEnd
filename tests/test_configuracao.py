@@ -6,6 +6,7 @@ from app.configuracao import Configuracao, prazo_da_geracao
 
 def _dados(**alteracoes):
     base = {
+        "viagen_ambiente": "local",
         "viagen_banco_host": "localhost",
         "viagen_banco_porta": 5432,
         "viagen_banco_nome": "viagen",
@@ -36,6 +37,7 @@ def test_porta_fora_do_intervalo_e_recusada(porta):
 
 
 def test_variavel_de_ambiente_preenche_a_configuracao(monkeypatch):
+    monkeypatch.setenv("VIAGEN_AMBIENTE", "local")
     monkeypatch.setenv("VIAGEN_BANCO_HOST", "banco.exemplo")
     monkeypatch.setenv("VIAGEN_BANCO_PORTA", "5433")
     monkeypatch.setenv("VIAGEN_BANCO_NOME", "viagen")
@@ -85,6 +87,7 @@ def test_openai_ausente_nao_impede_a_subida_nem_fora_do_local():
 
 
 def test_variaveis_da_openai_preenchem_a_configuracao(monkeypatch):
+    monkeypatch.setenv("VIAGEN_AMBIENTE", "local")
     monkeypatch.setenv("VIAGEN_BANCO_HOST", "localhost")
     monkeypatch.setenv("VIAGEN_BANCO_PORTA", "5432")
     monkeypatch.setenv("VIAGEN_BANCO_NOME", "viagen")
@@ -130,6 +133,7 @@ def test_mapas_ausentes_nao_impedem_a_subida(monkeypatch):
 
 
 def test_variaveis_dos_mapas_preenchem_a_configuracao(monkeypatch):
+    monkeypatch.setenv("VIAGEN_AMBIENTE", "local")
     monkeypatch.setenv("VIAGEN_BANCO_HOST", "localhost")
     monkeypatch.setenv("VIAGEN_BANCO_PORTA", "5432")
     monkeypatch.setenv("VIAGEN_BANCO_NOME", "viagen")
@@ -176,3 +180,16 @@ def test_repr_omite_o_segredo_jwt():
     )
 
     assert "a" * 32 not in repr(configuracao)
+
+
+def test_ambiente_sem_variavel_nao_e_local_e_exige_segredo(monkeypatch):
+    monkeypatch.delenv("VIAGEN_AMBIENTE", raising=False)
+    dados = _dados()
+    del dados["viagen_ambiente"]
+
+    with pytest.raises(ValidationError) as erro:
+        Configuracao(_env_file=None, **dados)
+
+    assert "segredo jwt ausente ou curto" in str(erro.value)
+    segredo = "s" * 32
+    assert Configuracao(_env_file=None, viagen_jwt_segredo=segredo, **dados).viagen_ambiente == "producao"

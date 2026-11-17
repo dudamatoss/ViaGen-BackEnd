@@ -3,14 +3,21 @@
 import asyncio
 import sys
 
-from app.configuracao import carregar_configuracao
+from pydantic import ValidationError
+
+from app.configuracao import carregar_configuracao, descrever_configuracao_invalida
 from app.ia.cliente import verificar_comunicacao
 from app.ia.erros import ErroDaOpenAI
 
 
 def main() -> int:
     try:
-        asyncio.run(verificar_comunicacao(carregar_configuracao()))
+        configuracao = carregar_configuracao()
+    except ValidationError as erro:
+        print("\n".join(descrever_configuracao_invalida(erro)), file=sys.stderr)
+        return 1
+    try:
+        asyncio.run(verificar_comunicacao(configuracao))
     except ErroDaOpenAI as erro:
         print(erro)
         return 1

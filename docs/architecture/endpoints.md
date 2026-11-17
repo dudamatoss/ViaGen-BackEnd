@@ -88,7 +88,7 @@ O corpo e os códigos continuam em [validacao-e-erros.md](../validacao-e-erros.m
 | Token ausente ou inválido | 401 | `nao_autenticado` |
 | E-mail ou senha de login não conferem | 401 | `credenciais_invalidas` |
 
-`GET /health` responde `200` com `{"status": "ok"}`. Com `VIAGEN_AMBIENTE=local`, `/docs` e `/openapi.json` ficam publicados. Fora desse ambiente, os dois respondem `404`.
+`GET /health` responde `200` com `{"status": "ok"}`. Com `VIAGEN_AMBIENTE=local` explícito, `/docs`, `/redoc` e `/openapi.json` ficam publicados. Sem a variável o padrão é `producao` (AUD-19) e eles respondem `404`.
 
 ## Conta
 

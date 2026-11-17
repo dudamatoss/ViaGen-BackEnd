@@ -113,3 +113,26 @@ def test_erro_interno_nao_revela_a_senha():
     assert resposta.status_code == 500
     assert resposta.json() == {"codigo": "erro_interno", "mensagem": MENSAGEM_ERRO_INTERNO}
     assert "segredo-de-teste" not in resposta.text
+
+
+def test_documentacao_fica_desligada_sem_a_variavel_de_ambiente(monkeypatch):
+    """AUD-19: sem VIAGEN_AMBIENTE o padrão é seguro; só `local` explícito liga a documentação."""
+
+    monkeypatch.delenv("VIAGEN_AMBIENTE", raising=False)
+    padrao = Configuracao(
+        _env_file=None,
+        viagen_banco_host="localhost",
+        viagen_banco_porta=5432,
+        viagen_banco_nome="viagen",
+        viagen_banco_usuario="usuario_de_teste",
+        viagen_jwt_segredo="a" * 32,
+    )
+
+    assert padrao.viagen_ambiente != "local"
+    with TestClient(criar_aplicacao(padrao)) as cliente:
+        for caminho in ("/docs", "/redoc", "/openapi.json"):
+            assert cliente.get(caminho).status_code == 404, caminho
+
+    with TestClient(criar_aplicacao(_configuracao("local"))) as cliente:
+        for caminho in ("/docs", "/redoc", "/openapi.json"):
+            assert cliente.get(caminho).status_code == 200, caminho

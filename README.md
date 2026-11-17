@@ -49,7 +49,7 @@ python -m app.verificar_banco
 uvicorn app.main:criar_aplicacao --factory --reload
 ```
 
-O `.env` não entra no Git. Os valores de `.env.example` são fictícios. Em `local`, com segredo JWT vazio, a aplicação sobe e nenhum token é assinado. Para entrar na conta, preencha `VIAGEN_JWT_SEGREDO` com pelo menos 32 caracteres. A documentação interativa fica em <http://127.0.0.1:8000/docs>. `GET /health` responde `{"status": "ok"}` e não consulta o banco.
+O `.env` não entra no Git. Os valores de `.env.example` são fictícios. Em `local`, com segredo JWT vazio, a aplicação sobe e nenhum token é assinado. Para entrar na conta, preencha `VIAGEN_JWT_SEGREDO` com pelo menos 32 caracteres. A documentação interativa só existe com `VIAGEN_AMBIENTE=local` (o `.env.example` já define) e fica em <http://127.0.0.1:8000/docs>. `GET /health` responde `{"status": "ok"}` e não consulta o banco.
 
 `VIAGEN_CORS_ORIGENS` autoriza o navegador. O exemplo usa `http://localhost:3000`. Vazio não envia CORS. `*` é recusado.
 
@@ -77,10 +77,12 @@ O navegador fala com rotas `/api` do Next.js. O Next.js envia `Authorization: Be
 Não há receita de deploy neste repositório. O processo previsto, quando o ambiente existir, é:
 
 ```bash
-uvicorn app.main:criar_aplicacao --factory --host 0.0.0.0 --port 8000
+uvicorn app.main:criar_aplicacao --factory --host 127.0.0.1 --port 8000
 ```
 
-`VIAGEN_AMBIENTE` diferente de `local` exige o segredo JWT e oculta `/docs`. O banco remoto usa as mesmas variáveis `VIAGEN_BANCO_*`. O esquema atual se aplica uma vez, com `psql -f db/esquema.sql`, num banco vazio. Não há ferramenta de migração. A questão 25 precisa de decisão antes de introduzir uma.
+A API não deve ficar exposta à internet. Rode-a só na rede interna: `127.0.0.1` quando o Next.js (BFF) roda na mesma máquina, ou o endereço de uma rede privada atrás do BFF. Não use `--host 0.0.0.0` sem firewall que limite o acesso ao BFF. O navegador fala com o BFF, não com esta API.
+
+`VIAGEN_AMBIENTE` tem padrão `producao`: sem a variável, o segredo JWT é obrigatório e `/docs`, `/redoc` e `/openapi.json` ficam desligados. Só `VIAGEN_AMBIENTE=local` explícito liga a documentação. O banco remoto usa as mesmas variáveis `VIAGEN_BANCO_*`. O esquema atual se aplica uma vez, com `psql -f db/esquema.sql`, num banco vazio. Não há ferramenta de migração. A questão 25 precisa de decisão antes de introduzir uma.
 
 Os logs saem em texto, no nível `INFO`, sem senha e sem chave. Uma falha inesperada responde `erro_interno` e não devolve o detalhe interno.
 

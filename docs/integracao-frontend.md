@@ -53,7 +53,7 @@ Em desenvolvimento, a API sobe com:
 uvicorn app.main:criar_aplicacao --factory --reload
 ```
 
-O endereço local é `http://127.0.0.1:8000`. Não há prefixo `/v1`. `/docs` e `/openapi.json` existem com `VIAGEN_AMBIENTE=local`. O BFF não usa nenhuma rota de escrita removida no lote B (`POST/GET /lugares`, `DELETE /lugares/{id}`, `POST .../mensagens`, `POST .../geracoes`, `POST .../chamadas-ia`, `POST/PATCH/DELETE .../avisos`).
+O endereço local é `http://127.0.0.1:8000`. Não há prefixo `/v1`. `/docs` e `/openapi.json` existem só com `VIAGEN_AMBIENTE=local` explícito; sem a variável o padrão é `producao` e a documentação fica desligada. O BFF não usa nenhuma rota de escrita removida no lote B (`POST/GET /lugares`, `DELETE /lugares/{id}`, `POST .../mensagens`, `POST .../geracoes`, `POST .../chamadas-ia`, `POST/PATCH/DELETE .../avisos`).
 
 | Variável | Onde | Papel |
 | --- | --- | --- |

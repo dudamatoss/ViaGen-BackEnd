@@ -46,6 +46,7 @@ def _isola_o_cliente():
 
 def _configuracao(**alteracoes) -> Configuracao:
     dados = {
+        "viagen_ambiente": "local",
         "viagen_banco_host": "localhost",
         "viagen_banco_porta": 5432,
         "viagen_banco_nome": "viagen",

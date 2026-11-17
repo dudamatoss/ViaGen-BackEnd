@@ -11,6 +11,7 @@ def test_select_1_no_banco_viagen():
     usuario = os.environ.get("USER", "")
     configuracao = Configuracao(
         _env_file=None,
+        viagen_ambiente="local",
         viagen_banco_host="localhost",
         viagen_banco_porta=5432,
         viagen_banco_nome="viagen",

@@ -2,7 +2,7 @@
 
 from urllib.parse import urlsplit
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ALGORITMO_JWT = "HS256"
@@ -27,7 +27,9 @@ class Configuracao(BaseSettings):
         hide_input_in_errors=True,
     )
 
-    viagen_ambiente: str = "local"
+    # Padrão seguro (AUD-19): sem a variável, o ambiente não é local, a documentação
+    # interativa fica desligada e o segredo JWT é obrigatório. `local` precisa ser explícito.
+    viagen_ambiente: str = "producao"
     viagen_banco_host: str
     viagen_banco_porta: int
     viagen_banco_nome: str
@@ -112,6 +114,35 @@ class Configuracao(BaseSettings):
             if segredo != segredo.strip() or len(segredo) < TAMANHO_MINIMO_DO_SEGREDO_JWT:
                 raise ValueError("segredo jwt ausente ou curto")
         return self
+
+
+MENSAGEM_BANCO_INVALIDO = (
+    "Configuração do banco inválida. Confira VIAGEN_BANCO_HOST, "
+    "VIAGEN_BANCO_PORTA, VIAGEN_BANCO_NOME e VIAGEN_BANCO_USUARIO."
+)
+MENSAGEM_SEGREDO_JWT_INVALIDO = (
+    "Segredo JWT ausente ou curto. Sem VIAGEN_AMBIENTE=local (o padrão é producao), "
+    "defina VIAGEN_JWT_SEGREDO com pelo menos 32 caracteres. "
+    "Use VIAGEN_AMBIENTE=local só em desenvolvimento."
+)
+
+
+def descrever_configuracao_invalida(erro: ValidationError) -> list[str]:
+    """Mensagens fixas para o terminal. Não repete valor nenhum da configuração."""
+
+    segredo = False
+    outros = False
+    for detalhe in erro.errors():
+        if "segredo jwt" in str(detalhe.get("msg", "")):
+            segredo = True
+        else:
+            outros = True
+    mensagens: list[str] = []
+    if outros or not segredo:
+        mensagens.append(MENSAGEM_BANCO_INVALIDO)
+    if segredo:
+        mensagens.append(MENSAGEM_SEGREDO_JWT_INVALIDO)
+    return mensagens
 
 
 def carregar_configuracao() -> Configuracao:
