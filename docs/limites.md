@@ -72,9 +72,13 @@ Viagem gravada antes dos limites (mais de 30 dias, mais de 50 viajantes, mais de
 - `caminho_da_foto`: vazio (vira nulo), um `https` válido ou um caminho relativo simples (`fotos/perfil`: letras, dígitos, `.`, `_`, `-`, `/`, sem `..`, sem barra inicial, sem esquema, até 500).
 - Enumeração de e-mail (AUD-18): **só mitigação.** O cadastro com e-mail já usado continua 409 `conflito` com mensagem fixa; o rate limit de cadastro por e-mail e no total reduz a sondagem. Resposta neutra exige verificação por e-mail e não existe provedor configurado.
 
+### 1.6 Senha atual (Lote E, O2)
+
+`POST /auth/senha`, a troca de e-mail e `DELETE /usuarios/{id}` conferem a senha atual e **reaproveitam o limitador do login**: cada `senha_atual` errada conta como falha de login da conta (e-mail + IP do cliente e o teto por e-mail), e o atraso volta como `429` com `Retry-After`. **Consequência aceita:** quem só tem o token pode esgotar o teto por e-mail (20 falhas em 15 minutos) e atrasar o login da dona da conta; é o preço de não abrir um atalho de força bruta pela senha atual. `senha_atual` correta zera a contagem. Conta alheia no `DELETE` responde `404` sem conferir senha e sem contar falha.
+
 ## 2. Logs de segurança
 
-Logger `viagen.seguranca` (`app/seguranca.py`), nível WARNING, **sem dado pessoal**: sem e-mail, nome, senha, token, IP, texto do usuário nem id de viagem. Eventos: `login_recusado`, `login_falhas_acima_do_limite` (número de falhas e atraso), `login_limitado` (espera), `cadastro_limitado`, `cota_diaria_excedida` (categoria e limite), `geracao_simultanea_recusada`, `corpo_grande_recusado`, `nao_autenticado` (padrão da rota, sem os UUIDs). Os parâmetros do SQLAlchemy não aparecem em exceções (`hide_parameters=True`). O log geral continua em `INFO`, sem destino definido pela aplicação.
+Logger `viagen.seguranca` (`app/seguranca.py`), nível WARNING, **sem dado pessoal**: sem e-mail, nome, senha, token, IP, texto do usuário nem id de viagem. Eventos: `login_recusado`, `login_falhas_acima_do_limite` (número de falhas e atraso), `login_limitado` (espera), `cadastro_limitado`, `cota_diaria_excedida` (categoria e limite), `geracao_simultanea_recusada`, `corpo_grande_recusado`, `nao_autenticado` (padrão da rota, sem os UUIDs), e os da conta (Lote E): `sessoes_encerradas`, `senha_alterada`, `senha_atual_incorreta`, `email_alterado`, `conta_excluida`. Os parâmetros do SQLAlchemy não aparecem em exceções (`hide_parameters=True`). O log geral continua em `INFO`, sem destino definido pela aplicação.
 
 ## 3. Limitações do contador em memória (leia antes de fazer deploy)
 

@@ -209,7 +209,9 @@ O módulo é `app/esquemas/usuario.py`. Estes são os contratos do cadastro, da 
 | `telefone` | não | Texto. Vazio vira nulo |
 | `pais_onde_mora` | não | Texto. Vazio vira nulo |
 | `caminho_da_foto` | não | Caminho do arquivo. Vazio vira nulo |
-| `data_aceite_termos` | sim | Instante com fuso |
+| `aceitou_termos` | um dos dois | `true`; a hora gravada é a do servidor (Lote E) |
+| `data_aceite_termos` | um dos dois | Campo antigo, aceito na transição e ignorado |
+| `versao_dos_termos` | não | Versão exibida; igual à vigente ou `422` |
 
 `id`, `senha_protegida`, `data_criacao` e `data_atualizacao` não entram. O banco gera a chave e as duas datas. O serviço calcula o hash.
 
@@ -231,7 +233,7 @@ Só os campos do perfil em RF-U03:
 
 ### Resposta
 
-`UsuarioSaida` devolve `id`, `nome_completo`, `email`, `telefone`, `pais_onde_mora`, `caminho_da_foto`, `data_aceite_termos`, `data_criacao` e `data_atualizacao`.
+`UsuarioSaida` devolve `id`, `nome_completo`, `email`, `telefone`, `pais_onde_mora`, `caminho_da_foto`, `data_aceite_termos`, `versao_dos_termos`, `data_criacao` e `data_atualizacao`. Ver [sessao-e-conta.md](../sessao-e-conta.md).
 
 Não devolve `senha` nem `senha_protegida`. Não embute preferência, viagem, notificação nem configuração. `para_json` escreve o UUID como texto e os instantes em ISO-8601 com fuso.
 

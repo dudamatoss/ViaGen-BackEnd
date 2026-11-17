@@ -165,7 +165,9 @@ Leitura `200`, criação `201`, alteração parcial `200`, substituição pontua
 | `POST` | `/auth/registrar` e `/usuarios` | `CadastroDeUsuario` | `UsuarioSaida` |
 | `POST` | `/auth/login` | `CredenciaisDeAcesso` | `AcessoSaida` |
 | `GET` | `/auth/me` | token | `UsuarioSaida` |
-| `GET`, `PATCH` | `/usuarios/{id}` | `AtualizacaoDeUsuario` no `PATCH` | `UsuarioSaida` |
+| `POST` | `/auth/logout` | token | `204`; derruba todas as sessões da conta |
+| `POST` | `/auth/senha` | `senha_atual`, `senha_nova` | `AcessoSaida` (token novo) |
+| `GET`, `PATCH`, `DELETE` | `/usuarios/{id}` | `AtualizacaoDeUsuario` no `PATCH` (e-mail novo exige `senha_atual`); `{senha_atual}` no `DELETE` | `UsuarioSaida`; `204` no `DELETE` |
 | `POST`, `GET`, `PATCH`, `DELETE` | `/usuarios/{id}/preferencias` | `CadastroDePreferencia` ou `AtualizacaoDePreferencia` | `PreferenciaSaida` ou `null` no `GET` |
 | `POST`, `GET`, `PATCH`, `DELETE` | `/usuarios/{id}/notificacoes` | interruptores | lista no `GET`; um objeto na escrita |
 | `POST`, `GET`, `PATCH`, `DELETE` | `/usuarios/{id}/configuracao` | `idioma` e `aparencia_da_tela` | `ConfiguracaoSaida` ou `null` no `GET`. O `PATCH` exige os dois campos |
@@ -288,7 +290,7 @@ Estilo e acomodação aceitam o rótulo da tela (`Equilibrado`, `Hotel`, `Econô
 
 `confirmacaoSenha` e `confirmacaoNovaSenha` ficam na validação do navegador.
 
-`data_aceite_termos` é obrigatório no cadastro e é um instante com fuso. A caixa `aceitouTermos` vira esse instante no serviço, no momento do envio. O campo não é um booleano na API.
+**Termos (Lote E).** O cadastro envia `aceitou_termos: true` e `versao_dos_termos` (a versão exibida). O servidor grava a hora do aceite e a versão vigente; `versao_dos_termos` diferente da vigente: `422` com o campo. Na transição, `data_aceite_termos` (campo antigo) ainda vale como aceite e é ignorado; sai no Lote H. Contrato completo de sessão, senha, e-mail e exclusão em [sessao-e-conta.md](sessao-e-conta.md).
 
 Datas do formulário de viagem já estão em `AAAA-MM-DD`, o formato de `Dia`.
 
