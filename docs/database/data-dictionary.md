@@ -33,6 +33,8 @@ Conta de quem entra no ViaGen: nome, e-mail, senha e perfil.
 | `data_aceite_termos` | `timestamptz` | — | sim | — | momento em que a pessoa aceitou os termos |
 | `data_criacao` | `timestamptz` | — | sim | `now()` | momento em que a conta foi criada |
 | `data_atualizacao` | `timestamptz` | — | sim | `now()` | momento da última alteração da conta |
+| `versao_do_token` | `integer` | — | sim | `0` | versão da sessão da conta, `>= 0`. O token traz a versão no claim `ver`; trocar a senha, sair e excluir a incrementam, e o token com versão diferente é recusado. Lote E (migration `2026-11-17-usuarios-versao-do-token.sql`) |
+| `versao_dos_termos` | `text` | — | sim | `'legado'` | versão do texto dos termos que a pessoa aceitou, de 1 a 40 caracteres entre letras, dígitos, ponto, sublinhado e hífen (`^[0-9A-Za-z._-]{1,40}$`; sem espaço nem quebra de linha). `'legado'` marca quem aceitou antes de existir texto e versão. Lote E (migration `2026-11-17-usuarios-versao-dos-termos.sql`). Cadastro novo nunca grava `'legado'`; o `DEFAULT` fica por compatibilidade e cai no Lote H |
 
 Índice `indice_unico_email_do_usuario` em `lower(email)`, único. Serve ao login, sem extensão `citext`.
 

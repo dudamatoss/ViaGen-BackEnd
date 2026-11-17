@@ -72,6 +72,8 @@ def _garantir_banco() -> None:
     _aplicar_script("migracoes/2026-11-15-questionario-locomocao-e-pontos.sql")
     _aplicar_script("migracoes/2026-11-15-confirmacoes-de-alteracao.sql")
     _aplicar_script("migracoes/2026-11-15-evitar-pedagios.sql")
+    _aplicar_script("migracoes/2026-11-17-usuarios-versao-do-token.sql")
+    _aplicar_script("migracoes/2026-11-17-usuarios-versao-dos-termos.sql")
 
 
 def _contar_linhas() -> dict[str, int]:

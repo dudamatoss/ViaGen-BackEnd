@@ -7,6 +7,7 @@
 -- Este arquivo cria as 18 tabelas. Não inclui dados de exemplo,
 -- senha, prompt nem corpo de roteiro.
 -- Em 15 de novembro de 2026, DB-16 acrescentou confirmacoes.
+-- Em 17 de novembro de 2026 (proposta do Lote E), usuarios ganhou versao_do_token e versao_dos_termos.
 
 BEGIN;
 
@@ -20,7 +21,13 @@ CREATE TABLE usuarios (
     senha_protegida text NOT NULL,
     data_aceite_termos timestamptz NOT NULL,
     data_criacao timestamptz NOT NULL DEFAULT now(),
-    data_atualizacao timestamptz NOT NULL DEFAULT now()
+    data_atualizacao timestamptz NOT NULL DEFAULT now(),
+    versao_do_token integer NOT NULL DEFAULT 0,
+    versao_dos_termos text NOT NULL DEFAULT 'legado',
+    CONSTRAINT usuarios_versao_do_token CHECK (versao_do_token >= 0),
+    CONSTRAINT usuarios_versao_dos_termos CHECK (
+        versao_dos_termos ~ '^[0-9A-Za-z._-]{1,40}$'
+    )
 );
 
 CREATE UNIQUE INDEX indice_unico_email_do_usuario

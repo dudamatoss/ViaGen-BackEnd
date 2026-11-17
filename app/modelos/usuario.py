@@ -3,7 +3,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Index, PrimaryKeyConstraint, Text, text
+from sqlalchemy import CheckConstraint, Index, Integer, PrimaryKeyConstraint, Text, text
 from sqlalchemy.dialects.postgresql import TIMESTAMP, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -21,6 +21,11 @@ class Usuario(Base):
     __table_args__ = (
         PrimaryKeyConstraint("id", name="usuarios_pkey"),
         Index("indice_unico_email_do_usuario", text("lower(email)"), unique=True),
+        CheckConstraint("versao_do_token >= 0", name="usuarios_versao_do_token"),
+        CheckConstraint(
+            "versao_dos_termos ~ '^[0-9A-Za-z._-]{1,40}$'",
+            name="usuarios_versao_dos_termos",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -47,6 +52,16 @@ class Usuario(Base):
         TIMESTAMP(timezone=True),
         nullable=False,
         server_default=text("now()"),
+    )
+    versao_do_token: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        server_default=text("0"),
+    )
+    versao_dos_termos: Mapped[str] = mapped_column(
+        Text,
+        nullable=False,
+        server_default=text("'legado'::text"),
     )
     preferencia: Mapped["Preferencia | None"] = relationship(
         "Preferencia",

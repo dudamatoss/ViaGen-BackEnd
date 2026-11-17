@@ -61,6 +61,8 @@ TIPOS_DO_MODELO = {
     "data_aceite_termos": "timestamp with time zone",
     "data_criacao": "timestamp with time zone",
     "data_atualizacao": "timestamp with time zone",
+    "versao_do_token": "integer",
+    "versao_dos_termos": "text",
 }
 
 

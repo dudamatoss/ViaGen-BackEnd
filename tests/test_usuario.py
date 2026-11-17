@@ -36,6 +36,8 @@ def test_tabela_e_colunas_seguem_o_esquema():
         "data_aceite_termos",
         "data_criacao",
         "data_atualizacao",
+        "versao_do_token",
+        "versao_dos_termos",
     ]
 
 
