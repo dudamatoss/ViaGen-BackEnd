@@ -14,32 +14,40 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from app.erros import NaoAutenticado
 from app.esquemas.usuario import UsuarioSaida
 from app.servicos.usuario import UsuarioServico, obter_servico_de_usuario
-from app.tokens import TokenInvalido, ler_id_do_usuario
+from app.tokens import DadosDoToken, TokenInvalido, ler_token
 
 esquema_bearer = HTTPBearer(auto_error=False)
 
 
-def obter_id_do_solicitante(
+def _obter_dados_do_token(
     pedido: Request,
     credencial: Annotated[HTTPAuthorizationCredentials | None, Depends(esquema_bearer)],
-) -> uuid.UUID:
-    """Lê o Bearer e devolve o id assinado. Não consulta o banco e não aceita o id do cliente."""
+) -> DadosDoToken:
+    """Lê o Bearer e devolve os claims validados. **Privada de propósito (R2):** não confere a versão
+    da sessão, então nenhuma rota pode depender só dela; use `obter_usuario_atual`."""
 
     if credencial is None or credencial.scheme.lower() != "bearer" or not credencial.credentials:
         raise NaoAutenticado()
     try:
-        return ler_id_do_usuario(credencial.credentials, pedido.app.state.configuracao)
+        return ler_token(credencial.credentials, pedido.app.state.configuracao)
     except TokenInvalido:
         raise NaoAutenticado() from None
 
 
 async def obter_usuario_atual(
-    identificador: Annotated[uuid.UUID, Depends(obter_id_do_solicitante)],
+    dados: Annotated[DadosDoToken, Depends(_obter_dados_do_token)],
     servico: UsuarioServico = Depends(obter_servico_de_usuario),
 ) -> UsuarioSaida:
-    """Devolve a conta pública do token. A sessão é a do pedido. Não grava."""
+    """Devolve a conta do token. A sessão é a do pedido. Não grava.
 
-    return await servico.buscar_autenticado(identificador)
+    A mesma consulta que lê a conta confere a versão da sessão: token com `ver` diferente de
+    `usuarios.versao_do_token` (depois de sair, trocar a senha) é recusado como não autenticado.
+    """
+
+    usuario = await servico.buscar_autenticado(dados.id_do_usuario)
+    if usuario.versao_do_token != dados.versao:
+        raise NaoAutenticado()
+    return usuario
 
 
 get_usuario_atual = obter_usuario_atual

@@ -161,6 +161,8 @@ class UsuarioSaida(EsquemaSaida):
     data_aceite_termos: Instante
     data_criacao: Instante
     data_atualizacao: Instante
+    # Interno: o token confere esta versão; nunca sai no JSON.
+    versao_do_token: int = Field(default=0, exclude=True)
 
 
 class CredenciaisDeAcesso(ModeloApi):

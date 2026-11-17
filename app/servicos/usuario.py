@@ -65,7 +65,7 @@ class UsuarioServico(Servico):
             raise CredenciaisInvalidas()
         if not conferir_senha(dados.senha, usuario.senha_protegida):
             raise CredenciaisInvalidas()
-        token = criar_token_de_acesso(usuario.id, configuracao)
+        token = criar_token_de_acesso(usuario.id, configuracao, versao=usuario.versao_do_token)
         return AcessoSaida(
             token_de_acesso=token,
             tipo_do_token="Bearer",
@@ -181,6 +181,7 @@ def _saida(usuario: Usuario) -> UsuarioSaida:
         data_aceite_termos=usuario.data_aceite_termos,
         data_criacao=usuario.data_criacao,
         data_atualizacao=usuario.data_atualizacao,
+        versao_do_token=usuario.versao_do_token,
     )
 
 

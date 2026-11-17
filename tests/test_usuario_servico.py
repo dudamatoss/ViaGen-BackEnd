@@ -74,6 +74,8 @@ def _usuario(**alteracoes) -> Usuario:
         "data_aceite_termos": _agora(),
         "data_criacao": _agora(),
         "data_atualizacao": _agora(),
+        "versao_do_token": 0,
+        "versao_dos_termos": "legado",
     }
     dados.update(alteracoes)
     return Usuario(**dados)
@@ -112,6 +114,7 @@ def test_cadastrar_grava_hash_e_nao_devolve_a_senha():
             usuario.id = uuid.uuid4()
             usuario.data_criacao = _agora()
             usuario.data_atualizacao = _agora()
+            usuario.versao_do_token = 0  # padrão do banco
             return usuario
 
         repositorio.adicionar.side_effect = guardar
@@ -354,9 +357,12 @@ def test_autenticar_emite_token_valido_sem_gravar_nem_devolver_senha():
             acesso.token_de_acesso,
             _SEGREDO_JWT,
             algorithms=["HS256"],
-            options={"require": ["exp", "iat", "sub"]},
+            audience=configuracao.viagen_jwt_audiencia,
+            options={"require": ["exp", "iat", "sub", "ver", "iss", "aud", "jti"]},
         )
-        assert set(conteudo) == {"sub", "iat", "exp"}
+        assert set(conteudo) == {"sub", "iat", "exp", "ver", "iss", "aud", "jti"}
+        assert conteudo["ver"] == pessoa.versao_do_token
+        assert conteudo["iss"] == configuracao.viagen_jwt_emissor
         assert conteudo["sub"] == str(pessoa.id)
         assert conteudo["exp"] - conteudo["iat"] == 300
         assert jwt.get_unverified_header(acesso.token_de_acesso)["alg"] == "HS256"

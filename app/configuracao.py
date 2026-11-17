@@ -111,6 +111,8 @@ class Configuracao(Limites):
     viagen_jwt_segredo: str = Field(default="", repr=False)
     viagen_jwt_algoritmo: str = ALGORITMO_JWT
     viagen_jwt_minutos: int = MINUTOS_JWT
+    viagen_jwt_emissor: str = "viagen-api"
+    viagen_jwt_audiencia: str = "viagen-bff"
     viagen_confirmacao_minutos: int = 30
     openai_api_key: str = Field(default="", repr=False)
     openai_model: str = ""
@@ -140,6 +142,14 @@ class Configuracao(Limites):
         if valor != ALGORITMO_JWT:
             raise ValueError("algoritmo jwt não permitido")
         return valor
+
+    @field_validator("viagen_jwt_emissor", "viagen_jwt_audiencia")
+    @classmethod
+    def identificador_do_token_valido(cls, valor: str) -> str:
+        texto = valor.strip()
+        if not texto or len(texto) > 80:
+            raise ValueError("emissor ou audiência do token inválido")
+        return texto
 
     @field_validator("viagen_jwt_minutos")
     @classmethod
