@@ -9,7 +9,7 @@ from app.ia.contexto import ContextoDaViagem
 from app.ia.prompts.comum import PedidoPreparado, REFAZER_LOCAIS, montar_pedido
 
 INSTRUCOES_DE_SUBSTITUICAO = """\
-Tarefa: sugerir outra atividade para cada vaga abaixo. O Google Places não confirmou o nome sugerido antes para essa vaga.
+Tarefa: sugerir outra atividade para cada vaga abaixo. Cada vaga traz um motivo: local_nao_confirmado (o Google Places não confirmou o nome sugerido antes) ou cidade_fora_do_destino (o nome anterior era de OUTRA cidade, fora do destino da viagem: a nova sugestão tem de ficar na cidade da vaga, em cidade, e nunca em cidade vizinha).
 
 - Devolva exatamente uma substituta por vaga pedida, com o mesmo numero_do_dia e ordem_no_dia da vaga. Não crie vaga nova e não mude as demais atividades do dia.
 - Mantenha o horário da vaga: ele não faz parte da resposta e não muda.

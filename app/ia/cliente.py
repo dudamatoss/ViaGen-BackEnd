@@ -203,6 +203,12 @@ class UsoDaSubstituicao:
     texto_resposta: int | None
 
 
+def prazo_da_substituicao(configuracao: Configuracao) -> float:
+    """Prazo da 2ª chamada: o configurado, no mínimo 60 s. Também entra na conta do orçamento da geração."""
+
+    return max(float(configuracao.openai_timeout), PRAZO_MINIMO_DA_SUBSTITUICAO)
+
+
 async def solicitar_substituicao(
     configuracao: Configuracao,
     *,
@@ -218,7 +224,7 @@ async def solicitar_substituicao(
         formato=SaidaDeSubstituicao,
         ler=ler_resposta_de_substituicao,
         limite=LIMITE_DE_SAIDA_DA_SUBSTITUICAO,
-        prazo=max(float(configuracao.openai_timeout), PRAZO_MINIMO_DA_SUBSTITUICAO),
+        prazo=prazo_da_substituicao(configuracao),
     )
     return UsoDaSubstituicao(
         modelo=modelo,

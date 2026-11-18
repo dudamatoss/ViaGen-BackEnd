@@ -1,6 +1,7 @@
 """Associa coordenada real à parada antes do cálculo. Não inventa ponto nem muda a ordem."""
 
 import logging
+import time
 import uuid
 from dataclasses import dataclass, field
 from typing import TypeGuard
@@ -62,6 +63,8 @@ class ResultadoDaAssociacao:
     # Falha do Google (inclusive cota) não pode ser engolida: quem chama sinaliza ao usuário.
     cota_esgotada: bool = False
     falhas_do_google: int = 0
+    # O prazo da associação acabou: o restante ficou sem consulta (teto de tempo do POST de geração).
+    tempo_esgotado: bool = False
 
 
 class IdentificacaoDeParada:
@@ -106,6 +109,8 @@ class IdentificacaoDeParada:
         self._viewports: dict[str, Retangulo | None] = {}
         self._cota_esgotada = False
         self._falhas_do_google = 0
+        self._ate: float | None = None
+        self._tempo_esgotado = False
 
     async def pontos(self, id_da_viagem: uuid.UUID, paradas: list[Parada]) -> list[Ponto]:
         prontos = await self._prontos(id_da_viagem, paradas)
@@ -121,14 +126,23 @@ class IdentificacaoDeParada:
         prontos = await self._prontos(id_da_viagem, paradas)
         return await self._opcionais(paradas, prontos)
 
-    async def associar(self, id_da_viagem: uuid.UUID, paradas: list[Parada]) -> ResultadoDaAssociacao:
+    async def associar(
+        self,
+        id_da_viagem: uuid.UUID,
+        paradas: list[Parada],
+        *,
+        ate: float | None = None,
+    ) -> ResultadoDaAssociacao:
         """Liga o lugar quando a correspondência é única. Não inventa coordenada.
 
         Não faz commit: quem chama decide a transação (a geração grava tudo junto).
         Devolve o que ficou sem lugar entre as paradas que deveriam ter um.
-        Chegada, deslocamento e livre nunca guardam lugar: um `id_lugar` que tenham é descartado aqui.
+        `ate` é um instante de `time.monotonic()`: depois dele nenhuma consulta nova ao Google é feita
+        (as paradas restantes ficam sem lugar) e `tempo_esgotado` sobe. Chegada, deslocamento e livre
+        nunca guardam lugar: um `id_lugar` que tenham é descartado aqui.
         """
 
+        self._ate = ate
         for parada in paradas:
             if parada.tipo_da_parada in TIPOS_SEM_LUGAR and parada.id_lugar is not None:
                 parada.id_lugar = None
@@ -138,6 +152,7 @@ class IdentificacaoDeParada:
         resultado = ResultadoDaAssociacao(
             cota_esgotada=self._cota_esgotada,
             falhas_do_google=self._falhas_do_google,
+            tempo_esgotado=self._tempo_esgotado,
         )
         for parada in paradas:
             if parada.id in prontos:
@@ -197,6 +212,9 @@ class IdentificacaoDeParada:
     ) -> Lugar | None:
         if self._cota_esgotada:
             # Sem mais consultas depois da cota: cada uma falharia do mesmo jeito.
+            return None
+        if self._ate is not None and time.monotonic() >= self._ate:
+            self._tempo_esgotado = True
             return None
         try:
             return await self._resolver_lugar(parada, ligado, destinos, por_id, selecionados)

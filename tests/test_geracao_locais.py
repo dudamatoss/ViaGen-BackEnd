@@ -257,10 +257,16 @@ def test_texto_com_dado_nao_verificavel_e_omitido_antes_de_gravar(monkeypatch):
     assert gravada.descricao is None and gravada.dicas is None
 
 
-def test_geracao_sem_tipo_e_recusada_mas_sem_atividade_usa_o_nome_da_parada(monkeypatch):
+def test_geracao_sem_tipo_na_maioria_e_recusada_mas_sem_atividade_usa_o_nome_da_parada(monkeypatch):
     memoria = _Memoria()
     _identificar(monkeypatch, set())
-    resultado = _gerar(monkeypatch, memoria, _substitutas(), saida=_saida([_parada(tipo_da_parada=None), _segunda()]))
+    # tipo ausente em UMA parada é tolerado (legado, com aviso); na maioria é estrutural e bloqueia
+    resultado = _gerar(
+        monkeypatch,
+        memoria,
+        _substitutas(),
+        saida=_saida([_parada(tipo_da_parada=None), _segunda(tipo_da_parada=None)]),
+    )
 
     assert resultado.geracao.status_geracao == "bloqueada"
     assert resultado.geracao.codigo_erro == "tipo_ausente"
@@ -322,3 +328,14 @@ def test_avisos_do_sistema_vem_antes_dos_do_modelo(monkeypatch):
     sistema = max(posicao["mapa"], posicao["sem_local"], posicao["texto"])
     modelo = min(posicao["modelo"], posicao["candidato"])
     assert sistema < modelo  # todo aviso do sistema antes de qualquer aviso do modelo
+
+
+def test_aviso_de_falta_de_tempo_tambem_vem_antes(monkeypatch):
+    monkeypatch.setattr("app.ia.orquestrador.ORCAMENTO_TOTAL_DA_GERACAO_EM_SEGUNDOS", 100.0)
+    memoria = _Memoria()
+    _identificar(monkeypatch, {"Mercado Modelo"})
+
+    resultado = _gerar(monkeypatch, memoria, _substitutas())
+
+    assert "não deixou espaço" in resultado.avisos[0] or "sem local" in resultado.avisos[0]
+    assert resultado.avisos.index("Confirme o horário no local.") > 1

@@ -1,6 +1,8 @@
 """Conferência do candidato contra a viagem. Não grava e não chama modelo."""
 
 import unicodedata
+import logging
+from dataclasses import dataclass
 from datetime import date, time, timedelta
 
 from app.configuracao import limites
@@ -11,13 +13,18 @@ from app.mapas.identificacao import compativel as _compativel  # regra única de
 
 
 MARCADOR_DE_ESTIMATIVA = "Estimativa de planejamento"
+_registro = logging.getLogger("viagen.ia")
 
 
 class CandidatoRejeitado(Exception):
-    """A proposta não pode ser gravada. O código é curto e o texto não leva o roteiro."""
+    """A proposta não pode ser gravada. O código é curto e o texto não leva o roteiro.
 
-    def __init__(self, codigo: str) -> None:
+    `detalhe` é só para o log de diagnóstico (nomes de cidade, nunca dado pessoal) e não vai à pessoa.
+    """
+
+    def __init__(self, codigo: str, detalhe: str | None = None) -> None:
         self.codigo = codigo
+        self.detalhe = detalhe
         super().__init__("A proposta gerada não passou na validação.")
 
 
@@ -65,8 +72,12 @@ def validar_candidato(
     saida: SaidaDeGeracao,
     *,
     exigir_conteudo: bool = True,
+    parcial: bool = False,
 ) -> None:
     """Confere fidelidade ao pedido. Não altera o candidato e não publica.
+
+    `parcial=True` é para o candidato já saneado por `sanear_candidato`, que tratou parada a parada o
+    dia ralo e o tipo ausente: aqui esses dois não derrubam mais a geração.
 
     `exigir_conteudo` (padrão da geração) exige tipo e atividade principal em toda parada. A
     alteração do assistente propõe candidato sem esses campos e passa `False`.
@@ -106,12 +117,12 @@ def validar_candidato(
     _conferir_destinos(contexto, candidato.dias)
     _conferir_permanencia(contexto, candidato.dias)
     _conferir_pontos(contexto, candidato.dias, candidato.avisos)
-    _conferir_ritmo(candidato.dias, exigir_conteudo)
+    _conferir_ritmo(candidato.dias, exigir_conteudo, parcial)
 
 
-def _conferir_ritmo(dias: list[DiaCandidato], exigir_conteudo: bool = True) -> None:
+def _conferir_ritmo(dias: list[DiaCandidato], exigir_conteudo: bool = True, parcial: bool = False) -> None:
     for dia in dias:
-        if len(dia.paradas) < 2:
+        if len(dia.paradas) < 2 and not parcial:
             raise CandidatoRejeitado("dia_ralo")
         for parada in dia.paradas:
             if (
@@ -126,7 +137,7 @@ def _conferir_ritmo(dias: list[DiaCandidato], exigir_conteudo: bool = True) -> N
             # destaques são desejáveis, mas a omissão deles (ou a limpeza do verificador) não derruba o roteiro.
             if not exigir_conteudo:
                 continue
-            if parada.tipo_da_parada is None:
+            if parada.tipo_da_parada is None and not parcial:
                 raise CandidatoRejeitado("tipo_ausente")
             if not parada.atividade_principal:
                 raise CandidatoRejeitado("atividade_ausente")
@@ -191,6 +202,168 @@ def _conferir_permanencia(contexto: ContextoDaViagem, dias: list[DiaCandidato]) 
         for parada in dia.paradas:
             if not _cidade_do_destino(parada.cidade, destino):
                 raise CandidatoRejeitado("permanencia_divergente")
+
+
+# --- Saneamento por parada (correção do defeito `destino_extra`, Tarefa 9) --------------------------------
+#
+# Antes, UMA parada com cidade fora do conjunto, horário ausente, sobreposição ou comentário sem o marcador
+# derrubava a geração paga inteira. A regra de cidade continua valendo (a viagem é só dos destinos
+# escolhidos: a identificação por Places, o retângulo da cidade e as permanências dependem disso, e a nota da
+# tarefa pede que um ponto não vá para outra cidade; cidade vizinha, como Canela para Gramado, **continua
+# proibida**). O que muda é o tratamento: a parada ofensora sai do roteiro (e, se der, vira vaga da segunda
+# tentativa); só um problema ESTRUTURAL bloqueia.
+
+_FRACAO_ESTRUTURAL = 3  # mais de 1/3 das paradas descartadas (e mais de 1) = problema estrutural
+
+
+@dataclass(frozen=True)
+class ParadaDescartada:
+    """Parada retirada do candidato. Guarda só o necessário para pedir outra sugestão para a vaga."""
+
+    numero_do_dia: int
+    ordem_no_dia: int
+    nome: str
+    cidade: str
+    motivo: str  # "cidade", "permanencia", "horario", "sobreposicao" ou "tipo"
+    tipo: str | None
+    inicio: time | None
+    fim: time | None
+    cidade_alvo: str | None = None
+    pais_alvo: str | None = None
+
+
+_CODIGO_DO_MOTIVO = {
+    "cidade": "destino_extra",
+    "permanencia": "permanencia_divergente",
+    "horario": "horario_ausente",
+    "sobreposicao": "horarios_sobrepostos",
+    "tipo": "tipo_ausente",
+}
+
+
+def _destino_do_dia(contexto: ContextoDaViagem, numero: int, mapa) -> DestinoDoContexto | None:
+    if mapa is not None:
+        return mapa.get(numero)
+    if len(contexto.destinos) == 1:
+        return contexto.destinos[0]
+    return None
+
+
+def sanear_candidato(
+    contexto: ContextoDaViagem,
+    saida: SaidaDeGeracao,
+    *,
+    exigir_conteudo: bool = True,
+) -> tuple[SaidaDeGeracao, list[ParadaDescartada]]:
+    """Retira do candidato as paradas com defeito PONTUAL e devolve o que foi retirado.
+
+    Defeitos tratados por parada: cidade fora das permitidas ou fora do destino do dia (`destino_extra`,
+    `permanencia_divergente`), horário ausente ou invertido, sobreposição com a anterior. Comentário sem o
+    marcador "Estimativa de planejamento" é corrigido na hora. Tipo ausente é tolerado em minoria.
+
+    Levanta `CandidatoRejeitado` quando o problema é estrutural: dia com menos de 2 paradas, dia que ficaria
+    vazio, ou mais de 1/3 das paradas descartadas (a IA entendeu errado o pedido).
+    """
+
+    candidato = saida.candidato
+    todas = [parada for dia in candidato.dias for parada in dia.paradas]
+    if not candidato.dias or not todas:
+        return saida, []  # `validar_candidato` recusa com resposta_incompleta
+    if any(len(dia.paradas) < 2 for dia in candidato.dias):
+        raise CandidatoRejeitado("dia_ralo")
+    permitidas = _cidades_permitidas(contexto)
+    mapa = dias_por_destino(contexto)
+    descartes: list[ParadaDescartada] = []
+    dias_novos = []
+    for dia in sorted(candidato.dias, key=lambda item: item.numero_do_dia):
+        destino = _destino_do_dia(contexto, dia.numero_do_dia, mapa)
+        mantidas: list[ParadaCandidata] = []
+        for parada in sorted(dia.paradas, key=lambda item: (item.hora_de_inicio or time.min, item.ordem_no_dia)):
+            motivo = None
+            inicio, fim = parada.hora_de_inicio, parada.hora_de_fim
+            if inicio is None or fim is None or fim <= inicio:
+                motivo = "horario"
+            elif not any(_compativel(_normalizar(parada.cidade), permitida) for permitida in permitidas):
+                motivo = "cidade"
+            elif mapa is not None and destino is not None and not _cidade_do_destino(parada.cidade, destino):
+                motivo = "permanencia"
+            elif mantidas and mantidas[-1].hora_de_fim is not None and inicio < mantidas[-1].hora_de_fim:
+                motivo = "sobreposicao"
+            elif exigir_conteudo and parada.tipo_da_parada is None:
+                # D3: na geração toda parada tem tipo. Sem tipo não há como exigir que o Google a
+                # classifique, e ela cairia na associação por nome. Sai do roteiro (sem vaga: não há tipo).
+                motivo = "tipo"
+            if motivo is not None:
+                alvo = destino if motivo in {"cidade", "permanencia"} else None
+                descartes.append(
+                    ParadaDescartada(
+                        numero_do_dia=dia.numero_do_dia,
+                        ordem_no_dia=parada.ordem_no_dia,
+                        nome=parada.nome_da_parada,
+                        cidade=parada.cidade,
+                        motivo=motivo,
+                        tipo=parada.tipo_da_parada,
+                        inicio=inicio,
+                        fim=fim,
+                        cidade_alvo=(alvo.cidade or alvo.nome_destino) if alvo is not None else None,
+                        pais_alvo=(alvo.pais or parada.pais) if alvo is not None else None,
+                    )
+                )
+                continue
+            if not (parada.comentario or "").startswith(MARCADOR_DE_ESTIMATIVA):
+                texto = (parada.comentario or "").strip()
+                parada = parada.model_copy(
+                    update={"comentario": f"{MARCADOR_DE_ESTIMATIVA}." + (f" {texto}" if texto else "")}
+                )
+            mantidas.append(parada)
+        if not mantidas:
+            raise CandidatoRejeitado(
+                _CODIGO_DO_MOTIVO[descartes[-1].motivo] if descartes else "resposta_incompleta",
+                f"dia {dia.numero_do_dia} ficaria sem paradas; "
+                + _detalhe(descartes, contexto, len(todas)),
+            )
+        mantidas.sort(key=lambda item: item.ordem_no_dia)
+        dias_novos.append(dia.model_copy(update={"paradas": mantidas}))
+    limite = max(1, len(todas) // _FRACAO_ESTRUTURAL)
+    if len(descartes) > limite:
+        # D4: um limite só, somando todos os motivos (cidade, horário, sobreposição, tipo).
+        frequente = max({d.motivo for d in descartes}, key=lambda m: sum(d.motivo == m for d in descartes))
+        raise CandidatoRejeitado(_CODIGO_DO_MOTIVO[frequente], _detalhe(descartes, contexto, len(todas)))
+    if descartes:
+        # Só cidades e contagens: sem nome de pessoa, sem texto do roteiro.
+        _registro.warning(
+            "paradas descartadas no saneamento %s", _detalhe(descartes, contexto, len(todas))
+        )
+    # D6: parada retirada que era um ponto escolhido pela pessoa não pode virar `ponto_omitido` (que perderia
+    # a geração paga): vira aviso `ponto_nao_incluido`, que a própria validação aceita e a pessoa lê.
+    avisos = list(candidato.avisos)
+    for descarte in descartes:
+        for destino in contexto.destinos:
+            for ponto in destino.pontos:
+                if _compativel(_normalizar(descarte.nome), _normalizar(ponto.nome)) and not _ponto_justificado(
+                    ponto.nome, avisos
+                ):
+                    avisos.append(
+                        AvisoDoCandidato(
+                            problema="ponto_nao_incluido",
+                            mensagem=f"{ponto.nome} foi retirado do roteiro por um defeito na sugestão.",
+                        )
+                    )
+    novo = candidato.model_copy(update={"dias": dias_novos, "avisos": avisos})
+    return saida.model_copy(update={"candidato": novo}), descartes
+
+
+def _detalhe(descartes: list[ParadaDescartada], contexto: ContextoDaViagem, total: int) -> str:
+    """Texto do log. Só cidades dos DESTINOS e das paradas ofensoras: nunca `local_de_partida`, que é texto
+    livre digitado pela pessoa e pode conter endereço (D5)."""
+
+    ofensoras = sorted({_normalizar(d.cidade) for d in descartes if d.motivo in {"cidade", "permanencia"}})
+    motivos = sorted({d.motivo for d in descartes})
+    destinos = sorted({nome for destino in contexto.destinos for nome in _nomes_do_destino(destino)})
+    return (
+        f"descartadas={len(descartes)}/{total} motivos={motivos} cidades_ofensoras={ofensoras} "
+        f"cidades_dos_destinos={destinos}"
+    )
 
 
 def _conferir_pontos(

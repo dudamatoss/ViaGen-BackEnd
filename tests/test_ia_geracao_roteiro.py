@@ -539,11 +539,15 @@ def test_data_fora_da_viagem_bloqueia(monkeypatch):
     )
 
 
-def test_horarios_sobrepostos_bloqueiam(monkeypatch):
+def test_horarios_sobrepostos_estruturais_bloqueiam(monkeypatch):
+    # Saneamento (correção destino_extra): uma sobreposição pontual retira só a parada; sobreposição em
+    # várias paradas (mais de 1/3 e mais de 1) é estrutural e continua bloqueando.
     saida = _saida(
         paradas=[
             _parada(),
             _parada(ordem_no_dia=2, hora_de_inicio="10:00:00", hora_de_fim="12:00:00"),
+            _parada(ordem_no_dia=3, hora_de_inicio="10:30:00", hora_de_fim="11:30:00"),
+            _parada(ordem_no_dia=4, hora_de_inicio="14:00:00", hora_de_fim="16:00:00"),
         ]
     )
     _recusar(monkeypatch, saida, "horarios_sobrepostos")
