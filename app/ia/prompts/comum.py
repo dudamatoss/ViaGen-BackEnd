@@ -12,8 +12,9 @@ from app.ia.contexto import ContextoDaViagem
 GERAR_ROTEIRO = "gerar_roteiro"
 CONVERSAR = "conversar"
 ALTERAR_ROTEIRO = "alterar_roteiro"
+REFAZER_LOCAIS = "refazer_locais"
 
-_FUNCIONALIDADES = frozenset({GERAR_ROTEIRO, CONVERSAR, ALTERAR_ROTEIRO})
+_FUNCIONALIDADES = frozenset({GERAR_ROTEIRO, CONVERSAR, ALTERAR_ROTEIRO, REFAZER_LOCAIS})
 _PAPEIS = frozenset({"usuario", "assistente"})
 _CHAVES_OMITIDAS = frozenset({"id", "id_parada", "id_chegada", "id_referencia"})
 
@@ -37,9 +38,10 @@ Você é o assistente do ViaGen, especializado em planejamento de viagens.
 DESCRICAO_DO_CANDIDATO = """\
 O candidato, quando presente, tem quantidade_de_dias, quantidade_de_viajantes, data_de_inicio, data_de_termino, moeda, faixa_de_orcamento, dias e avisos.
 Cada dia tem numero_do_dia, data_dia, titulo_do_dia e paradas.
-Cada parada tem ordem_no_dia, nome_da_parada, cidade, pais, hora_de_inicio, hora_de_fim, comentario e deslocamento.
+Cada parada tem ordem_no_dia, nome_da_parada, cidade, pais, hora_de_inicio, hora_de_fim, comentario, deslocamento, tipo_da_parada, atividade_principal, descricao, destaques e dicas.
+tipo_da_parada é atracao, restaurante, hospedagem, deslocamento, chegada ou livre. atividade_principal é a frase curta do que a pessoa fará. descricao explica o local. destaques e dicas são listas curtas de texto. Todos podem ser nulos fora da geração.
 O deslocamento, quando houver, tem transporte, distancia_em_metros e tempo_em_segundos. Ele é estimativa, não medição confirmada. Pode ser nulo.
-Na geração de roteiro, hora_de_inicio, hora_de_fim e comentario são obrigatórios. Em outros pedidos, hora e comentário podem ser nulos quando o dado não existir.
+Na geração de roteiro, hora_de_inicio, hora_de_fim, comentario, tipo_da_parada e atividade_principal são obrigatórios. Em outros pedidos, hora e comentário podem ser nulos quando o dado não existir.
 Cada aviso do candidato tem problema e mensagem.\
 """
 

@@ -275,7 +275,7 @@ def test_atualizar_substitui_os_dados_e_mantem_o_dia():
         assert atual.nome_da_parada == "Louvre"
         assert atual.ordem_no_dia == 1
         assert atual.id_lugar == lugar
-        assert atual.comentario == "fila curta"
+        assert atual.comentario is None  # R3: trocou nome e lugar sem enviar comentário novo
         assert atual.id_do_dia == saida.id_do_dia
         assert saida.horario_visita == "dentro_do_horario"
         paradas.atualizar.assert_awaited_once_with(atual)
@@ -326,5 +326,75 @@ def test_pertence_so_confirma_a_parada_do_dia_da_conta():
         propostas.pertence_a_viagem.assert_awaited_once_with(proposta, viagem)
         dias.pertence_a_proposta.assert_awaited_once_with(dia, proposta)
         paradas.pertence_ao_dia.assert_awaited_once_with(parada, dia)
+
+    asyncio.run(executar())
+
+
+def test_patch_que_troca_o_nome_ou_o_lugar_limpa_o_conteudo_desatualizado():
+    # M7: atividade, descrição, destaques e dicas descreviam o local anterior. Tipo e comentário ficam.
+    async def executar() -> None:
+        servico, _sessao, _viagens, _propostas, _dias, paradas, lugares = _servico()
+        lugares.existe.return_value = True
+        atual = _parada(
+            tipo_da_parada="restaurante",
+            atividade_principal="Almoçar no Antigo",
+            descricao="Casa tradicional.",
+            destaques=["Moqueca"],
+            dicas=["Chegue cedo."],
+        )
+        paradas.buscar_do_dia.return_value = atual
+
+        await servico.atualizar(
+            uuid.uuid4(), uuid.uuid4(), uuid.uuid4(), atual.id_do_dia, atual.id, _atualizar(nome_da_parada="Outro")
+        )
+
+        assert atual.nome_da_parada == "Outro"
+        assert (atual.atividade_principal, atual.descricao, atual.destaques, atual.dicas) == (None, None, None, None)
+        # R3: o comentário antigo também descrevia o local anterior; o tipo fica
+        assert atual.tipo_da_parada == "restaurante" and atual.comentario is None
+
+        # conteúdo enviado no mesmo pedido vale; o que não veio é limpo
+        atual2 = _parada(atividade_principal="Velho", descricao="Velha", destaques=["x"])
+        paradas.buscar_do_dia.return_value = atual2
+        await servico.atualizar(
+            uuid.uuid4(),
+            uuid.uuid4(),
+            uuid.uuid4(),
+            atual2.id_do_dia,
+            atual2.id,
+            _atualizar(id_lugar=uuid.uuid4(), descricao="Nova descrição"),
+        )
+        assert atual2.descricao == "Nova descrição"
+        assert atual2.atividade_principal is None and atual2.destaques is None and atual2.comentario is None
+
+        # comentário enviado no mesmo pedido vale
+        atual3 = _parada(comentario="antigo")
+        paradas.buscar_do_dia.return_value = atual3
+        await servico.atualizar(
+            uuid.uuid4(), uuid.uuid4(), uuid.uuid4(), atual3.id_do_dia, atual3.id,
+            _atualizar(nome_da_parada="Novo", comentario="do novo local"),
+        )
+        assert atual3.comentario == "do novo local"
+
+    asyncio.run(executar())
+
+
+def test_patch_que_nao_troca_nome_nem_lugar_conserva_o_conteudo():
+    async def executar() -> None:
+        servico, *_resto = _servico()
+        paradas = _resto[4]
+        atual = _parada(nome_da_parada="Museu", atividade_principal="Visitar", descricao="Texto", destaques=["a"])
+        paradas.buscar_do_dia.return_value = atual
+
+        await servico.atualizar(
+            uuid.uuid4(),
+            uuid.uuid4(),
+            uuid.uuid4(),
+            atual.id_do_dia,
+            atual.id,
+            _atualizar(nome_da_parada="Museu", comentario="outro comentário", hora_de_inicio=None),
+        )
+
+        assert (atual.atividade_principal, atual.descricao, atual.destaques) == ("Visitar", "Texto", ["a"])
 
     asyncio.run(executar())

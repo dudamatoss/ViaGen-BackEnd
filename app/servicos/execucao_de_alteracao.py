@@ -4,7 +4,7 @@ import logging
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.configuracao import Configuracao
@@ -17,6 +17,7 @@ from app.erros import (
 from app.esquemas.confirmacao import ResultadoDaExecucao
 from app.esquemas.deslocamento import PedidoDoDia
 from app.ia.validacao import _compativel, _normalizar
+from app.mapas.erros import CotaDoGoogleExcedida, ErroDoGoogleMaps
 from app.modelos.mensagem import Mensagem
 from app.modelos.parada import Parada
 from app.repositorios.confirmacao import ConfirmacaoRepository
@@ -47,8 +48,12 @@ from app.servicos.aplicar_alteracao import (
 from app.servicos.confirmacao_de_alteracao import operacao_da_linha, plano_da_linha
 from app.servicos.deslocamento import DeslocamentoServico
 from app.servicos.estado_do_roteiro import estado_do_roteiro
+from app.servicos.identificacao_de_parada import IdentificacaoDeParada
 
 _registro = logging.getLogger(__name__)
+_MOTIVO_COTA = " O limite de consultas ao mapa foi atingido."
+_MOTIVO_MAPA = " O mapa não respondeu a todas as consultas."
+_MOTIVO_BANCO = " Não foi possível salvar a confirmação do local."
 _CALCULO_INDISPONIVEL = (
     "Os deslocamentos afetados foram retirados. O cálculo pode ser tentado de novo."
 )
@@ -213,6 +218,17 @@ class ExecucaoDeAlteracao:
             ]
             retirar = efeito.retirar_trajetos
             id_proposta = linha.id_proposta
+            existentes = {parada.id for parada in paradas_orm}
+            novas = [
+                parada.id
+                for dia in efeito.dias
+                if dia.id in efeito.afetados
+                for parada in dia.paradas
+                if parada.id not in existentes
+            ]
+            if operacao.tipo == "substituir_lugar" and operacao.id_da_parada is not None:
+                novas.append(operacao.id_da_parada)
+        sem_local, motivo_do_mapa = await self._identificar(id_da_viagem, novas)
         deslocamentos, aviso = await self._medir(
             id_do_usuario,
             id_da_viagem,
@@ -220,9 +236,56 @@ class ExecucaoDeAlteracao:
             ids_para_medir,
             retirar,
         )
+        if sem_local:
+            nomes = ", ".join(sem_local)
+            mensagem = f"{mensagem} Não foi possível confirmar o local no mapa: {nomes}.{motivo_do_mapa or ''}"
+        elif motivo_do_mapa:
+            mensagem = f"{mensagem}{motivo_do_mapa}"
         if aviso:
             mensagem = f"{mensagem} {aviso}"
         return ResultadoDaExecucao(plano=plano, deslocamentos=deslocamentos, mensagem=mensagem)
+
+    async def _identificar(
+        self,
+        id_da_viagem: uuid.UUID,
+        ids_das_paradas: list[uuid.UUID],
+    ) -> tuple[list[str], str | None]:
+        """Parada nova ou trocada passa pela mesma identificação da geração (Places, tipo, cidade).
+
+        Só procura o lugar: não muda ordem, horário nem texto. Devolve os nomes que ficaram sem lugar e,
+        quando o mapa foi o motivo, a frase para a mensagem. A alteração já foi gravada: falha do mapa
+        (cota, chave, indisponível) **não a desfaz, mas é dita** (M6). Erro de banco é registrado como
+        erro e dito, nunca engolido; qualquer outra exceção é bug e sobe.
+        """
+
+        if not ids_das_paradas:
+            return [], None
+        nomes: list[str] = []
+        try:
+            async with self._fabrica() as sessao:
+                repositorio = ParadaRepository(sessao)
+                paradas = [
+                    parada
+                    for parada in [await repositorio.buscar_por_id(item) for item in ids_das_paradas]
+                    if parada is not None
+                ]
+                nomes = [parada.nome_da_parada for parada in paradas]
+                associacao = await IdentificacaoDeParada.da_sessao(sessao, self._configuracao).associar(
+                    id_da_viagem, paradas
+                )
+                await sessao.commit()
+        except ErroDoGoogleMaps as erro:
+            _registro.warning("identificacao da parada alterada: mapa falhou tipo=%s", type(erro).__name__)
+            return nomes, _MOTIVO_COTA if isinstance(erro, CotaDoGoogleExcedida) else _MOTIVO_MAPA
+        except SQLAlchemyError:
+            _registro.exception("identificacao da parada alterada: erro de banco")
+            return nomes, _MOTIVO_BANCO
+        motivo = None
+        if associacao.cota_esgotada:
+            motivo = _MOTIVO_COTA
+        elif associacao.falhas_do_google:
+            motivo = _MOTIVO_MAPA
+        return [parada.nome_da_parada for parada in associacao.nao_confirmadas], motivo
 
     async def _linha_pendente(self, sessao, id_do_usuario, id_da_viagem, id_da_confirmacao):
         if not await ViagemRepository(sessao).pertence_ao_usuario(id_da_viagem, id_do_usuario):
@@ -292,6 +355,12 @@ class ExecucaoDeAlteracao:
             parada.id_lugar = alvo.id_lugar
             parada.hora_de_inicio = alvo.hora_de_inicio
             parada.hora_de_fim = alvo.hora_de_fim
+            parada.comentario = alvo.comentario
+            parada.tipo_da_parada = alvo.tipo_da_parada
+            parada.atividade_principal = alvo.atividade_principal
+            parada.descricao = alvo.descricao
+            parada.destaques = alvo.destaques
+            parada.dicas = alvo.dicas
         await sessao.flush()
         existentes = {parada.id for parada in restantes}
         for alvo in desejadas.values():
@@ -310,6 +379,11 @@ class ExecucaoDeAlteracao:
                     hora_de_fim=alvo.hora_de_fim,
                     horario_visita=alvo.horario_visita,
                     comentario=alvo.comentario,
+                    tipo_da_parada=alvo.tipo_da_parada,
+                    atividade_principal=alvo.atividade_principal,
+                    descricao=alvo.descricao,
+                    destaques=alvo.destaques,
+                    dicas=alvo.dicas,
                 )
             )
 
@@ -382,6 +456,11 @@ def _alvos(dias_orm, paradas_orm) -> list[DiaAlvo]:
                 hora_de_fim=parada.hora_de_fim,
                 horario_visita=parada.horario_visita,
                 comentario=parada.comentario,
+                tipo_da_parada=parada.tipo_da_parada,
+                atividade_principal=parada.atividade_principal,
+                descricao=parada.descricao,
+                destaques=parada.destaques,
+                dicas=parada.dicas,
             )
         )
     return [

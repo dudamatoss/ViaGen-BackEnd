@@ -36,9 +36,11 @@ from app.ia.prompts.saida import (
     RespostaEstruturadaInvalida,
     SaidaDeAlteracao,
     SaidaDeGeracao,
+    SaidaDeSubstituicao,
     SaidaDoAssistente,
     ler_resposta_de_alteracao,
     ler_resposta_de_geracao,
+    ler_resposta_de_substituicao,
     ler_resposta_do_assistente,
 )
 
@@ -48,6 +50,9 @@ _LIMITE_DE_SAIDA = 16
 LIMITE_DE_SAIDA_DA_GERACAO = 24576
 LIMITE_DE_SAIDA_DO_ASSISTENTE = 24576
 LIMITE_DE_SAIDA_DA_ALTERACAO = 24576
+# Segunda tentativa de locais: poucas vagas (no máximo 8), texto curto por vaga.
+LIMITE_DE_SAIDA_DA_SUBSTITUICAO = 6144
+PRAZO_MINIMO_DA_SUBSTITUICAO = 60.0
 
 _cliente: AsyncOpenAI | None = None
 _marca: tuple[str, float] | None = None
@@ -188,6 +193,43 @@ async def solicitar_geracao(
 
 
 @dataclass(frozen=True)
+class UsoDaSubstituicao:
+    """Contagens da segunda tentativa. Os números não são o texto enviado nem a resposta."""
+
+    modelo: str
+    saida: SaidaDeSubstituicao
+    texto_enviado: int | None
+    texto_reusado: int | None
+    texto_resposta: int | None
+
+
+async def solicitar_substituicao(
+    configuracao: Configuracao,
+    *,
+    instrucoes: str,
+    entrada: list[dict[str, str]],
+) -> UsoDaSubstituicao:
+    """Pede outra sugestão só para as vagas sem lugar confirmado. Não grava e não lê o banco."""
+
+    modelo, saida, enviado, reusado, resposta = await _pedir(
+        configuracao,
+        instrucoes=instrucoes,
+        entrada=entrada,
+        formato=SaidaDeSubstituicao,
+        ler=ler_resposta_de_substituicao,
+        limite=LIMITE_DE_SAIDA_DA_SUBSTITUICAO,
+        prazo=max(float(configuracao.openai_timeout), PRAZO_MINIMO_DA_SUBSTITUICAO),
+    )
+    return UsoDaSubstituicao(
+        modelo=modelo,
+        saida=saida,
+        texto_enviado=enviado,
+        texto_reusado=reusado,
+        texto_resposta=resposta,
+    )
+
+
+@dataclass(frozen=True)
 class UsoDoAssistente:
     """Contagens do turno. Os números não são o texto enviado nem a resposta."""
 
@@ -265,7 +307,7 @@ async def _pedir(
     *,
     instrucoes: str,
     entrada: list[dict[str, str]],
-    formato: type[SaidaDeGeracao] | type[SaidaDoAssistente] | type[SaidaDeAlteracao],
+    formato: type[SaidaDeGeracao] | type[SaidaDoAssistente] | type[SaidaDeAlteracao] | type[SaidaDeSubstituicao],
     ler,
     limite: int,
     prazo: float | None = None,

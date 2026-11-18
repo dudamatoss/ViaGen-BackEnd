@@ -839,7 +839,7 @@ def _adaptar(contexto: ContextoDaViagem, saida: SaidaDeAlteracao) -> PlanoDeAlte
         avisos=list(saida.avisos),
     )
     try:
-        validar_candidato(contexto, embrulho)
+        validar_candidato(contexto, embrulho, exigir_conteudo=False)
     except CandidatoRejeitado as erro:
         return _interpretada(contexto, saida, None, None, erro.codigo, "O roteiro proposto não confere com a viagem.")
     return _validada(

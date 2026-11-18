@@ -1,10 +1,13 @@
 """Geração de um rascunho de roteiro. A espera externa fica fora da sessão."""
 
+from __future__ import annotations
+
 import logging
 import time
 import uuid
 from collections.abc import Callable
-from datetime import datetime, timedelta, timezone
+from dataclasses import dataclass, replace
+from datetime import datetime, time as hora, timedelta, timezone
 
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -15,7 +18,7 @@ from app.esquemas.chamada_ia import ChamadaIAResumo
 from app.esquemas.geracao import GeracaoSaida
 from app.esquemas.geracao_roteiro import DiaGerado, GeracaoDeRoteiroSaida, ParadaGerada
 from app.esquemas.proposta import PropostaSaida
-from app.ia.cliente import UsoDaGeracao, solicitar_geracao
+from app.ia.cliente import UsoDaGeracao, UsoDaSubstituicao, solicitar_geracao, solicitar_substituicao
 from app.ia.contexto import ContextoDaViagem, ContextoServico
 from app.ia.erros import (
     ChaveDaOpenAIAusente,
@@ -30,8 +33,11 @@ from app.ia.erros import (
 )
 from app.ia.prompts.comum import PedidoPreparado
 from app.ia.prompts.roteiro import montar_geracao
-from app.ia.prompts.saida import RespostaEstruturadaInvalida, SaidaDeGeracao
+from app.ia.prompts.saida import ParadaSubstituta, RespostaEstruturadaInvalida, SaidaDeGeracao
+from app.ia.prompts.substituicao import montar_substituicao
+from app.ia.texto_gerado import Limpeza, limpar_candidato, limpar_substituta
 from app.ia.validacao import (
+    MARCADOR_DE_ESTIMATIVA,
     CandidatoRejeitado,
     lugar_da_parada,
     permanencia_incoerente,
@@ -40,6 +46,7 @@ from app.ia.validacao import (
 )
 from app.mapas.erros import (
     ChaveDoGoogleMapsAusente,
+    CotaDoGoogleExcedida,
     CredenciaisDoGoogleMapsRecusadas,
     ErroDoGoogleMaps,
 )
@@ -57,12 +64,25 @@ from app.repositorios.parada import ParadaRepository
 from app.repositorios.ponto_destino import PontoDestinoRepository
 from app.repositorios.proposta import PropostaRepository
 from app.repositorios.viagem import ViagemRepository
-from app.servicos.identificacao_de_parada import IdentificacaoDeParada
+from app.mapas.identificacao import exige_lugar
+from app.servicos.identificacao_de_parada import IdentificacaoDeParada, ResultadoDaAssociacao
 
 _registro = logging.getLogger("viagen.ia")
 _ABERTAS = ("pendente", "em_andamento")
 _FORNECEDOR = "openai"
 _MOTIVO = "gerar_roteiro"
+_MOTIVO_DA_SEGUNDA_TENTATIVA = "corrigir_roteiro"
+# Uma única rodada de nova sugestão (decisão D2) e no máximo 8 vagas por rodada: limita tokens e prazo.
+_VAGAS_NO_MAXIMO = 8
+_AVISO_COTA = (
+    "O limite de consultas ao mapa foi atingido. Alguns locais não puderam ser confirmados e aparecem "
+    "como \"Local não confirmado\"."
+)
+_AVISO_MAPA = (
+    "O mapa não respondeu a todas as consultas. Alguns locais não puderam ser confirmados e aparecem "
+    "como \"Local não confirmado\"."
+)
+_AVISO_SEM_LOCAL = "{quantidade} atividade(s) ficaram sem local confirmado e aparecem como \"Local não confirmado\"."
 _PAPEIS = {"usuario": "user", "assistente": "assistant"}
 _CODIGOS = {
     ChaveDaOpenAIAusente: "chave_ausente",
@@ -90,10 +110,12 @@ class GeracaoDeRoteiroServico:
         fabrica: async_sessionmaker[AsyncSession],
         configuracao: Configuracao,
         solicitar=solicitar_geracao,
+        solicitar_substituicao=solicitar_substituicao,
     ) -> None:
         self._fabrica = fabrica
         self._configuracao = configuracao
         self._solicitar = solicitar
+        self._solicitar_substituicao = solicitar_substituicao
 
     async def gerar(
         self,
@@ -140,6 +162,10 @@ class GeracaoDeRoteiroServico:
                 "resposta_invalida",
                 inicio,
             )
+        # Texto com dado que o ViaGen não verifica (preço, telefone, nota, site) é omitido e o excesso de
+        # tamanho é aparado, antes da validação do conteúdo obrigatório (tipo e atividade principal).
+        saida_limpa, avisos_de_texto = limpar_candidato(uso.saida)
+        uso = replace(uso, saida=saida_limpa)
         try:
             validar_candidato(contexto, uso.saida)
         except CandidatoRejeitado as erro:
@@ -165,13 +191,14 @@ class GeracaoDeRoteiroServico:
             time.perf_counter() - relogio,
         )
         try:
-            return await self._gravar(
+            saida, pendentes = await self._gravar(
                 id_do_solicitante,
                 id_da_viagem,
                 geracao_id,
                 contexto,
                 uso,
                 inicio,
+                avisos_de_texto,
             )
         except RecursoNaoEncontrado:
             await self._encerrar(
@@ -197,6 +224,11 @@ class GeracaoDeRoteiroServico:
                 None,
                 inicio,
             )
+        if pendentes:
+            saida = await self._segunda_tentativa(
+                id_do_solicitante, id_da_viagem, geracao_id, contexto, saida, pendentes
+            )
+        return _com_aviso_de_local(saida)
 
     async def _abrir(
         self,
@@ -242,7 +274,8 @@ class GeracaoDeRoteiroServico:
         contexto: ContextoDaViagem,
         uso: UsoDaGeracao,
         inicio: datetime,
-    ) -> GeracaoDeRoteiroSaida:
+        avisos_de_texto: list[str],
+    ) -> tuple[GeracaoDeRoteiroSaida, list["_Vaga"]]:
         async with self._fabrica() as sessao:
             if not await ViagemRepository(sessao).pertence_ao_usuario(
                 id_da_viagem,
@@ -278,12 +311,26 @@ class GeracaoDeRoteiroServico:
             geracao.codigo_erro = None
             geracao.data_fim = _agora()
             await GeracaoRepository(sessao).atualizar(geracao)
-            await _associar_lugares(sessao, self._configuracao, id_da_viagem, paradas)
+            associacao, aviso_do_mapa = await _associar_lugares(
+                sessao, self._configuracao, id_da_viagem, paradas
+            )
             await sessao.commit()
-            avisos = list(uso.saida.avisos)
+            # Avisos do SISTEMA (mapa, cota, texto omitido) vêm ANTES dos do modelo: o Frontend
+            # mostra só os primeiros e os do modelo podem ser muitos (R1).
+            avisos = [*avisos_de_texto]
+            if aviso_do_mapa:
+                avisos.insert(0, aviso_do_mapa)
+            avisos.extend(uso.saida.avisos)
             avisos.extend(aviso.mensagem for aviso in uso.saida.candidato.avisos)
             avisos.extend(uso.saida.informacoes_ausentes)
-            return _resultado(
+            # Sem segunda tentativa se o mapa não respondeu: ela só repetiria a falha e gastaria a OpenAI.
+            vagas = []
+            if associacao is not None and not associacao.cota_esgotada and not associacao.falhas_do_google:
+                dia_de = {dia.id: dia.numero_do_dia for dia in dias}
+                vagas = [
+                    _vaga(parada, dia_de[parada.id_do_dia]) for parada in associacao.nao_confirmadas
+                ]
+            resultado = _resultado(
                 geracao,
                 chamada,
                 proposta,
@@ -291,6 +338,144 @@ class GeracaoDeRoteiroServico:
                 uso.saida.texto,
                 avisos,
             )
+            return resultado, vagas
+
+    async def _segunda_tentativa(
+        self,
+        id_do_solicitante: uuid.UUID,
+        id_da_viagem: uuid.UUID,
+        id_da_geracao: uuid.UUID,
+        contexto: ContextoDaViagem,
+        saida: GeracaoDeRoteiroSaida,
+        vagas: list[_Vaga],
+    ) -> GeracaoDeRoteiroSaida:
+        """Uma rodada de nova sugestão só para as atividades sem lugar confirmado (decisão D2).
+
+        A espera da OpenAI ocorre com a sessão fechada. Falha da chamada, resposta inválida ou
+        sugestão que o Google também não confirma deixam a atividade como estava, sem lugar. Nada é
+        inventado e nenhuma coordenada é atribuída por proximidade.
+        """
+
+        vagas = vagas[:_VAGAS_NO_MAXIMO]
+        usados = [parada.nome_da_parada for dia in saida.dias for parada in dia.paradas]
+        pedido = montar_substituicao(
+            contexto,
+            [
+                {
+                    "numero_do_dia": vaga.numero_do_dia,
+                    "ordem_no_dia": vaga.ordem_no_dia,
+                    "tipo_da_parada": vaga.tipo_da_parada,
+                    "cidade": vaga.cidade,
+                    "pais": vaga.pais,
+                    "hora_de_inicio": vaga.inicio.isoformat() if vaga.inicio else None,
+                    "hora_de_fim": vaga.fim.isoformat() if vaga.fim else None,
+                    "nome_recusado": vaga.nome_recusado,
+                }
+                for vaga in vagas
+            ],
+            usados,
+        )
+        inicio = _agora()
+        try:
+            uso = await self._solicitar_substituicao(
+                self._configuracao,
+                instrucoes=pedido.instrucoes,
+                entrada=_entrada(pedido),
+            )
+        except (ErroDaOpenAI, RespostaEstruturadaInvalida) as erro:
+            codigo = _CODIGOS.get(type(erro), "resposta_invalida")
+            _registro.warning("segunda tentativa de locais falhou codigo=%s", codigo)
+            await self._registrar_chamada(id_da_geracao, "falhou", codigo, erro, inicio)
+            return saida
+        await self._registrar_chamada(id_da_geracao, "concluida", None, uso, inicio)
+        escolhidas = _substitutas_validas(uso.saida.substitutas, vagas, usados)
+        if not escolhidas:
+            _registro.info("segunda tentativa de locais sem sugestao aproveitavel vagas=%s", len(vagas))
+            return saida
+        try:
+            trocadas = await self._aplicar_substitutas(id_do_solicitante, id_da_viagem, escolhidas)
+        except RecursoNaoEncontrado:
+            raise
+        except (IntegrityError, OperationalError):
+            _registro.warning("falha ao gravar a segunda tentativa de locais")
+            return saida
+        if not trocadas:
+            return saida
+        dias = [
+            dia.model_copy(
+                update={
+                    "paradas": [trocadas.get(parada.id, parada) for parada in dia.paradas],
+                }
+            )
+            for dia in saida.dias
+        ]
+        return saida.model_copy(update={"dias": dias})
+
+    async def _registrar_chamada(
+        self,
+        id_da_geracao: uuid.UUID,
+        resultado: str,
+        codigo: str | None,
+        origem: UsoDaSubstituicao | ErroDaOpenAI | None,
+        inicio: datetime,
+    ) -> None:
+        """Grava a custo da segunda chamada num commit próprio, antes de qualquer outra escrita."""
+
+        origem_da_chamada = origem if isinstance(origem, (UsoDaSubstituicao, ErroDaOpenAI)) else None
+        async with self._fabrica() as sessao:
+            await ChamadaIARepository(sessao).adicionar(
+                _chamada(
+                    id_da_geracao,
+                    resultado,
+                    codigo,
+                    origem_da_chamada,
+                    inicio,
+                    ordem=2,
+                    motivo=_MOTIVO_DA_SEGUNDA_TENTATIVA,
+                )
+            )
+            await sessao.commit()
+
+    async def _aplicar_substitutas(
+        self,
+        id_do_solicitante: uuid.UUID,
+        id_da_viagem: uuid.UUID,
+        escolhidas: list[tuple[_Vaga, ParadaSubstituta]],
+    ) -> dict[uuid.UUID, ParadaGerada]:
+        """Troca a atividade, procura o lugar e só mantém a troca onde o Google confirmou."""
+
+        async with self._fabrica() as sessao:
+            if not await ViagemRepository(sessao).pertence_ao_usuario(id_da_viagem, id_do_solicitante):
+                raise RecursoNaoEncontrado()
+            repositorio = ParadaRepository(sessao)
+            alvos: dict[uuid.UUID, Parada] = {}
+            fotos: dict[uuid.UUID, dict[str, object]] = {}
+            for vaga, nova in escolhidas:
+                parada = await repositorio.buscar_por_id(vaga.id_da_parada)
+                if parada is None:
+                    continue
+                fotos[parada.id] = _foto(parada)
+                _aplicar_substituta(parada, nova)
+                alvos[parada.id] = parada
+            if not alvos:
+                return {}
+            try:
+                associacao = await IdentificacaoDeParada.da_sessao(sessao, self._configuracao).associar(
+                    id_da_viagem, list(alvos.values())
+                )
+            except ErroDoGoogleMaps as erro:
+                _registro.warning("segunda tentativa: mapa falhou tipo=%s", type(erro).__name__)
+                await sessao.rollback()
+                return {}
+            for parada in associacao.nao_confirmadas:
+                _restaurar(parada, fotos[parada.id])
+            await sessao.commit()
+            confirmadas = set(associacao.confirmadas)
+            return {
+                identificador: _parada_gerada(alvos[identificador])
+                for identificador in confirmadas
+                if identificador in alvos
+            }
 
     async def _encerrar_provedor(
         self,
@@ -370,19 +555,22 @@ def _chamada(
     id_da_geracao: uuid.UUID,
     resultado: str,
     codigo: str | None,
-    origem: UsoDaGeracao | ErroDaOpenAI | None,
+    origem: UsoDaGeracao | UsoDaSubstituicao | ErroDaOpenAI | None,
     inicio: datetime,
+    *,
+    ordem: int = 1,
+    motivo: str = _MOTIVO,
 ) -> ChamadaIA:
     modelo = _modelo(origem)
     enviado, reusado, recebido = _contagens(origem)
     return ChamadaIA(
         id_geracao=id_da_geracao,
-        ordem_da_chamada=1,
+        ordem_da_chamada=ordem,
         fornecedor=_FORNECEDOR,
         modelo=modelo,
         esforco=None,
         modo_de_raciocinio=None,
-        motivo=_MOTIVO,
+        motivo=motivo,
         resultado=resultado,
         texto_enviado_para_ia=enviado,
         texto_reusado=reusado,
@@ -394,8 +582,8 @@ def _chamada(
     )
 
 
-def _modelo(origem: UsoDaGeracao | ErroDaOpenAI | None) -> str:
-    if isinstance(origem, UsoDaGeracao) and origem.modelo:
+def _modelo(origem: UsoDaGeracao | UsoDaSubstituicao | ErroDaOpenAI | None) -> str:
+    if isinstance(origem, (UsoDaGeracao, UsoDaSubstituicao)) and origem.modelo:
         return origem.modelo
     nome = getattr(origem, "modelo", None)
     if isinstance(nome, str) and nome.strip():
@@ -404,7 +592,7 @@ def _modelo(origem: UsoDaGeracao | ErroDaOpenAI | None) -> str:
 
 
 def _contagens(
-    origem: UsoDaGeracao | ErroDaOpenAI | None,
+    origem: UsoDaGeracao | UsoDaSubstituicao | ErroDaOpenAI | None,
 ) -> tuple[int | None, int | None, int | None]:
     if origem is None:
         return None, None, None
@@ -424,21 +612,23 @@ async def _bloquear(sessao, id_da_viagem: uuid.UUID, agora: datetime, codigo: st
     return _resultado(geracao, None, None, [])
 
 
-async def _associar_lugares(sessao, configuracao: Configuracao, id_da_viagem: uuid.UUID, paradas: list[Parada]) -> None:
+async def _associar_lugares(
+    sessao,
+    configuracao: Configuracao,
+    id_da_viagem: uuid.UUID,
+    paradas: list[Parada],
+) -> tuple[ResultadoDaAssociacao | None, str | None]:
     """Liga lugar identificável na mesma transação da gravação.
 
-    Tolera só falha do Google (o rascunho segue). Erro de banco sobe e desfaz tudo.
+    Devolve o resultado e, se o Google falhou, o aviso para a pessoa. Falha do Google não derruba o
+    rascunho, mas **não é engolida**: é registrada e vira aviso ("Local não confirmado"). Erro de
+    banco sobe e desfaz tudo.
     """
 
     try:
-        await IdentificacaoDeParada(
-            sessao,
-            LugarRepository(sessao),
-            ParadaRepository(sessao),
-            DestinoRepository(sessao),
-            PontoDestinoRepository(sessao),
-            configuracao,
-        ).associar(id_da_viagem, paradas)
+        associacao = await IdentificacaoDeParada.da_sessao(sessao, configuracao).associar(
+            id_da_viagem, paradas
+        )
     except ErroDoGoogleMaps as erro:
         # Chave ausente ou recusada é configuração quebrada: nível error, só o tipo.
         nivel = (
@@ -447,6 +637,146 @@ async def _associar_lugares(sessao, configuracao: Configuracao, id_da_viagem: uu
             else logging.WARNING
         )
         _registro.log(nivel, "associacao de lugar falhou tipo=%s", type(erro).__name__)
+        return None, _AVISO_COTA if isinstance(erro, CotaDoGoogleExcedida) else _AVISO_MAPA
+    if associacao.cota_esgotada:
+        _registro.warning("associacao de lugar parou na cota do google falhas=%s", associacao.falhas_do_google)
+        return associacao, _AVISO_COTA
+    if associacao.falhas_do_google:
+        _registro.warning("associacao de lugar com falhas do google falhas=%s", associacao.falhas_do_google)
+        return associacao, _AVISO_MAPA
+    return associacao, None
+
+
+@dataclass(frozen=True)
+class _Vaga:
+    """Atividade que deveria ter lugar e não teve. O horário é da vaga e não muda na nova sugestão."""
+
+    id_da_parada: uuid.UUID
+    numero_do_dia: int
+    ordem_no_dia: int
+    tipo_da_parada: str | None
+    nome_recusado: str
+    cidade: str
+    pais: str
+    inicio: hora | None
+    fim: hora | None
+
+
+def _vaga(parada: Parada, numero_do_dia: int) -> _Vaga:
+    return _Vaga(
+        id_da_parada=parada.id,
+        numero_do_dia=numero_do_dia,
+        ordem_no_dia=parada.ordem_no_dia,
+        tipo_da_parada=parada.tipo_da_parada,
+        nome_recusado=parada.nome_da_parada,
+        cidade=parada.cidade,
+        pais=parada.pais,
+        inicio=parada.hora_de_inicio,
+        fim=parada.hora_de_fim,
+    )
+
+
+def _com_aviso_de_local(saida: GeracaoDeRoteiroSaida) -> GeracaoDeRoteiroSaida:
+    """Conta o que ficou sem lugar depois de tudo e avisa. Deslocamento, chegada e livre não contam."""
+
+    sem_local = sum(
+        1
+        for dia in saida.dias
+        for parada in dia.paradas
+        if parada.id_lugar is None and exige_lugar(parada.tipo_da_parada, parada.nome_da_parada)
+    )
+    if not sem_local or saida.geracao.status_geracao != "concluida":
+        return saida
+    return saida.model_copy(
+        update={"avisos": [_AVISO_SEM_LOCAL.format(quantidade=sem_local), *saida.avisos]}
+    )
+
+
+def _substitutas_validas(
+    candidatas: list[ParadaSubstituta],
+    vagas: list[_Vaga],
+    usados: list[str],
+) -> list[tuple[_Vaga, ParadaSubstituta]]:
+    """Casa cada sugestão com a vaga pedida. Descarta o que não obedece o pedido."""
+
+    por_vaga = {(vaga.numero_do_dia, vaga.ordem_no_dia): vaga for vaga in vagas}
+    vistos = {_normal(nome) for nome in usados}
+    escolhidas: list[tuple[_Vaga, ParadaSubstituta]] = []
+    limpeza = Limpeza()
+    for candidata in candidatas:
+        vaga = por_vaga.pop((candidata.numero_do_dia, candidata.ordem_no_dia), None)
+        if vaga is None or candidata.tipo_da_parada != vaga.tipo_da_parada:
+            continue
+        if _normal(candidata.nome_da_parada) in vistos:
+            continue
+        limpa = limpar_substituta(candidata, limpeza)
+        if not limpa.atividade_principal:
+            continue
+        comentario = limpa.comentario
+        if not comentario.startswith(MARCADOR_DE_ESTIMATIVA):
+            comentario = f"{MARCADOR_DE_ESTIMATIVA}. {comentario}"
+        vistos.add(_normal(limpa.nome_da_parada))
+        escolhidas.append((vaga, limpa.model_copy(update={"comentario": comentario[:1000]})))
+    return escolhidas
+
+
+def _normal(texto: str) -> str:
+    return " ".join(texto.casefold().split())
+
+
+_CAMPOS_DA_FOTO = (
+    "nome_da_parada",
+    "tipo_da_parada",
+    "atividade_principal",
+    "descricao",
+    "destaques",
+    "dicas",
+    "comentario",
+    "id_lugar",
+)
+
+
+def _foto(parada: Parada) -> dict[str, object]:
+    return {campo: getattr(parada, campo) for campo in _CAMPOS_DA_FOTO}
+
+
+def _restaurar(parada: Parada, foto: dict[str, object]) -> None:
+    for campo, valor in foto.items():
+        setattr(parada, campo, valor)
+
+
+def _aplicar_substituta(parada: Parada, nova: ParadaSubstituta) -> None:
+    """Horário, ordem, cidade e país da vaga ficam. Tudo que descreve o local é da nova sugestão."""
+
+    parada.nome_da_parada = nova.nome_da_parada
+    parada.tipo_da_parada = nova.tipo_da_parada
+    parada.atividade_principal = nova.atividade_principal
+    parada.descricao = nova.descricao
+    parada.destaques = nova.destaques
+    parada.dicas = nova.dicas
+    parada.comentario = nova.comentario
+    parada.id_lugar = None
+
+
+def _parada_gerada(parada: Parada) -> ParadaGerada:
+    return ParadaGerada(
+        id=parada.id,
+        id_do_dia=parada.id_do_dia,
+        ordem_no_dia=parada.ordem_no_dia,
+        id_lugar=parada.id_lugar,
+        nome_da_parada=parada.nome_da_parada,
+        cidade=parada.cidade,
+        pais=parada.pais,
+        hora_de_inicio=parada.hora_de_inicio,
+        hora_de_fim=parada.hora_de_fim,
+        horario_visita=parada.horario_visita,
+        comentario=parada.comentario,
+        tipo_da_parada=parada.tipo_da_parada,
+        atividade_principal=parada.atividade_principal,
+        descricao=parada.descricao,
+        destaques=parada.destaques,
+        dicas=parada.dicas,
+    )
 
 
 async def _dias_e_paradas(
@@ -480,6 +810,11 @@ async def _dias_e_paradas(
                 hora_de_fim=parada.hora_de_fim,
                 horario_visita="ainda_nao_verificado",
                 comentario=parada.comentario,
+                tipo_da_parada=parada.tipo_da_parada,
+                atividade_principal=parada.atividade_principal,
+                descricao=parada.descricao,
+                destaques=parada.destaques,
+                dicas=parada.dicas,
             )
             await paradas_repo.adicionar(atividade)
             paradas.append(atividade)
@@ -575,6 +910,11 @@ def _dias_saida(dias: list[DiaRoteiro], paradas: list[Parada]) -> list[DiaGerado
                     hora_de_fim=parada.hora_de_fim,
                     horario_visita=parada.horario_visita,
                     comentario=parada.comentario,
+                    tipo_da_parada=parada.tipo_da_parada,
+                    atividade_principal=parada.atividade_principal,
+                    descricao=parada.descricao,
+                    destaques=parada.destaques,
+                    dicas=parada.dicas,
                 )
                 for parada in por_dia.get(dia.id, [])
             ],

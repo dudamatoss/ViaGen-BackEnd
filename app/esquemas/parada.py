@@ -25,6 +25,8 @@ TIPOS_DA_PARADA: tuple[str, ...] = (
 )
 # Tipos que representam um estabelecimento ou atração visitável: precisam de lugar confirmado.
 TIPOS_COM_LUGAR: frozenset[str] = frozenset({"atracao", "restaurante", "hospedagem"})
+# Nunca têm lugar nem marcador: chegada, deslocamento e tempo livre. Fonte única (identificação e geração).
+TIPOS_SEM_LUGAR: frozenset[str] = frozenset({"deslocamento", "chegada", "livre"})
 LIMITE_ATIVIDADE = 200
 LIMITE_DESCRICAO = 2000
 LIMITE_DESTAQUES = 8

@@ -128,6 +128,12 @@ class ParadaDoContexto(EsquemaSaida):
     comentario: str | None
     lugar: LugarDoContexto | None
     deslocamento: DeslocamentoDoContexto | None
+    # Tarefa 9: tipo e conteúdo da atividade. Nulos nas paradas anteriores à migration.
+    tipo_da_parada: str | None = None
+    atividade_principal: str | None = None
+    descricao: str | None = None
+    destaques: list[str] | None = None
+    dicas: list[str] | None = None
 
 
 class DiaDoContexto(EsquemaSaida):
@@ -525,6 +531,11 @@ def _parada(
             parada.id,
         ),
         deslocamento=deslocamentos.get(parada.id),
+        tipo_da_parada=parada.tipo_da_parada,
+        atividade_principal=parada.atividade_principal,
+        descricao=parada.descricao,
+        destaques=parada.destaques,
+        dicas=parada.dicas,
     )
 
 

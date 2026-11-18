@@ -61,6 +61,12 @@ class _Mundo:
                 "hora_de_fim": time(11, 0),
                 "horario_visita": "ainda_nao_verificado",
                 "comentario": None,
+                # Tarefa 9: o ORM real tem estes campos (nulos na parada antiga).
+                "tipo_da_parada": None,
+                "atividade_principal": None,
+                "descricao": None,
+                "destaques": None,
+                "dicas": None,
             },
         )()
         self.linha = Confirmacao(

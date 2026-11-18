@@ -597,3 +597,37 @@ O `409` mantém `codigo` `execucao_recusada` e a `mensagem`, e ganha `motivo` (a
 | `horario`, `ordem`, `parada`, `dia`, `cidade`, `lugar`, `invalida` | Demais recusas da execução |
 
 Horário pedido: "das X às Y" vale como início X e fim Y mesmo se o modelo devolver outro fim. Fim igual ou anterior ao início vira esclarecimento (`plano.codigo` `horario_invalido`: "O horário final precisa ser depois do inicial.") e a execução recusa com o mesmo motivo.
+
+## 17. Tipo e conteúdo da atividade, local confirmado e nova tentativa em 18 de novembro de 2026 (Tarefa 9)
+
+**Contrato da parada (aditivo; todos opcionais e nulos nas paradas anteriores).** `ParadaSaida` (`GET/POST/PATCH .../paradas`) e `ParadaGerada` (resposta da geração) ganham:
+
+| Campo | Tipo | Significado |
+| --- | --- | --- |
+| `tipo_da_parada` | `"atracao"`, `"restaurante"`, `"hospedagem"`, `"deslocamento"`, `"chegada"`, `"livre"` ou `null` | Que tipo de etapa é. `null` = parada antiga ou criada pelo assistente |
+| `atividade_principal` | texto ou `null` | O que a pessoa fará, em uma frase. É o protagonista do card |
+| `descricao` | texto ou `null` | Explicação específica do local |
+| `destaques` | lista de textos ou `null` | O que vale conhecer. Até 8 na API; a IA gera até 4 |
+| `dicas` | lista de textos ou `null` | Como aproveitar. Até 6 na API; a IA gera até 3 |
+
+`CadastroDeParada` e `AtualizacaoDeParada` aceitam os mesmos campos (limites: 200 e 2000 caracteres nos dois textos, 200 e 300 por item). Na atualização, campo ausente conserva e `null` apaga. O objeto `lugar` continua o que já existia (`id_lugar` + consulta do lugar); não foi alterado.
+
+**Regras de exibição.**
+- Parada antiga (os cinco campos nulos): usar o card atual (nome + `comentario`).
+- `tipo_da_parada` em `atracao`, `restaurante` ou `hospedagem` com `id_lugar` nulo: mostrar o selo **"Local não confirmado"**, sem marcador e fora da rota do Google Maps.
+- `deslocamento`, `chegada` e `livre` nunca têm marcador falso; mostrar o lugar só se existir.
+- `comentario` continua começando com "Estimativa de planejamento" nas paradas geradas.
+
+**O que a geração faz agora** (`POST /viagens/{id}/geracoes/roteiro`):
+1. A OpenAI devolve cada parada com tipo, atividade principal, descrição, destaques e dicas. Almoço e jantar são `restaurante` com estabelecimento concreto; o 1º dia de cada cidade traz uma `hospedagem` concreta.
+2. O texto passa por um verificador no backend: trecho com preço, telefone, CEP, nota ou site é **omitido** (a resposta traz um aviso), e o excesso de tamanho é encurtado.
+3. O backend confere cada atividade `atracao`/`restaurante`/`hospedagem` no Google Places: o lugar só é associado se o nome combina, a cidade combina, o resultado é único **e o Google o classifica no tipo pedido** (restaurante, hospedagem, atração). Nome parecido não basta, e nada é associado por proximidade.
+4. **Uma** nova tentativa: as atividades não confirmadas (no máximo 8) voltam à OpenAI numa segunda chamada, com o mesmo horário. Se a nova sugestão também não for confirmada, a atividade fica **como estava, sem lugar**.
+5. Falha ou cota do Google não são engolidas: a resposta traz em `avisos` o texto "O limite de consultas ao mapa foi atingido…" ou "O mapa não respondeu a todas as consultas…" e, ao final, "N atividade(s) ficaram sem local confirmado e aparecem como "Local não confirmado"". Nesses casos não há segunda chamada à OpenAI.
+**Ordem dos `avisos` (R1):** os avisos do sistema (mapa, cota, texto omitido, "N atividade(s) ficaram sem local…") vêm **antes** dos avisos do modelo em `resposta.avisos`, para não serem cortados pelo limite de exibição do Frontend. A segunda chamada fica registrada como a chamada 2 da geração (`motivo = corrigir_roteiro`).
+
+**Regras de segurança do lugar (correção A1).** `chegada`, `deslocamento` e `livre` nunca guardam `id_lugar` (descartado na geração e na alteração), e uma atividade com tipo nunca é ligada ao lugar da cidade da viagem nem a outro lugar só por o nome conter o da cidade ("Chegada a Lisboa", "Hotel Lisboa Plaza"): só a identificação por tipo no Google Places liga o lugar. **Verificador de texto:** além de valor, telefone, CEP, nota e site, omite horário e dias de funcionamento afirmados ("abre às segundas", "fecha aos domingos"), ano/data e preço sem número ("gratuito", "barato"); frase com negação ("horários não verificados") passa. O `comentario` também é verificado (vira só "Estimativa de planejamento." se trouxer dado); a `atividade_principal` ausente, longa ou com dado cai para o nome da parada em vez de bloquear a geração.
+
+**PATCH manual (M7).** `PATCH .../paradas/{id}` que **muda `nome_da_parada` ou `id_lugar`** limpa `atividade_principal`, `descricao`, `destaques`, `dicas` **e `comentario`** que não vierem no mesmo pedido (descreviam o local anterior; R3). `tipo_da_parada` fica. Mudar só horário, ordem ou comentário não limpa nada.
+
+**Assistente.** Substituir ou adicionar atividade pelo assistente **limpa** o conteúdo do local antigo (atividade, descrição, destaques, dicas e comentário). Na **substituição o `tipo_da_parada` é herdado** da atividade trocada (hotel por hotel continua exigindo que o Google o classifique como hospedagem; se for outro tipo de lugar, fica "Local não confirmado", nunca marcador por semelhança). A atividade **adicionada** nasce sem tipo e sem esses textos (a operação confirmada não os carrega: `confirmacoes` não tem colunas para eles). Depois de confirmar, o backend tenta identificar o lugar da atividade nova ou trocada; se não confirmar, a mensagem do resultado cita o nome. Mover, trocar horário e remover outra atividade preservam o conteúdo das demais.

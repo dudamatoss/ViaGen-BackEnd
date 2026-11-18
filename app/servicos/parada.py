@@ -98,8 +98,18 @@ class ParadaServico(Servico):
         alteracoes = dados.campos_informados()
         if not alteracoes:
             return _saida(parada)
+        trocou_o_local = (
+            "nome_da_parada" in alteracoes and alteracoes["nome_da_parada"] != parada.nome_da_parada
+        ) or ("id_lugar" in alteracoes and alteracoes["id_lugar"] != parada.id_lugar)
         for campo, valor in alteracoes.items():
             setattr(parada, campo, valor)
+        if trocou_o_local:
+            # M7: trocar o nome ou o lugar deixa a atividade, a descrição, os destaques e as dicas
+            # descrevendo o local ANTERIOR, e o comentário (gerado, ou escrito para aquele local) também.
+            # Os que não vieram no mesmo pedido são limpos. O tipo fica. Mesma regra do assistente (R3).
+            for campo in _CONTEUDO_DO_LOCAL:
+                if campo not in alteracoes:
+                    setattr(parada, campo, None)
         await self._paradas.atualizar(parada)
         await self.concluir()
         return _saida(parada)
@@ -156,6 +166,9 @@ class ParadaServico(Servico):
             return
         if not await self._lugares.existe(id_lugar):
             raise RecursoNaoEncontrado()
+
+
+_CONTEUDO_DO_LOCAL = ("atividade_principal", "descricao", "destaques", "dicas", "comentario")
 
 
 def _aplicar(parada: Parada, dados: CadastroDeParada) -> None:

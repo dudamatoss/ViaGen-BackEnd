@@ -9,6 +9,7 @@ from pydantic import Field, ValidationError, field_validator, model_validator
 from pydantic_core import PydanticCustomError
 
 from app.esquemas.base import EsquemaSaida
+from app.esquemas.parada import TipoDaParada
 from app.esquemas.viagem import CODIGOS_DE_FAIXA as _FAIXAS
 from app.ia.prompts.comum import (
     ALTERAR_ROTEIRO,
@@ -99,6 +100,14 @@ class ParadaCandidata(EsquemaSaida):
     hora_de_fim: time | None = None
     comentario: str | None = Field(default=None, min_length=1)
     deslocamento: DeslocamentoCandidato | None = None
+    # Tarefa 9. Opcionais aqui (alteração e roteiro antigo não trazem); a geração os exige no
+    # validador. Sem `max_length` no esquema: o limite é aplicado no backend (`ia/texto_gerado.py`),
+    # que apara o excesso em vez de descartar uma resposta inteira por poucos caracteres.
+    tipo_da_parada: TipoDaParada | None = None
+    atividade_principal: str | None = None
+    descricao: str | None = None
+    destaques: list[str] | None = None
+    dicas: list[str] | None = None
 
     @field_validator("hora_de_inicio", "hora_de_fim", mode="before")
     @classmethod
@@ -262,6 +271,26 @@ class SaidaDeAlteracao(EsquemaSaida):
         raise PydanticCustomError("literal_error", "valor não permitido")
 
 
+class ParadaSubstituta(EsquemaSaida):
+    """Nova sugestão para uma atividade cujo lugar o Google não confirmou. O horário é o da vaga."""
+
+    numero_do_dia: int = Field(ge=1)
+    ordem_no_dia: int = Field(ge=1)
+    tipo_da_parada: TipoDaParada
+    nome_da_parada: str = Field(min_length=1)
+    atividade_principal: str = Field(min_length=1)
+    descricao: str | None = None
+    destaques: list[str] | None = None
+    dicas: list[str] | None = None
+    comentario: str = Field(min_length=1)
+
+
+class SaidaDeSubstituicao(EsquemaSaida):
+    """Resposta da segunda tentativa: uma substituta por vaga pedida, no máximo."""
+
+    substitutas: list[ParadaSubstituta]
+
+
 class ResultadoDeGeracao(EsquemaSaida):
     """Leitura do backend. A situação fixa impede tratar o JSON como roteiro pronto."""
 
@@ -337,6 +366,12 @@ def ler_resposta_de_geracao(texto: str) -> ResultadoDeGeracao:
         informacoes_ausentes=list(saida.informacoes_ausentes),
         avisos=list(saida.avisos),
     )
+
+
+def ler_resposta_de_substituicao(texto: str) -> SaidaDeSubstituicao:
+    """Confere a forma da segunda tentativa. Não grava nada."""
+
+    return _ler(texto, SaidaDeSubstituicao)
 
 
 def ler_resposta_do_assistente(texto: str) -> ResultadoDoAssistente:

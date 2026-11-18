@@ -18,6 +18,7 @@ from app.configuracao import Configuracao
 from app.erros import RecursoNaoEncontrado
 from app.ia.cliente import (
     LIMITE_DE_SAIDA_DA_GERACAO,
+    UsoDaSubstituicao,
     esquecer_cliente,
     solicitar_geracao,
 )
@@ -37,7 +38,13 @@ from app.ia.erros import (
 )
 from app.ia.orquestrador import GeracaoDeRoteiroServico
 from app.ia.prompts.comum import INSTRUCOES_GERAIS
-from app.ia.prompts.saida import ParadaCandidata, RespostaEstruturadaInvalida, SaidaDeGeracao
+from app.ia.prompts.saida import (
+    ParadaCandidata,
+    ParadaSubstituta,
+    RespostaEstruturadaInvalida,
+    SaidaDeGeracao,
+    SaidaDeSubstituicao,
+)
 from app.ia.validacao import (
     CandidatoRejeitado,
     lugar_da_parada,
@@ -115,6 +122,12 @@ class _Sessao:
     async def execute(self, _consulta):
         # Consultas de lugar/destino: a memória não guarda nenhum.
         return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: []))
+
+    async def get(self, classe, identificador):
+        # Só a parada é lida por id (segunda tentativa de locais).
+        if classe is Parada:
+            return next((p for p in self.memoria.paradas if p.id == identificador), None)
+        return None
 
     async def flush(self) -> None:
         for item in self.novos:
@@ -226,6 +239,12 @@ def _parada(**trocas) -> dict[str, object]:
         "hora_de_fim": "11:00:00",
         "comentario": _ESTIMATIVA,
         "deslocamento": None,
+        # Tarefa 9: tipo e atividade principal são obrigatórios na geração.
+        "tipo_da_parada": "atracao",
+        "atividade_principal": "Passear pelo mercado e conhecer o artesanato local",
+        "descricao": "Mercado junto à Baía de Todos os Santos, com lojas de artesanato.",
+        "destaques": ["Artesanato", "Vista da baía"],
+        "dicas": ["Vá com tempo para caminhar."],
     }
     parada.update(trocas)
     return parada
@@ -347,8 +366,32 @@ def _ligar(monkeypatch, memoria: _Memoria, contexto: ContextoDaViagem | None = N
     return pedidos, chamadas, pedir
 
 
-def _servico(memoria: _Memoria, pedir) -> GeracaoDeRoteiroServico:
-    return GeracaoDeRoteiroServico(_fabrica(memoria), _configuracao(), solicitar=pedir)
+def _sem_substitutas():
+    """Segunda tentativa simulada: nenhuma sugestão aproveitável. Nunca chama a OpenAI de verdade."""
+
+    chamadas: list[object] = []
+
+    async def substituir(_configuracao, *, instrucoes, entrada):
+        chamadas.append((instrucoes, entrada))
+        return UsoDaSubstituicao(
+            modelo="modelo-de-teste",
+            saida=SaidaDeSubstituicao(substitutas=[]),
+            texto_enviado=5,
+            texto_reusado=0,
+            texto_resposta=2,
+        )
+
+    substituir.chamadas = chamadas
+    return substituir
+
+
+def _servico(memoria: _Memoria, pedir, substituir=None) -> GeracaoDeRoteiroServico:
+    return GeracaoDeRoteiroServico(
+        _fabrica(memoria),
+        _configuracao(),
+        solicitar=pedir,
+        solicitar_substituicao=substituir or _sem_substitutas(),
+    )
 
 
 def _gerar(servico: GeracaoDeRoteiroServico):
@@ -374,15 +417,25 @@ def test_viagem_propria_grava_rascunho_e_preserva_a_vigente(monkeypatch):
     assert len(memoria.propostas) == 2
     assert resultado.dias[0].data_dia == _INICIO
     parada = resultado.dias[0].paradas[0]
-    assert parada.id_lugar == _LUGAR
+    # A1: nome igual ao do lugar do destino não liga mais: só a identificação por tipo (aqui sem Google) liga.
+    assert parada.id_lugar is None
     assert parada.id_lugar != _ESTRANHO
     assert parada.horario_visita == "ainda_nao_verificado"
     assert resultado.texto == "Resumo para validação."
-    assert resultado.avisos == ["Confirme o horário no local."]
+    # Tarefa 9: o Google não confirmou nenhuma das duas (sem chave nos testes) e a ligação por nome ao lugar
+    # do destino não existe mais (A1): as duas ficam sem lugar e o aviso diz isso.
+    # R1: o aviso do sistema vem antes do aviso do modelo.
+    assert "2 atividade(s) ficaram sem local confirmado" in resultado.avisos[0]
+    assert resultado.avisos[-1] == "Confirme o horário no local."
     chamada = resultado.chamada
     assert chamada is not None
     assert set(chamada.model_dump()) == {"id", "resultado", "codigo_erro"}
-    gravada = memoria.chamadas[-1]
+    gravada = memoria.chamadas[0]
+    # A segunda tentativa simulada fica registrada como a chamada 2, motivo corrigir_roteiro.
+    assert [(c.ordem_da_chamada, c.motivo) for c in memoria.chamadas] == [
+        (1, "gerar_roteiro"),
+        (2, "corrigir_roteiro"),
+    ]
     assert gravada.motivo == "gerar_roteiro"
     assert gravada.modelo == "modelo-de-teste"
     assert chamada.resultado == "concluida"
@@ -396,7 +449,8 @@ def test_viagem_propria_grava_rascunho_e_preserva_a_vigente(monkeypatch):
         str(gravada.texto_resposta),
         gravada.modelo,
     )
-    assert memoria.commits == 2
+    # abrir a tentativa, gravar o rascunho e registrar a chamada da segunda tentativa de locais.
+    assert memoria.commits == 3
     assert "Salvador" in chamadas[0]["entrada"][0]["content"]
     assert "Salvador" not in chamadas[0]["instrucoes"]
     assert chamadas[0]["instrucoes"].startswith(INSTRUCOES_GERAIS)
@@ -598,7 +652,7 @@ def test_falha_do_google_na_associacao_nao_derruba_o_rascunho(monkeypatch):
     memoria = _Memoria()
     _pedidos, _chamadas, pedir = _ligar(monkeypatch, memoria)
 
-    async def falhar(_self, _id_da_viagem, _paradas):
+    async def falhar(_self, _id_da_viagem, _paradas, **_opcoes):
         raise GoogleMapsIndisponivel()
 
     monkeypatch.setattr(IdentificacaoDeParada, "associar", falhar)
@@ -622,7 +676,7 @@ def test_falha_de_banco_na_associacao_nao_e_engolida_e_desfaz_tudo(monkeypatch, 
     memoria = _Memoria()
     _pedidos, _chamadas, pedir = _ligar(monkeypatch, memoria)
 
-    async def falhar(_self, _id_da_viagem, _paradas):
+    async def falhar(_self, _id_da_viagem, _paradas, **_opcoes):
         raise erro
 
     monkeypatch.setattr(IdentificacaoDeParada, "associar", falhar)
@@ -698,7 +752,10 @@ def test_validacao_exige_cada_destino_e_nao_liga_lugar_ambiguo():
         }
     )
     assert lugar_da_parada(ambiguo, _saida().candidato.dias[0].paradas[0]) is None
-    assert lugar_da_parada(contexto, _saida().candidato.dias[0].paradas[0]) == _LUGAR
+    # A1: o lugar do DESTINO é a cidade e não liga mais parada por nome (nem com tipo, nem sem).
+    assert lugar_da_parada(contexto, _saida().candidato.dias[0].paradas[0]) is None
+    sem_tipo = _saida([_parada(tipo_da_parada=None), _segunda()]).candidato.dias[0].paradas[0]
+    assert lugar_da_parada(contexto, sem_tipo) is None
 
 
 def test_horario_com_fuso_vira_relogio_sem_fuso():
@@ -1260,10 +1317,14 @@ def test_lugar_do_ponto_so_liga_catalogo_existente():
     parada = _saida(
         paradas=[_parada(nome_da_parada="Farol da Barra", cidade="Salvador", pais="Brasil")]
     ).candidato.dias[0].paradas[0]
-    assert lugar_da_parada(contexto, parada) == catalogo.id
+    # A1: parada com tipo nunca é ligada por nome. A identificação por tipo (Places) é o único caminho.
+    assert lugar_da_parada(contexto, parada) is None
+    # O ramo por nome do ponto escolhido só sobrevive para o candidato sem tipo (legado).
+    legado = parada.model_copy(update={"tipo_da_parada": None})
+    assert lugar_da_parada(contexto, legado) == catalogo.id
 
     contexto.destinos[0].pontos = [ponto.model_copy(update={"lugar": None})]
-    assert lugar_da_parada(contexto, parada) is None
+    assert lugar_da_parada(contexto, legado) is None
 
 
 def _destinos_do_questionario():
@@ -1334,6 +1395,8 @@ def _saida_de_sete_dias() -> SaidaDeGeracao:
                         "hora_de_fim": "11:00:00",
                         "comentario": "Estimativa de planejamento. Manhã.",
                         "deslocamento": None,
+                        "tipo_da_parada": "atracao",
+                        "atividade_principal": "Visitar o ponto turístico da manhã",
                     },
                     {
                         "ordem_no_dia": 2,
@@ -1344,6 +1407,8 @@ def _saida_de_sete_dias() -> SaidaDeGeracao:
                         "hora_de_fim": "16:00:00",
                         "comentario": "Estimativa de planejamento. Tarde.",
                         "deslocamento": None,
+                        "tipo_da_parada": "atracao",
+                        "atividade_principal": "Visitar o ponto turístico da tarde",
                     },
                 ],
             }
@@ -1384,7 +1449,7 @@ def test_nivel_do_log_da_associacao_so_registra_o_tipo(monkeypatch, caplog, erro
     memoria = _Memoria()
     _pedidos, _chamadas, pedir = _ligar(monkeypatch, memoria)
 
-    async def falhar(_self, _id_da_viagem, _paradas):
+    async def falhar(_self, _id_da_viagem, _paradas, **_opcoes):
         raise getattr(erros, erro)()
 
     monkeypatch.setattr(IdentificacaoDeParada, "associar", falhar)

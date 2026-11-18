@@ -8,6 +8,7 @@ import unicodedata
 from decimal import Decimal
 
 from app.esquemas.lugar import CadastroDeLugar
+from app.esquemas.parada import TIPOS_COM_LUGAR, TIPOS_SEM_LUGAR
 from app.esquemas.pesquisa_lugar import ResultadoDePesquisa
 from app.modelos.destino import Destino
 from app.modelos.parada import Parada
@@ -63,6 +64,136 @@ _INICIOS_GENERICOS = (
     "cafe da manha",
     "cafe da tarde",
 )
+
+
+# Fonte única dos tipos (esquema da parada): sem estabelecimento nunca recebem lugar nem marcador.
+_SEM_LUGAR = TIPOS_SEM_LUGAR
+_COM_LUGAR = TIPOS_COM_LUGAR
+
+
+def dispensa_lugar(tipo: str | None, nome: str | None) -> bool:
+    """A parada não precisa de lugar. Com tipo, o tipo decide; sem tipo (parada antiga), vale a regra legada."""
+
+    if tipo in _SEM_LUGAR:
+        return True
+    if tipo in _COM_LUGAR:
+        return False
+    return eh_atividade_generica(nome)
+
+
+def exige_lugar(tipo: str | None, nome: str | None) -> bool:
+    return not dispensa_lugar(tipo, nome)
+
+
+_TIPOS_DE_RESTAURANTE = frozenset(
+    {
+        "restaurant",
+        "food",
+        "cafe",
+        "coffee_shop",
+        "bakery",
+        "bar",
+        "pub",
+        "meal_takeaway",
+        "meal_delivery",
+        "ice_cream_shop",
+        "food_court",
+        "bar_and_grill",
+        "steak_house",
+        "sandwich_shop",
+        "pizza_restaurant",
+    }
+)
+_TIPOS_DE_HOSPEDAGEM = frozenset(
+    {
+        "lodging",
+        "hotel",
+        "hostel",
+        "bed_and_breakfast",
+        "guest_house",
+        "inn",
+        "motel",
+        "resort_hotel",
+        "extended_stay_hotel",
+        "cottage",
+        "campground",
+        "farmstay",
+        "private_guest_room",
+        "japanese_inn",
+    }
+)
+_TIPOS_DE_ATRACAO = frozenset(
+    {
+        "tourist_attraction",
+        "museum",
+        "art_gallery",
+        "art_museum",
+        "history_museum",
+        "park",
+        "city_park",
+        "national_park",
+        "state_park",
+        "garden",
+        "botanical_garden",
+        "church",
+        "place_of_worship",
+        "hindu_temple",
+        "mosque",
+        "synagogue",
+        "amusement_park",
+        "water_park",
+        "aquarium",
+        "zoo",
+        "wildlife_park",
+        "wildlife_refuge",
+        "stadium",
+        "library",
+        "natural_feature",
+        "landmark",
+        "historical_landmark",
+        "historical_place",
+        "cultural_landmark",
+        "cultural_center",
+        "monument",
+        "sculpture",
+        "plaza",
+        "fountain",
+        "castle",
+        "bridge",
+        "observation_deck",
+        "visitor_center",
+        "tourist_information_center",
+        "performing_arts_theater",
+        "opera_house",
+        "concert_hall",
+        "amphitheatre",
+        "hiking_area",
+        "beach",
+        "marina",
+        "market",
+        "city_hall",
+    }
+)
+
+
+def tipo_do_google_compativel(tipo: str | None, tipos: list[str] | None) -> bool:
+    """O tipo do Google confirma o tipo da parada. Só vale para atração, restaurante e hospedagem.
+
+    `tipos` nulo significa "não sei" (lugar já gravado não guarda tipos): nada é recusado por isto.
+    Lista presente (mesmo vazia) é exigida. Nome parecido não basta: o Google precisa classificar o
+    lugar como estabelecimento do tipo pedido.
+    """
+
+    if tipo not in _COM_LUGAR or tipos is None:
+        return True
+    conjunto = set(tipos)
+    if tipo == "restaurante":
+        return bool(conjunto & _TIPOS_DE_RESTAURANTE) or any(t.endswith("_restaurant") for t in conjunto)
+    if tipo == "hospedagem":
+        return bool(conjunto & _TIPOS_DE_HOSPEDAGEM) or any(
+            t.endswith(("_hotel", "_lodging", "_hostel")) for t in conjunto
+        )
+    return bool(conjunto & _TIPOS_DE_ATRACAO)
 
 
 def eh_atividade_generica(nome: str | None) -> bool:
@@ -237,6 +368,8 @@ def lugar_aceito(
     if latitude is None or longitude is None:
         return False
     if e_area_administrativa(tipos):
+        return False
+    if not tipo_do_google_compativel(getattr(parada, "tipo_da_parada", None), tipos):
         return False
     if exigir_nome and not compativel(nome, parada.nome_da_parada):
         return False

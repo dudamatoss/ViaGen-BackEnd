@@ -60,8 +60,17 @@ def viagem_fora_dos_limites(contexto: ContextoDaViagem) -> bool:
     return False
 
 
-def validar_candidato(contexto: ContextoDaViagem, saida: SaidaDeGeracao) -> None:
-    """Confere fidelidade ao pedido. Não altera o candidato e não publica."""
+def validar_candidato(
+    contexto: ContextoDaViagem,
+    saida: SaidaDeGeracao,
+    *,
+    exigir_conteudo: bool = True,
+) -> None:
+    """Confere fidelidade ao pedido. Não altera o candidato e não publica.
+
+    `exigir_conteudo` (padrão da geração) exige tipo e atividade principal em toda parada. A
+    alteração do assistente propõe candidato sem esses campos e passa `False`.
+    """
 
     candidato = saida.candidato
     viagem = contexto.viagem
@@ -97,10 +106,10 @@ def validar_candidato(contexto: ContextoDaViagem, saida: SaidaDeGeracao) -> None
     _conferir_destinos(contexto, candidato.dias)
     _conferir_permanencia(contexto, candidato.dias)
     _conferir_pontos(contexto, candidato.dias, candidato.avisos)
-    _conferir_ritmo(candidato.dias)
+    _conferir_ritmo(candidato.dias, exigir_conteudo)
 
 
-def _conferir_ritmo(dias: list[DiaCandidato]) -> None:
+def _conferir_ritmo(dias: list[DiaCandidato], exigir_conteudo: bool = True) -> None:
     for dia in dias:
         if len(dia.paradas) < 2:
             raise CandidatoRejeitado("dia_ralo")
@@ -113,6 +122,14 @@ def _conferir_ritmo(dias: list[DiaCandidato]) -> None:
                 raise CandidatoRejeitado("horario_ausente")
             if not (parada.comentario or "").startswith(MARCADOR_DE_ESTIMATIVA):
                 raise CandidatoRejeitado("estimativa_ausente")
+            # Tarefa 9: tipo e atividade principal são obrigatórios na geração. O texto longo e os
+            # destaques são desejáveis, mas a omissão deles (ou a limpeza do verificador) não derruba o roteiro.
+            if not exigir_conteudo:
+                continue
+            if parada.tipo_da_parada is None:
+                raise CandidatoRejeitado("tipo_ausente")
+            if not parada.atividade_principal:
+                raise CandidatoRejeitado("atividade_ausente")
 
 
 def _sobrepoe(dia: DiaCandidato) -> bool:
@@ -273,8 +290,16 @@ def _normalizar(texto: str) -> str:
 
 
 def lugar_da_parada(contexto: ContextoDaViagem, parada: ParadaCandidata):
-    """Devolve o lugar desta viagem quando o nome, a cidade e o país coincidem uma vez."""
+    """Devolve o lugar desta viagem quando o nome, a cidade e o país coincidem uma vez.
 
+    Parada com tipo (toda geração nova) **nunca** é ligada aqui: a única via é a identificação por tipo
+    (Google Places, tipo compatível, cidade, resultado único). Ligar por nome a um lugar já conhecido
+    da viagem criava marcador falso: "Chegada a Lisboa" e "Hotel Lisboa Plaza" casavam por substring
+    com o lugar da cidade "Lisboa". O ramo abaixo só serve ao candidato sem tipo (legado).
+    """
+
+    if parada.tipo_da_parada is not None:
+        return None
     achados = []
     for lugar in _lugares(contexto):
         if not _compativel(_normalizar(lugar.nome_do_lugar), _normalizar(parada.nome_da_parada)):
@@ -318,13 +343,14 @@ def lugar_da_parada(contexto: ContextoDaViagem, parada: ParadaCandidata):
 
 
 def _lugares(contexto: ContextoDaViagem):
+    """Lugares de estabelecimento já conhecidos (pontos escolhidos e paradas da proposta).
+
+    O lugar da partida e o lugar de cada destino são **cidades**: ligar uma parada a eles por nome
+    ("Chegada a Lisboa", "Hotel Lisboa Plaza") criava marcador falso no centro da cidade.
+    """
+
     vistos = []
-    partida = contexto.viagem.lugar_de_partida
-    if partida is not None:
-        vistos.append(partida)
     for destino in contexto.destinos:
-        if destino.lugar is not None:
-            vistos.append(destino.lugar)
         for ponto in destino.pontos:
             if ponto.lugar is not None:
                 vistos.append(ponto.lugar)

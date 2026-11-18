@@ -1,6 +1,8 @@
 """Associa coordenada real à parada antes do cálculo. Não inventa ponto nem muda a ordem."""
 
+import logging
 import uuid
+from dataclasses import dataclass, field
 from typing import TypeGuard
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -14,11 +16,13 @@ from app.esquemas.lugar import (
     CadastroDeLugar,
     aparar,
 )
+from app.esquemas.parada import TIPOS_SEM_LUGAR
 from app.esquemas.pesquisa_lugar import PedidoDePesquisa, ResultadoDePesquisa
 from app.mapas.cliente import obter_cliente
 from app.mapas.deslocamento import Ponto, ponto_de
 from app.mapas.erros import (
     ChaveDoGoogleMapsAusente,
+    CotaDoGoogleExcedida,
     CredenciaisDoGoogleMapsRecusadas,
     ErroDoGoogleMaps,
 )
@@ -27,7 +31,8 @@ from app.mapas.identificacao import (
     Retangulo,
     cadastro_aceito,
     destino_da_parada,
-    eh_atividade_generica,
+    dispensa_lugar,
+    exige_lugar,
     lugar_aceito,
     mensagem_de_paradas_sem_lugar,
     ponto_da_parada,
@@ -45,8 +50,40 @@ from app.repositorios.parada import ParadaRepository
 from app.repositorios.ponto_destino import PontoDestinoRepository
 
 
+_registro = logging.getLogger("viagen.identificacao")
+
+
+@dataclass
+class ResultadoDaAssociacao:
+    """O que a associação conseguiu. Parada de deslocamento, chegada ou livre não entra em nenhuma lista."""
+
+    confirmadas: list[uuid.UUID] = field(default_factory=list)
+    nao_confirmadas: list[Parada] = field(default_factory=list)
+    # Falha do Google (inclusive cota) não pode ser engolida: quem chama sinaliza ao usuário.
+    cota_esgotada: bool = False
+    falhas_do_google: int = 0
+
+
 class IdentificacaoDeParada:
-    """Preenche lugar e coordenada quando a identificação é única e da mesma cidade."""
+    """Preenche lugar e coordenada quando a identificação é única e da mesma cidade.
+
+    Parada com tipo (atração, restaurante, hospedagem) é sempre pesquisada, e o lugar só vale se o
+    Google o classificar no mesmo tipo. Deslocamento, chegada e livre nunca recebem lugar. Parada
+    sem tipo (anterior à Tarefa 9) segue a regra antiga de atividade genérica por nome.
+    """
+
+    @classmethod
+    def da_sessao(cls, sessao: AsyncSession, configuracao: Configuracao) -> "IdentificacaoDeParada":
+        """Monta com os repositórios da sessão. Ponto único de montagem (geração, cálculo, assistente)."""
+
+        return cls(
+            sessao,
+            LugarRepository(sessao),
+            ParadaRepository(sessao),
+            DestinoRepository(sessao),
+            PontoDestinoRepository(sessao),
+            configuracao,
+        )
 
     def __init__(
         self,
@@ -67,6 +104,8 @@ class IdentificacaoDeParada:
         self._detalhes: dict[str, CadastroDeLugar | None] = {}
         self._buscas: dict[tuple[str, str, str], ResultadoDePesquisa | None] = {}
         self._viewports: dict[str, Retangulo | None] = {}
+        self._cota_esgotada = False
+        self._falhas_do_google = 0
 
     async def pontos(self, id_da_viagem: uuid.UUID, paradas: list[Parada]) -> list[Ponto]:
         prontos = await self._prontos(id_da_viagem, paradas)
@@ -82,13 +121,30 @@ class IdentificacaoDeParada:
         prontos = await self._prontos(id_da_viagem, paradas)
         return await self._opcionais(paradas, prontos)
 
-    async def associar(self, id_da_viagem: uuid.UUID, paradas: list[Parada]) -> None:
+    async def associar(self, id_da_viagem: uuid.UUID, paradas: list[Parada]) -> ResultadoDaAssociacao:
         """Liga o lugar quando a correspondência é única. Não inventa coordenada.
 
         Não faz commit: quem chama decide a transação (a geração grava tudo junto).
+        Devolve o que ficou sem lugar entre as paradas que deveriam ter um.
+        Chegada, deslocamento e livre nunca guardam lugar: um `id_lugar` que tenham é descartado aqui.
         """
 
-        await self._prontos(id_da_viagem, paradas)
+        for parada in paradas:
+            if parada.tipo_da_parada in TIPOS_SEM_LUGAR and parada.id_lugar is not None:
+                parada.id_lugar = None
+                await self._paradas.atualizar(parada)
+                self._alterou = True
+        prontos = await self._prontos(id_da_viagem, paradas)
+        resultado = ResultadoDaAssociacao(
+            cota_esgotada=self._cota_esgotada,
+            falhas_do_google=self._falhas_do_google,
+        )
+        for parada in paradas:
+            if parada.id in prontos:
+                resultado.confirmadas.append(parada.id)
+            elif exige_lugar(parada.tipo_da_parada, parada.nome_da_parada):
+                resultado.nao_confirmadas.append(parada)
+        return resultado
 
     async def _prontos(
         self,
@@ -103,6 +159,9 @@ class IdentificacaoDeParada:
         prontos: dict[uuid.UUID, Lugar] = {}
         pendentes: list[tuple[Parada, Lugar | None]] = []
         for parada in paradas:
+            if parada.tipo_da_parada in TIPOS_SEM_LUGAR:
+                # Chegada, deslocamento e livre nunca viram ponto, mesmo com `id_lugar` herdado.
+                continue
             lugar = lugares.get(parada.id_lugar) if parada.id_lugar is not None else None
             if _tem_par(lugar):
                 prontos[parada.id] = lugar
@@ -122,6 +181,8 @@ class IdentificacaoDeParada:
         por_id = {destino.id: destino for destino in destinos}
         selecionados = await self._pontos.listar_dos_destinos(list(por_id))
         for parada, ligado in pendentes:
+            if parada.tipo_da_parada in TIPOS_SEM_LUGAR:
+                continue
             lugar = await self._resolver(parada, ligado, destinos, por_id, selecionados)
             if lugar is not None and _tem_par(lugar):
                 prontos[parada.id] = lugar
@@ -134,11 +195,18 @@ class IdentificacaoDeParada:
         por_id: dict[uuid.UUID, Destino],
         selecionados: list[PontoDestino],
     ) -> Lugar | None:
+        if self._cota_esgotada:
+            # Sem mais consultas depois da cota: cada uma falharia do mesmo jeito.
+            return None
         try:
             return await self._resolver_lugar(parada, ligado, destinos, por_id, selecionados)
         except (ErroDoGoogleMaps, RecursoNaoEncontrado) as erro:
             if isinstance(erro, (ChaveDoGoogleMapsAusente, CredenciaisDoGoogleMapsRecusadas)):
                 raise
+            if isinstance(erro, ErroDoGoogleMaps):
+                self._falhas_do_google += 1
+                self._cota_esgotada = self._cota_esgotada or isinstance(erro, CotaDoGoogleExcedida)
+                _registro.warning("identificacao de parada falhou no google tipo=%s", type(erro).__name__)
             return None
 
     async def _resolver_lugar(
@@ -149,7 +217,7 @@ class IdentificacaoDeParada:
         por_id: dict[uuid.UUID, Destino],
         selecionados: list[PontoDestino],
     ) -> Lugar | None:
-        if ligado is None and eh_atividade_generica(parada.nome_da_parada):
+        if ligado is None and dispensa_lugar(parada.tipo_da_parada, parada.nome_da_parada):
             return None
         destino = destino_da_parada(parada, destinos) if destinos else None
         if destino is AMBIGUO:

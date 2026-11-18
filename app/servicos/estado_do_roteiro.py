@@ -1,6 +1,7 @@
 """Resumo curto do roteiro, para recusar um plano que ficou velho."""
 
 import hashlib
+import json
 import uuid
 from datetime import time
 
@@ -15,7 +16,7 @@ def estado_do_roteiro(id_da_proposta: uuid.UUID, dias: list) -> str:
         paradas = sorted(dia.paradas, key=lambda parada: (parada.ordem_no_dia, str(parada.id)))
         for parada in paradas:
             linhas.append(
-                "parada:{id}:{ordem}:{nome}:{cidade}:{pais}:{lugar}:{inicio}:{fim}:{comentario}".format(
+                "parada:{id}:{ordem}:{nome}:{cidade}:{pais}:{lugar}:{inicio}:{fim}:{comentario}{conteudo}".format(
                     id=parada.id,
                     ordem=parada.ordem_no_dia,
                     nome=parada.nome_da_parada,
@@ -25,6 +26,7 @@ def estado_do_roteiro(id_da_proposta: uuid.UUID, dias: list) -> str:
                     inicio=_hora(parada.hora_de_inicio),
                     fim=_hora(parada.hora_de_fim),
                     comentario=parada.comentario or "",
+                    conteudo=_conteudo(parada),
                 )
             )
     return hashlib.sha256("\n".join(linhas).encode()).hexdigest()
@@ -44,3 +46,16 @@ def _hora(valor: time | None) -> str:
     if valor is None:
         return ""
     return valor.isoformat()
+
+
+def _conteudo(parada) -> str:
+    """Tipo e conteúdo da atividade (Tarefa 9). Parada sem nenhum deles não muda o resumo, então as
+    confirmações pendentes anteriores à migration continuam válidas."""
+
+    campos = [
+        getattr(parada, nome, None)
+        for nome in ("tipo_da_parada", "atividade_principal", "descricao", "destaques", "dicas")
+    ]
+    if all(campo is None for campo in campos):
+        return ""
+    return ":" + json.dumps(campos, ensure_ascii=False, sort_keys=True)

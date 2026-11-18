@@ -95,6 +95,10 @@ Seguem para `aprovado_com_ressalvas`, visíveis para o usuário:
 
 Preço, clima, visto, segurança do destino e disponibilidade de ingresso ficam de fora da validação automática. O roteiro não deve afirmá-los como confirmados.
 
+## Tipo, conteúdo e segunda tentativa (18 de novembro de 2026)
+
+O candidato ganhou, por parada, `tipo_da_parada`, `atividade_principal`, `descricao`, `destaques` e `dicas`. Na geração, tipo e atividade principal são obrigatórios (`tipo_ausente`, `atividade_ausente` bloqueiam); na alteração do assistente continuam opcionais. O texto passa por `app/ia/texto_gerado.py`: omite trecho com valor monetário, telefone, CEP, nota ou URL, apara o excesso (descrição 500, atividade 160, destaque 110 × 4, dica 150 × 3) e devolve um aviso. Os limites ficam no backend, não no JSON Schema enviado à OpenAI, para não descartar a resposta inteira por poucos caracteres. Depois de gravar, as atividades `atracao`/`restaurante`/`hospedagem` sem lugar confirmado voltam à OpenAI **uma vez** (`app/ia/prompts/substituicao.py`, até 8 vagas, `motivo = corrigir_roteiro`); a sugestão só vale se for do mesmo tipo, não repetir nome já usado e for confirmada pelo Places. Senão a atividade original fica sem lugar.
+
 ## Reparo
 
 O reparo é uma nova geração com o candidato anterior e a lista estruturada de falhas. Não é um pedido para o modelo “tentar de novo” sem diagnóstico.

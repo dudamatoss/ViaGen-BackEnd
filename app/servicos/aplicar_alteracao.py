@@ -7,6 +7,7 @@ from datetime import date, time
 
 from app.erros import ExecucaoRecusada
 from app.esquemas.alteracao import OperacaoPlanejada
+from app.esquemas.parada import TIPOS_SEM_LUGAR
 
 MENSAGEM_ROTEIRO_MUDOU = "O roteiro mudou desde este plano. A alteração não foi aplicada."
 MENSAGEM_JA_EXECUTADA = "Esta alteração já foi executada."
@@ -56,6 +57,13 @@ class ParadaAlvo:
     hora_de_fim: time | None
     horario_visita: str = "ainda_nao_verificado"
     comentario: str | None = None
+    # Tarefa 9. A alteração do assistente só troca ou move a parada: estes campos acompanham a
+    # parada ao mover e são limpos ao substituir o lugar (não descrevem mais o local novo).
+    tipo_da_parada: str | None = None
+    atividade_principal: str | None = None
+    descricao: str | None = None
+    destaques: list[str] | None = None
+    dicas: list[str] | None = None
 
 
 @dataclass
@@ -193,6 +201,20 @@ def _substituir(operacao: OperacaoPlanejada, dias: list[DiaAlvo]) -> EfeitoDaAlt
     parada.cidade = operacao.cidade
     parada.pais = operacao.pais
     parada.id_lugar = operacao.id_do_lugar
+    # O tipo da parada original é **herdado**: trocar um hotel por outro hotel continua exigindo que o
+    # Google o classifique como hospedagem (sem tipo, a identificação seguiria só pelo nome). Se a pessoa
+    # trocou por outro tipo de lugar, o Google não confirma e a atividade fica "Local não confirmado":
+    # a falha é segura (nunca marcador por semelhança). Chegada, deslocamento e livre nunca têm lugar.
+    if parada.tipo_da_parada in TIPOS_SEM_LUGAR:
+        parada.id_lugar = None
+    # O conteúdo descrevia o local antigo (restaurante, museu...). Mantê-lo mostraria a descrição de um
+    # lugar no card de outro. A operação confirmada não traz conteúdo novo, então volta ao legado:
+    # sem texto detalhado e sem o comentário anterior (F15).
+    parada.atividade_principal = None
+    parada.descricao = None
+    parada.destaques = None
+    parada.dicas = None
+    parada.comentario = None
     return EfeitoDaAlteracao(dias, [dia.id], True)
 
 
