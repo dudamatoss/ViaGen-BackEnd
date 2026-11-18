@@ -25,6 +25,7 @@ from app.ia.cliente import (
     solicitar_geracao,
     solicitar_substituicao,
 )
+from app.ia.avisos import filtrar_avisos_do_modelo
 from app.ia.orcamento import ORCAMENTO_TOTAL_DA_GERACAO_EM_SEGUNDOS, TETO_DA_ASSOCIACAO_EM_SEGUNDOS
 from app.ia.contexto import ContextoDaViagem, ContextoServico
 from app.ia.erros import (
@@ -361,9 +362,17 @@ class GeracaoDeRoteiroServico:
             avisos = [*avisos_de_texto]
             if aviso_do_mapa:
                 avisos.insert(0, aviso_do_mapa)
-            avisos.extend(uso.saida.avisos)
-            avisos.extend(aviso.mensagem for aviso in uso.saida.candidato.avisos)
-            avisos.extend(uso.saida.informacoes_ausentes)
+            # Os avisos do modelo passam por um filtro: sem termo interno (backend, Google Places, validação,
+            # API, JSON) e sem fragmento solto. Eram lidos pelo viajante e confundiam.
+            avisos.extend(
+                filtrar_avisos_do_modelo(
+                    [
+                        *uso.saida.avisos,
+                        *(aviso.mensagem for aviso in uso.saida.candidato.avisos),
+                        *uso.saida.informacoes_ausentes,
+                    ]
+                )
+            )
             # Sem segunda tentativa se o mapa não respondeu: ela só repetiria a falha e gastaria a OpenAI.
             vagas = []
             if (

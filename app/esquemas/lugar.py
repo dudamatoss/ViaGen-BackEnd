@@ -130,6 +130,11 @@ class CadastroDeLugar(EsquemaCadastro):
     # Tipos do Google só para a identificação de paradas. Atributo privado: não é
     # campo do contrato, não é validado e não é gravado em `lugares`.
     _tipos: list[str] = PrivateAttr(default_factory=list)
+    _tipo_principal: str | None = PrivateAttr(default=None)
+
+    @property
+    def tipo_principal(self) -> str | None:
+        return self._tipo_principal
 
     @property
     def tipos(self) -> list[str]:

@@ -329,6 +329,9 @@ def sanear_candidato(
         # D4: um limite só, somando todos os motivos (cidade, horário, sobreposição, tipo).
         frequente = max({d.motivo for d in descartes}, key=lambda m: sum(d.motivo == m for d in descartes))
         raise CandidatoRejeitado(_CODIGO_DO_MOTIVO[frequente], _detalhe(descartes, contexto, len(todas)))
+    if not descartes:
+        # Linha de rotina (INFO): confirma que o saneamento rodou. O WARNING detalhado só sai quando há descarte.
+        _registro.info("saneamento do candidato paradas=%s descartadas=0", len(todas))
     if descartes:
         # Só cidades e contagens: sem nome de pessoa, sem texto do roteiro.
         _registro.warning(

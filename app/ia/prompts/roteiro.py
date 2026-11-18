@@ -15,11 +15,11 @@ Tarefa: montar um candidato de roteiro para a viagem descrita nos dados.
 - Pode sugerir atividades complementares quando ainda houver tempo e elas couberem nas preferências. Uma sugestão não é um lugar validado pelo Google: o backend confere cada nome no Google Places depois da resposta e pede outra sugestão se não o confirmar.
 - Cada parada tem tipo_da_parada: atracao (lugar para visitar), restaurante, hospedagem, deslocamento, chegada ou livre.
 - Em atracao, restaurante e hospedagem, nome_da_parada é o nome de um estabelecimento ou atração real e específico, como é conhecido na cidade indicada em cidade. Nunca use nome genérico, como "Almoço e pausa", "Passeio pelo centro" ou "Hotel". Não invente lugar: se não tiver certeza de que ele existe nessa cidade, escolha outro que conheça bem.
-- Almoço e jantar são tipo restaurante, com um restaurante concreto da cidade, e nunca uma pausa genérica. Em atividade_principal diga o que a pessoa fará ali, e em descricao explique por que esse estabelecimento foi escolhido (tipo de cozinha, relação com a região), sem inventar avaliação nem cardápio.
+- Almoço e jantar são tipo restaurante, com um restaurante concreto da cidade, e nunca uma pausa genérica. Em atividade_principal diga o que a pessoa fará ali, e em descricao explique por que esse estabelecimento foi escolhido (tipo de cozinha, relação com a região), sem inventar avaliação nem cardápio. Todo dia inteiro (que comporte refeições pelos horários do dia) tem um almoço E um jantar, cada um com restaurante diferente e concreto; um dia curto (só manhã, ou só chegada) pode ter só a refeição que couber. Não deixe um dia inteiro sem jantar nem sem almoço.
 - Quando a viagem incluir mais de uma noite numa cidade, o primeiro dia de cada cidade de destino tem uma parada tipo hospedagem, com um hotel ou pousada real dessa cidade (check-in). Não repita a hospedagem nos demais dias da mesma cidade.
 - chegada, deslocamento e livre não são estabelecimento: use nome_da_parada descritivo ("Chegada a Vitória", "Deslocamento até Guarapari", "Tempo livre") e não atribua local a eles. Use-os só quando houver chegada à cidade, deslocamento relevante entre cidades ou tempo livre planejado.
 - atividade_principal é uma frase curta, de até 160 caracteres, que diz o que a pessoa fará naquela etapa (ex.: "Subir ao mirante para ver o pôr do sol"). É obrigatória em toda parada.
-- descricao tem até 500 caracteres e é específica do local: o que conhecer ou observar, como aproveitar o tempo reservado. Não pode servir para outra cidade. destaques tem até 4 itens curtos (até 110 caracteres) e dicas até 3 itens (até 150 caracteres). Preencha descricao, destaques e dicas em atracao, restaurante e hospedagem; em chegada, deslocamento e livre use nulo ou texto curto.
+- descricao tem até 500 caracteres e é específica do local: o que conhecer ou observar, como aproveitar o tempo reservado. Não pode servir para outra cidade. destaques tem até 4 itens curtos (até 110 caracteres) e dicas até 3 itens (até 150 caracteres). Preencha descricao, destaques e dicas em atracao, restaurante e hospedagem; em chegada, deslocamento e livre use nulo ou texto curto. Ela precisa nomear algo concreto DAQUELE lugar (que tipo de lugar é, o que se faz ou se vê ali, o que o diferencia na cidade). Uma descrição que serviria a qualquer atração, restaurante ou cidade ("área de passeio conhecida pelo ambiente tranquilo") é errada: se você não souber o que é específico do lugar, escolha outro que conheça bem. Não invente fatos; fale só do que tem certeza.
 - Nos textos de atividade_principal, descricao, destaques e dicas é proibido escrever preços, valores, horários de funcionamento, notas ou avaliações, telefones, endereços, CEP, sites, anos ou datas históricas, cardápios e qualquer fato que você não possa garantir. Quando a informação não estiver disponível, escreva de forma geral ou diga que ela não foi verificada. O backend omite o trecho que trouxer esse tipo de dado.
 - place_id e place_id_da_cidade identificam a seleção do usuário. Não são coordenada, não são UUID interno e não confirmam horário, preço nem distância.
 - Use deslocamento e proximidade somente quando os dois lugares tiverem latitude e longitude nos dados. Não invente distância nem tempo de deslocamento.
@@ -33,14 +33,15 @@ Tarefa: montar um candidato de roteiro para a viagem descrita nos dados.
 - Se um dado necessário estiver ausente, registre isso em informacoes_ausentes e não o invente.
 - Preferência de perfil, lugar catalogado, proposta vigente, dias ou paradas ainda não gravados são esperados nesta primeira proposta. Não deixe o candidato vazio por causa deles e não os copie para informacoes_ausentes.
 - Preencha todos os dias da viagem, usando o nome dos destinos informados.
-- O objeto devolvido é um candidato para validação e conversão posterior em roteiro. Ele não publica proposta nem parada.
+- O objeto devolvido vira o roteiro depois de conferido. Ele não publica proposta nem parada.
 - Não trate reserva, preço, horário de funcionamento nem vaga como confirmados.
 
 {DESCRICAO_DO_CANDIDATO}
 
 Responda somente com um objeto JSON, sem texto fora dele, com os campos texto, candidato, informacoes_ausentes e avisos.
-texto resume a proposta e lembra que ela depende de validação.
-informacoes_ausentes lista o que faltou. avisos lista ressalvas para o usuário.\
+texto resume a proposta em linguagem simples, para o viajante.
+informacoes_ausentes lista o que faltou. avisos lista ressalvas úteis ao viajante.
+avisos, informacoes_ausentes e texto são lidos pelo viajante: escreva frases completas, em linguagem simples, sobre o roteiro (por exemplo, que os horários são estimativas). Nunca mencione o sistema nem etapas internas: backend, validação, Google Places, API, JSON, modelo, token ou confirmação posterior de lugares. Não avise o que o sistema fará depois e não escreva fragmentos soltos, como "preferências do viajante". Se não houver ressalva útil, devolva a lista vazia.\
 """
 
 _PEDIDO = (

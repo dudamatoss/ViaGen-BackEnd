@@ -99,6 +99,13 @@ class ResultadoDePesquisa(EsquemaSaida):
     # Tipos do Google só para a identificação de paradas. Atributo privado: não entra
     # no JSON, no OpenAPI nem na validação, então o contrato da pesquisa não muda.
     _tipos: list[str] = PrivateAttr(default_factory=list)
+    _tipo_principal: str | None = PrivateAttr(default=None)
+
+    @property
+    def tipo_principal(self) -> str | None:
+        """`primaryType` do Google. Só para decidir a aceitação e o log; não é serializado."""
+
+        return self._tipo_principal
 
     @property
     def tipos(self) -> list[str]:

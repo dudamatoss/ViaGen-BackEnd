@@ -61,6 +61,7 @@ _MASCARA_DO_DETALHE = ",".join(
         "addressComponents",
         "location",
         "types",
+        "primaryType",
     )
 )
 _TIPOS = {
@@ -215,6 +216,7 @@ def _resultado(item: object) -> ResultadoDePesquisa | None:
         fotografias=_fotos(item.get("photos")),
     )
     resultado._tipos = _tipos_do_google(item.get("types"))
+    resultado._tipo_principal = _texto(item.get("primaryType"))
     return resultado
 
 
@@ -239,6 +241,7 @@ def _cadastro(item: object, id_esperado: str) -> CadastroDeLugar:
         tipo_busca="busca_de_texto_no_google",
     )
     cadastro._tipos = _tipos_do_google(item.get("types"))
+    cadastro._tipo_principal = _texto(item.get("primaryType"))
     return cadastro
 
 

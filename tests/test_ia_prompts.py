@@ -304,7 +304,8 @@ def test_instrucoes_especificas_e_contrato_usam_os_mesmos_campos():
     assert "distribua as atividades" in INSTRUCOES_DE_ROTEIRO.casefold()
     assert "sequência lógica" in INSTRUCOES_DE_ROTEIRO.casefold()
     assert "deslocamento e proximidade" in INSTRUCOES_DE_ROTEIRO.casefold()
-    assert "candidato para validação" in INSTRUCOES_DE_ROTEIRO.casefold()
+    # Geração 2: a expressão técnica "candidato para validação" saiu do prompt (vazava para os avisos).
+    assert "vira o roteiro depois de conferido" in INSTRUCOES_DE_ROTEIRO.casefold()
     assert "interprete a mensagem" in INSTRUCOES_DO_ASSISTENTE.casefold()
     assert "histórico enviado" in INSTRUCOES_DO_ASSISTENTE.casefold()
     assert "não presuma que uma alteração foi aplicada" in INSTRUCOES_DO_ASSISTENTE.casefold()

@@ -278,7 +278,7 @@ class IdentificacaoDeParada:
                 return None
             return await self._ligar(parada, existente)
         dados = await self._detalhe(id_google)
-        if dados is None or not cadastro_aceito(dados, parada, retangulo):
+        if dados is None or not cadastro_aceito(dados, parada, retangulo, ponto_da_pessoa=True):
             return None
         return await self._gravar(parada, dados, existente)
 
@@ -289,7 +289,7 @@ class IdentificacaoDeParada:
         existente = await self._lugares.buscar_por_id_google(resultado.id_google)
         if existente is not None and _tem_par(existente):
             # O lugar gravado não guarda tipos; vale o que a busca atual trouxe.
-            if not _coordenada_aceita(existente, parada, retangulo, resultado.tipos):
+            if not _coordenada_aceita(existente, parada, retangulo, resultado.tipos, resultado.tipo_principal):
                 return None
             return await self._ligar(parada, existente)
         dados = _cadastro_da_busca(resultado)
@@ -455,6 +455,7 @@ def _coordenada_aceita(
     parada: Parada,
     retangulo: Retangulo | None,
     tipos: list[str] | None = None,
+    tipo_principal: str | None = None,
 ) -> bool:
     return lugar_aceito(
         nome=lugar.nome_do_lugar,
@@ -467,6 +468,7 @@ def _coordenada_aceita(
         retangulo=retangulo,
         exigir_nome=False,
         tipos=tipos,
+        tipo_principal=tipo_principal,
     )
 
 
@@ -483,4 +485,5 @@ def _cadastro_da_busca(resultado: ResultadoDePesquisa) -> CadastroDeLugar:
         tipo_busca="busca_de_texto_no_google",
     )
     cadastro._tipos = list(resultado.tipos)
+    cadastro._tipo_principal = resultado.tipo_principal
     return cadastro

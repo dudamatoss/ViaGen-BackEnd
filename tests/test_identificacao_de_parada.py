@@ -352,7 +352,8 @@ def test_sigla_do_ponto_escolhe_o_place_id_sem_confundir_uuid(monkeypatch):
     destino.cidade = "São Paulo"
     destino.nome_destino = "São Paulo"
     servico, _sessao, lugares, paradas = _identificacao(destino, ponto)
-    parada = _parada("MASP", "São Paulo")
+    # G7: o desvio do ponto da pessoa exige nome IGUAL (antes bastava "MASP" estar contido no nome do ponto).
+    parada = _parada("MASP - Museu de Arte de São Paulo", "São Paulo")
     cadastro = CadastroDeLugar(
         id_google="ChIJ-masp",
         nome_do_lugar="MASP - Museu de Arte de São Paulo",

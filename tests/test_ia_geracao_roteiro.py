@@ -516,12 +516,13 @@ def test_ausencia_declarada_acompanha_o_rascunho_completo(monkeypatch):
     _pedidos, _chamadas, _pedir = _ligar(monkeypatch, memoria)
 
     async def pedir(_configuracao, *, instrucoes, entrada):
-        return _uso(_saida_raiz(informacoes_ausentes=["datas"]))
+        return _uso(_saida_raiz(informacoes_ausentes=["Faltou informar as datas preferidas para as refeições."]))
 
     resultado = _gerar(_servico(memoria, pedir))
     assert resultado.geracao.status_geracao == "concluida"
     assert resultado.proposta is not None
-    assert "datas" in resultado.avisos
+    # frase completa e útil ao viajante passa pelo filtro dos avisos do modelo
+    assert "Faltou informar as datas preferidas para as refeições." in resultado.avisos
 
 
 def test_dia_sem_parada_bloqueia(monkeypatch):
