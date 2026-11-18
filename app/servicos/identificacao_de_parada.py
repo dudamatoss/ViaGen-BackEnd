@@ -262,7 +262,7 @@ class IdentificacaoDeParada:
             destino=destino[:120] or None,
             limite=5,
         )
-        resultados = await pesquisar_no_google(self._configuracao, pedido)
+        resultados = await pesquisar_no_google(self._configuracao, pedido, para_identificacao=True)
         escolhido = resultado_unico(resultados, parada, retangulo)
         self._buscas[chave] = escolhido
         return escolhido

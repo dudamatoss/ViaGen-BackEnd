@@ -40,6 +40,19 @@ _MASCARA_DA_BUSCA = ",".join(
         "places.photos.heightPx",
     )
 )
+# Identificação automática de parada: só o que decide o lugar. Sem avaliação, horário, telefone,
+# site nem foto, para não elevar a faixa de cobrança de cada busca (R1.4).
+_MASCARA_DA_IDENTIFICACAO = ",".join(
+    (
+        "places.id",
+        "places.displayName",
+        "places.formattedAddress",
+        "places.addressComponents",
+        "places.location",
+        "places.types",
+        "places.primaryType",
+    )
+)
 _MASCARA_DO_DETALHE = ",".join(
     (
         "id",
@@ -111,14 +124,22 @@ def montar_consulta(pedido: PedidoDePesquisa) -> dict[str, object]:
 async def pesquisar_no_google(
     configuracao: Configuracao,
     pedido: PedidoDePesquisa,
+    *,
+    para_identificacao: bool = False,
 ) -> list[ResultadoDePesquisa]:
-    """Consulta a busca textual. Não grava lugar e não baixa fotografia."""
+    """Consulta a busca textual. Não grava lugar e não baixa fotografia.
+
+    `para_identificacao` usa a máscara mínima (identificar a parada). A pesquisa do usuário
+    e a do assistente seguem com a máscara completa.
+    """
 
     cliente = obter_cliente(configuracao)
     try:
         resposta = await cliente.post(
             _URL_DA_BUSCA,
-            headers={"X-Goog-FieldMask": _MASCARA_DA_BUSCA},
+            headers={
+                "X-Goog-FieldMask": _MASCARA_DA_IDENTIFICACAO if para_identificacao else _MASCARA_DA_BUSCA
+            },
             json=montar_consulta(pedido),
         )
         resposta.raise_for_status()
