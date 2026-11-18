@@ -78,6 +78,10 @@ Autorizada em 15 de novembro de 2026. A tabela `confirmacoes` guarda uma linha p
 
 Autorizada em 15 de novembro de 2026, no pedido de correção da validação integrada. `viagens` ganha `evitar_pedagios boolean not null default false`. O questionário é o único lugar em que o usuário marca essa preferência. Viagem antiga fica falsa. O cálculo de rota só envia a regra quando o meio mapeado é `carro`; os outros meios continuam os escolhidos. A geração lê o valor e não publica o rascunho. A questão 25 continua aberta. A mudança entra por `db/migracoes/2026-11-15-evitar-pedagios.sql`.
 
+### DB-18. Locomoção e pedágio descontinuados (sem migration)
+
+18 de novembro de 2026, Tarefa 9, decisão da responsável. `viagens.meio_de_locomocao` (DB-15) e `viagens.evitar_pedagios` (DB-17) deixam de ser preferência da viagem. As colunas **permanecem** no banco, sem uso, para não apagar dado histórico nem exigir migration; o `CHECK viagens_meio` continua aceitando nulo e os sete códigos. O backend aceita e ignora os dois campos na entrada, não os devolve em `ViagemSaida` e calcula todo deslocamento em carro. Um `DROP COLUMN` físico, se um dia for desejado, é uma migration à parte e perde os valores históricos.
+
 ## Rejeitadas para esta proposta
 
 - Tabela de favoritos.

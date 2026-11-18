@@ -73,7 +73,7 @@ _VIAGEM = {
 }
 _CAMPOS_DA_VIAGEM = [
     "id_lugar_partida", "orcamento_por_pessoa", "moeda", "atracoes", "observacoes",
-    "link_da_imagem_de_capa", "meio_de_locomocao", "evitar_pedagios",
+    "link_da_imagem_de_capa",
 ]
 
 

@@ -13,17 +13,11 @@ from app.mapas.erros import ErroDoGoogleMaps
 from app.mapas.matriz import calcular_matriz_no_google
 from app.mapas.ordem import Atividade, escolher_ordem, horarios_se_cruzam
 from app.mapas.pesquisa import pesquisar_no_google
-from app.servicos.locomocao_da_viagem import evitar_pedagio_no_carro
+from app.servicos.locomocao_da_viagem import TRANSPORTE_PADRAO
 
 _registro = logging.getLogger("viagen.ia")
 _LIMITE_DE_LUGARES = 5
 _RAIO_METROS = 2000
-_MEIOS = {
-    "carro": "carro",
-    "caminhada": "caminhada",
-    "bicicleta": "bicicleta",
-    "transporte_publico": "transporte público",
-}
 
 
 @dataclass(frozen=True)
@@ -77,14 +71,11 @@ async def _medir(configuracao, contexto, consulta, medir) -> ResultadoDaConsulta
     if isinstance(dia, str):
         _registrar(consulta.operacao, False)
         return ResultadoDaConsulta(dia, False)
-    if consulta.transporte is None or consulta.transporte == "transporte_publico":
-        _registrar(consulta.operacao, False)
-        return ResultadoDaConsulta(_MEIO_AUSENTE, False)
-    guardado = _totais_guardados(dia, consulta.transporte)
+    guardado = _totais_guardados(dia, TRANSPORTE_PADRAO)
     if guardado is not None:
         _registrar(consulta.operacao, False)
         return ResultadoDaConsulta(
-            _texto_do_deslocamento(dia.numero_do_dia, consulta.transporte, guardado[0], guardado[1], True),
+            _texto_do_deslocamento(dia.numero_do_dia, guardado[0], guardado[1], True),
             False,
         )
     pontos = _pontos(dia.paradas)
@@ -97,12 +88,7 @@ async def _medir(configuracao, contexto, consulta, medir) -> ResultadoDaConsulta
             pontos[0],
             pontos[-1],
             pontos[1:-1],
-            consulta.transporte,
-            evitar_pedagios=evitar_pedagio_no_carro(
-                consulta.transporte,
-                contexto.viagem.evitar_pedagios,
-            ),
-            partida=None,
+            TRANSPORTE_PADRAO,
             incluir_linha=False,
         )
     except ErroDoGoogleMaps:
@@ -112,7 +98,7 @@ async def _medir(configuracao, contexto, consulta, medir) -> ResultadoDaConsulta
     distancia = sum(trecho.distancia_em_metros for trecho in trechos)
     tempo = sum(trecho.tempo_em_segundos for trecho in trechos)
     return ResultadoDaConsulta(
-        _texto_do_deslocamento(dia.numero_do_dia, consulta.transporte, distancia, tempo, False),
+        _texto_do_deslocamento(dia.numero_do_dia, distancia, tempo, False),
         True,
     )
 
@@ -122,9 +108,6 @@ async def _propor(configuracao, contexto, consulta, propor) -> ResultadoDaConsul
     if isinstance(dia, str):
         _registrar(consulta.operacao, False)
         return ResultadoDaConsulta(dia, False)
-    if consulta.transporte is None or consulta.transporte == "transporte_publico":
-        _registrar(consulta.operacao, False)
-        return ResultadoDaConsulta(_MEIO_AUSENTE, False)
     if len(dia.paradas) < 2:
         _registrar(consulta.operacao, False)
         return ResultadoDaConsulta(
@@ -146,12 +129,8 @@ async def _propor(configuracao, contexto, consulta, propor) -> ResultadoDaConsul
         escolha = await propor(
             configuracao,
             pontos,
-            consulta.transporte,
+            TRANSPORTE_PADRAO,
             atividades,
-            evitar_pedagios=evitar_pedagio_no_carro(
-                consulta.transporte or "",
-                contexto.viagem.evitar_pedagios,
-            ),
         )
     except CalculoDeRotaRecusado:
         _registrar(consulta.operacao, True)
@@ -167,14 +146,8 @@ async def _propor(configuracao, contexto, consulta, propor) -> ResultadoDaConsul
     return ResultadoDaConsulta(_texto_da_ordem(dia.numero_do_dia, nomes, escolha), True)
 
 
-async def _propor_no_google(configuracao, pontos, transporte, atividades, evitar_pedagios=False):
-    matriz = await calcular_matriz_no_google(
-        configuracao,
-        pontos,
-        transporte,
-        evitar_pedagios=evitar_pedagios,
-        partida=None,
-    )
+async def _propor_no_google(configuracao, pontos, transporte, atividades):
+    matriz = await calcular_matriz_no_google(configuracao, pontos, transporte)
     return escolher_ordem(atividades, matriz)
 
 
@@ -298,11 +271,10 @@ def _texto_dos_lugares(resultados: list[ResultadoDePesquisa]) -> str:
     )
 
 
-def _texto_do_deslocamento(numero: int, transporte: str, distancia: int, tempo: int, guardado: bool) -> str:
+def _texto_do_deslocamento(numero: int, distancia: int, tempo: int, guardado: bool) -> str:
     origem = "já gravado no roteiro" if guardado else "medido agora e não gravado"
-    meio = _MEIOS[transporte]
     return (
-        f"O deslocamento do dia {numero}, de {meio}, soma {distancia} metros e {tempo} segundos. "
+        f"O deslocamento do dia {numero}, de carro, soma {distancia} metros e {tempo} segundos. "
         f"O valor está {origem}."
     )
 
@@ -327,8 +299,3 @@ def _registrar(operacao: str, chamou: bool) -> None:
 
 
 _FALHA_DO_MAPA = "A consulta ao mapa falhou. Nenhum dado novo foi confirmado nem gravado."
-_MEIO_AUSENTE = (
-    "Informe carro, caminhada ou bicicleta. "
-    "Transporte público não é medido neste turno porque falta o instante de partida. "
-    "Nenhuma consulta externa foi feita."
-)

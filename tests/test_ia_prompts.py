@@ -620,7 +620,7 @@ def test_esquema_rejeita_campo_desconhecido_e_marcacao_de_validade():
         )
 
 
-def test_geracao_recebe_o_questionario_e_nao_inventa_pedagio():
+def test_geracao_recebe_o_questionario_sem_locomocao_nem_pedagio():
     rio = DestinoDoContexto(
         id=uuid.uuid4(),
         ordem_do_destino=1,
@@ -676,7 +676,6 @@ def test_geracao_recebe_o_questionario_e_nao_inventa_pedagio():
             data_de_termino=date(2026, 12, 7),
             faixa_de_orcamento="personalizado",
             orcamento_por_pessoa=Decimal("350.00"),
-            meio_de_locomocao="carro",
             moeda="BRL",
             atracoes="mirante",
             observacoes="ritmo calmo",
@@ -693,43 +692,24 @@ def test_geracao_recebe_o_questionario_e_nao_inventa_pedagio():
 
     assert dados["viagem"]["orcamento_por_pessoa"] == "350.00"
     assert dados["viagem"]["quantidade_de_viajantes"] == 1
-    assert dados["viagem"]["meio_de_locomocao"] == "carro"
-    assert dados["viagem"]["evitar_pedagios"] is False
+    assert "meio_de_locomocao" not in dados["viagem"]
+    assert "evitar_pedagios" not in dados["viagem"]
     assert dados["destinos"][0]["quantidade_de_dias"] == 3
     assert dados["destinos"][1]["quantidade_de_dias"] == 4
     assert dados["destinos"][0]["pontos"][0]["place_id"] == "ChIJcristo"
     assert dados["destinos"][1]["pontos"][0]["nome"] == "MASP"
     assert "ChIJcristo" in texto
     assert "350.00" in texto
-    for codigo in (
-        "carro",
-        "a_pe",
-        "bicicleta",
-        "transporte_publico",
-        "aplicativo_ou_taxi",
-        "moto",
-        "indeciso",
-    ):
-        assert codigo in instrucoes
+    # Tarefa 9: os códigos de locomoção saíram do prompt; o deslocamento é sempre de carro.
+    for codigo in ("a_pe", "bicicleta", "transporte_publico", "aplicativo_ou_taxi", "moto", "indeciso"):
+        assert codigo not in instrucoes
+    assert "sempre de carro" in instrucoes
     assert "por pessoa" in instrucoes
     assert "não o total da viagem" in instrucoes
     assert "ponto_nao_incluido" in instrucoes
     assert "Estimativa de planejamento" in instrucoes
-    assert "evitar_pedagios" in instrucoes
+    assert "evitar_pedagios" not in instrucoes
     assert "ponto_nao_incluido" not in INSTRUCOES_DO_ASSISTENTE
-    for codigo in (
-        "carro",
-        "a_pe",
-        "bicicleta",
-        "transporte_publico",
-        "aplicativo_ou_taxi",
-        "moto",
-        "indeciso",
-    ):
-        outro = contexto.model_copy(
-            update={"viagem": contexto.viagem.model_copy(update={"meio_de_locomocao": codigo})}
-        )
-        assert dados_do_contexto(outro)["viagem"]["meio_de_locomocao"] == codigo
 
 
 def test_modulos_nao_chamam_o_provedor():

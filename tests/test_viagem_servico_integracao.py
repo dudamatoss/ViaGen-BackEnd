@@ -280,34 +280,18 @@ def test_orcamento_personalizado_persiste_e_respeita_o_dono():
                 )
                 assert sem_valor.faixa_de_orcamento == "acima_10000"
                 assert sem_valor.orcamento_por_pessoa is None
-                assert sem_valor.meio_de_locomocao is None
 
-                for codigo in (
-                    "carro",
-                    "a_pe",
-                    "bicicleta",
-                    "transporte_publico",
-                    "aplicativo_ou_taxi",
-                    "moto",
-                    "indeciso",
-                ):
+                # Tarefa 9: meio de locomoção e pedágio são obsoletos. Enviar qualquer valor não
+                # dá erro, não grava na coluna (que continua no banco, sem uso) e não é devolvido.
+                for codigo in ("carro", "a_pe", "moto", "indeciso", "qualquer"):
                     com_meio = await servico.atualizar(
                         dona.id,
                         salva.id,
-                        AtualizacaoDeViagem(meio_de_locomocao=codigo),
+                        AtualizacaoDeViagem(meio_de_locomocao=codigo, evitar_pedagios=True),
                     )
-                    assert com_meio.meio_de_locomocao == codigo
+                    assert "meio_de_locomocao" not in com_meio.model_dump()
                     lido = await servico.buscar(dona.id, salva.id)
-                    assert lido.meio_de_locomocao == codigo
-
-                apagado = await servico.atualizar(
-                    dona.id,
-                    salva.id,
-                    AtualizacaoDeViagem(meio_de_locomocao=None),
-                )
-                assert apagado.meio_de_locomocao is None
-                antiga = await servico.buscar(dona.id, salva.id)
-                assert antiga.meio_de_locomocao is None
+                    assert "evitar_pedagios" not in lido.model_dump()
         finally:
             async with fabrica() as sessao:
                 await limpar(sessao, UsuarioServico(sessao), criadas)

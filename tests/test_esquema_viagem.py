@@ -198,8 +198,6 @@ def test_saida_serializa_o_pedido_e_o_dono():
         "moeda",
         "atracoes",
         "observacoes",
-        "meio_de_locomocao",
-        "evitar_pedagios",
         "link_da_imagem_de_capa",
         "resumo_do_roteiro",
         "data_criacao",
@@ -238,8 +236,6 @@ def test_saida_serializa_o_pedido_e_o_dono():
         "moeda": "BRL",
         "atracoes": "museus",
         "observacoes": None,
-        "meio_de_locomocao": None,
-        "evitar_pedagios": False,
         "link_da_imagem_de_capa": None,
         "resumo_do_roteiro": None,
         "data_criacao": "2026-11-03T19:00:00Z",
@@ -351,40 +347,22 @@ def test_rejeita_valor_invalido_zero_negativo_e_faixa_misturada():
     assert troca.campos_informados()["faixa_de_orcamento"] == "personalizado"
 
 
-def test_meio_de_locomocao_aceita_os_codigos_e_recusa_outro():
-    for codigo in (
-        "carro",
-        "a_pe",
-        "bicicleta",
-        "transporte_publico",
-        "aplicativo_ou_taxi",
-        "moto",
-        "indeciso",
-    ):
-        pedido = CadastroDeViagem.model_validate(_pedido(meio_de_locomocao=codigo))
-        assert pedido.meio_de_locomocao == codigo
+def test_meio_e_pedagio_sao_obsoletos_aceitos_e_ignorados():
+    # Tarefa 9: o cliente antigo ainda os envia. Qualquer valor (inclusive inválido e nulo) é aceito
+    # sem 422, nada vira dado do pedido e nada é devolvido.
+    for valor in ("carro", "a_pe", "indeciso", "helicoptero", "", None, 7):
+        pedido = CadastroDeViagem.model_validate(
+            _pedido(meio_de_locomocao=valor, evitar_pedagios=valor)
+        )
+        assert "meio_de_locomocao" not in pedido.model_dump()
+        assert "evitar_pedagios" not in pedido.model_dump()
 
-    vazio = CadastroDeViagem.model_validate(_pedido(meio_de_locomocao=""))
-    assert vazio.meio_de_locomocao is None
     omitido = CadastroDeViagem.model_validate(_pedido())
-    assert omitido.meio_de_locomocao is None
+    assert "meio_de_locomocao" not in omitido.model_dump()  # sem acessar o atributo obsoleto (DeprecationWarning)
 
-    with pytest.raises(ValidationError) as invalido:
-        CadastroDeViagem.model_validate(_pedido(meio_de_locomocao="helicoptero"))
-    assert _tipo(invalido.value) == "literal_error"
-
-    conservado = AtualizacaoDeViagem.model_validate({"local_de_partida": "Lisboa"})
-    assert conservado.foi_informado("meio_de_locomocao") is False
-    apagado = AtualizacaoDeViagem.model_validate({"meio_de_locomocao": None})
-    assert apagado.foi_informado("meio_de_locomocao") is True
-    assert apagado.meio_de_locomocao is None
-
-
-def test_atualizacao_recusa_evitar_pedagios_nulo_e_aceita_booleano():
-    with pytest.raises(ValidationError) as erro:
-        AtualizacaoDeViagem.model_validate({"evitar_pedagios": None})
-    assert _tipo(erro.value) == "bool_type"
-    assert AtualizacaoDeViagem.model_validate({"evitar_pedagios": False}).campos_informados() == {
-        "evitar_pedagios": False
-    }
-    assert AtualizacaoDeViagem().foi_informado("evitar_pedagios") is False
+    antigo = AtualizacaoDeViagem.model_validate(
+        {"local_de_partida": "Lisboa", "meio_de_locomocao": "moto", "evitar_pedagios": None}
+    )
+    assert antigo.campos_informados() == {"local_de_partida": "Lisboa"}
+    so_obsoleto = AtualizacaoDeViagem.model_validate({"meio_de_locomocao": None, "evitar_pedagios": True})
+    assert so_obsoleto.campos_informados() == {}

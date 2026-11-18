@@ -58,7 +58,6 @@ def _viagem(**alteracoes) -> Viagem:
         "atracoes": "museus",
         "observacoes": "sem escada",
         "resumo_do_roteiro": "cidade e praia",
-        "evitar_pedagios": False,
         "data_criacao": _AGORA,
         "data_atualizacao": _AGORA,
     }
@@ -536,14 +535,13 @@ def test_listas_vazias_nao_consultam_o_banco():
     sessao.execute.assert_not_called()
 
 
-def test_questionario_entra_no_contexto_sem_inventar_pedagio():
+def test_questionario_entra_no_contexto_sem_locomocao_nem_pedagio():
     servico = _servico()
     viagem = _viagem(
         quantidade_de_dias=7,
         quantidade_de_viajantes=1,
         faixa_de_orcamento="personalizado",
         orcamento_por_pessoa=Decimal("350.00"),
-        meio_de_locomocao="carro",
         local_de_partida="Niterói",
     )
     destino = _destino(
@@ -588,10 +586,11 @@ def test_questionario_entra_no_contexto_sem_inventar_pedagio():
 
     contexto = asyncio.run(servico.montar(_CONTA, viagem.id))
 
-    assert contexto.viagem.meio_de_locomocao == "carro"
+    # Tarefa 9: o contexto da IA não traz mais meio de locomoção nem pedágio.
+    assert "meio_de_locomocao" not in contexto.viagem.model_dump()
     assert contexto.viagem.orcamento_por_pessoa == Decimal("350.00")
     assert contexto.viagem.quantidade_de_viajantes == 1
-    assert contexto.viagem.evitar_pedagios is False
+    assert "evitar_pedagios" not in contexto.viagem.model_dump()
     rio = contexto.destinos[0]
     assert rio.pais == "Brasil"
     assert rio.sigla_do_pais == "BR"

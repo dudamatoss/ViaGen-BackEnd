@@ -1137,7 +1137,6 @@ def test_permanencia_e_pontos_respeitam_a_cidade_de_cada_dia():
                     "data_de_termino": date(2026, 12, 7),
                     "faixa_de_orcamento": "personalizado",
                     "orcamento_por_pessoa": Decimal("350.00"),
-                    "meio_de_locomocao": "carro",
                     "local_de_partida": "Niterói",
                 }
             ),
@@ -1189,7 +1188,7 @@ def test_ponto_omitido_passa_quando_o_aviso_cita_o_nome():
 
 def test_viagem_antiga_e_dado_incompleto_continuam_validos():
     antiga = _contexto()
-    assert antiga.viagem.meio_de_locomocao is None
+    assert not hasattr(antiga.viagem, "meio_de_locomocao")
     assert antiga.viagem.orcamento_por_pessoa is None
     assert antiga.destinos[0].quantidade_de_dias is None
     assert antiga.destinos[0].place_id_da_cidade is None

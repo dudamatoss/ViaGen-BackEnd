@@ -9,7 +9,7 @@ e geração ficam fora daqui.
 
 from datetime import date
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Any
 
 from pydantic import AfterValidator, BeforeValidator, Field, field_validator, model_validator
 from pydantic_core import PydanticCustomError
@@ -55,30 +55,13 @@ _FAIXAS = {
 }
 CODIGOS_DE_FAIXA = frozenset(_FAIXAS.values())
 _PERSONALIZADO = "personalizado"
-_MEIOS = frozenset(
-    {
-        "carro",
-        "a_pe",
-        "bicicleta",
-        "transporte_publico",
-        "aplicativo_ou_taxi",
-        "moto",
-        "indeciso",
-    }
+# Obsoletos desde a Tarefa 9: o meio é sempre carro. O corpo ainda os aceita (qualquer valor) para
+# não devolver 422 a cliente antigo, mas não os valida, não os grava e não os devolve.
+_OBSOLETO_LOCOMOCAO = (
+    "Obsoleto. Aceito e ignorado: o cálculo de deslocamento usa sempre carro. "
+    "Não é gravado nem devolvido."
 )
-
-
-def _meio(valor: object) -> str | None:
-    if valor is None:
-        return None
-    if not isinstance(valor, str):
-        raise PydanticCustomError("string_type", "tipo inválido")
-    texto = valor.strip()
-    if not texto:
-        return None
-    if texto not in _MEIOS:
-        raise PydanticCustomError("literal_error", "valor inválido")
-    return texto
+_OBSOLETO_PEDAGIO = "Obsoleto. Aceito e ignorado. Não é gravado nem devolvido."
 
 
 def _recusar_nulo(valor: object, codigo: str) -> object:
@@ -209,20 +192,17 @@ class CadastroDeViagem(EsquemaCadastro):
         description="Observações livres. Vazio fica nulo.",
         examples=["sem escada"],
     )
-    meio_de_locomocao: str | None = Field(
+    meio_de_locomocao: Any = Field(
         default=None,
-        description=(
-            "Preferência geral da viagem. Ausente ou vazio fica nulo. "
-            "Não é o transporte de um dia."
-        ),
-        examples=["transporte_publico"],
+        exclude=True,
+        deprecated=True,
+        description=_OBSOLETO_LOCOMOCAO,
     )
-    evitar_pedagios: bool = Field(
-        default=False,
-        description=(
-            "Quando verdadeiro e o meio for carro, o cálculo de rota evita pedágio. "
-            "Não troca o meio escolhido. Ausente fica falso."
-        ),
+    evitar_pedagios: Any = Field(
+        default=None,
+        exclude=True,
+        deprecated=True,
+        description=_OBSOLETO_PEDAGIO,
     )
     link_da_imagem_de_capa: TextoOpcional = Field(
         max_length=2048,
@@ -256,11 +236,6 @@ class CadastroDeViagem(EsquemaCadastro):
     @classmethod
     def _restringir_moeda(cls, valor: object) -> object:
         return _moeda(valor)
-
-    @field_validator("meio_de_locomocao", mode="before")
-    @classmethod
-    def _meio_informado(cls, valor: object) -> str | None:
-        return _meio(valor)
 
     @model_validator(mode="after")
     def _orcamento_coerente(self) -> "CadastroDeViagem":
@@ -324,14 +299,17 @@ class AtualizacaoDeViagem(EsquemaAtualizacao):
         description="Observações. Ausente conserva; vazio ou nulo apaga.",
         examples=["sem escada"],
     )
-    meio_de_locomocao: str | None = Field(
+    meio_de_locomocao: Any = Field(
         default=None,
-        description="Preferência geral. Ausente conserva; vazio ou nulo apaga.",
-        examples=["carro"],
+        exclude=True,
+        deprecated=True,
+        description=_OBSOLETO_LOCOMOCAO,
     )
-    evitar_pedagios: bool | None = Field(
+    evitar_pedagios: Any = Field(
         default=None,
-        description="Ausente conserva. Verdadeiro pede rota de carro sem pedágio.",
+        exclude=True,
+        deprecated=True,
+        description=_OBSOLETO_PEDAGIO,
     )
     link_da_imagem_de_capa: TextoOpcional = Field(
         max_length=2048,
@@ -379,16 +357,6 @@ class AtualizacaoDeViagem(EsquemaAtualizacao):
     def _moeda_informada(cls, valor: object) -> object:
         return _moeda(valor)
 
-    @field_validator("meio_de_locomocao", mode="before")
-    @classmethod
-    def _meio_informado(cls, valor: object) -> str | None:
-        return _meio(valor)
-
-    @field_validator("evitar_pedagios", mode="before")
-    @classmethod
-    def _pedagio_informado(cls, valor: object) -> object:
-        return _recusar_nulo(valor, "bool_type")
-
     @model_validator(mode="after")
     def _orcamento_coerente(self) -> "AtualizacaoDeViagem":
         faixa_informada = "faixa_de_orcamento" in self.model_fields_set
@@ -417,15 +385,6 @@ class ViagemSaida(EsquemaSaida):
     moeda: str
     atracoes: str | None
     observacoes: str | None
-    meio_de_locomocao: str | None = Field(
-        default=None,
-        description="Preferência geral da viagem. Nulo nas viagens anteriores.",
-        examples=["a_pe"],
-    )
-    evitar_pedagios: bool = Field(
-        default=False,
-        description="Preferência gravada. Falso nas viagens anteriores a esta coluna.",
-    )
     link_da_imagem_de_capa: str | None
     resumo_do_roteiro: str | None
     data_criacao: Instante

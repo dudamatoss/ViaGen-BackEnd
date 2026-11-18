@@ -199,7 +199,6 @@ class ConsultaGeografica(EsquemaSaida):
     ] | None = None
     numero_do_dia: int | None = Field(default=None, ge=1)
     ordem_no_dia: int | None = Field(default=None, ge=1)
-    transporte: Literal["carro", "caminhada", "bicicleta", "transporte_publico"] | None = None
 
 
 class SaidaDoAssistente(EsquemaSaida):

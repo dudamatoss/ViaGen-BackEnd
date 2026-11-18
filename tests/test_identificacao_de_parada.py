@@ -25,7 +25,7 @@ from app.modelos.parada import Parada
 from app.modelos.ponto_destino import PontoDestino
 from app.servicos.deslocamento import DeslocamentoServico
 from app.servicos.identificacao_de_parada import IdentificacaoDeParada
-from app.servicos.locomocao_da_viagem import partida_do_transporte_publico, transporte_da_viagem
+from app.servicos.locomocao_da_viagem import TRANSPORTE_PADRAO
 
 _INSTANTE = datetime(2026, 11, 15, 12, 0, tzinfo=timezone.utc)
 _DIA = uuid.uuid4()
@@ -459,20 +459,13 @@ def test_mensagem_nomeia_a_parada_e_nao_inventa_numero():
     assert "0 m" not in texto
 
 
-def test_meios_da_viagem_e_a_recusa_sem_substituicao():
-    assert transporte_da_viagem("carro") == "carro"
-    assert transporte_da_viagem("a_pe") == "caminhada"
-    assert transporte_da_viagem("bicicleta") == "bicicleta"
-    assert transporte_da_viagem("transporte_publico") == "transporte_publico"
-    for meio in (None, "", "indeciso", "moto", "aplicativo_ou_taxi"):
-        with pytest.raises(CalculoDeRotaRecusado) as erro:
-            transporte_da_viagem(meio)
-        assert "outro meio" in str(erro.value)
-    assert partida_do_transporte_publico(date(2026, 11, 6), time(15, 30)) == "2026-11-06T15:30:00+00:00"
-    assert partida_do_transporte_publico(date(2026, 11, 6), None) == "2026-11-06T09:00:00+00:00"
+def test_o_meio_do_deslocamento_e_sempre_carro():
+    # Tarefa 9: a preferência de locomoção foi descontinuada; não há mais recusa por meio ausente.
+    assert TRANSPORTE_PADRAO == "carro"
 
 
-def test_calculo_usa_o_meio_da_viagem_e_ignora_o_corpo(monkeypatch):
+def test_calculo_usa_sempre_carro_e_ignora_viagem_antiga_e_corpo(monkeypatch):
+    # Tarefa 9: viagem antiga com meio "transporte_publico" e corpo "bicicleta" calculam em carro.
     servico, sessao = _deslocamento("transporte_publico")
     lugares = [uuid.uuid4(), uuid.uuid4()]
     primeira = _parada("Pão de Açúcar", "Rio de Janeiro", lugar=lugares[0])
@@ -505,36 +498,40 @@ def test_calculo_usa_o_meio_da_viagem_e_ignora_o_corpo(monkeypatch):
         )
     )
 
-    assert chamadas[0][0][4] == "transporte_publico"
-    assert chamadas[0][1]["evitar_pedagios"] is False
-    assert chamadas[0][1]["partida"] == "2026-11-06T11:00:00+00:00"
+    assert chamadas[0][0][4] == "carro"
+    assert "partida" not in chamadas[0][1]
+    assert "evitar_pedagios" not in chamadas[0][1]
     sessao.commit.assert_awaited()
 
 
-def test_meio_nao_suportado_nao_chama_o_google(monkeypatch):
-    servico, _sessao = _deslocamento("moto")
+@pytest.mark.parametrize("meio", [None, "", "indeciso", "moto", "aplicativo_ou_taxi", "a_pe"])
+def test_viagem_antiga_sem_meio_ou_com_meio_sem_rota_agora_calcula_em_carro(monkeypatch, meio):
+    # Antes: meio nulo, indeciso, moto ou aplicativo_ou_taxi era recusado (422). Agora o meio da
+    # viagem não é lido: toda viagem antiga calcula em carro.
+    servico, _sessao = _deslocamento(meio)
+    lugares = [uuid.uuid4(), uuid.uuid4()]
     servico._paradas.listar.return_value = [
-        _parada("Pão de Açúcar", "Rio de Janeiro", lugar=uuid.uuid4()),
-        _parada("Museu", "Rio de Janeiro", lugar=uuid.uuid4()),
+        _parada("Pão de Açúcar", "Rio de Janeiro", lugar=lugares[0]),
+        _parada("Museu", "Rio de Janeiro", lugar=lugares[1]),
     ]
+    servico._lugares.buscar_por_ids.return_value = [
+        _lugar(lugares[0], "ChIJ-um", "-22.949", "-43.156"),
+        _lugar(lugares[1], "ChIJ-dois", "-22.894", "-43.179"),
+    ]
+    chamadas = []
 
-    async def proibido(*_args, **_kwargs):
-        raise AssertionError("meio sem rota não chama o Google")
+    async def medir(*args, **_kwargs):
+        from app.mapas.deslocamento import TrechoMedido
 
-    monkeypatch.setattr("app.servicos.deslocamento.calcular_no_google", proibido)
-    monkeypatch.setattr("app.servicos.identificacao_de_parada.pesquisar_no_google", proibido)
-    with pytest.raises(CalculoDeRotaRecusado) as erro:
-        asyncio.run(
-            servico.calcular_dia(
-                uuid.uuid4(),
-                _VIAGEM,
-                uuid.uuid4(),
-                _DIA,
-                PedidoDoDia(),
-                _configuracao(),
-            )
-        )
-    assert "Moto" in str(erro.value)
+        chamadas.append(args)
+        return [TrechoMedido(100, 60, None)]
+
+    monkeypatch.setattr("app.servicos.deslocamento.calcular_no_google", medir)
+    asyncio.run(
+        servico.calcular_dia(uuid.uuid4(), _VIAGEM, uuid.uuid4(), _DIA, PedidoDoDia(), _configuracao())
+    )
+
+    assert chamadas[0][4] == "carro"
 
 
 def _deslocamento(meio: str) -> tuple[DeslocamentoServico, AsyncMock]:

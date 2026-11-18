@@ -50,7 +50,6 @@ def _viagem(**alteracoes) -> Viagem:
         "moeda": "BRL",
         "atracoes": "museus",
         "observacoes": "sem escada",
-        "evitar_pedagios": False,
         "data_criacao": _agora(),
         "data_atualizacao": _agora(),
     }
@@ -114,8 +113,6 @@ def test_saida_traz_o_pedido_sem_destino_nem_proposta():
         "moeda",
         "atracoes",
         "observacoes",
-        "meio_de_locomocao",
-        "evitar_pedagios",
         "link_da_imagem_de_capa",
         "resumo_do_roteiro",
         "data_criacao",
@@ -436,13 +433,10 @@ def test_pertence_so_confirma_a_viagem_da_propria_conta():
     asyncio.run(executar())
 
 
-@pytest.mark.parametrize("meio", ["a_pe", "bicicleta", "transporte_publico", "moto"])
-def test_pedagio_com_meio_que_nao_e_carro_e_aceito_e_gravado_sem_trocar_o_meio(meio):
-    # Comportamento real: o cadastro e a atualização não recusam nem zeram a
-    # preferência. Ela só deixa de valer no cálculo de rota (ver
-    # evitar_pedagio_no_carro), como descreve o schema.
-    from app.servicos.locomocao_da_viagem import evitar_pedagio_no_carro
-
+@pytest.mark.parametrize("meio", ["a_pe", "bicicleta", "transporte_publico", "moto", "valor-qualquer", 7])
+def test_meio_e_pedagio_obsoletos_sao_aceitos_e_ignorados(meio):
+    # Tarefa 9: o cliente antigo ainda envia os dois campos. O backend não devolve 422, não os grava
+    # e não os devolve; o deslocamento é sempre de carro.
     async def executar() -> None:
         servico, _sessao, _usuarios, viagens = _servico()
         pessoa = uuid.uuid4()
@@ -454,16 +448,18 @@ def test_pedagio_com_meio_que_nao_e_carro_e_aceito_e_gravado_sem_trocar_o_meio(m
         criada = await servico.cadastrar(
             pessoa, pessoa, _cadastro(meio_de_locomocao=meio, evitar_pedagios=True)
         )
-        assert (criada.meio_de_locomocao, criada.evitar_pedagios) == (meio, True)
+        assert "meio_de_locomocao" not in criada.model_dump()
+        assert "evitar_pedagios" not in criada.model_dump()
+        assert viagens.adicionar.await_args.args[0].meio_de_locomocao is None
 
-        atual = _viagem(meio_de_locomocao=meio, evitar_pedagios=False)
+        atual = _viagem(meio_de_locomocao="a_pe", evitar_pedagios=False)
         viagens.buscar_do_usuario.return_value = atual
-        atualizada = await servico.atualizar(
-            atual.id_do_usuario, atual.id, AtualizacaoDeViagem(evitar_pedagios=True)
+        await servico.atualizar(
+            atual.id_do_usuario,
+            atual.id,
+            AtualizacaoDeViagem(meio_de_locomocao=meio, evitar_pedagios=True),
         )
-        assert (atualizada.meio_de_locomocao, atualizada.evitar_pedagios) == (meio, True)
-        assert atual.evitar_pedagios is True
+        assert atual.meio_de_locomocao == "a_pe"
+        assert atual.evitar_pedagios is False
 
     asyncio.run(executar())
-    assert evitar_pedagio_no_carro(meio, True) is False
-    assert evitar_pedagio_no_carro("carro", True) is True

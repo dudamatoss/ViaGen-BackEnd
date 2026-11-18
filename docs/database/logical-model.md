@@ -40,7 +40,7 @@ Pedido estável de um usuário. O roteiro dia a dia não mora aqui. Mora nas ver
 
 Obrigatórios: usuário, `local_de_partida`, `quantidade_de_dias`, `quantidade_de_viajantes`, `data_de_inicio`, `faixa_de_orcamento` e `moeda`. A moeda do pedido é `BRL`.
 
-Opcionais: `id_lugar_partida`, `atracoes`, `observacoes`, `link_da_imagem_de_capa`, `resumo_do_roteiro`, `orcamento_por_pessoa` e `meio_de_locomocao`. O orçamento por pessoa só é preenchido quando a faixa é `personalizado` e guarda o valor por pessoa, não o total da viagem. O meio de locomoção é a preferência geral da viagem. `evitar_pedagios` é obrigatório e nasce falso.
+Opcionais: `id_lugar_partida`, `atracoes`, `observacoes`, `link_da_imagem_de_capa`, `resumo_do_roteiro`, `orcamento_por_pessoa` e `meio_de_locomocao`. O orçamento por pessoa só é preenchido quando a faixa é `personalizado` e guarda o valor por pessoa, não o total da viagem. `meio_de_locomocao` e `evitar_pedagios` são **obsoletos** desde 18/11/2026 (DB-18): continuam nas colunas, sem uso; o deslocamento é sempre de carro.
 
 Apagar o usuário apaga as viagens. Apagar a viagem apaga destinos, versões, conversa e tentativas de geração.
 

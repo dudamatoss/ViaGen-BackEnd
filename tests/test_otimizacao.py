@@ -454,7 +454,8 @@ def test_proposta_nao_grava_e_informa_a_reducao(monkeypatch):
     assert resultado.diferenca_distancia_em_metros == 710
     assert resultado.adequada is False
     assert [parada.ordem_no_dia for parada in paradas] == ordens
-    assert chamadas[0][0][2] == "bicicleta"
+    # Tarefa 9: o corpo pediu bicicleta e a viagem tem outro meio; a proposta usa sempre carro.
+    assert chamadas[0][0][2] == "carro"
     assert len(chamadas) == 1
     sessao.commit.assert_not_called()
 

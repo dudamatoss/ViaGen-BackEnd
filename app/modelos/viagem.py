@@ -109,6 +109,7 @@ class Viagem(Base):
         server_default=text("now()"),
     )
     orcamento_por_pessoa: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
+    # Obsoletas desde a Tarefa 9: continuam no banco, sem uso. O deslocamento é sempre de carro.
     meio_de_locomocao: Mapped[str | None] = mapped_column(Text)
     evitar_pedagios: Mapped[bool] = mapped_column(
         Boolean,

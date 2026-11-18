@@ -48,8 +48,8 @@ def montar_rota(
     intermediarios: list[Ponto],
     transporte: str,
     *,
-    evitar_pedagios: bool,
-    partida: str | None,
+    evitar_pedagios: bool = False,
+    partida: str | None = None,
     incluir_linha: bool,
 ) -> tuple[dict[str, object], str]:
     """Monta o corpo e a máscara. A chave não entra em nenhum dos dois."""
@@ -83,8 +83,8 @@ async def calcular_no_google(
     intermediarios: list[Ponto],
     transporte: str,
     *,
-    evitar_pedagios: bool,
-    partida: str | None,
+    evitar_pedagios: bool = False,
+    partida: str | None = None,
     incluir_linha: bool,
 ) -> list[TrechoMedido]:
     """Mede a sequência informada. A quantidade de trechos precisa bater com os pontos."""

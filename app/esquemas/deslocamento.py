@@ -1,40 +1,20 @@
 """Contratos do cálculo de deslocamento. A linha do mapa não entra no banco."""
 
-from typing import Literal
+from typing import Any
 
-from pydantic import Field, model_validator
-from pydantic_core import PydanticCustomError
+from pydantic import Field
 
 from app.esquemas.base import EsquemaCadastro, EsquemaSaida
 from app.esquemas.tipos import Identificador, Instante
 from app.esquemas.trajeto import TrajetoSaida
 
-Transporte = Literal["carro", "caminhada", "bicicleta", "transporte_publico"]
+_OBSOLETO = "Obsoleto. Aceito e ignorado: o deslocamento é sempre calculado em carro."
 
 
 class _PedidoDeCalculo(EsquemaCadastro):
-    transporte: Transporte | None = Field(
-        default=None,
-        description="Ignorado. O meio usado na Routes API é o de viagens.meio_de_locomocao.",
-    )
-    evitar_pedagios: bool = Field(
-        default=False,
-        description="Ignorado. O cálculo usa viagens.evitar_pedagios e só liga a opção quando o meio é carro.",
-    )
-    partida: Instante | None = Field(
-        default=None,
-        description="Ignorado no transporte público: a partida sai da data do dia.",
-    )
-
-    @model_validator(mode="after")
-    def _preferencias_do_meio(self) -> "_PedidoDeCalculo":
-        if self.transporte is None:
-            return self
-        if self.transporte != "carro" and self.evitar_pedagios:
-            raise PydanticCustomError("value_error", "valor inválido")
-        if self.transporte == "transporte_publico" and self.partida is None:
-            raise PydanticCustomError("value_error", "valor inválido")
-        return self
+    transporte: Any = Field(default=None, exclude=True, deprecated=True, description=_OBSOLETO)
+    evitar_pedagios: Any = Field(default=None, exclude=True, deprecated=True, description=_OBSOLETO)
+    partida: Any = Field(default=None, exclude=True, deprecated=True, description=_OBSOLETO)
 
 
 class PedidoDeTrecho(_PedidoDeCalculo):

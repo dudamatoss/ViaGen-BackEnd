@@ -177,8 +177,6 @@ class ViagemDoContexto(EsquemaSaida):
     data_de_termino: date
     faixa_de_orcamento: str
     orcamento_por_pessoa: Decimal | None = None
-    meio_de_locomocao: str | None = None
-    evitar_pedagios: bool = False
     moeda: str
     atracoes: str | None
     observacoes: str | None
@@ -296,8 +294,6 @@ def organizar_contexto(
             data_de_termino=_termino(viagem.data_de_inicio, viagem.quantidade_de_dias),
             faixa_de_orcamento=viagem.faixa_de_orcamento,
             orcamento_por_pessoa=viagem.orcamento_por_pessoa,
-            meio_de_locomocao=viagem.meio_de_locomocao,
-            evitar_pedagios=viagem.evitar_pedagios,
             moeda=viagem.moeda,
             atracoes=viagem.atracoes,
             observacoes=viagem.observacoes,

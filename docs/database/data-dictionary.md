@@ -106,8 +106,8 @@ O pedido feito no formulário de planejamento: de onde sai, quantos dias, quanta
 | `data_criacao` | `timestamptz` | — | sim | `now()` | momento em que o pedido foi gravado |
 | `data_atualizacao` | `timestamptz` | — | sim | `now()` | momento da última alteração do pedido |
 | `orcamento_por_pessoa` | `numeric(12, 2)` | — | não | — | valor em reais por pessoa. Obrigatório só quando `faixa_de_orcamento` é `personalizado`. Nas outras faixas fica nulo. Não é o total da viagem. A coluna foi acrescentada no fim da tabela para não reordenar as linhas já gravadas |
-| `meio_de_locomocao` | `text` | — | não | — | preferência geral da viagem. `CHECK viagens_meio`: nulo ou um de `carro`, `a_pe`, `bicicleta`, `transporte_publico`, `aplicativo_ou_taxi`, `moto`, `indeciso`. Não é uma escolha por dia nem por destino. Viagem antiga fica nula. A coluna foi acrescentada no fim da tabela |
-| `evitar_pedagios` | `boolean` | — | sim | `false` | preferência da viagem para o cálculo de carro. Não troca `meio_de_locomocao`. Viagem antiga fica falsa. Só é enviada à Routes API quando o meio mapeado é `carro` |
+| `meio_de_locomocao` | `text` | — | não | — | **OBSOLETA desde 18/11/2026 (Tarefa 9). Sem uso, mantida no banco.** O backend não a lê, não a grava e não a devolve: o deslocamento é sempre de carro. Valores antigos (`CHECK viagens_meio`: nulo ou um de `carro`, `a_pe`, `bicicleta`, `transporte_publico`, `aplicativo_ou_taxi`, `moto`, `indeciso`) permanecem intactos. Novas viagens ficam nulas |
+| `evitar_pedagios` | `boolean` | — | sim | `false` | **OBSOLETA desde 18/11/2026 (Tarefa 9). Sem uso, mantida no banco.** O banco ainda preenche `false` por padrão. Não é lida nem gravada pelo backend |
 
 Índice `indice_viagens_do_usuario_por_data` em `(id_do_usuario, data_criacao DESC)` para a lista. Índice `indice_lugar_de_partida` em `id_lugar_partida`.
 
@@ -238,7 +238,7 @@ O caminho entre duas paradas seguidas do mesmo dia: distância, tempo e meio de 
 | `id` | `uuid` | PK | sim | `gen_random_uuid()` | — |
 | `id_saida` | `uuid` | FK `paradas.id`, UK | sim | — | `ON DELETE CASCADE`. Parada de saída |
 | `id_chegada` | `uuid` | FK `paradas.id`, UK | sim | — | `ON DELETE CASCADE`. Parada de chegada |
-| `transporte` | `text` | — | não | — | a pé, carro ou outro meio. A lista ainda não está fechada |
+| `transporte` | `text` | — | não | — | meio do trecho. O backend grava `carro` nos trechos novos (Tarefa 9). Trechos antigos podem ter `a pé`, `caminhada` etc. A lista segue aberta |
 | `distancia_em_metros` | `integer` | — | não | — | `CHECK (>= 0)` quando não nulo |
 | `tempo_em_segundos` | `integer` | — | não | — | `CHECK (>= 0)` quando não nulo |
 | `servico` | `text` | — | sim | `rotas_do_google` | quem mediu. O padrão é o Google Rotas |

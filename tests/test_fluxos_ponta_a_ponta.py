@@ -256,6 +256,9 @@ def test_planejamento_assistente_otimizacao_e_isolamento(cliente: TestClient, mo
         },
     )
     assert viagem.status_code == 201, viagem.text
+    # Tarefa 9: o cliente antigo ainda envia meio_de_locomocao. O backend aceita e não devolve.
+    assert "meio_de_locomocao" not in viagem.json()
+    assert "evitar_pedagios" not in viagem.json()
     id_da_viagem = viagem.json()["id"]
 
     destino = cliente.post(
@@ -391,7 +394,6 @@ def test_planejamento_assistente_otimizacao_e_isolamento(cliente: TestClient, mo
             consulta = ConsultaGeografica(
                 operacao="medir_deslocamento",
                 numero_do_dia=1,
-                transporte="caminhada",
             )
             resposta = "O caminho leva 0 segundos."
         return UsoDoAssistente(

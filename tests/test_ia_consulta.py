@@ -2,6 +2,8 @@
 
 import asyncio
 import uuid
+
+import pytest
 from datetime import date, time
 from decimal import Decimal
 
@@ -219,7 +221,7 @@ def test_deslocamento_guardado_nao_chama_o_google():
                 DeslocamentoDoContexto(
                     id=uuid.uuid4(),
                     id_chegada=chegada,
-                    transporte="caminhada",
+                    transporte="carro",
                     distancia_em_metros=400,
                     tempo_em_segundos=300,
                 ),
@@ -229,7 +231,7 @@ def test_deslocamento_guardado_nao_chama_o_google():
     )
     resultado = _rodar(
         contexto,
-        ConsultaGeografica(operacao="medir_deslocamento", numero_do_dia=1, transporte="caminhada"),
+        ConsultaGeografica(operacao="medir_deslocamento", numero_do_dia=1),
     )
 
     assert resultado.chamou_google is False
@@ -253,7 +255,7 @@ def test_deslocamento_ausente_mede_sem_gravar():
 
     resultado = _rodar(
         contexto,
-        ConsultaGeografica(operacao="medir_deslocamento", numero_do_dia=1, transporte="carro"),
+        ConsultaGeografica(operacao="medir_deslocamento", numero_do_dia=1),
         medir=medir,
     )
 
@@ -278,7 +280,7 @@ def test_rota_ausente_nao_inventa_tempo():
 
     resultado = _rodar(
         contexto,
-        ConsultaGeografica(operacao="medir_deslocamento", numero_do_dia=1, transporte="bicicleta"),
+        ConsultaGeografica(operacao="medir_deslocamento", numero_do_dia=1),
         medir=medir,
     )
 
@@ -295,7 +297,7 @@ def test_sem_coordenada_nao_mede():
     )
     resultado = _rodar(
         contexto,
-        ConsultaGeografica(operacao="medir_deslocamento", numero_do_dia=1, transporte="carro"),
+        ConsultaGeografica(operacao="medir_deslocamento", numero_do_dia=1),
     )
 
     assert resultado.chamou_google is False
@@ -311,13 +313,13 @@ def test_proposta_de_ordem_nao_grava():
         ]
     )
 
-    async def propor(_configuracao, _pontos, transporte, _atividades, evitar_pedagios=False):
-        assert transporte == "caminhada"
+    async def propor(_configuracao, _pontos, transporte, _atividades):
+        assert transporte == "carro"
         return OrdemEscolhida((0, 2, 1), False, 400, 800, 50, 90, "A ordem sugerida reduz o tempo total de deslocamento.")
 
     resultado = _rodar(
         contexto,
-        ConsultaGeografica(operacao="propor_ordem", numero_do_dia=1, transporte="caminhada"),
+        ConsultaGeografica(operacao="propor_ordem", numero_do_dia=1),
         propor=propor,
     )
 
@@ -337,7 +339,7 @@ def test_horarios_que_se_cruzam_nao_pedem_matriz():
     segunda.hora_de_fim = time(13, 0)
     resultado = _rodar(
         _contexto([primeira, segunda]),
-        ConsultaGeografica(operacao="propor_ordem", numero_do_dia=1, transporte="carro"),
+        ConsultaGeografica(operacao="propor_ordem", numero_do_dia=1),
     )
 
     assert resultado.chamou_google is False
@@ -350,12 +352,51 @@ def test_contexto_suficiente_nao_consulta_mapa():
     assert resultado.chamou_google is False
 
 
-def test_meio_ausente_nao_mede():
-    contexto = _contexto([_parada(1, "Farol", _lugar("Farol")), _parada(2, "Mercado", _lugar("Mercado"))])
-    resultado = _rodar(contexto, ConsultaGeografica(operacao="medir_deslocamento", numero_do_dia=1))
+def test_medida_gravada_em_outro_meio_nao_vale_e_o_dia_e_medido_em_carro():
+    # Tarefa 9: só o deslocamento gravado em carro é reaproveitado. Trecho antigo em outro meio é
+    # medido de novo, em carro.
+    chegada = uuid.uuid4()
+    contexto = _contexto(
+        [
+            _parada(
+                1,
+                "Farol",
+                _lugar("Farol"),
+                DeslocamentoDoContexto(
+                    id=uuid.uuid4(),
+                    id_chegada=chegada,
+                    transporte="caminhada",
+                    distancia_em_metros=400,
+                    tempo_em_segundos=300,
+                ),
+            ),
+            _parada(2, "Mercado", _lugar("Mercado", "-12.975", "-38.513")),
+        ]
+    )
+    chamadas = []
 
-    assert resultado.chamou_google is False
-    assert "Transporte público" in resultado.texto or "Informe" in resultado.texto
+    async def medir(*args, **kwargs):
+        chamadas.append(args)
+        return [TrechoMedido(900, 700, None)]
+
+    resultado = _rodar(
+        contexto,
+        ConsultaGeografica(operacao="medir_deslocamento", numero_do_dia=1),
+        medir=medir,
+    )
+
+    assert resultado.chamou_google is True
+    assert "de carro" in resultado.texto
+    assert chamadas[0][4] == "carro"
+
+
+def test_o_modelo_nao_escolhe_o_meio():
+    # O campo transporte saiu da consulta: o contrato não aceita mais outro meio.
+    with pytest.raises(Exception):
+        ConsultaGeografica.model_validate(
+            {"operacao": "medir_deslocamento", "numero_do_dia": 1, "transporte": "caminhada"}
+        )
+    assert "transporte" not in ConsultaGeografica.model_fields
 
 
 def test_falha_da_proposta_nao_grava_ordem():
@@ -371,7 +412,7 @@ def test_falha_da_proposta_nao_grava_ordem():
 
     resultado = _rodar(
         contexto,
-        ConsultaGeografica(operacao="propor_ordem", numero_do_dia=1, transporte="carro"),
+        ConsultaGeografica(operacao="propor_ordem", numero_do_dia=1),
         propor=propor,
     )
 

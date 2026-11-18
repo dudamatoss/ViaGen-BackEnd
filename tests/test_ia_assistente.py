@@ -1016,7 +1016,7 @@ def test_pedido_explicito_de_ordem_vira_plano_sem_consultar_o_google(
             saida=SaidaDoAssistente(
                 texto="Vou reordenar.",
                 intencao="alteracao",
-                consulta=ConsultaGeografica(operacao="propor_ordem", numero_do_dia=1, transporte="caminhada"),
+                consulta=ConsultaGeografica(operacao="propor_ordem", numero_do_dia=1),
             ),
             texto_enviado=1,
             texto_reusado=0,
@@ -1133,7 +1133,7 @@ def test_pedido_misto_suprime_a_rota_e_usa_texto_deterministico(monkeypatch):
             saida=SaidaDoAssistente(
                 texto="A melhor rota tem 3 km e leva 20 minutos.",
                 intencao="alteracao",
-                consulta=ConsultaGeografica(operacao="propor_ordem", numero_do_dia=1, transporte="caminhada"),
+                consulta=ConsultaGeografica(operacao="propor_ordem", numero_do_dia=1),
             ),
             texto_enviado=1,
             texto_reusado=0,
@@ -1251,7 +1251,7 @@ def test_texto_do_modelo_com_nome_interno_nao_chega_a_pessoa_no_pedido_misto(mon
             saida=SaidaDoAssistente(
                 texto="Vou inverter; a leitura externa apropriada seria propor_ordem com o dia 1.",
                 intencao="alteracao",
-                consulta=ConsultaGeografica(operacao="propor_ordem", numero_do_dia=1, transporte="caminhada"),
+                consulta=ConsultaGeografica(operacao="propor_ordem", numero_do_dia=1),
             ),
             texto_enviado=1,
             texto_reusado=0,
@@ -1658,7 +1658,7 @@ def test_aviso_de_rota_so_aparece_quando_a_pessoa_pediu_rota(monkeypatch, pedido
     interpretar, _c = _interpretador("reorganizar_sequencia", numero_do_dia=1, nova_ordem=[2, 1])
     # O modelo pediu a consulta de rota mesmo sem a pessoa pedir.
     pedir = _assistente_que_diz(
-        "x", consulta=ConsultaGeografica(operacao="propor_ordem", numero_do_dia=1, transporte="caminhada")
+        "x", consulta=ConsultaGeografica(operacao="propor_ordem", numero_do_dia=1)
     )
 
     async def consultar(*_args, **_kwargs):

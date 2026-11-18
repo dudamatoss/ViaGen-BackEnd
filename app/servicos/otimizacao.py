@@ -22,11 +22,7 @@ from app.repositorios.proposta import PropostaRepository
 from app.repositorios.viagem import ViagemRepository
 from app.servicos.base import Servico
 from app.servicos.identificacao_de_parada import IdentificacaoDeParada
-from app.servicos.locomocao_da_viagem import (
-    evitar_pedagio_no_carro,
-    partida_do_transporte_publico,
-    transporte_da_viagem,
-)
+from app.servicos.locomocao_da_viagem import TRANSPORTE_PADRAO
 
 
 class OtimizacaoServico(Servico):
@@ -55,7 +51,6 @@ class OtimizacaoServico(Servico):
         pedido: PedidoDoDia,
         configuracao: Configuracao,
     ) -> PropostaDeOrdem:
-        _pedido_ignorado(pedido)
         await self._dia_da_conta(id_do_solicitante, id_da_viagem, id_da_proposta, id_do_dia)
         preferencia = await self._preferencias.buscar_por_usuario(id_do_solicitante)
         paradas = await self._paradas_do_dia(id_do_dia)
@@ -64,20 +59,12 @@ class OtimizacaoServico(Servico):
         atividades = [_atividade(parada) for parada in paradas]
         if horarios_se_cruzam(atividades):
             raise CalculoDeRotaRecusado("Os horários definidos não cabem numa sequência.")
-        transporte, partida, evitar_pedagios = await self._preferencia(
-            id_do_solicitante,
-            id_da_viagem,
-            id_da_proposta,
-            id_do_dia,
-            paradas,
-        )
+        transporte = TRANSPORTE_PADRAO
         pontos = await self._pontos(id_da_viagem, paradas, configuracao)
         matriz = await calcular_matriz_no_google(
             configuracao,
             pontos,
             transporte,
-            evitar_pedagios=evitar_pedagios,
-            partida=partida,
         )
         escolha = escolher_ordem(atividades, matriz, preferencia)
         return _resposta(paradas, escolha)
@@ -108,30 +95,6 @@ class OtimizacaoServico(Servico):
                 return paradas
             deslocamento += limite
 
-    async def _preferencia(
-        self,
-        id_do_solicitante: uuid.UUID,
-        id_da_viagem: uuid.UUID,
-        id_da_proposta: uuid.UUID,
-        id_do_dia: uuid.UUID,
-        paradas: list[Parada],
-    ) -> tuple[str, str | None, bool]:
-        viagem = await self._viagens.buscar_do_usuario(id_da_viagem, id_do_solicitante)
-        if viagem is None:
-            raise RecursoNaoEncontrado()
-        transporte = transporte_da_viagem(viagem.meio_de_locomocao)
-        evitar = evitar_pedagio_no_carro(transporte, viagem.evitar_pedagios)
-        if transporte != "transporte_publico":
-            return transporte, None, evitar
-        dia = await self._dias.buscar_da_proposta(id_do_dia, id_da_proposta)
-        if dia is None:
-            raise RecursoNaoEncontrado()
-        hora = next(
-            (parada.hora_de_inicio for parada in paradas if parada.hora_de_inicio is not None),
-            None,
-        )
-        return transporte, partida_do_transporte_publico(dia.data_dia, hora), evitar
-
     async def _pontos(
         self,
         id_da_viagem: uuid.UUID,
@@ -146,12 +109,6 @@ class OtimizacaoServico(Servico):
             self._pontos_destino,
             configuracao,
         ).pontos(id_da_viagem, paradas)
-
-
-def _pedido_ignorado(pedido: PedidoDoDia) -> None:
-    """O corpo não escolhe meio, pedágio nem partida. Esses dados vêm da viagem."""
-
-    _ = (pedido.transporte, pedido.evitar_pedagios, pedido.partida)
 
 
 def _atividade(parada: Parada) -> Atividade:

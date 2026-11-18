@@ -248,7 +248,8 @@ def test_trecho_grava_a_medida_e_atualiza_o_existente(monkeypatch):
     assert saida_api.distancia_em_metros == 400
     assert saida_api.tempo_em_segundos == 300
     assert saida_api.polilinha == "linha"
-    assert existente.transporte == "caminhada"
+    # Tarefa 9: a viagem antiga tem meio "a_pe" e o corpo pede "caminhada"; o cálculo é sempre de carro.
+    assert existente.transporte == "carro"
     assert existente.servico == "rotas_do_google"
     assert existente.distancia_em_metros == 400
     sessao.commit.assert_awaited_once()
@@ -279,7 +280,8 @@ def test_dia_substitui_os_trechos_consecutivos_numa_chamada(monkeypatch):
     assert [trecho.distancia_em_metros for trecho in resultado.trechos] == [100, 200]
     assert resultado.trechos[0].polilinha is None
     assert chamadas[0][1]["incluir_linha"] is True
-    assert chamadas[0][0][4] == "bicicleta"
+    # Viagem antiga com meio "bicicleta" e corpo "bicicleta": o meio medido é sempre carro.
+    assert chamadas[0][0][4] == "carro"
     assert len(chamadas[0][0][3]) == 1
     servico._trajetos.excluir.assert_awaited_once_with(antigo.id)
     assert servico._trajetos.adicionar.await_count == 2
@@ -408,15 +410,15 @@ def test_paradas_nao_seguidas_recusam_o_calculo(monkeypatch):
         asyncio.run(servico.calcular_trecho(_CONTA, _VIAGEM, _PROPOSTA, _DIA, pedido, _configuracao()))
 
 
-def test_dia_curto_e_preferencia_invalida_sao_recusados():
+def test_dia_curto_e_recusado_e_o_corpo_obsoleto_e_aceito_e_ignorado():
     servico, _sessao = _servico()
     servico._paradas.listar.return_value = [_parada(1, uuid.uuid4())]
     with pytest.raises(CalculoDeRotaRecusado):
         asyncio.run(servico.calcular_dia(_CONTA, _VIAGEM, _PROPOSTA, _DIA, PedidoDoDia(transporte="carro"), _configuracao()))
-    with pytest.raises(Exception):
-        PedidoDoDia(transporte="caminhada", evitar_pedagios=True)
-    with pytest.raises(Exception):
-        PedidoDoDia(transporte="transporte_publico")
+    # Antes recusados (meio e pedágio incompatíveis; transporte público sem partida). Agora o
+    # corpo é obsoleto: qualquer valor é aceito, ignorado e não aparece no objeto serializado.
+    antigo = PedidoDoDia(transporte="transporte_publico", evitar_pedagios=True)
+    assert antigo.model_dump() == {}
 
 
 def test_endpoint_exige_token(monkeypatch):

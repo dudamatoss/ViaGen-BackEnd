@@ -43,6 +43,8 @@ psql -d viagen -f db/migracoes/2026-11-15-questionario-locomocao-e-pontos-revert
 
 A preferência de evitar pedágio entra por outro script do mesmo dia. Ela acrescenta `viagens.evitar_pedagios`, obrigatória e falsa por padrão. Não apaga viagem nem roteiro. Pode ser aplicada de novo.
 
+**Obsoletas desde 18 de novembro de 2026 (Tarefa 9):** `viagens.meio_de_locomocao` e `viagens.evitar_pedagios` não têm mais uso. O backend não as lê, não as grava e não as devolve; o deslocamento é sempre de carro. As colunas ficam no banco, sem migration, para preservar o histórico.
+
 ```bash
 psql -d viagen -f db/migracoes/2026-11-15-evitar-pedagios.sql
 ```

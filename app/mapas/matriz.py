@@ -59,8 +59,8 @@ def montar_matriz(
     pontos: list[Ponto],
     transporte: str,
     *,
-    evitar_pedagios: bool,
-    partida: str | None,
+    evitar_pedagios: bool = False,
+    partida: str | None = None,
 ) -> tuple[dict[str, object], str]:
     """Monta o corpo e a máscara. A chave não entra em nenhum dos dois."""
 
@@ -87,8 +87,8 @@ async def calcular_matriz_no_google(
     pontos: list[Ponto],
     transporte: str,
     *,
-    evitar_pedagios: bool,
-    partida: str | None,
+    evitar_pedagios: bool = False,
+    partida: str | None = None,
 ) -> Matriz:
     """Uma chamada mede todos os pares. A ordem do dia continua por conta de quem chama."""
 
