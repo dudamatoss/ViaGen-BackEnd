@@ -31,7 +31,7 @@ Claims: `sub` (id da conta), `iat`, `exp`, **`ver`** (versão da sessão da cont
 
 - `POST /auth/registrar` (e `POST /usuarios`): `aceitou_termos: true` **ou**, na transição, `data_aceite_termos` (campo antigo; valor **ignorado**). Sem os dois, ou com `aceitou_termos: false`: `422` com `campos: [{campo: "aceitou_termos"}]`.
 - A hora do aceite é **sempre a do servidor**.
-- `versao_dos_termos` (opcional na transição): a versão que a pessoa viu. Precisa ser igual à vigente (`VIAGEN_VERSAO_DOS_TERMOS`, hoje `2026-11-17`), senão `422 dados_invalidos` com `campos: [{campo: "versao_dos_termos"}]` (o FE recarrega a página dos termos). Ausente: grava a vigente. Formato: `^[0-9A-Za-z._-]{1,40}$`.
+- `versao_dos_termos` (opcional na transição): a versão que a pessoa viu. Precisa ser igual à vigente (`VIAGEN_VERSAO_DOS_TERMOS`, hoje `2026-11-17.1`), senão `422 dados_invalidos` com `campos: [{campo: "versao_dos_termos"}]` (o FE recarrega a página dos termos). Ausente: grava a vigente. Formato: `^[0-9A-Za-z._-]{1,40}$`.
 - `UsuarioSaida` devolve `versao_dos_termos` (contas antigas: `legado`) e continua devolvendo `data_aceite_termos`.
 - Cadastro novo **nunca** grava `legado` (teste). O `DEFAULT 'legado'` do banco existe só para contas antigas e para o código antigo; `DROP DEFAULT` e a remoção de `data_aceite_termos` do corpo ficam para o Lote H.
 

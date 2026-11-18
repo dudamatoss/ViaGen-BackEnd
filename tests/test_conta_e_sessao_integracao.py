@@ -25,7 +25,7 @@ BANCO = "viagen_auditoria"
 PREFIXO = "lote-e-"
 _SEGREDO = "e" * 32
 SENHA = "uma-frase-segura-do-lote-e"
-VERSAO = "2026-11-17"
+VERSAO = "2026-11-17.1"
 
 
 def _configuracao(**extras) -> Configuracao:

@@ -256,7 +256,7 @@ def test_versao_negativa_nao_emite_e_versao_invalida_no_token_e_recusada():
 
 
 def test_configuracao_valida_a_versao_dos_termos_e_os_identificadores():
-    assert _configuracao().viagen_versao_dos_termos == "2026-11-17"
+    assert _configuracao().viagen_versao_dos_termos == "2026-11-17.1"
     for invalida in ("com espaço", "", "x" * 41, "a/b"):
         with pytest.raises(ValueError):
             _configuracao(viagen_versao_dos_termos=invalida)

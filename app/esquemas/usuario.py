@@ -98,7 +98,7 @@ class CadastroDeUsuario(EsquemaCadastro):
             "Versão dos termos exibida à pessoa. Precisa ser igual à vigente; senão 422. "
             "Ausente na transição grava a vigente."
         ),
-        examples=["2026-11-17"],
+        examples=["2026-11-17.1"],
     )
 
     @field_validator("email", mode="before")
