@@ -130,14 +130,15 @@ def _canonizar_valor(valor: Decimal | None) -> Decimal | None:
     return canonico
 
 
+# Os limites ficam no Decimal, dentro da união. Aplicados à união `Decimal | None`, um
+# `null` explícito estoura `TypeError` ("Unable to apply constraint 'gt'") e vira 500.
+_ValorPositivo = Annotated[Decimal, Field(gt=0, max_digits=12, decimal_places=2)]
+
 OrcamentoPorPessoa = Annotated[
-    Decimal | None,
+    _ValorPositivo | None,
     BeforeValidator(_preparar_valor),
     AfterValidator(_canonizar_valor),
     Field(
-        gt=0,
-        max_digits=12,
-        decimal_places=2,
         description=(
             "Valor em reais por pessoa, em numeric(12, 2). "
             "Obrigatório quando a faixa é personalizado. "

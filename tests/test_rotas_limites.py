@@ -676,6 +676,17 @@ def test_proxy_confiavel_sem_cabecalho_nao_aplica_atraso_por_email_e_ip(monkeypa
     assert {r.status_code for r in respostas} == {401}
 
 
+def test_lote_k_13_erros_sem_cabecalho_nao_dao_429_mas_o_teto_por_email_dispara_no_21(monkeypatch):
+    # Cenário do Tester do Lote K: BFF sem X-Viagen-IP-Cliente. 13 < 20 (teto por e-mail): sem 429.
+    with _cliente_de(monkeypatch, "127.0.0.1") as cliente:
+        primeiras = [_login_de(cliente, None).status_code for _ in range(13)]
+        restantes = [_login_de(cliente, None).status_code for _ in range(7)]
+        vigesimo_primeiro = _login_de(cliente, None)
+    assert set(primeiras) == {401}
+    assert set(restantes) == {401}  # 20 falhas: o teto só age na seguinte
+    assert vigesimo_primeiro.status_code == 429
+
+
 def test_proxy_confiavel_com_cabecalho_invalido_conta_como_ip_desconhecido(monkeypatch):
     with _cliente_de(monkeypatch, "127.0.0.1") as cliente:
         respostas = [_login_de(cliente, "isto-nao-e-ip") for _ in range(8)]
