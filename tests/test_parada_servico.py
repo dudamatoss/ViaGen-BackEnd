@@ -100,6 +100,11 @@ def test_contrato_exige_texto_e_aceita_o_horario_padrao():
         "hora_de_fim",
         "horario_visita",
         "comentario",
+        "tipo_da_parada",
+        "atividade_principal",
+        "descricao",
+        "destaques",
+        "dicas",
     }
     with pytest.raises(ValidationError):
         _cadastro(ordem_no_dia=0)

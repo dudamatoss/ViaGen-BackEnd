@@ -14,7 +14,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.persistencia import Base
@@ -54,6 +54,21 @@ class Parada(Base):
             "'dentro_do_horario', 'fora_do_horario')",
             name="paradas_horario",
         ),
+        CheckConstraint(
+            "tipo_da_parada IS NULL OR tipo_da_parada IN ("
+            "'atracao', 'restaurante', 'hospedagem', 'deslocamento', 'chegada', 'livre')",
+            name="paradas_tipo",
+        ),
+        CheckConstraint(
+            "destaques IS NULL OR (jsonb_typeof(destaques) = 'array' "
+            "AND jsonb_array_length(destaques) <= 8)",
+            name="paradas_destaques",
+        ),
+        CheckConstraint(
+            "dicas IS NULL OR (jsonb_typeof(dicas) = 'array' "
+            "AND jsonb_array_length(dicas) <= 6)",
+            name="paradas_dicas",
+        ),
         UniqueConstraint("id_do_dia", "ordem_no_dia", name="indice_unico_ordem_no_dia"),
         Index("indice_lugar_da_parada", text("id_lugar")),
     )
@@ -77,6 +92,13 @@ class Parada(Base):
         server_default=text("'ainda_nao_verificado'"),
     )
     comentario: Mapped[str | None] = mapped_column(Text)
+    # Tarefa 9 (migration 2026-11-18). Nulos nas paradas anteriores. Listas: atribuir a lista
+    # inteira ao alterar, o ORM não acompanha mutação interna do JSON.
+    tipo_da_parada: Mapped[str | None] = mapped_column(Text)
+    atividade_principal: Mapped[str | None] = mapped_column(Text)
+    descricao: Mapped[str | None] = mapped_column(Text)
+    destaques: Mapped[list[str] | None] = mapped_column(JSONB(none_as_null=True))
+    dicas: Mapped[list[str] | None] = mapped_column(JSONB(none_as_null=True))
     dia: Mapped["DiaRoteiro"] = relationship(back_populates="paradas")
     lugar: Mapped["Lugar | None"] = relationship(back_populates="paradas")
     trajeto_saida: Mapped["Trajeto | None"] = relationship(

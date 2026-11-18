@@ -82,6 +82,10 @@ Autorizada em 15 de novembro de 2026, no pedido de correção da validação int
 
 18 de novembro de 2026, Tarefa 9, decisão da responsável. `viagens.meio_de_locomocao` (DB-15) e `viagens.evitar_pedagios` (DB-17) deixam de ser preferência da viagem. As colunas **permanecem** no banco, sem uso, para não apagar dado histórico nem exigir migration; o `CHECK viagens_meio` continua aceitando nulo e os sete códigos. O backend aceita e ignora os dois campos na entrada, não os devolve em `ViagemSaida` e calcula todo deslocamento em carro. Um `DROP COLUMN` físico, se um dia for desejado, é uma migration à parte e perde os valores históricos.
 
+### DB-19. Tipo e conteúdo da parada
+
+18 de novembro de 2026, Tarefa 9, decisão da responsável. `paradas` ganha cinco colunas nulas: `tipo_da_parada` (`CHECK paradas_tipo`: `atracao`, `restaurante`, `hospedagem`, `deslocamento`, `chegada`, `livre`), `atividade_principal`, `descricao`, `destaques` e `dicas` (`jsonb`, arrays de texto com até 8 e 6 itens). `jsonb` em vez de `text[]` para a lista poder virar objetos sem nova migration; o ORM usa `JSONB(none_as_null=True)` para gravar SQL NULL (o JSON `null` violaria o CHECK). Parada antiga fica nula e a tela usa `comentario`. Aplicada pelo Maestro em `viagen_auditoria`, `viagen_validacao` e `viagen` (desenvolvimento, com autorização da responsável) em 18/11/2026. Script `db/migracoes/2026-11-18-paradas-tipo-e-conteudo.sql`, reversão `...-reverter.sql` (recusa se houver conteúdo gravado).
+
 ## Rejeitadas para esta proposta
 
 - Tabela de favoritos.

@@ -5,12 +5,32 @@ O lugar, quando vem, é só o identificador. Os dois relógios não são
 comparados entre si. O horário de visita gravado é o código do CHECK.
 """
 
+from typing import Annotated, Literal
+
 from pydantic import Field, field_validator
 from pydantic_core import PydanticCustomError
 
 from app.esquemas.base import EsquemaAtualizacao, EsquemaCadastro, EsquemaSaida
 from app.esquemas.tipos import Horario, Identificador, InteiroPositivo, TextoOpcional
 
+# Tipo e conteúdo da parada (Tarefa 9, migration 2026-11-18). Todos opcionais: parada antiga fica nula.
+TipoDaParada = Literal["atracao", "restaurante", "hospedagem", "deslocamento", "chegada", "livre"]
+TIPOS_DA_PARADA: tuple[str, ...] = (
+    "atracao",
+    "restaurante",
+    "hospedagem",
+    "deslocamento",
+    "chegada",
+    "livre",
+)
+# Tipos que representam um estabelecimento ou atração visitável: precisam de lugar confirmado.
+TIPOS_COM_LUGAR: frozenset[str] = frozenset({"atracao", "restaurante", "hospedagem"})
+LIMITE_ATIVIDADE = 200
+LIMITE_DESCRICAO = 2000
+LIMITE_DESTAQUES = 8
+LIMITE_DICAS = 6
+_DESTAQUE = Annotated[str, Field(min_length=1, max_length=200)]
+_DICA = Annotated[str, Field(min_length=1, max_length=300)]
 _VISITA = frozenset(
     {
         "ainda_nao_verificado",
@@ -84,6 +104,32 @@ class CadastroDeParada(EsquemaCadastro):
         description="Comentário opcional. Vazio fica nulo.",
         examples=["fila curta"],
     )
+    tipo_da_parada: TipoDaParada | None = Field(
+        default=None,
+        description="Tipo da atividade. Ausente fica nulo.",
+        examples=["restaurante"],
+    )
+    atividade_principal: TextoOpcional = Field(
+        max_length=LIMITE_ATIVIDADE,
+        default=None,
+        description="O que a pessoa fará, em uma frase. Vazio fica nulo.",
+        examples=["Provar a moqueca capixaba"],
+    )
+    descricao: TextoOpcional = Field(
+        max_length=LIMITE_DESCRICAO,
+        default=None,
+        description="Explicação específica do local. Vazio fica nulo.",
+    )
+    destaques: list[_DESTAQUE] | None = Field(
+        default=None,
+        max_length=LIMITE_DESTAQUES,
+        description="Pontos que vale conhecer. Até 8 itens. Ausente fica nulo.",
+    )
+    dicas: list[_DICA] | None = Field(
+        default=None,
+        max_length=LIMITE_DICAS,
+        description="Como aproveitar melhor. Até 6 itens. Ausente fica nulo.",
+    )
 
     @field_validator("horario_visita", mode="before")
     @classmethod
@@ -144,6 +190,32 @@ class AtualizacaoDeParada(EsquemaAtualizacao):
         description="Comentário. Ausente conserva; vazio ou nulo apaga.",
         examples=["fila curta"],
     )
+    tipo_da_parada: TipoDaParada | None = Field(
+        default=None,
+        description="Tipo da atividade. Ausente conserva; nulo apaga.",
+        examples=["restaurante"],
+    )
+    atividade_principal: TextoOpcional = Field(
+        max_length=LIMITE_ATIVIDADE,
+        default=None,
+        description="O que a pessoa fará, em uma frase. Ausente conserva; vazio ou nulo apaga.",
+        examples=["Provar a moqueca capixaba"],
+    )
+    descricao: TextoOpcional = Field(
+        max_length=LIMITE_DESCRICAO,
+        default=None,
+        description="Explicação específica do local. Ausente conserva; vazio ou nulo apaga.",
+    )
+    destaques: list[_DESTAQUE] | None = Field(
+        default=None,
+        max_length=LIMITE_DESTAQUES,
+        description="Pontos que vale conhecer. Até 8 itens. Ausente conserva; nulo apaga.",
+    )
+    dicas: list[_DICA] | None = Field(
+        default=None,
+        max_length=LIMITE_DICAS,
+        description="Como aproveitar melhor. Até 6 itens. Ausente conserva; nulo apaga.",
+    )
 
     @field_validator("ordem_no_dia", mode="before")
     @classmethod
@@ -175,3 +247,8 @@ class ParadaSaida(EsquemaSaida):
     hora_de_fim: Horario | None
     horario_visita: str
     comentario: str | None
+    tipo_da_parada: TipoDaParada | None = None
+    atividade_principal: str | None = None
+    descricao: str | None = None
+    destaques: list[str] | None = None
+    dicas: list[str] | None = None

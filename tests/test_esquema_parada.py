@@ -138,6 +138,11 @@ def test_saida_serializa_dia_lugar_e_horarios():
         "hora_de_fim",
         "horario_visita",
         "comentario",
+        "tipo_da_parada",
+        "atividade_principal",
+        "descricao",
+        "destaques",
+        "dicas",
     }
 
     saida = ParadaSaida(
@@ -165,6 +170,12 @@ def test_saida_serializa_dia_lugar_e_horarios():
         "hora_de_fim": None,
         "horario_visita": "dentro_do_horario",
         "comentario": None,
+        # Tarefa 9: campos novos, nulos na parada anterior à migration.
+        "tipo_da_parada": None,
+        "atividade_principal": None,
+        "descricao": None,
+        "destaques": None,
+        "dicas": None,
     }
 
     with pytest.raises(ValidationError) as aninhado:

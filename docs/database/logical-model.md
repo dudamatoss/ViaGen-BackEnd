@@ -84,6 +84,8 @@ Parada do dia.
 - `id_lugar` opcional.
 - `hora_de_inicio` e `hora_de_fim` opcionais.
 - `horario_visita` obrigatório, padrão `ainda_nao_verificado`.
+- `comentario` opcional (legado: a tela o usa quando os campos abaixo são nulos).
+- Desde 18/11/2026 (DB-19), todos opcionais: `tipo_da_parada` (`atracao`, `restaurante`, `hospedagem`, `deslocamento`, `chegada`, `livre`), `atividade_principal`, `descricao`, `destaques` e `dicas` (listas de texto em `jsonb`).
 
 ## Lugar e trajeto
 

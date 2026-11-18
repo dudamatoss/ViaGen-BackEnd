@@ -55,6 +55,22 @@ Para desfazer esse acréscimo:
 psql -d viagen -f db/migracoes/2026-11-15-evitar-pedagios-reverter.sql
 ```
 
+### Tipo e conteúdo da parada (18 de novembro de 2026, Tarefa 9)
+
+O script `db/migracoes/2026-11-18-paradas-tipo-e-conteudo.sql` acrescenta a `paradas` cinco colunas nulas: `tipo_da_parada` (`atracao`, `restaurante`, `hospedagem`, `deslocamento`, `chegada`, `livre`), `atividade_principal`, `descricao`, `destaques` (`jsonb`, lista de até 8 textos) e `dicas` (`jsonb`, lista de até 6 textos). Não recria tabela nem apaga linha; parada antiga fica com tudo nulo e a tela usa o `comentario`. Pode ser aplicado de novo.
+
+**Registro de aplicação:** aplicado pelo Maestro em 18 de novembro de 2026 nos bancos `viagen_auditoria`, `viagen_validacao` e `viagen` (desenvolvimento, com autorização da responsável). Em qualquer outro banco, aplique-o antes de subir o código novo: o ORM consulta todas as colunas de `paradas`, e sem elas toda leitura de parada falha.
+
+```bash
+psql -d viagen -f db/migracoes/2026-11-18-paradas-tipo-e-conteudo.sql
+```
+
+Para desfazer (a reversão recusa se alguma parada já tiver tipo ou conteúdo, para não apagar dado gerado). **Na prática, depois da primeira geração nova gravada com este código não há reversão sem perder conteúdo**: para voltar atrás, exporte antes `pg_dump -t paradas`, limpe as cinco colunas por decisão explícita e só então reverta:
+
+```bash
+psql -d viagen -f db/migracoes/2026-11-18-paradas-tipo-e-conteudo-reverter.sql
+```
+
 Para aplicar de novo em um banco vazio já criado:
 
 ```bash

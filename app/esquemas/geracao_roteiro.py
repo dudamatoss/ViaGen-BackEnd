@@ -11,6 +11,7 @@ from pydantic import Field
 from app.esquemas.base import EsquemaSaida
 from app.esquemas.chamada_ia import ChamadaIAResumo
 from app.esquemas.geracao import GeracaoSaida
+from app.esquemas.parada import TipoDaParada
 from app.esquemas.proposta import PropostaSaida
 from app.esquemas.tipos import Horario, Identificador
 
@@ -29,6 +30,11 @@ class ParadaGerada(EsquemaSaida):
     hora_de_fim: Horario | None
     horario_visita: str
     comentario: str | None
+    tipo_da_parada: TipoDaParada | None = None
+    atividade_principal: str | None = None
+    descricao: str | None = None
+    destaques: list[str] | None = None
+    dicas: list[str] | None = None
 
 
 class DiaGerado(EsquemaSaida):

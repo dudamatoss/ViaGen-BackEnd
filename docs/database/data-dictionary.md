@@ -201,7 +201,14 @@ Uma parada dentro de um dia: o que fazer, em qual cidade e em qual horário.
 | `hora_de_inicio` | `time` | — | não | — | relógio do destino, sem fuso |
 | `hora_de_fim` | `time` | — | não | — | relógio do destino, sem fuso |
 | `horario_visita` | `text` | — | sim | `ainda_nao_verificado` | `ainda_nao_verificado` = ainda não olhamos. `horario_desconhecido` = o Google não informou. `dentro_do_horario` = a visita cabe. `fora_do_horario` = a visita fica com o lugar fechado |
-| `comentario` | `text` | — | não | — | comentário opcional sobre esta parada |
+| `comentario` | `text` | — | não | — | comentário opcional sobre esta parada. Campo legado: a tela o usa quando os campos abaixo vêm nulos |
+| `tipo_da_parada` | `text` | — | não | — | `CHECK paradas_tipo`: nulo ou `atracao`, `restaurante`, `hospedagem`, `deslocamento`, `chegada`, `livre`. Nulo = parada anterior à Tarefa 9 (ou criada pelo assistente), tratada pela regra antiga de atividade genérica. `deslocamento`, `chegada` e `livre` nunca têm marcador falso |
+| `atividade_principal` | `text` | — | não | — | o que a pessoa fará, em uma frase (protagonista do card). Limite de tamanho no esquema da API, não no banco |
+| `descricao` | `text` | — | não | — | explicação específica do local. Limite no esquema da API |
+| `destaques` | `jsonb` | — | não | — | lista de textos. `CHECK paradas_destaques`: nulo ou array com no máximo 8 itens. O tipo dos itens (texto) é validado pela API |
+| `dicas` | `jsonb` | — | não | — | lista de textos. `CHECK paradas_dicas`: nulo ou array com no máximo 6 itens |
+
+As cinco colunas novas entraram em 18 de novembro de 2026 (`db/migracoes/2026-11-18-paradas-tipo-e-conteudo.sql`), todas nulas. Não guardam preço, horário de funcionamento, nota nem telefone: o texto gerado é conferido no backend antes de gravar.
 
 Único `(id_do_dia, ordem_no_dia)`. Índice em `id_lugar`.
 

@@ -46,6 +46,11 @@ def test_tabela_e_colunas_seguem_o_esquema():
         "hora_de_fim",
         "horario_visita",
         "comentario",
+        "tipo_da_parada",
+        "atividade_principal",
+        "descricao",
+        "destaques",
+        "dicas",
     ]
 
 

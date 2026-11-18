@@ -74,8 +74,14 @@ TIPOS = {
     "hora_de_fim": "time without time zone",
     "horario_visita": "text",
     "comentario": "text",
+    "tipo_da_parada": "text",
+    "atividade_principal": "text",
+    "descricao": "text",
+    "destaques": "jsonb",
+    "dicas": "jsonb",
 }
 
+TIPOS_DA_PARADA = ("atracao", "restaurante", "hospedagem", "deslocamento", "chegada", "livre")
 HORARIOS = (
     "ainda_nao_verificado",
     "horario_desconhecido",
@@ -132,6 +138,9 @@ def test_mapeamento_confere_com_a_tabela_paradas():
             "paradas_id_lugar_fkey",
             "paradas_ordem",
             "paradas_horario",
+            "paradas_tipo",
+            "paradas_destaques",
+            "paradas_dicas",
             "indice_unico_ordem_no_dia",
         }
         assert por_nome["paradas_pkey"] == "PRIMARY KEY (id)"
@@ -147,6 +156,15 @@ def test_mapeamento_confere_com_a_tabela_paradas():
         for codigo in HORARIOS:
             assert f"'{codigo}'" in por_nome["paradas_horario"]
         assert por_nome["indice_unico_ordem_no_dia"] == "UNIQUE (id_do_dia, ordem_no_dia)"
+        # Migration de 18/11/2026 (tipo e conteúdo da parada): os 6 valores do tipo e os limites das listas.
+        for codigo in TIPOS_DA_PARADA:
+            assert f"'{codigo}'" in por_nome["paradas_tipo"]
+        assert por_nome["paradas_tipo"].count("'") == 2 * len(TIPOS_DA_PARADA)  # nenhum valor a mais
+        assert "tipo_da_parada IS NULL" in por_nome["paradas_tipo"]
+        assert "jsonb_typeof(destaques) = 'array'" in por_nome["paradas_destaques"]
+        assert "jsonb_array_length(destaques) <= 8" in por_nome["paradas_destaques"]
+        assert "jsonb_typeof(dicas) = 'array'" in por_nome["paradas_dicas"]
+        assert "jsonb_array_length(dicas) <= 6" in por_nome["paradas_dicas"]
 
         definicoes = {linha["indexname"]: linha["indexdef"] for linha in indices}
         assert set(definicoes) == {

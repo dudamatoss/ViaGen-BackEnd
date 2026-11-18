@@ -265,6 +265,11 @@ CREATE TABLE paradas (
     hora_de_fim time,
     horario_visita text NOT NULL DEFAULT 'ainda_nao_verificado',
     comentario text,
+    tipo_da_parada text,
+    atividade_principal text,
+    descricao text,
+    destaques jsonb,
+    dicas jsonb,
     CONSTRAINT paradas_ordem CHECK (ordem_no_dia > 0),
     CONSTRAINT paradas_horario CHECK (
         horario_visita IN (
@@ -273,6 +278,24 @@ CREATE TABLE paradas (
             'dentro_do_horario',
             'fora_do_horario'
         )
+    ),
+    CONSTRAINT paradas_tipo CHECK (
+        tipo_da_parada IS NULL OR tipo_da_parada IN (
+            'atracao',
+            'restaurante',
+            'hospedagem',
+            'deslocamento',
+            'chegada',
+            'livre'
+        )
+    ),
+    CONSTRAINT paradas_destaques CHECK (
+        destaques IS NULL
+        OR (jsonb_typeof(destaques) = 'array' AND jsonb_array_length(destaques) <= 8)
+    ),
+    CONSTRAINT paradas_dicas CHECK (
+        dicas IS NULL
+        OR (jsonb_typeof(dicas) = 'array' AND jsonb_array_length(dicas) <= 6)
     ),
     CONSTRAINT indice_unico_ordem_no_dia UNIQUE (id_do_dia, ordem_no_dia)
 );

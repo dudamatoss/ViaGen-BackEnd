@@ -168,6 +168,11 @@ def _aplicar(parada: Parada, dados: CadastroDeParada) -> None:
     parada.hora_de_fim = dados.hora_de_fim
     parada.horario_visita = dados.horario_visita
     parada.comentario = dados.comentario
+    parada.tipo_da_parada = dados.tipo_da_parada
+    parada.atividade_principal = dados.atividade_principal
+    parada.descricao = dados.descricao
+    parada.destaques = dados.destaques
+    parada.dicas = dados.dicas
 
 
 def _saida(parada: Parada) -> ParadaSaida:
@@ -183,4 +188,9 @@ def _saida(parada: Parada) -> ParadaSaida:
         hora_de_fim=parada.hora_de_fim,
         horario_visita=parada.horario_visita,
         comentario=parada.comentario,
+        tipo_da_parada=parada.tipo_da_parada,
+        atividade_principal=parada.atividade_principal,
+        descricao=parada.descricao,
+        destaques=parada.destaques,
+        dicas=parada.dicas,
     )
