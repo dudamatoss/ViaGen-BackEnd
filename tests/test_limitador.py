@@ -42,6 +42,18 @@ def _espera(limitador: Limitador, email: str) -> int:
     return erro.value.espera
 
 
+def test_devolver_libera_o_ultimo_uso_gasto():
+    limitador, _ = _limitador(viagen_limite_geracoes_dia=1)
+    limitador.consumir("u", CATEGORIA_GERACAO, 1)
+    with pytest.raises(LimiteExcedido):
+        limitador.consumir("u", CATEGORIA_GERACAO, 1)
+    limitador.devolver("u", CATEGORIA_GERACAO)
+    limitador.consumir("u", CATEGORIA_GERACAO, 1)
+    limitador.devolver("u", CATEGORIA_GERACAO)
+    limitador.devolver("u", CATEGORIA_GERACAO)  # sem uso: não falha
+    assert limitador.usos("u", CATEGORIA_GERACAO) == 0
+
+
 def test_login_tolera_4_falhas_e_o_5o_erro_ativa_o_atraso():
     limitador, _ = _limitador()
 

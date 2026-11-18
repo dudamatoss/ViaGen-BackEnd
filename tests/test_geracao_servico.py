@@ -1,6 +1,6 @@
 import asyncio
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock
 
 import pytest
@@ -228,6 +228,40 @@ def test_buscar_e_listar_filtram_a_viagem_da_conta():
             await servico.buscar(uuid.uuid4(), atual.id_da_viagem, atual.id)
         assert geracoes.pertence_a_viagem.await_count == 1
         sessao.commit.assert_not_called()
+
+    asyncio.run(executar())
+
+
+def test_leitura_apresenta_como_interrompida_a_geracao_aberta_alem_da_janela_sem_gravar():
+    # R4: presa em em_andamento (queda do processo); a leitura mostra status final e não grava.
+    async def executar() -> None:
+        servico, sessao, _viagens, _c, _m, _p, geracoes = _servico()
+        antiga = datetime.now(timezone.utc) - timedelta(seconds=600)
+        presa = _geracao(status_geracao="em_andamento", data_pedido=antiga, data_inicio=antiga)
+        recente = datetime.now(timezone.utc) - timedelta(seconds=200)
+        viva = _geracao(status_geracao="em_andamento", data_pedido=recente, data_inicio=recente)
+        pronta = _geracao(status_geracao="concluida", data_pedido=antiga)
+        do_assistente = _geracao(
+            origem="ajuste_do_assistente", status_geracao="pendente", data_pedido=antiga
+        )
+        geracoes.listar.return_value = [presa, viva, pronta, do_assistente]
+        geracoes.buscar_da_viagem.return_value = presa
+
+        pagina = await servico.listar(uuid.uuid4(), presa.id_da_viagem, limite=10, janela_em_curso=480.0)
+        assert [(g.status_geracao, g.codigo_erro) for g in pagina] == [
+            ("falhou", "tentativa_interrompida"),
+            ("em_andamento", None),
+            ("concluida", None),
+            ("pendente", None),
+        ]
+        um = await servico.buscar(uuid.uuid4(), presa.id_da_viagem, presa.id, janela_em_curso=480.0)
+        assert (um.status_geracao, um.codigo_erro) == ("falhou", "tentativa_interrompida")
+        sem_regra = await servico.buscar(uuid.uuid4(), presa.id_da_viagem, presa.id)
+        assert sem_regra.status_geracao == "em_andamento"
+        # só apresenta: a linha e a transação ficam como estavam
+        assert presa.status_geracao == "em_andamento" and presa.codigo_erro is None
+        sessao.commit.assert_not_called()
+        geracoes.atualizar.assert_not_called()
 
     asyncio.run(executar())
 

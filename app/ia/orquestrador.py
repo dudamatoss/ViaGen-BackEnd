@@ -3,12 +3,13 @@
 import logging
 import time
 import uuid
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.configuracao import Configuracao, prazo_da_geracao
+from app.configuracao import Configuracao, janela_de_geracao_em_curso
 from app.erros import RecursoNaoEncontrado
 from app.esquemas.chamada_ia import ChamadaIAResumo
 from app.esquemas.geracao import GeracaoSaida
@@ -59,6 +60,7 @@ from app.repositorios.viagem import ViagemRepository
 from app.servicos.identificacao_de_parada import IdentificacaoDeParada
 
 _registro = logging.getLogger("viagen.ia")
+_ABERTAS = ("pendente", "em_andamento")
 _FORNECEDOR = "openai"
 _MOTIVO = "gerar_roteiro"
 _PAPEIS = {"usuario": "user", "assistente": "assistant"}
@@ -97,9 +99,18 @@ class GeracaoDeRoteiroServico:
         self,
         id_do_solicitante: uuid.UUID,
         id_da_viagem: uuid.UUID,
+        *,
+        ao_devolver_a_aberta: Callable[[], None] | None = None,
     ) -> GeracaoDeRoteiroSaida:
+        """`ao_devolver_a_aberta` roda quando o pedido só devolve a geração já em curso.
+
+        Nesse caso nada foi chamado nem gravado, então a rota devolve o uso da cota (O6).
+        """
+
         contexto, geracao_id, bloqueio = await self._abrir(id_do_solicitante, id_da_viagem)
         if bloqueio is not None:
+            if ao_devolver_a_aberta is not None and bloqueio.geracao.status_geracao in _ABERTAS:
+                ao_devolver_a_aberta()
             return bloqueio
         if geracao_id is None or contexto is None:
             raise RecursoNaoEncontrado()
@@ -209,7 +220,7 @@ class GeracaoDeRoteiroServico:
             viagem = ViagemRepository(sessao)
             if await viagem.bloquear(id_da_viagem) is None:
                 raise RecursoNaoEncontrado()
-            prazo = timedelta(seconds=prazo_da_geracao(self._configuracao))
+            prazo = timedelta(seconds=janela_de_geracao_em_curso(self._configuracao))
             aberta = await GeracaoRepository(sessao).planejamento_em_curso(
                 id_da_viagem,
                 desde=agora - prazo,

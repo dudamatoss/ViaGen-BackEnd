@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from app.configuracao import Configuracao, prazo_da_geracao
+from app.configuracao import Configuracao, janela_de_geracao_em_curso, prazo_da_geracao
 
 
 def _dados(**alteracoes):
@@ -120,6 +120,15 @@ def test_geracao_de_roteiro_nao_herda_o_prazo_curto_das_outras_chamadas():
     assert prazo_da_geracao(curto) == 180.0
     assert prazo_da_geracao(longo) == 240.0
     assert prazo_da_geracao(teto) == 600.0
+
+
+def test_janela_de_geracao_em_curso_cobre_openai_mais_associacao_e_gravacao():
+    curto = Configuracao(_env_file=None, **_dados(openai_timeout=30))
+    teto = Configuracao(_env_file=None, **_dados(openai_timeout=600))
+
+    assert janela_de_geracao_em_curso(curto) == 480.0
+    assert janela_de_geracao_em_curso(teto) == 900.0
+    assert janela_de_geracao_em_curso(curto) > prazo_da_geracao(curto) + 240.0
 
 
 def test_mapas_ausentes_nao_impedem_a_subida(monkeypatch):

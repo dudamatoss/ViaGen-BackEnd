@@ -1001,6 +1001,65 @@ def test_geracao_em_curso_nao_chama_o_modelo_de_novo(monkeypatch):
     assert len(memoria.propostas) == antes
 
 
+def test_geracao_ainda_rodando_depois_do_prazo_da_openai_nao_inicia_outra(monkeypatch):
+    # R2: 200 s > 180 s da OpenAI, mas a associação e a gravação ainda podem estar rodando.
+    memoria = _Memoria()
+    instante = datetime.now(timezone.utc) - timedelta(seconds=200)
+    aberta = _geracao_aberta(data_pedido=instante, data_inicio=instante)
+    memoria.geracoes[aberta.id] = aberta
+    _pedidos, chamadas, pedir = _ligar(monkeypatch, memoria)
+
+    resultado = _gerar(_servico(memoria, pedir))
+
+    assert chamadas == []
+    assert resultado.geracao.id == aberta.id
+    assert aberta.status_geracao == "em_andamento"
+    assert aberta.codigo_erro is None
+
+
+def test_post_que_devolve_a_aberta_avisa_para_devolver_o_uso_da_cota(monkeypatch):
+    # O6: devolver a geração já aberta não custa nada; um pedido novo mantém o uso gasto.
+    memoria = _Memoria()
+    instante = datetime.now(timezone.utc) - timedelta(seconds=60)
+    aberta = _geracao_aberta(data_pedido=instante, data_inicio=instante)
+    memoria.geracoes[aberta.id] = aberta
+    _pedidos, chamadas, pedir = _ligar(monkeypatch, memoria)
+    devolvidos: list[int] = []
+
+    resultado = asyncio.run(
+        _servico(memoria, pedir).gerar(
+            _CONTA, _VIAGEM, ao_devolver_a_aberta=lambda: devolvidos.append(1)
+        )
+    )
+
+    assert chamadas == [] and resultado.geracao.id == aberta.id
+    assert devolvidos == [1]
+
+    nova_memoria = _Memoria()
+    _p, chamadas2, pedir2 = _ligar(monkeypatch, nova_memoria)
+    asyncio.run(
+        _servico(nova_memoria, pedir2).gerar(
+            _CONTA, _VIAGEM, ao_devolver_a_aberta=lambda: devolvidos.append(2)
+        )
+    )
+    assert len(chamadas2) == 1
+    assert devolvidos == [1]
+
+
+def test_geracao_so_e_abandonada_depois_da_janela_com_folga(monkeypatch):
+    memoria = _Memoria()
+    instante = datetime.now(timezone.utc) - timedelta(seconds=490)
+    antiga = _geracao_aberta(data_pedido=instante, data_inicio=instante)
+    memoria.geracoes[antiga.id] = antiga
+    _pedidos, chamadas, pedir = _ligar(monkeypatch, memoria)
+
+    resultado = _gerar(_servico(memoria, pedir))
+
+    assert len(chamadas) == 1
+    assert antiga.codigo_erro == "tentativa_interrompida"
+    assert resultado.geracao.id != antiga.id
+
+
 def test_tentativa_antiga_sem_desfecho_libera_nova_geracao(monkeypatch):
     memoria = _Memoria()
     instante = datetime.now(timezone.utc) - timedelta(hours=2)

@@ -213,6 +213,13 @@ class Limitador:
         usos.append(agora)
         self._limitar_tamanho(self._usos)
 
+    def devolver(self, usuario: str, categoria: str) -> None:
+        """Devolve o último uso gasto (pedido que não custou nada, como devolver a geração já aberta)."""
+
+        usos = self._usos.get((usuario, categoria))
+        if usos:
+            usos.pop()
+
     def exigir_folga(self, usuario: str, categoria: str, limite: int) -> None:
         """Recusa com 429 se a cota já acabou, sem gastar um uso. Pré-checagem das rotas do Google."""
 

@@ -14,6 +14,8 @@ from fastapi import APIRouter, Depends, Request
 from app.rotas.cotas import cota_da_geracao
 from app.rotas.cotas import cota_do_assistente
 from app.autenticacao import obter_usuario_atual
+from app.configuracao import janela_de_geracao_em_curso
+from app.limitador import CATEGORIA_GERACAO
 from app.erros import MENSAGEM_CONFLITO, MENSAGEM_NAO_AUTENTICADO, MENSAGEM_NAO_ENCONTRADO
 from app.esquemas.assistente import PedidoDoAssistente, TurnoDoAssistenteSaida
 from app.esquemas.aviso_roteiro import AvisoRoteiroSaida
@@ -233,6 +235,7 @@ async def conversar_com_assistente(
 )
 async def gerar_roteiro(
     id_da_viagem: Identificador,
+    pedido: Request,
     usuario: UsuarioSaida = Depends(obter_usuario_atual),
     servico: GeracaoDeRoteiroServico = Depends(obter_geracao_de_roteiro),
 ) -> GeracaoDeRoteiroSaida:
@@ -242,7 +245,13 @@ async def gerar_roteiro(
     A proposta vigente não é substituída.
     """
 
-    return await servico.gerar(usuario.id, id_da_viagem)
+    return await servico.gerar(
+        usuario.id,
+        id_da_viagem,
+        ao_devolver_a_aberta=lambda: pedido.app.state.limitador.devolver(
+            str(usuario.id), CATEGORIA_GERACAO
+        ),
+    )
 
 
 @roteador.get(
@@ -253,6 +262,7 @@ async def gerar_roteiro(
 )
 async def listar_geracoes(
     id_da_viagem: Identificador,
+    pedido: Request,
     usuario: UsuarioSaida = Depends(obter_usuario_atual),
     pagina: Pagina = Depends(paginacao),
     servico: GeracaoServico = Depends(obter_servico_de_geracao),
@@ -264,6 +274,7 @@ async def listar_geracoes(
         id_da_viagem,
         limite=pagina.limite,
         deslocamento=pagina.deslocamento,
+        janela_em_curso=janela_de_geracao_em_curso(pedido.app.state.configuracao),
     )
 
 
@@ -276,12 +287,18 @@ async def listar_geracoes(
 async def consultar_geracao(
     id_da_viagem: Identificador,
     id_da_geracao: Identificador,
+    pedido: Request,
     usuario: UsuarioSaida = Depends(obter_usuario_atual),
     servico: GeracaoServico = Depends(obter_servico_de_geracao),
 ) -> GeracaoSaida:
     """Lê a tentativa quando ela pertence à viagem do token."""
 
-    return await servico.buscar(usuario.id, id_da_viagem, id_da_geracao)
+    return await servico.buscar(
+        usuario.id,
+        id_da_viagem,
+        id_da_geracao,
+        janela_em_curso=janela_de_geracao_em_curso(pedido.app.state.configuracao),
+    )
 
 
 @roteador.get(

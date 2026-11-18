@@ -1,6 +1,7 @@
 """Regras das tentativas de geração. Não abre outra sessão e não chama a IA."""
 
 import uuid
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -59,9 +60,11 @@ class GeracaoServico(Servico):
         id_do_solicitante: uuid.UUID,
         id_da_viagem: uuid.UUID,
         id_da_geracao: uuid.UUID,
+        *,
+        janela_em_curso: float | None = None,
     ) -> GeracaoSaida:
         geracao = await self._da_conta(id_do_solicitante, id_da_viagem, id_da_geracao)
-        return _saida(geracao)
+        return _saida(geracao, janela_em_curso)
 
     async def listar(
         self,
@@ -70,6 +73,7 @@ class GeracaoServico(Servico):
         *,
         limite: int,
         deslocamento: int = 0,
+        janela_em_curso: float | None = None,
     ) -> list[GeracaoSaida]:
         await self._viagem_da_conta(id_do_solicitante, id_da_viagem)
         geracoes = await self._geracoes.listar(
@@ -77,7 +81,7 @@ class GeracaoServico(Servico):
             limite=limite,
             deslocamento=deslocamento,
         )
-        return [_saida(geracao) for geracao in geracoes]
+        return [_saida(geracao, janela_em_curso) for geracao in geracoes]
 
     async def atualizar(
         self,
@@ -176,7 +180,28 @@ class GeracaoServico(Servico):
             raise Conflito()
 
 
-def _saida(geracao: Geracao) -> GeracaoSaida:
+def _saida(geracao: Geracao, janela_em_curso: float | None = None) -> GeracaoSaida:
+    """Monta a saída. Com `janela_em_curso`, a leitura aplica a regra da POST (R4).
+
+    Uma geração inicial aberta (`pendente`/`em_andamento`) mais antiga que a janela
+    é apresentada como `falhou`/`tentativa_interrompida`. A leitura só apresenta: não
+    grava (GET não escreve, e uma geração lenta que ainda esteja rodando não é
+    sobrescrita por uma leitura). Quem grava o encerramento é a próxima POST.
+    """
+
+    if janela_em_curso is not None and _interrompida(geracao, janela_em_curso):
+        return GeracaoSaida(
+            id=geracao.id,
+            id_da_viagem=geracao.id_da_viagem,
+            origem=geracao.origem,
+            id_mensagem=geracao.id_mensagem,
+            status_geracao="falhou",
+            id_proposta_gerada=geracao.id_proposta_gerada,
+            codigo_erro="tentativa_interrompida",
+            data_pedido=geracao.data_pedido,
+            data_inicio=geracao.data_inicio,
+            data_fim=geracao.data_fim,
+        )
     return GeracaoSaida(
         id=geracao.id,
         id_da_viagem=geracao.id_da_viagem,
@@ -189,3 +214,12 @@ def _saida(geracao: Geracao) -> GeracaoSaida:
         data_inicio=geracao.data_inicio,
         data_fim=geracao.data_fim,
     )
+
+
+def _interrompida(geracao: Geracao, janela_em_curso: float) -> bool:
+    if geracao.origem != "planejamento_inicial":
+        return False
+    if geracao.status_geracao not in ("pendente", "em_andamento"):
+        return False
+    inicio = geracao.data_inicio or geracao.data_pedido
+    return inicio < datetime.now(timezone.utc) - timedelta(seconds=janela_em_curso)

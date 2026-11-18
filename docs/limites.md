@@ -88,7 +88,7 @@ O `Limitador` (`app/limitador.py`) guarda tudo na **memória do processo**:
 2. **Não vale entre processos ou instâncias.** Com `uvicorn --workers N` ou várias instâncias, cada processo conta sozinho e o limite efetivo vira N vezes o configurado. Hoje há 1 processo (README). Antes de escalar, trocar por contador compartilhado (tabela no PostgreSQL ou Redis); isso exigiria migration ou infraestrutura nova.
 3. **Sem o cabeçalho, o IP do cliente é desconhecido** (conexão de proxy confiável) e o limite por IP não age, a menos que o BFF envie `X-Viagen-IP-Cliente` por uma conexão de proxy confiável (ver 1.2). O cabeçalho só vale se o BFF o preencher **a partir do IP real do navegador** (e não repassar um valor do cliente) e se `VIAGEN_PROXIES_CONFIAVEIS` for só o BFF. Atrás de outro proxy/CDN, o BFF precisa ler o IP no cabeçalho que esse proxy garante.
 4. **Apagar a viagem apaga as gerações dela**, e com elas a contagem do banco. A contagem em memória cobre isso até o reinício. Quem apagar viagens e reiniciar o processo recupera a cota; só o gasto real no provedor é a barreira final (ver 4).
-5. A cota de **IA** (assistente e geração) é consumida ao iniciar o pedido, mesmo que ele falhe depois; um pedido inválido (422) nessas rotas também gasta um uso. A do **Google** é consumida por chamada real, no momento da chamada.
+5. A cota de **IA** (assistente e geração) é consumida ao iniciar o pedido, mesmo que ele falhe depois (exceção, Lote G O6: a `POST` de geração que só devolve a geração já em curso devolve o uso, `Limitador.devolver`); um pedido inválido (422) nessas rotas também gasta um uso. A do **Google** é consumida por chamada real, no momento da chamada.
 6. Se o e-mail é digitado com maiúsculas, espaços ou diferente por acento, a chave é só `strip().lower()`.
 
 ## 4. O que precisa ser configurado nos consoles (fora do código)
@@ -127,3 +127,24 @@ O código limita o uso **por usuário**. O gasto total só é limitado de fato n
 ## 6. Erros de cota no cliente de mapas (rodada 3)
 
 `classificar_falha` (`app/mapas/cliente.py`) devolve **como está** qualquer `ErroDoGoogleMaps` que já nasceu dentro da integração, em especial `CotaDoGoogleExcedida`, levantada pelo gancho que conta chamadas. Antes ela caía no `except Exception` das funções de `app/mapas/` e virava "Google indisponível". Agora a rota responde **429 `limite_excedido` com `Retry-After`**, o log de segurança registra `cota_diaria_excedida` (e não um falso alerta de indisponibilidade do Google) e os fluxos que toleram falha do Google, como o recálculo de deslocamento da execução de uma confirmação, seguem sem a consulta. Coberto por `tests/test_cota_do_google_ponta_a_ponta.py`, que atravessa o gancho real com `httpx.MockTransport` (sem rede) em pesquisa de cidades, de lugares, detalhe de lugar, pontos turísticos, matriz e rota.
+
+## 7. Pior caso real da geração de roteiro e dos mapas (Lote G, R2)
+
+**Janela de "geração em curso".** Uma geração `planejamento_inicial` aberta (`pendente`/`em_andamento`) conta como em curso por `janela_de_geracao_em_curso` = prazo da OpenAI da geração (`max(VIAGEN_OPENAI_TIMEOUT, 180)`, teto 600) **+ 300 s** de folga (`MARGEM_DA_GERACAO`, `app/configuracao.py`). Padrão: **480 s**; no teto da OpenAI, 900 s. Uma `POST .../geracoes/roteiro` dentro da janela devolve a tentativa aberta, sem nova chamada paga. Depois dela a tentativa antiga vira `falhou` (`tentativa_interrompida`) e a nova segue. Antes era só o prazo da OpenAI (180 s), menor que a duração real: uma `POST` aos 181 s, com a primeira ainda associando lugares, iniciava uma segunda geração paga. Sem migration.
+
+**O que compõe a duração (por requisição de geração):**
+
+| Etapa | Limite | Observação |
+|---|---|---|
+| OpenAI (`_solicitar`) | `max(VIAGEN_OPENAI_TIMEOUT, 180)` s, no máximo 600 s | teto real: o cliente interrompe |
+| Validação do candidato | sem espera externa | desprezível |
+| Associação de lugares (Google) | **sem teto de tempo nem de chamadas por geração** | paradas sem lugar são resolvidas **em sequência**, de 1 a 3 chamadas cada (retângulo do destino, busca, detalhe), cada uma com até `VIAGEN_GOOGLE_MAPS_TIMEOUT` (10 s; máx. 60 s) |
+| Gravação | uma transação | desprezível |
+
+Os "60 s de associação" e as "8 chamadas" citados antes são **estimativas, não tetos**. O único teto real nas chamadas ao Google é a **cota diária por usuário** (`VIAGEN_LIMITE_GOOGLE_CHAMADAS_DIA`, 100 em 24 h, ver 1.2): no pior caso, um roteiro longo gasta a cota restante (cada chamada com 10 s) e a associação pode durar centenas de segundos. Se passar da janela de 480 s e a primeira ainda estiver rodando, é possível uma segunda geração (paga) — agora só em roteiros excepcionalmente longos com o Google lento, e não mais a partir dos 180 s.
+
+**Proposta (não implementada, muda comportamento visível):** limitar a associação a um orçamento por geração, por exemplo **no máximo 40 chamadas ao Google e 90 s de relógio**, o que ocorrer primeiro; ao estourar, o rascunho é gravado com as paradas restantes sem lugar vinculado (o BE já tolera falha do Google nessa etapa, então o contrato não muda, mas paradas ficariam sem mapa e sem botão de lugar). Com esse teto, a janela poderia cair para o prazo da OpenAI + ~150 s. Decisão do Maestro/responsável.
+
+**Leitura (R4).** A mesma janela vale para `GET /viagens/{id}/geracoes` e `GET .../geracoes/{id}`: uma geração `planejamento_inicial` aberta há mais que a janela é *apresentada* como `falhou`/`tentativa_interrompida`. Decidi **só apresentar, sem gravar**: GET não escreve (o serviço de leitura nunca grava), não corre contra a geração que ainda esteja rodando e termine depois (ela não é sobrescrita por uma leitura) e dispensa migration e trava. A linha só é encerrada de fato pela próxima `POST`. Sem isso, uma geração presa (queda do processo, exceção não prevista) deixava a tela em "gerando" para sempre, sem oferecer **Gerar**. A regra não se aplica a gerações do assistente nem às já finais.
+
+**Cota (O6).** A `POST` de geração que devolve a geração já aberta não chama a OpenAI nem grava nada, então o uso diário gasto pela dependência é devolvido. Gerações novas, bloqueadas ou com falha continuam gastando o uso.

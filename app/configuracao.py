@@ -16,6 +16,8 @@ PRAZO_PADRAO_OPENAI = 30.0
 PRAZO_MINIMO_OPENAI = 1.0
 PRAZO_MAXIMO_OPENAI = 600.0
 PRAZO_MINIMO_DA_GERACAO = 180.0
+# Folga depois da OpenAI para validar, associar lugares (Google, em sequência) e gravar.
+MARGEM_DA_GERACAO = 300.0
 PRAZO_PADRAO_MAPAS = 10.0
 PRAZO_MINIMO_MAPAS = 1.0
 PRAZO_MAXIMO_MAPAS = 60.0
@@ -257,6 +259,17 @@ def prazo_da_geracao(configuracao: Configuracao) -> float:
         PRAZO_MAXIMO_OPENAI,
         max(float(configuracao.openai_timeout), PRAZO_MINIMO_DA_GERACAO),
     )
+
+
+def janela_de_geracao_em_curso(configuracao: Configuracao) -> float:
+    """Quanto tempo uma geração aberta ainda conta como "em curso".
+
+    É o prazo da OpenAI mais uma folga para validação, associação de lugares
+    e gravação. Antes era só o prazo da OpenAI, e uma segunda POST depois
+    disso iniciava outra geração paga com a primeira ainda rodando.
+    """
+
+    return prazo_da_geracao(configuracao) + MARGEM_DA_GERACAO
 
 
 def _origens_cors(valor: object) -> list[str]:

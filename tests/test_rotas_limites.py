@@ -829,3 +829,35 @@ def test_cabecalho_de_conexao_nao_confiavel_gera_um_aviso_sem_ip(caplog):
     assert len(avisos) == 1
     assert "198.51.100.5" not in avisos[0] and "203.0.113.9" not in avisos[0]
     modulo._avisou_cabecalho_ignorado = False
+
+
+@pytest.mark.anyio
+async def test_post_que_devolve_a_geracao_aberta_nao_gasta_a_cota(monkeypatch):
+    # O6: a rota liga o aviso do serviço ao Limitador; devolver a aberta devolve o uso.
+    from app.limitador import CATEGORIA_GERACAO
+    from app.rotas.assistente import gerar_roteiro
+
+    async def sem_uso(*_args, **_kwargs):
+        return UsoRecente(0, None)
+
+    monkeypatch.setattr("app.rotas.cotas.contar_geracoes_recentes", sem_uso)
+    limitador = Limitador(_configuracao(), _Relogio())
+    pedido = _pedido_falso(limitador)
+    usuario = _usuario()
+
+    class _Servico:
+        def __init__(self, devolve: bool) -> None:
+            self.devolve = devolve
+
+        async def gerar(self, _usuario, _viagem, *, ao_devolver_a_aberta):
+            if self.devolve:
+                ao_devolver_a_aberta()
+            return "ok"
+
+    for devolve, esperado in ((True, 0), (False, 1)):
+        gerador = cota_da_geracao(pedido, usuario)
+        await gerador.__anext__()
+        await gerar_roteiro(uuid.uuid4(), pedido, usuario, _Servico(devolve))
+        await gerador.aclose()
+        assert limitador.usos(str(usuario.id), CATEGORIA_GERACAO) == esperado
+        limitador.devolver(str(usuario.id), CATEGORIA_GERACAO)
