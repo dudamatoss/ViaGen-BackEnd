@@ -37,16 +37,19 @@ class ConfiguracaoServico(Servico):
         *,
         idioma: str = _IDIOMA,
         aparencia_da_tela: str = "sistema",
+        tamanho_da_fonte: str = "padrao",
     ) -> ConfiguracaoSaida:
         await self._exigir_a_propria_conta(id_do_solicitante, id_do_usuario)
         idioma_gravado = _idioma(idioma)
         aparencia_gravada = _aparencia(aparencia_da_tela)
+        tamanho_gravado = _tamanho_da_fonte(tamanho_da_fonte)
         if await self._configuracoes.existe(id_do_usuario):
             raise Conflito()
         configuracao = Configuracao(
             id_do_usuario=id_do_usuario,
             idioma=idioma_gravado,
             aparencia_da_tela=aparencia_gravada,
+            tamanho_da_fonte=tamanho_gravado,
         )
         await self._configuracoes.adicionar(configuracao)
         await self.concluir()
@@ -78,13 +81,18 @@ class ConfiguracaoServico(Servico):
         *,
         idioma: str,
         aparencia_da_tela: str,
+        tamanho_da_fonte: str | None = None,
     ) -> ConfiguracaoSaida:
+        """Substitui idioma e aparência. `tamanho_da_fonte` ausente (None) conserva o gravado."""
+
         await self._exigir_a_propria_conta(id_do_solicitante, id_do_usuario)
         configuracao = await self._configuracoes.buscar_por_usuario(id_do_usuario)
         if configuracao is None:
             raise RecursoNaoEncontrado()
         configuracao.idioma = _idioma(idioma)
         configuracao.aparencia_da_tela = _aparencia(aparencia_da_tela)
+        if tamanho_da_fonte is not None:
+            configuracao.tamanho_da_fonte = _tamanho_da_fonte(tamanho_da_fonte)
         configuracao.data_atualizacao = datetime.now(timezone.utc)
         await self._configuracoes.atualizar(configuracao)
         await self.concluir()
@@ -125,6 +133,7 @@ def _saida(configuracao: Configuracao) -> ConfiguracaoSaida:
         id_do_usuario=configuracao.id_do_usuario,
         idioma=configuracao.idioma,
         aparencia_da_tela=configuracao.aparencia_da_tela,
+        tamanho_da_fonte=configuracao.tamanho_da_fonte,
         data_atualizacao=configuracao.data_atualizacao,
     )
 
@@ -138,6 +147,15 @@ def _idioma(valor: object) -> str:
     if not isinstance(valor, str) or valor.strip() != _IDIOMA:
         raise ValueError("valor não permitido")
     return _IDIOMA
+
+
+_TAMANHOS_DA_FONTE = frozenset({"pequeno", "padrao", "grande", "muito_grande"})
+
+
+def _tamanho_da_fonte(valor: object) -> str:
+    if not isinstance(valor, str) or valor.strip() not in _TAMANHOS_DA_FONTE:
+        raise ValueError("valor não permitido")
+    return valor.strip()
 
 
 def _aparencia(valor: object) -> str:

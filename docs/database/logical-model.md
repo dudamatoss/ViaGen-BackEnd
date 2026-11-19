@@ -30,7 +30,7 @@ Uma linha por usuário, criada no cadastro. Três respostas sim ou não, com o m
 
 ### `configuracoes`
 
-Uma linha por usuário. `idioma` padrão `pt-BR`. `aparencia_da_tela` padrão `sistema`.
+Uma linha por usuário. `idioma` padrão `pt-BR`. `aparencia_da_tela` padrão `sistema`. `tamanho_da_fonte` padrão `padrao` (`pequeno`, `padrao`, `grande`, `muito_grande`).
 
 ## Viagem
 

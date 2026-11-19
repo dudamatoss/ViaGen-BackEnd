@@ -55,7 +55,7 @@ O `CHECK` vale no PostgreSQL. O modelo registra o mesmo contrato e não converte
 
 `id_do_usuario` é `uuid`, chave primária e chave estrangeira de `usuarios.id`, com `ON DELETE CASCADE` e `ON UPDATE NO ACTION`. Não há `gen_random_uuid()`: o valor é o id da conta. Uma conta tem zero ou uma linha: `Usuario.configuracao` e `Configuracao.usuario`. O lado da conta usa `passive_deletes` e não é uma lista. O banco não cria essa linha junto com a conta.
 
-`idioma` é `text`, padrão `pt-BR`, e o `CHECK` `configuracoes_idioma` só aceita esse código. `aparencia_da_tela` é `text`, padrão `sistema`, e o `CHECK` `configuracoes_aparencia` só aceita `claro`, `escuro` e `sistema`. `data_atualizacao` é `timestamptz`, padrão `now()` só na inserção. Não há índice extra nem gatilho.
+`idioma` é `text`, padrão `pt-BR`, e o `CHECK` `configuracoes_idioma` só aceita esse código. `tamanho_da_fonte` é `text`, padrão `padrao`, com o `CHECK` `configuracoes_tamanho_da_fonte` (`pequeno`, `padrao`, `grande`, `muito_grande`; migration `2026-11-18-configuracoes-tamanho-da-fonte.sql`). `aparencia_da_tela` é `text`, padrão `sistema`, e o `CHECK` `configuracoes_aparencia` só aceita `claro`, `escuro` e `sistema`. `data_atualizacao` é `timestamptz`, padrão `now()` só na inserção. Não há índice extra nem gatilho.
 
 ## Modelo `viagens`
 

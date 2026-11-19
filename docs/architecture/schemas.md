@@ -864,6 +864,7 @@ O módulo é `app/esquemas/configuracao.py`. É a linha de `configuracoes`, não
 | --- | --- | --- | --- |
 | `idioma` | Opcional. Ausente fica `pt-BR` | Ausente conserva; nulo é recusado | só `pt-BR` |
 | `aparencia_da_tela` | Opcional. Ausente fica `sistema` | Ausente conserva; nulo é recusado | `claro`, `escuro`, `sistema` |
+| `tamanho_da_fonte` | Opcional. Ausente fica `padrao` | Opcional: ausente conserva; nulo é recusado | `pequeno`, `padrao`, `grande`, `muito_grande` |
 
 `idioma` não tem rótulo no dicionário. Outro texto, inclusive `pt-br`, é recusado. Novo idioma exige mudança do `CHECK`.
 

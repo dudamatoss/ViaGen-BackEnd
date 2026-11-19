@@ -86,6 +86,7 @@ def _configuracao_da_conta(identificador: uuid.UUID = _CONTA) -> ConfiguracaoSai
         id_do_usuario=identificador,
         idioma="pt-BR",
         aparencia_da_tela="claro",
+        tamanho_da_fonte="padrao",
         data_atualizacao=_INSTANTE,
     )
 
@@ -348,3 +349,37 @@ def test_corpo_nao_envia_senha_nem_dono_e_configuracao_exige_os_dois_campos(monk
     usuarios.atualizar.assert_not_called()
     preferencias.atualizar.assert_not_called()
     configuracoes.atualizar.assert_not_called()
+
+
+def test_patch_da_configuracao_tamanho_da_fonte_e_opcional_e_validado(monkeypatch):
+    configuracoes = AsyncMock(spec=ConfiguracaoServico)
+    configuracoes.atualizar.return_value = _configuracao_da_conta()
+
+    with _cliente(monkeypatch, usuarios=_servico_de_usuario(), configuracoes=configuracoes) as cliente:
+        sem = cliente.patch(
+            f"/usuarios/{_CONTA}/configuracao",
+            headers=_cabecalho(),
+            json={"idioma": "pt-BR", "aparencia_da_tela": "claro"},
+        )
+        com = cliente.patch(
+            f"/usuarios/{_CONTA}/configuracao",
+            headers=_cabecalho(),
+            json={"idioma": "pt-BR", "aparencia_da_tela": "claro", "tamanho_da_fonte": "muito_grande"},
+        )
+        invalido = cliente.patch(
+            f"/usuarios/{_CONTA}/configuracao",
+            headers=_cabecalho(),
+            json={"idioma": "pt-BR", "aparencia_da_tela": "claro", "tamanho_da_fonte": "enorme"},
+        )
+        nulo = cliente.patch(
+            f"/usuarios/{_CONTA}/configuracao",
+            headers=_cabecalho(),
+            json={"idioma": "pt-BR", "aparencia_da_tela": "claro", "tamanho_da_fonte": None},
+        )
+
+    assert sem.status_code == 200 and com.status_code == 200
+    assert sem.json()["tamanho_da_fonte"] == "padrao"
+    assert configuracoes.atualizar.await_args_list[0].kwargs["tamanho_da_fonte"] is None
+    assert configuracoes.atualizar.await_args_list[1].kwargs["tamanho_da_fonte"] == "muito_grande"
+    assert invalido.status_code == 422 and nulo.status_code == 422
+    assert configuracoes.atualizar.await_count == 2

@@ -13,6 +13,7 @@ Códigos gravados, iguais aos valores estáveis da interface quando ela os defin
 | `estilo_de_viagem` | `relaxante`, `equilibrado`, `aventureiro`, `cultural`, `luxo`, `economico` | Relaxante, Equilibrado, Aventureiro, Cultural, Luxo, Econômico |
 | `tipo_de_acomodacao` | `hotel`, `hostel`, `apartamento`, `pousada`, `resort` | Hotel, Hostel, Apartamento, Pousada, Resort |
 | `aparencia_da_tela` | `claro`, `escuro`, `sistema` | Claro, Escuro, Sistema |
+| `tamanho_da_fonte` | `pequeno`, `padrao`, `grande`, `muito_grande` | Pequeno, Padrão, Grande, Muito grande |
 | `faixa_de_orcamento` | `nao_definido`, `ate_3000`, `de_3000_a_5000`, `de_5000_a_8000`, `de_8000_a_12000`, `acima_12000`, `ate_1000`, `de_1000_a_2500`, `de_2500_a_5000`, `de_5000_a_10000`, `acima_10000`, `personalizado` | Ainda não defini, até 3.000, 3.000 a 5.000, 5.000 a 8.000, 8.000 a 12.000, acima de 12.000, Até R$ 1.000 por pessoa, R$ 1.000 a R$ 2.500 por pessoa, R$ 2.500 a R$ 5.000 por pessoa, R$ 5.000 a R$ 10.000 por pessoa, Acima de R$ 10.000 por pessoa, Personalizado |
 
 `hostel` e `resort` permanecem assim porque são as palavras da tela.
@@ -80,6 +81,7 @@ Idioma e aparência da conta. Uma linha por usuário.
 | `id_do_usuario` | `uuid` | PK, FK `usuarios.id` | sim | — | `ON DELETE CASCADE` |
 | `idioma` | `text` | — | sim | `pt-BR` | `CHECK (idioma = 'pt-BR')` |
 | `aparencia_da_tela` | `text` | — | sim | `sistema` | `CHECK` em `claro`, `escuro`, `sistema` |
+| `tamanho_da_fonte` | `text` | — | sim | `padrao` | `CHECK` em `pequeno`, `padrao`, `grande`, `muito_grande` (migration `2026-11-18-configuracoes-tamanho-da-fonte.sql`) |
 | `data_atualizacao` | `timestamptz` | — | sim | `now()` | — |
 
 O navegador também guarda a aparência em `localStorage`. A coluna é a preferência da conta. Novo idioma exige mudança explícita do `CHECK`.

@@ -31,7 +31,7 @@ Fonte: `db/esquema.sql`, `app/modelos/*.py`, `docs/database/data-dictionary.md`.
 | `preferencias` | `estilo_de_viagem`, `tipo_de_acomodacao` | Indireto (hábitos) | valores de lista fechada |
 | | `interesses`, `destinos_que_quer_evitar` | **Texto livre** | podem revelar crença, saúde, orientação ou origem (dado sensível, art. 5º II) se a pessoa os escrever; **são enviados à OpenAI** |
 | `notificacoes` | `avisa_roteiro`, `avisa_viagem`, `avisa_novidades` | Preferência de contato | hoje **nada é enviado** (sem provedor de e-mail); apenas guardado |
-| `configuracoes` | `idioma`, `aparencia_da_tela` | Preferência | |
+| `configuracoes` | `idioma`, `aparencia_da_tela`, `tamanho_da_fonte` | Preferência | |
 | `viagens` | `local_de_partida` | **Texto livre** + local | pode ser endereço residencial; enviado à OpenAI |
 | | `atracoes`, `observacoes` | **Texto livre** | enviados à OpenAI |
 | | `resumo_do_roteiro` | Texto (gerado ou livre) | enviado à OpenAI |

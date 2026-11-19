@@ -24,7 +24,7 @@ def test_papeis_e_campos():
     assert issubclass(CadastroDeConfiguracao, EsquemaCadastro)
     assert issubclass(AtualizacaoDeConfiguracao, EsquemaAtualizacao)
     assert issubclass(ConfiguracaoSaida, EsquemaSaida)
-    assert set(CadastroDeConfiguracao.model_fields) == {"idioma", "aparencia_da_tela"}
+    assert set(CadastroDeConfiguracao.model_fields) == {"idioma", "aparencia_da_tela", "tamanho_da_fonte"}
     assert "id_do_usuario" not in CadastroDeConfiguracao.model_fields
     assert "id_do_usuario" not in AtualizacaoDeConfiguracao.model_fields
     assert set(ConfiguracaoSaida.model_fields) == {
@@ -32,6 +32,7 @@ def test_papeis_e_campos():
         "idioma",
         "aparencia_da_tela",
         "data_atualizacao",
+        "tamanho_da_fonte",
     }
 
 
@@ -110,12 +111,14 @@ def test_saida_serializa_o_codigo_e_a_conta():
         id_do_usuario=_USUARIO,
         idioma="pt-BR",
         aparencia_da_tela="claro",
+        tamanho_da_fonte="grande",
         data_atualizacao=_INSTANTE,
     )
     assert saida.para_json() == {
         "id_do_usuario": "6b9c1c2e-8f4a-4d1e-9a3b-1c2d3e4f5a6b",
         "idioma": "pt-BR",
         "aparencia_da_tela": "claro",
+        "tamanho_da_fonte": "grande",
         "data_atualizacao": "2026-11-03T19:00:00Z",
     }
     assert saida.aparencia_da_tela == "claro"
@@ -125,6 +128,7 @@ def test_saida_serializa_o_codigo_e_a_conta():
             id_do_usuario=_USUARIO,
             idioma="pt-BR",
             aparencia_da_tela="sistema",
+            tamanho_da_fonte="padrao",
             data_atualizacao=datetime(2026, 11, 3, 19, 0),
         )
     assert _tipo(ingenuo.value) == "timezone_aware"
@@ -143,3 +147,24 @@ def test_modulo_nao_consulta_banco_nem_o_ambiente():
     assert "app.banco" not in texto
     assert "from app.configuracao" not in texto
     assert "import app.configuracao" not in texto
+
+
+def test_tamanho_da_fonte_padrao_codigos_e_recusas():
+    assert CadastroDeConfiguracao().tamanho_da_fonte == "padrao"
+    for codigo in ("pequeno", "padrao", "grande", "muito_grande"):
+        assert CadastroDeConfiguracao(tamanho_da_fonte=codigo).tamanho_da_fonte == codigo
+    assert CadastroDeConfiguracao(tamanho_da_fonte="  grande ").tamanho_da_fonte == "grande"
+    for invalido in ("enorme", "Grande", "", None, 3):
+        with pytest.raises(ValidationError):
+            CadastroDeConfiguracao(tamanho_da_fonte=invalido)
+        with pytest.raises(ValidationError):
+            AtualizacaoDeConfiguracao(tamanho_da_fonte=invalido)
+
+
+def test_atualizacao_sem_tamanho_da_fonte_o_deixa_ausente():
+    vazio = AtualizacaoDeConfiguracao.model_validate({"idioma": "pt-BR", "aparencia_da_tela": "claro"})
+    assert vazio.tamanho_da_fonte is None
+    assert not vazio.foi_informado("tamanho_da_fonte")
+    com = AtualizacaoDeConfiguracao.model_validate({"tamanho_da_fonte": "muito_grande"})
+    assert com.foi_informado("tamanho_da_fonte")
+    assert com.campos_informados() == {"tamanho_da_fonte": "muito_grande"}

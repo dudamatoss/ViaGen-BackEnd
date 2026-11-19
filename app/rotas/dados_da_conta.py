@@ -337,6 +337,7 @@ async def cadastrar_configuracao(
         identificador,
         idioma=dados.idioma,
         aparencia_da_tela=dados.aparencia_da_tela,
+        tamanho_da_fonte=dados.tamanho_da_fonte,
     )
 
 
@@ -368,7 +369,7 @@ async def atualizar_configuracao(
     usuario: UsuarioSaida = Depends(obter_usuario_atual),
     servico: ConfiguracaoServico = Depends(obter_servico_de_configuracao),
 ) -> ConfiguracaoSaida:
-    """Substitui idioma e aparência. Os dois campos entram no corpo."""
+    """Substitui idioma e aparência (os dois entram no corpo). `tamanho_da_fonte` é opcional: ausente conserva."""
 
     _exigir_idioma_e_aparencia(dados)
     idioma = dados.idioma
@@ -394,6 +395,7 @@ async def atualizar_configuracao(
         identificador,
         idioma=idioma,
         aparencia_da_tela=aparencia,
+        tamanho_da_fonte=dados.tamanho_da_fonte if dados.foi_informado("tamanho_da_fonte") else None,
     )
 
 

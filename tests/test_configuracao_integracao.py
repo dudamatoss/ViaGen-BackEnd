@@ -67,11 +67,13 @@ TIPOS = {
     "idioma": "text",
     "aparencia_da_tela": "text",
     "data_atualizacao": "timestamp with time zone",
+    "tamanho_da_fonte": "text",
 }
 
 PADROES_DO_CATALOGO = {
     "idioma": "'pt-BR'::text",
     "aparencia_da_tela": "'sistema'::text",
+    "tamanho_da_fonte": "'padrao'::text",
 }
 
 
@@ -122,6 +124,7 @@ def test_mapeamento_confere_com_a_tabela_configuracoes():
             "configuracoes_id_do_usuario_fkey",
             "configuracoes_idioma",
             "configuracoes_aparencia",
+            "configuracoes_tamanho_da_fonte",
         }
         assert por_nome["configuracoes_pkey"] == "PRIMARY KEY (id_do_usuario)"
         assert (
@@ -131,6 +134,8 @@ def test_mapeamento_confere_com_a_tabela_configuracoes():
         assert "pt-BR" in por_nome["configuracoes_idioma"]
         for codigo in ("claro", "escuro", "sistema"):
             assert codigo in por_nome["configuracoes_aparencia"]
+        for codigo in ("pequeno", "padrao", "grande", "muito_grande"):
+            assert codigo in por_nome["configuracoes_tamanho_da_fonte"]
 
         definicoes = {linha["indexname"]: linha["indexdef"] for linha in indices}
         assert set(definicoes) == {"configuracoes_pkey"}

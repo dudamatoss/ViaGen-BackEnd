@@ -70,9 +70,13 @@ CREATE TABLE configuracoes (
     idioma text NOT NULL DEFAULT 'pt-BR',
     aparencia_da_tela text NOT NULL DEFAULT 'sistema',
     data_atualizacao timestamptz NOT NULL DEFAULT now(),
+    tamanho_da_fonte text NOT NULL DEFAULT 'padrao',
     CONSTRAINT configuracoes_idioma CHECK (idioma = 'pt-BR'),
     CONSTRAINT configuracoes_aparencia CHECK (
         aparencia_da_tela IN ('claro', 'escuro', 'sistema')
+    ),
+    CONSTRAINT configuracoes_tamanho_da_fonte CHECK (
+        tamanho_da_fonte IN ('pequeno', 'padrao', 'grande', 'muito_grande')
     )
 );
 

@@ -32,6 +32,7 @@ def test_tabela_e_colunas_seguem_o_esquema():
         "idioma",
         "aparencia_da_tela",
         "data_atualizacao",
+        "tamanho_da_fonte",
     ]
     assert Configuracao.__table__.indexes == set()
 
@@ -71,6 +72,10 @@ def test_idioma_aparencia_e_data_seguem_o_banco():
     assert isinstance(aparencia.type, Text)
     assert aparencia.nullable is False
     assert _padrao("aparencia_da_tela") == "'sistema'"
+    tamanho = _coluna("tamanho_da_fonte")
+    assert isinstance(tamanho.type, Text)
+    assert tamanho.nullable is False
+    assert _padrao("tamanho_da_fonte") == "'padrao'"
     atualizacao = _coluna("data_atualizacao")
     assert isinstance(atualizacao.type, TIMESTAMP)
     assert atualizacao.type.timezone is True

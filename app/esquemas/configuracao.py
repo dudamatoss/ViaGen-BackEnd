@@ -21,6 +21,15 @@ _APARENCIAS = {
 }
 
 
+_TAMANHOS_DA_FONTE = frozenset({"pequeno", "padrao", "grande", "muito_grande"})
+
+
+def _tamanho_da_fonte(valor: object) -> str:
+    if isinstance(valor, str) and valor.strip() in _TAMANHOS_DA_FONTE:
+        return valor.strip()
+    raise PydanticCustomError("literal_error", "valor não permitido")
+
+
 def _idioma(valor: object) -> str:
     if isinstance(valor, str) and valor.strip() == "pt-BR":
         return "pt-BR"
@@ -49,6 +58,11 @@ class CadastroDeConfiguracao(EsquemaCadastro):
         description="Código gravado ou rótulo do dicionário. Ausente fica sistema.",
         examples=["sistema"],
     )
+    tamanho_da_fonte: str = Field(
+        default="padrao",
+        description="Código: pequeno, padrao, grande ou muito_grande. Ausente fica padrao.",
+        examples=["padrao"],
+    )
 
     @field_validator("idioma", mode="before")
     @classmethod
@@ -59,6 +73,11 @@ class CadastroDeConfiguracao(EsquemaCadastro):
     @classmethod
     def _aparencia_informada(cls, valor: object) -> str:
         return _aparencia(valor)
+
+    @field_validator("tamanho_da_fonte", mode="before")
+    @classmethod
+    def _tamanho_informado(cls, valor: object) -> str:
+        return _tamanho_da_fonte(valor)
 
 
 class AtualizacaoDeConfiguracao(EsquemaAtualizacao):
@@ -74,6 +93,11 @@ class AtualizacaoDeConfiguracao(EsquemaAtualizacao):
         description="Código ou rótulo. Ausente conserva; nulo é recusado.",
         examples=["Claro"],
     )
+    tamanho_da_fonte: str | None = Field(
+        default=None,
+        description="Código: pequeno, padrao, grande ou muito_grande. Opcional: ausente conserva; nulo é recusado.",
+        examples=["grande"],
+    )
 
     @field_validator("idioma", mode="before")
     @classmethod
@@ -85,6 +109,11 @@ class AtualizacaoDeConfiguracao(EsquemaAtualizacao):
     def _aparencia_informada(cls, valor: object) -> str:
         return _aparencia(valor)
 
+    @field_validator("tamanho_da_fonte", mode="before")
+    @classmethod
+    def _tamanho_informado(cls, valor: object) -> str:
+        return _tamanho_da_fonte(valor)
+
 
 class ConfiguracaoSaida(EsquemaSaida):
     """Configuração devolvida com os códigos do banco. Sem a conta aninhada."""
@@ -92,4 +121,5 @@ class ConfiguracaoSaida(EsquemaSaida):
     id_do_usuario: Identificador = Field(description="Conta dona da linha.")
     idioma: str
     aparencia_da_tela: str
+    tamanho_da_fonte: str = Field(description="Código gravado: pequeno, padrao, grande ou muito_grande.")
     data_atualizacao: Instante = Field(description="Momento da última alteração.")

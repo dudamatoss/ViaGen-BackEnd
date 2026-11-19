@@ -23,6 +23,7 @@ def _configuracao(**alteracoes) -> Configuracao:
         "id_do_usuario": uuid.uuid4(),
         "idioma": "pt-BR",
         "aparencia_da_tela": "sistema",
+        "tamanho_da_fonte": "padrao",
         "data_atualizacao": _agora(),
     }
     dados.update(alteracoes)
@@ -252,5 +253,39 @@ def test_erro_do_repositorio_nao_confirma_a_transacao():
 
         sessao.commit.assert_not_called()
         sessao.rollback.assert_not_called()
+
+    asyncio.run(executar())
+
+
+def test_tamanho_da_fonte_padrao_no_cadastro_e_conservado_ou_trocado_na_atualizacao():
+    async def executar() -> None:
+        servico, _sessao, _usuarios, configuracoes = _servico()
+        pessoa = uuid.uuid4()
+
+        async def guardar(configuracao: Configuracao) -> Configuracao:
+            configuracao.data_atualizacao = _agora()
+            return configuracao
+
+        configuracoes.adicionar.side_effect = guardar
+        padrao = await servico.cadastrar(pessoa, pessoa)
+        assert padrao.tamanho_da_fonte == "padrao"
+        grande = await servico.cadastrar(pessoa, pessoa, tamanho_da_fonte="grande")
+        assert grande.tamanho_da_fonte == "grande"
+        with pytest.raises(ValueError):
+            await servico.cadastrar(pessoa, pessoa, tamanho_da_fonte="enorme")
+
+        atual = _configuracao(id_do_usuario=pessoa, tamanho_da_fonte="grande")
+        configuracoes.buscar_por_usuario.return_value = atual
+        mantida = await servico.atualizar(pessoa, pessoa, idioma="pt-BR", aparencia_da_tela="claro")
+        assert mantida.tamanho_da_fonte == "grande" and atual.tamanho_da_fonte == "grande"
+        trocada = await servico.atualizar(
+            pessoa, pessoa, idioma="pt-BR", aparencia_da_tela="claro", tamanho_da_fonte="pequeno"
+        )
+        assert trocada.tamanho_da_fonte == "pequeno"
+        with pytest.raises(ValueError):
+            await servico.atualizar(
+                pessoa, pessoa, idioma="pt-BR", aparencia_da_tela="claro", tamanho_da_fonte="enorme"
+            )
+        assert atual.tamanho_da_fonte == "pequeno"
 
     asyncio.run(executar())
