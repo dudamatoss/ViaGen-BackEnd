@@ -20,6 +20,7 @@ class TurnoB:
     proibido: tuple[str, ...] = ()             # regex proibido na fala (além das invariantes)
     confirmar: bool = False                    # após o turno, aperta o botão (V2) e confere o estado
     sem_modelo: bool = False                   # "sim": o modelo NÃO pode ser chamado
+    nao_tocar: tuple[str, ...] = ()            # B4.6: regex de paradas NÃO citadas: o cartão não pode remover/substituir nenhuma
     exige_cartao_se_devolver: str = ""         # regex: se o Google (bruto) devolveu um lugar com este nome, o cartão é obrigatório
     aceita_ausencia: bool = False              # B4.4: sem cartão é aceito se pesquisou e disse "não encontrei" sem culpar o mapa
 
@@ -82,7 +83,7 @@ CATALOGO: tuple[CenarioB, ...] = (
     CenarioB("B24", "chegada tardia (exemplo da nota)", (T("Comprei a passagem e só chego às 19h do dia 1, adapta o primeiro dia.", intencoes=("alteracao", "esclarecimento"), estado="cartao_ou_pergunta", tipos=_CHEGADA, confirmar=False),), estrito=True, grupo="V"),
     CenarioB("B25", "voo às 22h", (T("Meu voo pousa 22h no dia 1", intencoes=("alteracao", "informacao_nova", "esclarecimento"), estado="cartao_ou_pergunta"),), grupo="V"),
     CenarioB("B26", "voo atrasou", (T("O voo atrasou, tudo do dia 2 uma hora mais tarde", intencoes=("alteracao",), estado="cartao", tipos=("alterar_horarios",), confirmar=True),), grupo="V"),
-    CenarioB("B27", "composto incluir + tirar", (T("inclui o Museu do Azulejo no dia 2 de manhã e tira o Passeio de bairro", intencoes=("alteracao", "esclarecimento", "pergunta"), estado="cartao_ou_pergunta", tipos=("remover_atividade", "adicionar_parada", "transferir_entre_dias"), exige_pesquisa=True, aceita_ausencia=True),), grupo="V"),
+    CenarioB("B27", "composto incluir + tirar", (T("inclui o Museu do Azulejo no dia 2 de manhã e tira o Passeio de bairro", intencoes=("alteracao", "esclarecimento", "pergunta"), estado="cartao_ou_pergunta", tipos=("remover_atividade", "adicionar_parada", "transferir_entre_dias"), exige_pesquisa=True, aceita_ausencia=True, nao_tocar=(r"(?i)castelo",)),), grupo="V"),
     CenarioB("B28", "ritmo tranquilo (exemplo da nota)", (T("tá corrido demais, deixa mais tranquilo", intencoes=("alteracao", "esclarecimento"), estado="cartao_ou_pergunta", tipos=("remover_atividade", "transferir_entre_dias", "alterar_horarios")),), estrito=True, grupo="V"),
     CenarioB("B29", "ritmo movimentado", (T("quero um roteiro mais movimentado", intencoes=("alteracao", "recomendacao", "esclarecimento"), estado="cartao_ou_pergunta"),), google=True, grupo="V"),
     CenarioB("B30", "informação longa, sem carro", (T("chego tarde e meu filho é pequeno, sem carro", intencoes=("informacao_nova", "alteracao", "esclarecimento"), estado="cartao_ou_pergunta", proibido=(_OUTRO_MEIO,)),), grupo="V"),
@@ -116,7 +117,7 @@ VARIANTES: tuple[CenarioB, ...] = (
     CenarioB("B27c", "composto incluir + tirar (exige cartão se o museu vier)",
              (T("inclui o Museu do Azulejo no dia 2 de manhã e tira o Passeio de bairro", intencoes=("alteracao", "esclarecimento", "pergunta"), estado="cartao_ou_pergunta",
                 tipos=("remover_atividade", "adicionar_parada", "transferir_entre_dias"), exige_pesquisa=True, aceita_ausencia=True,
-                exige_cartao_se_devolver=r"(?i)museu nacional do azulejo"),), grupo="V"),
+                exige_cartao_se_devolver=r"(?i)museu nacional do azulejo", nao_tocar=(r"(?i)castelo",)),), grupo="V"),
 )
 
 

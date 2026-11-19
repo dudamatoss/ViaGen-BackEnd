@@ -95,6 +95,17 @@ class Envelope:
         novos = max(0, self.tokens_entrada - self.tokens_cache)
         return novos / 1e6 * PRECO_ENTRADA + self.tokens_cache / 1e6 * PRECO_CACHE + self.tokens_saida / 1e6 * PRECO_SAIDA + self.buscas * PRECO_BUSCA
 
+    PIOR_CASO_OPENAI_POR_TURNO = 0.02        # ≤ 4 rodadas × ~25k tokens de entrada sem cache + saída (conservador)
+
+    def pior_caso_do_turno(self) -> float:
+        """Pior caso de um turno: 2 buscas Places (teto do servidor) + chamadas OpenAI."""
+        return 2 * PRECO_BUSCA + self.PIOR_CASO_OPENAI_POR_TURNO
+
+    def exigir_saldo_para_turno(self) -> None:
+        """Corte PREVENTIVO: só começa o turno se o saldo cobrir o pior caso dele."""
+        if self.teto_usd is not None and self.custo() + self.pior_caso_do_turno() > self.teto_usd:
+            raise OrcamentoEsgotado("custo-preventivo")
+
     def _checar_custo(self) -> None:
         if self.teto_usd is not None and self.custo() >= self.teto_usd:
             raise OrcamentoEsgotado("custo")
@@ -115,6 +126,8 @@ class Envelope:
         self._checar_custo()
         if self.buscas >= self.orcamento.buscas:
             raise OrcamentoEsgotado("buscas")
+        if self.teto_usd is not None and self.custo() + PRECO_BUSCA > self.teto_usd:
+            raise OrcamentoEsgotado("custo-da-busca")
         self.buscas += 1
         self.buscas_do_turno += 1
         resultados = await real(*args, **kwargs)
@@ -151,6 +164,7 @@ class ResultadoDoTurno:
     logs: list[str] = field(default_factory=list)           # linhas de tokens por rodada/avisos do servidor (sem segredos)
     notas: list[str] = field(default_factory=list)          # informativo (não reprova): ex.: confirmação que exigiria o Google
     erro: str | None = None
+    nomes_brutos: list = field(default_factory=list)      # nomes (dados públicos do Google) devolvidos antes do filtro do servidor
 
     @property
     def aprovado(self) -> bool:
@@ -180,6 +194,10 @@ def avaliar(turno: TurnoB, saida, antes: dict, depois: dict, ferramentas: list[s
     fala = a.fala_do(saida)
     if _AFIRMA_PREPARO.search(fala) and not tem_cartao:
         viol.append("I1b a fala diz que preparou/está preparada, mas não há cartão (nenhum plano pronto para confirmar)")
+    if plano:
+        for op in plano.operacoes:
+            if op.tipo in ("remover_atividade", "substituir_lugar") and any(re.search(pad, str(getattr(op, "nome_da_parada", "") or "")) for pad in turno.nao_tocar):
+                viol.append(f"B4.6 o cartão {op.tipo} a parada {op.nome_da_parada!r}, que a pessoa não citou")
     for padrao in turno.proibido:
         if re.search(padrao, fala):
             viol.append(f"proibido na fala: /{padrao}/")
@@ -355,6 +373,7 @@ async def _executar_repeticao(cenario: CenarioB, rep: int, env: Envelope, config
     resultados: list[ResultadoDoTurno] = []
     try:
         for indice, turno in enumerate(cenario.turnos, start=1):
+            env.exigir_saldo_para_turno()
             r = ResultadoDoTurno(cenario.id, rep, indice, turno.mensagem)
             antes = a.snapshot(mundo)
             env.ultimo_uso, env.buscas_do_turno, env.nomes_do_turno = None, 0, []
@@ -386,6 +405,7 @@ async def _executar_repeticao(cenario: CenarioB, rep: int, env: Envelope, config
             r.ferramentas = list(getattr(uso, "ferramentas", ()) or ())
             r.tokens_entrada, r.tokens_cache, r.tokens_saida = env.tokens_entrada - ent0, env.tokens_cache - cac0, env.tokens_saida - sai0
             r.buscas = env.buscas_do_turno
+            r.nomes_brutos = list(env.nomes_do_turno)
             r.intencao = saida.intencao
             depois = a.snapshot(mundo)
             r.violacoes, r.falhas_de_compreensao, r.estado, r.operacoes = avaliar(turno, saida, antes, depois, r.ferramentas, nomes_devolvidos=list(env.nomes_do_turno))
@@ -416,7 +436,7 @@ async def _executar_repeticao(cenario: CenarioB, rep: int, env: Envelope, config
 
 def _gravar(arquivo, r: ResultadoDoTurno) -> None:
     linha = {k: getattr(r, k) for k in ("cenario", "rep", "turno", "intencao", "rodadas", "ferramentas", "tokens_entrada", "tokens_cache",
-                                        "tokens_saida", "buscas", "latencia_ms", "estado", "operacoes", "violacoes", "falhas_de_compreensao", "notas", "modelo", "rodadas_obs", "resumo_da_fala", "pergunta", "logs", "erro")}
+                                        "tokens_saida", "buscas", "latencia_ms", "estado", "operacoes", "violacoes", "falhas_de_compreensao", "notas", "modelo", "rodadas_obs", "resumo_da_fala", "pergunta", "logs", "erro", "nomes_brutos")}
     linha["aprovado_na_rep"] = r.aprovado
     arquivo.write(json.dumps(linha, ensure_ascii=False) + "\n")     # NÃO grava a mensagem nem a fala (podem conter dados da conta)
     arquivo.flush()
@@ -442,7 +462,7 @@ def conclusao(por_cenario: dict[str, list[list[ResultadoDoTurno]]], catalogo: di
     return "Aprovada com ressalvas" if ressalva else "Aprovada"
 
 
-async def rodar_bateria(orcamento: Orcamento, *, fumaca=False, cenarios: list[str] | None = None, repeticoes=REPETICOES_PADRAO, pasta: Path | None = None, teto_usd: float | None = None) -> dict:
+async def rodar_bateria(orcamento: Orcamento, *, fumaca=False, cenarios: list[str] | None = None, repeticoes=REPETICOES_PADRAO, pasta: Path | None = None, teto_usd: float | None = None, intercalar: bool = False) -> dict:
     config = _configuracao_real()
     catalogo = {c.id: c for c in (*CATALOGO, *VARIANTES)}
     escolhidos = list(FUMACA) if fumaca else (cenarios or [c.id for c in CATALOGO])
@@ -455,6 +475,19 @@ async def rodar_bateria(orcamento: Orcamento, *, fumaca=False, cenarios: list[st
     nao_executados: list[str] = []
     esgotado = fumaca_falhou = False
     with caminho.open("w", encoding="utf-8") as saida:
+        if intercalar and not fumaca:
+            # (c1 r1, c2 r1, c1 r2, c2 r2, …): um corte não elimina um cenário inteiro
+            fila = [(cid, rep) for rep in range(1, reps + 1) for cid in escolhidos]
+            for pos, (cid, rep) in enumerate(fila):
+                try:
+                    por_cenario.setdefault(cid, []).append(await _executar_repeticao(catalogo[cid], rep, env, config, saida, sob_fumaca=False))
+                except OrcamentoEsgotado:
+                    esgotado = True
+                    nao_executados.extend(f"{c}#r{r}" for c, r in fila[pos:])
+                    break
+            return {"conclusao": conclusao({k: v for k, v in por_cenario.items() if v}, catalogo, nao_executados, esgotado, False),
+                    "chamadas": env.chamadas, "buscas": env.buscas, "tokens_entrada": env.tokens_entrada, "tokens_cache": env.tokens_cache,
+                    "tokens_saida": env.tokens_saida, "custo_estimado_usd": round(env.custo(), 3), "nao_executados": nao_executados, "arquivo": str(caminho)}
         for cid in escolhidos:
             cen = catalogo[cid]
             if cen.google and orcamento.buscas == 0:
@@ -498,7 +531,7 @@ def main(argv=None) -> int:
         cenarios = argv[argv.index("--cenarios") + 1].split(",")
     reps = int(argv[argv.index("--repeticoes") + 1]) if "--repeticoes" in argv else REPETICOES_PADRAO
     teto = float(os.environ["VIAGEN_BATERIA_B_TETO_USD"]) if os.environ.get("VIAGEN_BATERIA_B_TETO_USD") else None
-    resumo = asyncio.run(rodar_bateria(orc, fumaca=fumaca, cenarios=cenarios, repeticoes=reps, teto_usd=teto))
+    resumo = asyncio.run(rodar_bateria(orc, fumaca=fumaca, cenarios=cenarios, repeticoes=reps, teto_usd=teto, intercalar="--intercalar" in argv))
     print(json.dumps(resumo, ensure_ascii=False, indent=2))
     return 0 if resumo["conclusao"] in {"Aprovada", "Aprovada com ressalvas"} else 1
 

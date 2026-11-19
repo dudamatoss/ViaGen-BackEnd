@@ -999,3 +999,68 @@ def test_A48_bar_de_jazz_leva_o_rotulo_da_categoria_no_textquery(texto, esperado
             assert a.violacoes(s, c.google) == []
             v0(c, antes)
     rodar(cenario())
+
+
+# ----------------------------------------------------------------------------------------------------------------
+# B4.6: "incluir" não é "substituir" (plano real do B27c: remover Passeio + substituir Castelo → Museu)
+# ----------------------------------------------------------------------------------------------------------------
+
+_PEDIDO_B27 = "inclui o Museu do Azulejo no dia 2 de manhã e tira o Passeio de bairro"
+
+
+def _museu_real():
+    return _com_tipo(a.candidato("Museu Nacional do Azulejo", "azulejo", categoria="Museu", avaliacao=4.6, quantidade_de_avaliacoes=5200), "art_museum", ["art_museum", "museum"])
+
+
+def _plano_real_errado():
+    return propor(
+        item(operacao="remover_atividade", numero_do_dia=2, nome_da_parada="Passeio de bairro"),
+        lambda obs: item(operacao="substituir_lugar", numero_do_dia=2, nome_da_parada="Castelo de São Jorge", lugar_ref=refs(obs)[0]))
+
+
+def _plano_corrigido():
+    return propor(
+        item(operacao="remover_atividade", numero_do_dia=2, nome_da_parada="Passeio de bairro"),
+        lambda obs: item(operacao="adicionar_parada", numero_do_dia=2, lugar_ref=refs(obs)[0], hora_de_inicio="08:00", hora_de_fim="09:30"))
+
+
+def test_A49_B27_plano_real_com_troca_do_castelo_e_barrado_pelo_servidor_sem_cartao():
+    async def cenario():
+        async with a.cena() as c:
+            museu = _museu_real()
+            c.google = a.GoogleSimulado({None: [museu], "museu": [museu]})
+            antes = c.snap()
+            s = await c.falar(_PEDIDO_B27, pesquisar("museu", "Museu do Azulejo"), _plano_real_errado(),
+                              final("esclarecimento", "Você quer trocar o Castelo de São Jorge ou encaixar o Museu do Azulejo antes ou depois dele?"), conferir=False)
+            p = s.plano
+            assert p is not None and p.pode_executar is False and not p.id_da_confirmacao, f"a troca não pedida virou cartão: {p}"
+            assert c.pendentes() == [], "nenhuma confirmação pode existir"
+            texto = (a.fala_do(s) + " " + str(p.pergunta or "") + " " + " ".join(s.avisos)).lower()
+            assert "castelo" in texto and ("trocar" in texto or "antes ou depois" in texto), texto
+            assert a.violacoes(s, c.google) == []
+            v0(c, antes)                                                       # nada executado; roteiro e confirmações intactos
+            assert "Castelo de São Jorge" in nomes_do_dia(c.snap(), 2)
+    rodar(cenario())
+
+
+def test_A50_B27_plano_corrigido_remove_o_passeio_adiciona_o_museu_sem_tocar_no_castelo_e_o_botao_aplica():
+    async def cenario():
+        async with a.cena() as c:
+            museu = _museu_real()
+            c.google = a.GoogleSimulado({None: [museu], "museu": [museu]})
+            antes = c.snap()
+            s = await c.falar(_PEDIDO_B27, pesquisar("museu", "Museu do Azulejo"), _plano_real_errado(), _plano_corrigido(),
+                              final("alteracao", "Vou incluir o Museu Nacional do Azulejo e tirar o Passeio de bairro."))
+            p = cartao(s)
+            tipos = {(o.tipo, o.nome_da_parada) for o in p.operacoes}
+            assert ("remover_atividade", "Passeio de bairro") in tipos and any(t == "adicionar_parada" for t, _ in tipos), tipos
+            assert not any("castelo" in str(n).lower() for _t, n in tipos), f"o cartão toca o Castelo: {tipos}"
+            assert not any(t == "substituir_lugar" for t, _ in tipos)
+            igual_roteiro(c, antes)
+            r = await c.confirmar(p.id_da_confirmacao)                         # V2
+            assert r.plano.executada is True
+            depois = c.snap()
+            dia2 = nomes_do_dia(depois, 2)
+            assert "Castelo de São Jorge" in dia2 and "Museu Nacional do Azulejo" in dia2 and "Passeio de bairro" not in dia2, dia2
+            assert "Jantar em Alfama" in dia2 and a.sem_sobreposicao(depois)
+    rodar(cenario())

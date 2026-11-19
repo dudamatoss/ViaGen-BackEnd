@@ -16,6 +16,8 @@ O limite é de `MAXIMO_DE_OPERACOES` (8). A confirmação, a execução atômica
 (`servicos/confirmacao_de_alteracao.py`, `servicos/execucao_de_alteracao.py`).
 """
 
+import re
+import unicodedata
 import uuid
 from collections import Counter
 from dataclasses import dataclass, field
@@ -857,3 +859,129 @@ def _planejar_primitiva(
             continue
         return operacao, candidata, plano, novo
     return ultima or _pergunta("operacao_recusada", "Não consegui montar essa mudança. Pode ajustar o pedido?")
+
+
+# ---------- guarda: incluir não é substituir ----------
+
+# B4.6. "Inclui o Museu no dia 2 e tira o Passeio" virou, 3 de 3 vezes, remover(Passeio) + substituir(Castelo → Museu):
+# o Castelo não foi citado e saía do roteiro. Quem pede só para incluir não pediu para tirar outra parada. A guarda
+# roda antes de validar o plano: recusa a operação de remover/substituir uma parada que a pessoa não citou, devolve
+# ao modelo o caminho certo (adicionar_parada ou perguntar) e mantém as demais operações do pedido.
+
+_VERBO_DE_INCLUIR = re.compile(
+    r"\b(inclu\w*|adicion\w*|acrescent\w*|encaix\w*|coloc\w*|bot[ae]\w*|po(?:e|nha|ho)\b|inser\w*|agend\w*|marc[ae]\w*|"
+    r"quero\s+(?:ir|conhecer|visitar)|queria\s+(?:ir|conhecer|visitar))"
+)
+_VERBO_DE_TIRAR_OU_TROCAR = re.compile(
+    r"\b(tir[aeo]\w*|remov\w*|retir\w*|exclu\w*|cancel\w*|apag\w*|elimin\w*|troc\w*|substitu\w*|some\b|sumir|"
+    r"no\s+lugar|em\s+vez|ao\s+inves|deix\w*\s+de\s+fora|fora\s+do\s+roteiro|muda\w*\s+(?:o|a)\b)"
+)
+_ESCOPO_AMPLO = re.compile(
+    r"\b(tudo|todas?|todos|inteir[oa]|do\s+zero|refa[zc]\w*|monta\w*\s+de\s+novo|limp[ae]\w*|esvazi\w*|zera\w*)\b"
+)
+_RITMO_OU_CHEGADA = re.compile(
+    r"\b(cheg\w*|pous\w*|voo|atras\w*|corrid\w*|cansad\w*|ritmo|tranquil\w*|leve|leves|puxad\w*|movimentad\w*|"
+    r"menos\s+coisa\w*|desembarc\w*)\b"
+)
+_ORDINAL = re.compile(
+    r"\b(primeir[oa]s?|segund[oa]s?|terceir[oa]s?|quart[oa]s?|quint[oa]s?|sext[oa]s?|setim[oa]s?|oitav[oa]s?|"
+    r"ultim[oa]s?|penultim[oa]s?)\b(?!\s+dia)|\b(?:parada|atividade|item|passeio|n[ºo°]|numero)\s*\d|\b\d+\s*[ºª°]"
+)
+_PALAVRAS_SEM_PESO = frozenset(
+    {"para", "como", "pela", "pelo", "pelas", "pelos", "entre", "sobre", "visita", "tour", "dos", "das", "uma", "com"}
+)
+
+
+def _normal(texto: str | None) -> str:
+    base = unicodedata.normalize("NFKD", (texto or "").casefold())
+    return " ".join("".join(c for c in base if not unicodedata.combining(c)).split())
+
+
+def _citada(nome: str, texto_normal: str) -> bool:
+    """Alguma palavra com peso do nome da parada (4+ letras) aparece no texto (inteira ou como radical de 5+ letras)."""
+
+    palavras_do_texto = set(re.findall(r"[a-z0-9]+", texto_normal))
+    for palavra in re.findall(r"[a-z0-9]+", _normal(nome)):
+        if len(palavra) < 4 or palavra in _PALAVRAS_SEM_PESO:
+            continue
+        for candidata in palavras_do_texto:
+            if candidata == palavra or (len(candidata) >= 5 and len(palavra) >= 5 and (candidata.startswith(palavra[:5]) or palavra.startswith(candidata[:5]))):
+                return True
+    return False
+
+
+def _parada_do_item(contexto: ContextoDaViagem, item: ItemDeOperacao) -> ParadaDoContexto | None:
+    proposta = contexto.proposta
+    if proposta is None:
+        return None
+    dias = [d for d in proposta.dias if item.numero_do_dia is None or d.numero_do_dia == item.numero_do_dia]
+    if item.numero_do_dia is None and len(proposta.dias) != 1:
+        dias = list(proposta.dias)
+    alvo = _normal(item.nome_da_parada)
+    for dia in dias:
+        for parada in dia.paradas:
+            if item.ordem_no_dia is not None and parada.ordem_no_dia == item.ordem_no_dia and not alvo:
+                return parada
+            if alvo and (alvo == _normal(parada.nome_da_parada) or alvo in _normal(parada.nome_da_parada) or _normal(parada.nome_da_parada) in alvo):
+                return parada
+        if item.ordem_no_dia is not None:
+            for parada in dia.paradas:
+                if parada.ordem_no_dia == item.ordem_no_dia:
+                    return parada
+    return None
+
+
+def guarda_de_troca(
+    contexto: ContextoDaViagem,
+    itens: list[ItemDeOperacao],
+    mensagem: str | None,
+    anteriores: tuple[str, ...] = (),
+) -> ResultadoDoPlano | None:
+    """Recusa remover/substituir uma parada que a pessoa não citou quando ela só pediu para incluir. None = segue.
+
+    Cita a parada: o nome (palavra com peso), um ordinal ("a segunda", "parada 2"), ou a conversa imediatamente
+    anterior (pergunta ou pedido em que a parada já foi nomeada) com um verbo de troca/remoção na mensagem atual.
+    Não bloqueia: pedido de ritmo/chegada (`ajustar_*` fazem as retiradas por regra declarada), escopo amplo
+    ("tira tudo do dia 2"), mensagem sem verbo de incluir, nem remoção que o número de verbos de tirar/trocar da
+    mensagem comporta ("inclui X e tira o almoço" licencia uma retirada pelo tipo, sem o nome).
+    """
+
+    texto = _normal(mensagem)
+    if not texto or not _VERBO_DE_INCLUIR.search(texto):
+        return None
+    if any(item.operacao in INSTRUCOES for item in itens):
+        return None
+    if _ESCOPO_AMPLO.search(texto) or _RITMO_OU_CHEGADA.search(texto):
+        return None
+    verbos = len(_VERBO_DE_TIRAR_OU_TROCAR.findall(texto))
+    contexto_anterior = _normal(" ".join(anteriores))
+    ordinal = _ORDINAL.search(texto) is not None
+    sem_citacao: list[tuple[int, ItemDeOperacao, ParadaDoContexto]] = []
+    citadas = 0
+    for posicao, item in enumerate(itens, start=1):
+        if item.operacao not in ("remover_atividade", "substituir_lugar"):
+            continue
+        parada = _parada_do_item(contexto, item)
+        if parada is None:
+            continue  # o planejador recusa o alvo que não existe
+        if _citada(parada.nome_da_parada, texto) or (ordinal and item.ordem_no_dia is not None):
+            citadas += 1
+        elif verbos and contexto_anterior and _citada(parada.nome_da_parada, contexto_anterior):
+            citadas += 1  # a conversa anterior já nomeou a parada e a pessoa respondeu com verbo de troca/remoção
+        else:
+            sem_citacao.append((posicao, item, parada))
+    folga = max(verbos - citadas, 0)
+    if len(sem_citacao) <= folga:
+        return None
+    posicao, item, parada = sem_citacao[folga]
+    nome = parada.nome_da_parada
+    inclusao = next((i for i in itens if i.operacao in ("adicionar_parada", "substituir_lugar") and (i.nome_da_parada or i.nome_novo)), None)
+    novo = (inclusao.nome_novo or inclusao.nome_da_parada) if inclusao is not None and inclusao.operacao == "adicionar_parada" else (item.nome_novo or None)
+    novo_texto = novo or "o lugar novo"
+    pergunta = f"Você quer trocar {nome} ou encaixar {novo_texto} antes ou depois dele?"
+    plano = _pergunta(
+        "troca_nao_pedida",
+        pergunta,
+        [f"Trocar {nome}", f"Encaixar {novo_texto} antes de {nome}", f"Encaixar {novo_texto} depois de {nome}"],
+    )
+    return ResultadoDoPlano(_recusa(plano, posicao, len(itens)), posicao=posicao, total=len(itens))

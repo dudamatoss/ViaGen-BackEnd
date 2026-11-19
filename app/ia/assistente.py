@@ -510,6 +510,7 @@ class AssistenteServico:
             mensagem=mensagem,
             recentes=candidatos,
             pesquisar=self._pesquisar,
+            anteriores=tuple(fala.texto for fala in historico[-3:] if fala.texto != mensagem),
         )
         uso: UsoDoTurno | None = None
         if confirmacao_solta(mensagem):

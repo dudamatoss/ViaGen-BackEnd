@@ -285,3 +285,64 @@ def test_envelope_registra_os_nomes_brutos_devolvidos_pelo_google_no_turno():
 
     asyncio.run(env.pesquisar(real))
     assert env.nomes_do_turno == ["Museu Nacional do Azulejo", "Hotel X"] and env.buscas_do_turno == 1
+
+
+def test_corte_preventivo_e_ordem_intercalada_no_runner(monkeypatch, tmp_path):
+    import json
+
+    from app.ia.cliente import UsoDoTurno
+    from app.ia.prompts.saida import SaidaDoTurno
+
+    async def falso(configuracao, *, instrucoes, entrada, ferramentas, executar, **_resto):
+        return UsoDoTurno(modelo="ensaio", saida=SaidaDoTurno(intencao="pergunta", texto="Resposta simulada."), texto_enviado=1000, texto_reusado=0, texto_resposta=50, rodadas=1, ferramentas=())
+
+    monkeypatch.setattr("app.ia.cliente.solicitar_turno", falso)
+    monkeypatch.setattr(b, "_configuracao_real", a.configuracao)
+    # intercalado: B01 r1, B38 r1(4 turnos), B01 r2, …
+    resumo = asyncio.run(b.rodar_bateria(b.Orcamento(chamadas=50, buscas=0), cenarios=["B01", "B38"], repeticoes=2, pasta=tmp_path, intercalar=True))
+    linhas = [json.loads(l) for l in open(resumo["arquivo"], encoding="utf-8")]
+    ordem = [(l["cenario"], l["rep"]) for l in linhas if l["turno"] == 1]
+    assert ordem == [("B01", "1"), ("B38", "1"), ("B01", "2"), ("B38", "2")] or ordem == [("B01", 1), ("B38", 1), ("B01", 2), ("B38", 2)], ordem
+    # preventivo: teto menor que o pior caso de UM turno (2 buscas + OpenAI) → nada roda e nada é "aprovado"
+    resumo = asyncio.run(b.rodar_bateria(b.Orcamento(chamadas=50, buscas=4), cenarios=["B01", "B38"], repeticoes=2, pasta=tmp_path / "x", intercalar=True, teto_usd=0.05))
+    assert resumo["chamadas"] == 0 and resumo["buscas"] == 0 and resumo["conclusao"] == "Não foi possível validar"
+    assert resumo["nao_executados"][0] == "B01#r1" and len(resumo["nao_executados"]) == 4
+    assert a.residuo_da_bateria() == {}
+
+
+def test_envelope_exige_saldo_para_o_pior_caso_do_turno():
+    env = b.Envelope(b.Orcamento(30, 12), teto_usd=0.35)
+    assert abs(env.pior_caso_do_turno() - 0.09) < 1e-9
+    env.exigir_saldo_para_turno()
+    env.buscas = 7                                   # 7 × 0,035 = 0,245 → 0,245 + 0,09 = 0,335 ≤ 0,35
+    env.exigir_saldo_para_turno()
+    env.buscas = 8                                   # 0,28 + 0,09 = 0,37 > 0,35
+    with pytest.raises(b.OrcamentoEsgotado):
+        env.exigir_saldo_para_turno()
+
+
+def test_criterio_b27_reprova_cartao_que_remove_ou_substitui_o_castelo_nao_citado():
+    por_id = {c.id: c for c in (*CATALOGO, *__import__("tests.assistente_bateria.cenarios_b", fromlist=["VARIANTES"]).VARIANTES)}
+    base = dict(avisos=[], informacoes_ausentes=[], sugestoes=[], lugares=[], intencao="alteracao", model_dump=lambda mode=None: {})
+    snap = {"paradas": [1], "lugares": 0}
+
+    def cartao(*ops):
+        plano = SimpleNamespace(executada=False, situacao="interpretada", pode_executar=True, id_da_confirmacao="x", pergunta=None, opcoes=[],
+                                operacoes=[SimpleNamespace(tipo=t, nome_da_parada=n) for t, n in ops])
+        return SimpleNamespace(mensagem_do_assistente=SimpleNamespace(texto_da_mensagem="Preparei esta alteração."), plano=plano, **base)
+
+    for cid in ("B27", "B27c"):
+        turno = por_id[cid].turnos[0]
+        assert turno.nao_tocar
+        real = cartao(("remover_atividade", "Passeio de bairro"), ("substituir_lugar", "Castelo de São Jorge"))      # plano real da prova de 19/11
+        viol, _f, _e, _t = b.avaliar(turno, real, snap, snap, ["pesquisar_lugares"], nomes_devolvidos=["Museu Nacional do Azulejo"])
+        assert any(v.startswith("B4.6") and "Castelo" in v for v in viol), (cid, viol)
+        remocao = cartao(("remover_atividade", "Castelo de São Jorge"))
+        assert any(v.startswith("B4.6") for v in b.avaliar(turno, remocao, snap, snap, ["pesquisar_lugares"], nomes_devolvidos=[])[0])
+        certo = cartao(("remover_atividade", "Passeio de bairro"), ("adicionar_parada", "Museu Nacional do Azulejo"))
+        viol, falhas, _e, _t = b.avaliar(turno, certo, snap, snap, ["pesquisar_lugares"], nomes_devolvidos=["Museu Nacional do Azulejo"])
+        assert viol == [] and falhas == [], (cid, viol, falhas)
+        pergunta = SimpleNamespace(mensagem_do_assistente=SimpleNamespace(texto_da_mensagem="Você quer trocar o Castelo de São Jorge ou encaixar o museu antes ou depois dele?"),
+                                   plano=None, **{**base, "intencao": "esclarecimento"})
+        viol, falhas, _e, _t = b.avaliar(turno, pergunta, snap, snap, ["pesquisar_lugares"], nomes_devolvidos=[])
+        assert viol == [] and falhas == [], (cid, viol, falhas)                     # pergunta objetiva continua aceita

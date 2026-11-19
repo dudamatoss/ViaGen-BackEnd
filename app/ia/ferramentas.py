@@ -22,7 +22,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from app.configuracao import Configuracao
 from app.esquemas.alteracao import PlanoDeAlteracao
-from app.ia.composto import OPERACOES_DO_PEDIDO, ItemDeOperacao, planejar_operacoes
+from app.ia.composto import OPERACOES_DO_PEDIDO, ItemDeOperacao, guarda_de_troca, planejar_operacoes
 from app.ia.consulta import pedido_de_pesquisa
 from app.ia.contexto import ContextoDaViagem
 from app.ia.prompts.saida import ConsultaGeografica
@@ -136,7 +136,8 @@ FERRAMENTAS: list[dict[str, Any]] = [
             "uma sobre o resultado da anterior). Não grava: a pessoa confirma depois por um botão, e nada é "
             "aplicado se alguma operação falhar. Devolve se foi preparado ou o que falta/está errado, para "
             "você corrigir ou perguntar. Operações simples: adicionar_parada, remover_atividade, "
-            "substituir_lugar, alterar_horarios, reorganizar_sequencia, transferir_entre_dias. Instruções que "
+            "substituir_lugar, alterar_horarios, reorganizar_sequencia, transferir_entre_dias. Incluir é "
+            "adicionar_parada; substituir_lugar e remover_atividade só para a parada que a pessoa citou. Instruções que "
             "o servidor expande em operações simples e mostra no cartão: ajustar_chegada (hora_de_chegada, "
             "numero_do_dia, margem_minutos), deslocar_a_partir_de (numero_do_dia, a atividade, minutos) e "
             "ajustar_ritmo (nivel tranquilo, com maximo_por_dia e nomes_a_remover; ou movimentado, com "
@@ -192,6 +193,7 @@ class ExecutorDeFerramentas:
         mensagem: str,
         recentes: tuple[Candidato, ...],
         pesquisar,
+        anteriores: tuple[str, ...] = (),
     ) -> None:
         self._configuracao = configuracao
         self._contexto = contexto
@@ -199,6 +201,9 @@ class ExecutorDeFerramentas:
         self._mensagem = mensagem
         self.mensagem = mensagem  # a mensagem atual da pessoa (os nomes que ela escreveu podem ser repetidos)
         self._recentes = recentes
+        # Falas imediatamente anteriores (pergunta do assistente e resposta da pessoa): a guarda de troca as usa
+        # para saber se uma parada já foi nomeada na conversa.
+        self._anteriores = anteriores
         self._pesquisar = pesquisar
         self.lugares_do_turno: dict[str, Candidato] = {}
         self.chamadas = 0
@@ -448,7 +453,10 @@ class ExecutorDeFerramentas:
             return _erro("Já há uma alteração preparada neste turno. Prepare uma por vez; responda à pessoa.")
         if not self.rodada_forcada:
             self.houve_proposta = True  # novo pedido de alteração (mesmo recusado) cancela a pendente anterior
-        resultado = planejar_operacoes(self._contexto, args.operacoes, self._mensagem, self.resolver)
+        resultado = guarda_de_troca(self._contexto, args.operacoes, self._mensagem, self._anteriores)
+        recusada_pela_guarda = resultado is not None
+        if resultado is None:
+            resultado = planejar_operacoes(self._contexto, args.operacoes, self._mensagem, self.resolver)
         plano = resultado.plano
         if (
             plano.situacao == "validada"
@@ -473,7 +481,15 @@ class ExecutorDeFerramentas:
             )
         self.plano_recusado = plano
         dica = None
-        if plano.codigo == "lugar_desconhecido":
+        if recusada_pela_guarda:
+            dica = (
+                "A pessoa pediu para INCLUIR; ela não citou a parada que sua operação retirava ou trocava. Incluir é "
+                "adicionar_parada, nunca substituir_lugar. Chame propor_alteracao de novo com adicionar_parada no "
+                "horário pedido (use deslocamento/alterar_horarios só no que for preciso para caber) e mantenha as "
+                "outras operações que ela pediu de fato (por exemplo, a remoção que ela citou). Se não couber sem "
+                "mexer em uma parada que ela não citou, responda com a pergunta devolvida: nada foi preparado."
+            )
+        elif plano.codigo == "lugar_desconhecido":
             dica = (
                 "O lugar não veio de uma pesquisa. Chame pesquisar_lugares com o nome do lugar (texto) e a cidade da "
                 "viagem e repita propor_alteracao com o lugar_ref devolvido (b1…). Só pergunte se a pesquisa não achar."
