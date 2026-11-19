@@ -9,7 +9,7 @@ from app.esquemas.pesquisa_lugar import (
     SelecaoDeLugar,
 )
 from app.mapas.erros import RespostaDoGoogleMapsInesperada
-from app.mapas.pesquisa import detalhar_lugar, pesquisar_no_google
+from app.mapas.pesquisa import detalhar_lugar, filtrar_por_categoria, pesquisar_no_google
 from app.repositorios.lugar import LugarRepository
 from app.servicos.base import Servico
 from app.servicos.lugar import LugarServico, _saida
@@ -28,7 +28,7 @@ class PesquisaLugarServico(Servico):
         configuracao: Configuracao,
         pedido: PedidoDePesquisa,
     ) -> list[ResultadoDePesquisa]:
-        resultados = await pesquisar_no_google(configuracao, pedido)
+        resultados = filtrar_por_categoria(await pesquisar_no_google(configuracao, pedido), pedido)
         existentes = await self._lugares.ids_google_existentes(
             [resultado.id_google for resultado in resultados]
         )

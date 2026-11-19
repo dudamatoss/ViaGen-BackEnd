@@ -1219,7 +1219,7 @@ def test_pesquisa_do_assistente_pede_nota_preco_e_horario_sem_telefone_site_nem_
         assert campo in mascara
     for campo in ("phone", "Phone", "website", "photos"):
         assert campo not in mascara
-    assert pedidos[0][1]["includedType"] == "night_club"
+    assert "includedType" not in pedidos[0][1]  # B4.4: o tipo é filtrado no servidor, não enviado
     assert resultados[0].avaliacao == 4.5 and resultados[0].faixa_de_preco == "PRICE_LEVEL_MODERATE"
     assert resultados[0].horarios == ["segunda-feira: 22:00–05:00"]
 

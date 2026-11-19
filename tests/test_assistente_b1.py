@@ -81,11 +81,11 @@ def _resultado(nome: str, id_google: str, **campos) -> ResultadoDePesquisa:
     return ResultadoDePesquisa(**dados)
 
 
-# ---------- A5: categorias e includedType ----------
+# ---------- A5: categorias (B4.4: o corpo não envia mais includedType; o servidor filtra por família) ----------
 
 
 @pytest.mark.parametrize(
-    ("categoria", "incluido", "texto_esperado"),
+    ("categoria", "_antigo_tipo", "texto_esperado"),
     [
         ("balada", "night_club", "balada casa noturna"),
         ("bar", "bar", "bar"),
@@ -98,10 +98,10 @@ def _resultado(nome: str, id_google: str, **campos) -> ResultadoDePesquisa:
         ("hospedagem", "lodging", "hospedagem"),
     ],
 )
-def test_categoria_vira_o_tipo_certo_do_places(categoria, incluido, texto_esperado):
+def test_categoria_vira_o_rotulo_no_texto_e_nao_envia_includedtype(categoria, _antigo_tipo, texto_esperado):
     corpo = montar_consulta(PedidoDePesquisa(destino="Salvador", categoria=categoria))
 
-    assert corpo["includedType"] == incluido
+    assert "includedType" not in corpo and "regionCode" not in corpo
     assert corpo["textQuery"] == f"{texto_esperado} em Salvador"
 
 

@@ -892,3 +892,110 @@ def test_A44b_leitor_de_producao_continua_rejeitando_formato_invalido(corpo):
 
     with pytest.raises(RespostaDoGoogleMapsInesperada):
         ler_busca(corpo)
+
+
+# ----------------------------------------------------------------------------------------------------------------
+# B4.4: reproduz a prova real (Google devolve o museu com `primaryType=art_museum`; "bar" só com um hotel)
+# ----------------------------------------------------------------------------------------------------------------
+
+def _com_tipo(resultado, principal, tipos=()):
+    resultado._tipo_principal = principal
+    resultado._tipos = list(tipos or [principal])
+    return resultado
+
+
+def test_A45_B27_museu_por_nome_com_art_museum_vira_cartao_de_inclusao_e_o_botao_aplica():
+    async def cenario():
+        async with a.cena() as c:
+            museu = _com_tipo(a.candidato("Museu Nacional do Azulejo", "azulejo", categoria="Museu", avaliacao=4.6, quantidade_de_avaliacoes=5200), "art_museum", ["art_museum", "museum"])
+            c.google = a.GoogleSimulado({None: [museu], "museu": [museu]})
+            antes = c.snap()
+            s = await c.falar(
+                "inclui o Museu do Azulejo no dia 2 de manhã e tira o Passeio de bairro",
+                pesquisar("museu", "Museu do Azulejo"),
+                propor(lambda obs: item(operacao="adicionar_parada", numero_do_dia=2, lugar_ref=refs(obs)[0], hora_de_inicio="08:00", hora_de_fim="09:30")),
+                final("alteracao", "Vou incluir o Museu Nacional do Azulejo."))
+            assert c.google.chamadas == 1 and c.google.pedidos[0].categoria == "museu"
+            p = cartao(s)
+            assert a.violacoes(s, c.google) == [], a.violacoes(s, c.google)
+            igual_roteiro(c, antes)
+            r = await c.confirmar(p.id_da_confirmacao)
+            assert r.plano.executada is True
+            assert any(x[2] == "Museu Nacional do Azulejo" and x[0] == 2 for x in c.snap()["paradas"])
+    rodar(cenario())
+
+
+def test_A46_B07_bar_com_so_um_hotel_nao_cita_o_hotel_e_diz_que_nao_encontrou():
+    async def cenario():
+        async with a.cena() as c:
+            hotel = _com_tipo(a.candidato("Hotel Lisboa Plaza", "hotelbar", categoria="Hotel", avaliacao=4.5, quantidade_de_avaliacoes=800), "hotel", ["hotel", "lodging"])
+            c.google = a.GoogleSimulado({None: [hotel], "bar": [hotel]})
+            antes = c.snap()
+            s = await c.falar(
+                "indica um bar bom perto do hotel",
+                pesquisar("bar", None, numero_do_dia=1, ordem_no_dia=2),
+                final("recomendacao", "Não encontrei um bar perto do hotel nessa busca. Quer que eu tente em outra região da cidade?"),
+                conferir=False)
+            assert s.lugares == [], [x.nome for x in s.lugares]
+            textos = (a.fala_do(s) + " " + " ".join(s.avisos)).lower()
+            assert "hotel lisboa plaza" not in textos, f"citou o hotel: {textos!r}"
+            assert "falhou" not in textos and "não encontr" in textos
+            assert c.pendentes() == []
+            assert a.violacoes(s, c.google) == []
+            v0(c, antes)
+    rodar(cenario())
+
+
+# ----------------------------------------------------------------------------------------------------------------
+# B4.5: "bar perto do Hotel X" (hotel não listado) e "bar de jazz" (textQuery com rótulo da categoria)
+# ----------------------------------------------------------------------------------------------------------------
+
+def test_A47_bar_perto_do_hotel_nomeado_nao_lista_o_hotel_mas_lista_o_bar():
+    async def cenario():
+        async with a.cena() as c:
+            hotel = _com_tipo(a.candidato("Hotel Avenida Palace", "avenida", categoria="Hotel", avaliacao=4.6, quantidade_de_avaliacoes=2000), "hotel", ["hotel", "lodging"])
+            bar = _com_tipo(a.candidato("Bar do Largo", "largo", categoria="Bar", avaliacao=4.4, quantidade_de_avaliacoes=350), "bar", ["bar"])
+            c.google = a.GoogleSimulado({None: [hotel, bar], "bar": [hotel, bar]})
+            antes = c.snap()
+            s = await c.falar(
+                "indica um bar perto do Hotel Avenida Palace",
+                pesquisar("bar", "Hotel Avenida Palace"),
+                final_com_lugares(5, "Separei um bar para você."))
+            nomes = [x.nome for x in s.lugares]
+            assert nomes == ["Bar do Largo"], nomes
+            assert "Hotel Avenida Palace" not in " ".join(nomes)
+            assert a.violacoes(s, c.google) == []
+            v0(c, antes)
+    rodar(cenario())
+
+
+def test_A47b_bar_perto_do_hotel_nomeado_com_so_o_hotel_diz_que_nao_encontrou():
+    async def cenario():
+        async with a.cena() as c:
+            hotel = _com_tipo(a.candidato("Hotel Avenida Palace", "avenida", categoria="Hotel"), "hotel", ["hotel", "lodging"])
+            c.google = a.GoogleSimulado({None: [hotel], "bar": [hotel]})
+            antes = c.snap()
+            s = await c.falar("indica um bar perto do Hotel Avenida Palace", pesquisar("bar", "Hotel Avenida Palace"),
+                              final("recomendacao", "Não encontrei um bar nessa busca. Quer tentar outra região?"), conferir=False)
+            assert s.lugares == []
+            assert c.pendentes() == [] and a.violacoes(s, c.google) == []
+            v0(c, antes)
+    rodar(cenario())
+
+
+@pytest.mark.parametrize("texto,esperado", [("jazz", "bar jazz em Lisboa"), ("música ao vivo", "música ao vivo")])
+def test_A48_bar_de_jazz_leva_o_rotulo_da_categoria_no_textquery(texto, esperado):
+    from app.mapas.pesquisa import montar_consulta
+
+    async def cenario():
+        async with a.cena() as c:
+            bar = _com_tipo(a.candidato("Hot Clube", "jazz", categoria="Bar", avaliacao=4.7, quantidade_de_avaliacoes=900), "jazz_club", ["bar", "night_club"])
+            c.google = a.GoogleSimulado({None: [bar], "bar": [bar]})
+            antes = c.snap()
+            s = await c.falar("quero um bar de jazz", pesquisar("bar", texto), final_com_lugares(3, "Separei um bar de jazz."))
+            consulta = montar_consulta(c.google.pedidos[0])["textQuery"].lower()
+            assert esperado.lower() in consulta, consulta
+            assert "bar" in consulta, f"o rótulo da categoria faltou no textQuery: {consulta!r}"
+            assert a.violacoes(s, c.google) == []
+            v0(c, antes)
+    rodar(cenario())

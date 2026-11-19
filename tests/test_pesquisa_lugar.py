@@ -131,7 +131,7 @@ def test_pesquisa_por_nome_categoria_e_destino():
     assert por_nome["pageSize"] == 5
     assert "includedType" not in por_nome
     assert por_categoria["textQuery"] == "restaurante em Lisboa"
-    assert por_categoria["includedType"] == "restaurant"
+    assert "includedType" not in por_categoria and "regionCode" not in por_categoria
     assert por_coordenada["locationBias"]["circle"]["radius"] == 1500.0
     assert "key=" not in str(por_nome)
 

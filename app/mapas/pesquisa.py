@@ -1,5 +1,6 @@
 """Pesquisa de lugares na Places API (New). Não calcula rota e não grava o catálogo."""
 
+import unicodedata
 from decimal import Decimal, ROUND_HALF_UP
 from urllib.parse import quote
 
@@ -86,21 +87,89 @@ _MASCARA_DO_DETALHE = ",".join(
         "primaryType",
     )
 )
-# Categoria do ViaGen -> `includedType` da Places API (New, Tabela A). O Places casa o tipo com qualquer
-# um dos tipos do lugar (não só o principal). `atividade` e `outros` não filtram por tipo: a busca fica
-# só no texto. Antes `atividade`/`atracao` viravam `tourist_attraction`, que exclui bar e casa noturna.
-_TIPOS = {
-    "restaurante": "restaurant",
-    "cafeteria": "cafe",
-    "bar": "bar",
-    "balada": "night_club",
-    "museu": "museum",
-    "parque": "park",
-    "compras": "shopping_mall",
-    "hospedagem": "lodging",
-    "ponto_turistico": "tourist_attraction",
-    "atracao": "tourist_attraction",
+# Categoria do ViaGen -> família de tipos do Google (Places API New, Tabelas A e B). O `includedType` do Text Search
+# só aceita tipos da Tabela A e compara com o tipo PRINCIPAL do lugar: o Museu Nacional do Azulejo tem `museum`
+# em `types`, mas o principal é `art_museum` (Tabela B), e `includedType=museum` devolvia zero (prova real da
+# Tarefa 10, B4.4). Por isso a busca NÃO envia `includedType`: o texto traz a categoria e o servidor filtra o
+# resultado pela família abaixo (`filtrar_por_categoria`). Sem família (`ponto_turistico`, `atracao`,
+# `atividade`, `outros`) não há filtro de tipo, só a exclusão de hospedagem.
+_FAMILIAS: dict[str, tuple[frozenset[str], tuple[str, ...]]] = {
+    # categoria: (tipos exatos, sufixos aceitos)
+    "museu": (frozenset({"museum", "art_museum", "history_museum", "art_gallery"}), ("_museum",)),
+    "bar": (
+        frozenset(
+            {"bar", "pub", "wine_bar", "cocktail_bar", "irish_pub", "sports_bar", "lounge_bar", "hookah_bar",
+             "beer_garden", "brewery", "brewpub", "gastropub", "bar_and_grill"}
+        ),
+        ("_bar", "_pub"),
+    ),
+    "balada": (
+        frozenset({"night_club", "dance_hall", "karaoke", "live_music_venue", "comedy_club", "event_venue"}),
+        (),
+    ),
+    "restaurante": (
+        frozenset({"restaurant", "steak_house", "bistro", "diner", "food_court", "gastropub", "buffet_restaurant"}),
+        ("_restaurant",),
+    ),
+    "cafeteria": (
+        frozenset(
+            {"cafe", "coffee_shop", "coffee_stand", "coffee_roastery", "cafeteria", "tea_house", "cat_cafe",
+             "dog_cafe", "bakery", "pastry_shop", "cake_shop", "dessert_shop"}
+        ),
+        ("_cafe",),
+    ),
+    "parque": (
+        frozenset(
+            {"park", "national_park", "state_park", "city_park", "dog_park", "garden", "botanical_garden",
+             "picnic_ground", "hiking_area", "nature_preserve", "wildlife_park", "wildlife_refuge"}
+        ),
+        ("_park",),
+    ),
+    "compras": (
+        frozenset({"shopping_mall", "department_store", "market", "farmers_market", "flea_market", "store",
+                   "supermarket", "hypermarket", "grocery_store", "gift_shop"}),
+        ("_store",),
+    ),
+    "hospedagem": (
+        frozenset(
+            {"lodging", "hotel", "hostel", "motel", "inn", "resort_hotel", "guest_house", "bed_and_breakfast",
+             "cottage", "campground", "farmstay", "extended_stay_hotel", "camping_cabin", "private_guest_room",
+             "japanese_inn", "budget_japanese_inn", "mobile_home_park", "rv_park"}
+        ),
+        (),
+    ),
 }
+_HOSPEDAGEM = _FAMILIAS["hospedagem"][0]
+# Tipos que o sufixo da família aceitaria sem ser da categoria (lanchonete não é bar, lan house não é cafeteria,
+# parque de diversões não é parque).
+_EXCLUIDOS = {
+    "bar": frozenset({"snack_bar"}),
+    "cafeteria": frozenset({"internet_cafe"}),
+    "parque": frozenset({"amusement_park"}),
+}
+# Palavras (sem acento, minúsculas) que são a própria categoria: texto assim é busca genérica, nunca nome de lugar.
+_PALAVRAS_DA_CATEGORIA = {
+    "museu": {"museu", "museus"},
+    "bar": {"bar", "bares", "pub", "pubs", "boteco", "botecos"},
+    "balada": {"balada", "baladas", "boate", "boates", "clube", "clubes", "nightclub"},
+    "restaurante": {"restaurante", "restaurantes"},
+    "cafeteria": {"cafeteria", "cafeterias", "cafe", "cafes"},
+    "parque": {"parque", "parques", "jardim", "jardins"},
+    "compras": {"compras", "shopping", "shoppings", "loja", "lojas"},
+    "hospedagem": {"hospedagem", "hotel", "hoteis", "hostel", "hostels", "pousada", "pousadas"},
+    "ponto_turistico": {"turismo", "turistico", "turisticos"},
+    "atracao": {"atracao", "atracoes"},
+    "atividade": {"atividade", "atividades", "passeio", "passeios"},
+}
+_PLURAIS_DE_CATEGORIA = frozenset(
+    {"museus", "bares", "pubs", "botecos", "baladas", "boates", "clubes", "restaurantes", "cafeterias", "cafes",
+     "parques", "jardins", "shoppings", "lojas", "hoteis", "hostels", "pousadas", "atracoes", "atividades", "passeios"}
+)
+
+
+def _sem_acento(texto: str) -> str:
+    base = unicodedata.normalize("NFKD", texto.casefold())
+    return "".join(letra for letra in base if not unicodedata.combining(letra))
 _ROTULOS = {
     "restaurante": "restaurante",
     "cafeteria": "cafeteria",
@@ -135,6 +204,10 @@ def montar_consulta(pedido: PedidoDePesquisa) -> dict[str, object]:
     destino = pedido.destino or ""
     if not texto and pedido.categoria:
         texto = _ROTULOS[pedido.categoria]
+    elif texto and busca_por_categoria(pedido) and pedido.categoria in _FAMILIAS and not _cita_a_categoria(texto, pedido.categoria):
+        # Texto genérico + categoria ("bar" + "jazz"): o rótulo da categoria entra no texto, porque o tipo não é
+        # mais enviado e sem ele a busca gastaria os resultados em outras categorias.
+        texto = f"{_ROTULOS[pedido.categoria]} {texto}"
     if destino and destino.casefold() not in texto.casefold():
         texto = f"{texto} em {destino}".strip() if texto else destino
     corpo: dict[str, object] = {
@@ -142,8 +215,7 @@ def montar_consulta(pedido: PedidoDePesquisa) -> dict[str, object]:
         "pageSize": pedido.limite,
         "languageCode": "pt-BR",
     }
-    if pedido.categoria and pedido.categoria in _TIPOS:
-        corpo["includedType"] = _TIPOS[pedido.categoria]
+    # Sem `includedType` (nem `regionCode`): ver o comentário de `_FAMILIAS`. O filtro por categoria é do servidor.
     if pedido.latitude is not None and pedido.longitude is not None and pedido.raio_metros is not None:
         corpo["locationBias"] = {
             "circle": {
@@ -152,6 +224,100 @@ def montar_consulta(pedido: PedidoDePesquisa) -> dict[str, object]:
                     "longitude": float(pedido.longitude),
                 },
                 "radius": float(pedido.raio_metros),
+            }
+        }
+    return corpo
+
+
+def _cita_a_categoria(texto: str, categoria: str) -> bool:
+    palavras = set(_sem_acento(texto).split())
+    return bool(palavras & _PALAVRAS_DA_CATEGORIA.get(categoria, set())) or _sem_acento(_ROTULOS[categoria]) in _sem_acento(texto)
+
+
+def _texto_generico(texto: str | None) -> bool:
+    """True quando o texto é um tipo ou assunto ("jazz", "música ao vivo", "bares", "Museu") e não o nome de um lugar.
+
+    Nome próprio = palavra com inicial maiúscula depois da primeira ("Museu do Azulejo", "Bar do Zé") ou uma palavra
+    única capitalizada ("Skye"). Palavra única que é rótulo ou sinônimo de categoria ("Museu", "Bares") e texto que
+    começa por um plural de categoria ("bares no Bairro Alto") são genéricos. Na dúvida é nome: busca por nome não é
+    filtrada por família (mas nunca devolve hospedagem para outra categoria).
+    """
+
+    palavras = (texto or "").split()
+    if not palavras:
+        return True
+    primeira = _sem_acento(palavras[0]).strip(".,;:!?")
+    if len(palavras) == 1:
+        if any(primeira in conjunto for conjunto in _PALAVRAS_DA_CATEGORIA.values()):
+            return True
+        return not palavras[0][:1].isupper()
+    if primeira in _PLURAIS_DE_CATEGORIA:
+        return True
+    return not any(palavra[:1].isupper() for palavra in palavras[1:])
+
+
+def busca_por_categoria(pedido: PedidoDePesquisa) -> bool:
+    """A busca é por categoria (e não por nome de lugar): há categoria e o texto, se existe, é genérico."""
+
+    return pedido.categoria is not None and _texto_generico(pedido.texto)
+
+
+def _na_familia(tipo: str, familia: tuple[frozenset[str], tuple[str, ...]]) -> bool:
+    exatos, sufixos = familia
+    return tipo in exatos or any(tipo.endswith(sufixo) for sufixo in sufixos)
+
+
+def _aceito(resultado: ResultadoDePesquisa, categoria: str) -> bool:
+    principal = resultado.tipo_principal
+    tipos = list(resultado.tipos)
+    if principal is None and not tipos:
+        return True  # o Google não disse o tipo: não há como julgar, não se descarta
+    todos = [principal, *tipos] if principal else tipos
+    hospedagem = principal in _HOSPEDAGEM or "lodging" in tipos
+    familia = _FAMILIAS.get(categoria)
+    if familia is None:
+        return categoria == "hospedagem" or not hospedagem  # sem família: só a hospedagem é excluída
+    if categoria == "hospedagem":
+        return any(_na_familia(tipo, familia) for tipo in todos)
+    if principal in _HOSPEDAGEM:
+        return False  # hospedagem (inclusive rv_park e mobile_home_park) nunca é de outra categoria
+    excluidos = _EXCLUIDOS.get(categoria, frozenset())
+    if principal is not None and principal in excluidos:
+        return False
+    if principal is not None and _na_familia(principal, familia):
+        return True  # restaurante com `lodging` só secundário continua sendo restaurante
+    return not hospedagem and any(_na_familia(tipo, familia) and tipo not in excluidos for tipo in tipos)
+
+
+def filtrar_por_categoria(resultados: list[ResultadoDePesquisa], pedido: PedidoDePesquisa) -> list[ResultadoDePesquisa]:
+    """Mantém só o que é da categoria pedida (busca por categoria). Busca por nome passa inteira.
+
+    O filtro é do servidor: usa `primaryType`/`types` que já vêm na máscara. Esvaziar tudo é "sem resultado", nunca
+    resultado de outra categoria. Hospedagem só aparece quando a categoria é hospedagem.
+    """
+
+    if not busca_por_categoria(pedido):
+        if pedido.categoria is not None and pedido.categoria != "hospedagem":
+            # Busca por nome com outra categoria: sem filtro de família (o nome manda), mas um lugar cujo tipo
+            # principal é de hospedagem não responde a "bar", "museu"… ("bar perto do Hotel X" não lista o hotel).
+            return [r for r in resultados if r.tipo_principal not in _HOSPEDAGEM]
+        return list(resultados)
+    return [resultado for resultado in resultados if _aceito(resultado, pedido.categoria)]  # type: ignore[arg-type]
+
+
+def corpo_para_log(pedido: PedidoDePesquisa) -> dict[str, object]:
+    """O corpo enviado ao Google, para diagnóstico: sem chave, texto cortado e coordenadas a 2 casas."""
+
+    corpo = montar_consulta(pedido)
+    corpo["textQuery"] = str(corpo.get("textQuery", ""))[:80]
+    bias = corpo.get("locationBias")
+    if isinstance(bias, dict):
+        circulo = bias["circle"]  # type: ignore[index]
+        centro = circulo["center"]
+        corpo["locationBias"] = {
+            "circle": {
+                "center": {"latitude": round(centro["latitude"], 2), "longitude": round(centro["longitude"], 2)},
+                "radius": circulo["radius"],
             }
         }
     return corpo

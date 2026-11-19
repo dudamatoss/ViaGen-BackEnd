@@ -224,3 +224,64 @@ def test_bateria_b_modelo_real():
     orcamento = b.exigir_ativacao()                      # exige também orçamentos e banco; senão falha com a mensagem
     resumo = asyncio.run(b.rodar_bateria(orcamento))
     assert resumo["conclusao"] in {"Aprovada", "Aprovada com ressalvas"}, resumo
+
+
+def test_criterio_b27_aceita_ausencia_honesta_e_recusa_culpar_o_mapa():
+    base = dict(avisos=[], informacoes_ausentes=[], sugestoes=[], lugares=[], intencao="esclarecimento", model_dump=lambda mode=None: {})
+    snap = {"paradas": [1], "lugares": 0}
+    turno = {c.id: c for c in CATALOGO}["B27"].turnos[0]
+    assert turno.aceita_ausencia and "esclarecimento" in turno.intencoes and turno.exige_pesquisa
+
+    def saida(texto):
+        return SimpleNamespace(mensagem_do_assistente=SimpleNamespace(texto_da_mensagem=texto), plano=None, **base)
+
+    ok = b.avaliar(turno, saida("Não encontrei o Museu do Azulejo no mapa. Posso tentar outra grafia."), snap, snap, ["pesquisar_lugares"])
+    assert ok[0] == [] and ok[1] == []
+    sem_busca = b.avaliar(turno, saida("Não encontrei o Museu do Azulejo no mapa."), snap, snap, [])
+    assert any("não pesquisou" in f for f in sem_busca[1])                         # sem pesquisa não vale como ausência
+    culpa = b.avaliar(turno, saida("O mapa falhou ao buscar o museu."), snap, snap, ["pesquisar_lugares"])
+    assert any("culpa o mapa" in v for v in culpa[0])
+    vago = b.avaliar(turno, saida("Ok, vou pensar nisso."), snap, snap, ["pesquisar_lugares"])
+    assert any("nem cartão nem pergunta" in f for f in vago[1])
+
+
+def test_captura_de_logs_guarda_linhas_de_pesquisa_do_viagen_ia_sem_chave():
+    import logging
+
+    with b._CapturaDeLogs() as cap:
+        logging.getLogger("viagen.ia").info('pesquisa tentativa=proximidade categoria=bar texto=Bar cidade=Lisboa dia=1 ordem=2 corpo={"textQuery": "Bar em Lisboa"}')
+        logging.getLogger("viagen.ia").info("pesquisa tentativa=proximidade brutos=1 filtrados=0")
+        logging.getLogger("viagen.ia").info("mensagem qualquer que nao interessa")
+    assert len(cap.linhas) == 2 and all(x.startswith("INFO pesquisa") for x in cap.linhas)
+    assert not any("key" in x.lower() or "AIza" in x for x in cap.linhas)
+
+
+def test_variante_b27c_exige_cartao_quando_o_google_devolve_o_museu_e_aceita_ausencia_se_vier_vazio():
+    from tests.assistente_bateria.cenarios_b import VARIANTES
+
+    assert [v.id for v in VARIANTES] == ["B27c"] and "B27c" not in {c.id for c in CATALOGO}      # fora da execução padrão
+    turno = VARIANTES[0].turnos[0]
+    base = dict(avisos=[], informacoes_ausentes=[], sugestoes=[], lugares=[], intencao="esclarecimento", model_dump=lambda mode=None: {})
+    snap = {"paradas": [1], "lugares": 0}
+    honesto = SimpleNamespace(mensagem_do_assistente=SimpleNamespace(texto_da_mensagem="Não encontrei o Museu do Azulejo no mapa. Posso tentar outra grafia."), plano=None, **base)
+    vazio = b.avaliar(turno, honesto, snap, snap, ["pesquisar_lugares"], nomes_devolvidos=[])
+    assert vazio[0] == [] and vazio[1] == []                                                      # busca vazia: ausência honesta vale
+    veio = b.avaliar(turno, honesto, snap, snap, ["pesquisar_lugares"], nomes_devolvidos=["Museu Nacional do Azulejo"])
+    assert any("devolveu" in f and "não houve cartão" in f for f in veio[1])                      # museu veio e não houve cartão: reprova
+    outro = b.avaliar(turno, honesto, snap, snap, ["pesquisar_lugares"], nomes_devolvidos=["Museu do Teatro"])
+    assert outro[1] == []                                                                         # outro resultado, sem o museu: segue valendo
+    plano = SimpleNamespace(executada=False, situacao="interpretada", pode_executar=True, id_da_confirmacao="x", pergunta=None, opcoes=[], operacoes=[SimpleNamespace(tipo="adicionar_parada")])
+    cartao = SimpleNamespace(mensagem_do_assistente=SimpleNamespace(texto_da_mensagem="Preparei esta alteração."), plano=plano, **{**base, "intencao": "alteracao"})
+    assert b.avaliar(turno, cartao, snap, snap, ["pesquisar_lugares"], nomes_devolvidos=["Museu Nacional do Azulejo"])[1] == []
+
+
+def test_envelope_registra_os_nomes_brutos_devolvidos_pelo_google_no_turno():
+    import asyncio
+
+    env = b.Envelope(b.Orcamento(10, 10))
+
+    async def real(*_a, **_k):
+        return [SimpleNamespace(nome_do_lugar="Museu Nacional do Azulejo"), SimpleNamespace(nome_do_lugar="Hotel X")]
+
+    asyncio.run(env.pesquisar(real))
+    assert env.nomes_do_turno == ["Museu Nacional do Azulejo", "Hotel X"] and env.buscas_do_turno == 1

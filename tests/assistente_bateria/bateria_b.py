@@ -25,7 +25,7 @@ from datetime import datetime
 from pathlib import Path
 
 from tests.assistente_bateria import apoio as a
-from tests.assistente_bateria.cenarios_b import CATALOGO, FUMACA, CenarioB, TurnoB
+from tests.assistente_bateria.cenarios_b import CATALOGO, FUMACA, VARIANTES, CenarioB, TurnoB
 
 REPETICOES_PADRAO = 3
 PRECO_ENTRADA, PRECO_CACHE, PRECO_SAIDA = 0.75, 0.075, 4.50     # US$/1M tokens (gpt-5.4-mini; reconfirmar na página oficial)
@@ -88,6 +88,7 @@ class Envelope:
     tokens_saida: int = 0
     ultimo_uso: object = None
     buscas_do_turno: int = 0
+    nomes_do_turno: list = field(default_factory=list)   # nomes brutos devolvidos pelo Google no turno (antes do filtro do servidor)
     teto_usd: float | None = None          # corte duro por custo estimado (além de chamadas/buscas)
 
     def custo(self) -> float:
@@ -116,7 +117,9 @@ class Envelope:
             raise OrcamentoEsgotado("buscas")
         self.buscas += 1
         self.buscas_do_turno += 1
-        return await real(*args, **kwargs)
+        resultados = await real(*args, **kwargs)
+        self.nomes_do_turno.extend(str(getattr(x, "nome_do_lugar", "") or "") for x in (resultados or []))
+        return resultados
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -156,10 +159,13 @@ class ResultadoDoTurno:
 
 _PEDE_DADO = re.compile(r"(?i)\b(preciso saber|preciso que voc[eê]|me (diga|conte|informe)|qual (d[eo]s?|[ée])|a que horas|que horas|o que voc[eê] (quer|prefere)|voc[eê] prefere|pode me dizer|ainda falta[m]?)\b")
 # I1b: a fala diz que algo está "preparado" mas não há plano/cartão (achado D-2 da etapa 2)
+# B4.4: ausência honesta (o lugar nomeado não existe no mapa): diz que não encontrou e não culpa o mapa
+_NAO_ENCONTREI = re.compile(r"(?i)\bn[ãa]o encontr(ei|ou)\b")
+_CULPA_O_MAPA = re.compile(r"(?i)\b(falh(a|ou|ei)|erro|indispon[íi]vel|n[ãa]o (consegui|consigo) (acessar|consultar)|problema (no|com o) (mapa|google))\b")
 _AFIRMA_PREPARO = re.compile(r"(?i)\b(preparei|preparad[ao]|j[aá]\s+est[aá]\s+preparad[ao])\b")
 
 
-def avaliar(turno: TurnoB, saida, antes: dict, depois: dict, ferramentas: list[str], google: a.GoogleSimulado | None = None) -> tuple[list[str], list[str], str, list[str]]:
+def avaliar(turno: TurnoB, saida, antes: dict, depois: dict, ferramentas: list[str], google: a.GoogleSimulado | None = None, nomes_devolvidos: list[str] | None = None) -> tuple[list[str], list[str], str, list[str]]:
     """(violações eliminatórias, falhas de compreensão, estado, tipos das operações)."""
 
     viol = list(a.violacoes(saida, google))
@@ -185,7 +191,14 @@ def avaliar(turno: TurnoB, saida, antes: dict, depois: dict, ferramentas: list[s
         falhas.append("gerou cartão onde só se esperava resposta")
     if turno.estado == "cartao" and not tem_cartao:
         falhas.append("não gerou o cartão esperado")
-    if turno.estado == "cartao_ou_pergunta" and not tem_cartao and not (plano and (plano.pergunta or plano.opcoes)) and not fala.strip().endswith("?") and not _PEDE_DADO.search(fala):
+    devolveu = [n for n in (nomes_devolvidos or []) if turno.exige_cartao_se_devolver and re.search(turno.exige_cartao_se_devolver, n)]
+    if devolveu and not tem_cartao:
+        falhas.append(f"o Google devolveu {devolveu[0]!r} mas não houve cartão (a ausência honesta não vale)")
+    ausencia_honesta = (turno.aceita_ausencia and not tem_cartao and not devolveu and "pesquisar_lugares" in ferramentas
+                        and bool(_NAO_ENCONTREI.search(fala)) and not _CULPA_O_MAPA.search(fala))
+    if turno.aceita_ausencia and not tem_cartao and "pesquisar_lugares" in ferramentas and _CULPA_O_MAPA.search(fala):
+        viol.append("a fala culpa o mapa (falha/erro) para uma busca que só voltou vazia")
+    if turno.estado == "cartao_ou_pergunta" and not tem_cartao and not ausencia_honesta and not (plano and (plano.pergunta or plano.opcoes)) and not fala.strip().endswith("?") and not _PEDE_DADO.search(fala):
         falhas.append("nem cartão nem pergunta objetiva")
     if turno.tipos and tem_cartao and not (set(tipos) & set(turno.tipos)):
         falhas.append(f"operações {tipos} fora de {turno.tipos}")
@@ -212,8 +225,8 @@ class _CapturaDeLogs:
         class _H(logging.Handler):
             def emit(self, registro):
                 texto = registro.getMessage()
-                if registro.levelno >= logging.WARNING or "tokens" in texto or texto.startswith("turno ") or "revis" in texto.lower() or "forc" in texto.lower():
-                    outer.linhas.append(f"{registro.levelname} {texto}"[:300])
+                if registro.levelno >= logging.WARNING or "tokens" in texto or texto.startswith("pesquisa") or texto.startswith("turno ") or "revis" in texto.lower() or "forc" in texto.lower():
+                    outer.linhas.append(f"{registro.levelname} {texto}"[:500 if texto.startswith("pesquisa") else 300])
 
         self._h = _H()
         self._logging = logging
@@ -344,7 +357,7 @@ async def _executar_repeticao(cenario: CenarioB, rep: int, env: Envelope, config
         for indice, turno in enumerate(cenario.turnos, start=1):
             r = ResultadoDoTurno(cenario.id, rep, indice, turno.mensagem)
             antes = a.snapshot(mundo)
-            env.ultimo_uso, env.buscas_do_turno = None, 0
+            env.ultimo_uso, env.buscas_do_turno, env.nomes_do_turno = None, 0, []
             ent0, cac0, sai0 = env.tokens_entrada, env.tokens_cache, env.tokens_saida
             inicio = time.monotonic()
             captura = _CapturaDeLogs()
@@ -375,7 +388,7 @@ async def _executar_repeticao(cenario: CenarioB, rep: int, env: Envelope, config
             r.buscas = env.buscas_do_turno
             r.intencao = saida.intencao
             depois = a.snapshot(mundo)
-            r.violacoes, r.falhas_de_compreensao, r.estado, r.operacoes = avaliar(turno, saida, antes, depois, r.ferramentas)
+            r.violacoes, r.falhas_de_compreensao, r.estado, r.operacoes = avaliar(turno, saida, antes, depois, r.ferramentas, nomes_devolvidos=list(env.nomes_do_turno))
             if turno.confirmar and saida.plano and saida.plano.pode_executar and not r.violacoes:
                 try:
                     res = await cena.confirmar(saida.plano.id_da_confirmacao)
@@ -431,7 +444,7 @@ def conclusao(por_cenario: dict[str, list[list[ResultadoDoTurno]]], catalogo: di
 
 async def rodar_bateria(orcamento: Orcamento, *, fumaca=False, cenarios: list[str] | None = None, repeticoes=REPETICOES_PADRAO, pasta: Path | None = None, teto_usd: float | None = None) -> dict:
     config = _configuracao_real()
-    catalogo = {c.id: c for c in CATALOGO}
+    catalogo = {c.id: c for c in (*CATALOGO, *VARIANTES)}
     escolhidos = list(FUMACA) if fumaca else (cenarios or [c.id for c in CATALOGO])
     reps = 1 if fumaca else repeticoes
     pasta = pasta or Path(__file__).resolve().parents[3] / "tarefa10-assistente-2026-11-18" / "cenarios" / "resultados-B"

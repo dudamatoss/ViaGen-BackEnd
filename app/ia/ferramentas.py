@@ -29,6 +29,7 @@ from app.ia.prompts.saida import ConsultaGeografica
 from app.ia.recomendacoes import Candidato, PedidoPendente, candidatos_da_pesquisa, registrar_ausencia
 from app.ia.validacao import cidade_da_viagem
 from app.mapas.erros import ErroDoGoogleMaps, RespostaDoGoogleMapsInesperada
+from app.mapas.pesquisa import corpo_para_log, filtrar_por_categoria
 from app.servicos.confirmacao_de_alteracao import MAXIMO_DE_OPERACOES, operacoes_executaveis
 
 _registro = logging.getLogger("viagen.ia")
@@ -108,7 +109,7 @@ FERRAMENTAS: list[dict[str, Any]] = [
             "required": ["categoria", "texto", "cidade", "numero_do_dia", "ordem_no_dia"],
             "properties": {
                 "categoria": {"type": _nulavel("string"), "enum": [*CATEGORIAS, None]},
-                "texto": {"type": _nulavel("string"), "description": "Busca livre curta, por exemplo 'música ao vivo'."},
+                "texto": {"type": _nulavel("string"), "description": "Só o NOME do lugar ou um assunto curto ('Museu do Azulejo', 'música ao vivo'). Nunca 'perto do hotel', dia, horário ou pedido inteiro: proximidade vai em numero_do_dia/ordem_no_dia."},
                 "cidade": {"type": _nulavel("string"), "description": "Cidade da viagem onde buscar."},
                 "numero_do_dia": {"type": _nulavel("integer"), "description": "Dia do roteiro: busca perto das atividades dele."},
                 "ordem_no_dia": {"type": _nulavel("integer"), "description": "Atividade do dia (ordem) como ponto de referência."},
@@ -293,6 +294,23 @@ class ExecutorDeFerramentas:
             return _erro("Falha interna ao executar a ferramenta. Responda com o que já tem ou pergunte à pessoa.")
         return _erro("Ferramenta desconhecida.")
 
+    async def _buscar(self, pedido: Any, args: ArgumentosDePesquisa, tentativa: str) -> list[Any]:
+        """Uma busca paga ao Google, já filtrada por categoria. Registra o que foi pedido e quantos vieram.
+
+        O log não leva chave, e-mail nem dado pessoal: argumentos do modelo (texto cortado), corpo enviado (texto
+        cortado, coordenada a 2 casas) e as contagens antes e depois do filtro por tipo.
+        """
+
+        _registro.info(
+            "pesquisa tentativa=%s categoria=%s texto=%s cidade=%s dia=%s ordem=%s corpo=%s",
+            tentativa, args.categoria, (args.texto or "")[:80], (args.cidade or "")[:60], args.numero_do_dia,
+            args.ordem_no_dia, json.dumps(corpo_para_log(pedido), ensure_ascii=False),
+        )
+        brutos = await self._pesquisar(self._configuracao, pedido)
+        filtrados = filtrar_por_categoria(brutos, pedido)
+        _registro.info("pesquisa tentativa=%s brutos=%d filtrados=%d", tentativa, len(brutos), len(filtrados))
+        return filtrados
+
     async def _pesquisar_lugares(self, args: ArgumentosDePesquisa) -> str:
         if self.pesquisas >= MAXIMO_DE_PESQUISAS_POR_TURNO:
             return _erro("Limite de pesquisas por turno atingido. Use os candidatos que já tem.")
@@ -319,7 +337,7 @@ class ExecutorDeFerramentas:
             self.plano_recusado = None
             self.pedido_recusado = None
         try:
-            resultados = await self._pesquisar(self._configuracao, pedido)
+            resultados = await self._buscar(pedido, args, "proximidade" if pedido.latitude is not None else "cidade")
         except ErroDoGoogleMaps as erro:
             # O motivo vai ao log (tipo da falha e se havia busca por proximidade); a causa HTTP já é registrada em
             # `mapas/cliente.py`. Uma busca por proximidade que falha é tentada de novo, uma vez, pela cidade.
@@ -341,9 +359,10 @@ class ExecutorDeFerramentas:
                 )
             self.pesquisas += 1
             try:
-                resultados = await self._pesquisar(
-                    self._configuracao,
+                resultados = await self._buscar(
                     pedido.model_copy(update={"latitude": None, "longitude": None, "raio_metros": None}),
+                    args,
+                    "cidade_apos_erro",
                 )
             except ErroDoGoogleMaps as segundo:
                 _registro.warning("ferramenta pesquisar_lugares falhou tambem pela cidade tipo=%s", type(segundo).__name__)
@@ -358,10 +377,12 @@ class ExecutorDeFerramentas:
             # Nenhum lugar perto do ponto pedido: uma tentativa pela cidade inteira (conta no teto de buscas pagas),
             # e a pessoa é avisada pelo servidor de que o resultado, se vier, é da cidade.
             self.pesquisas += 1
+            _registro.info("pesquisa zero perto do ponto: tentando a cidade inteira categoria=%s", args.categoria)
             try:
-                resultados = await self._pesquisar(
-                    self._configuracao,
+                resultados = await self._buscar(
                     pedido.model_copy(update={"latitude": None, "longitude": None, "raio_metros": None}),
+                    args,
+                    "cidade_apos_zero",
                 )
                 candidatos = candidatos_da_pesquisa(resultados)
             except ErroDoGoogleMaps as erro:
