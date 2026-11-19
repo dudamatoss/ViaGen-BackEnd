@@ -408,8 +408,7 @@ def test_planejamento_assistente_otimizacao_e_isolamento(cliente: TestClient, mo
         return AssistenteServico(
             pedido.app.state.fabrica_de_sessoes,
             pedido.app.state.configuracao,
-            solicitar=pedir,
-        )
+            solicitar=pedir, modo="legado")
 
     cliente.app.dependency_overrides[obter_assistente] = fornecer
     monkeypatch.setattr("app.ia.consulta.pesquisar_no_google", pesquisar)

@@ -2,6 +2,7 @@
 
 import uuid
 from datetime import datetime, time
+from typing import Any
 
 from sqlalchemy import (
     CheckConstraint,
@@ -13,7 +14,7 @@ from sqlalchemy import (
     Time,
     text,
 )
-from sqlalchemy.dialects.postgresql import TIMESTAMP, UUID
+from sqlalchemy.dialects.postgresql import JSONB, TIMESTAMP, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.persistencia import Base
@@ -66,8 +67,18 @@ class Confirmacao(Base):
         CheckConstraint(
             "tipo IN ("
             "'adicionar_parada', 'remover_atividade', 'substituir_lugar', "
-            "'alterar_horarios', 'reorganizar_sequencia', 'transferir_entre_dias')",
+            "'alterar_horarios', 'reorganizar_sequencia', 'transferir_entre_dias', "
+            "'plano_composto', 'ajustar_chegada', 'deslocar_a_partir_de', 'ajustar_ritmo')",
             name="confirmacoes_tipo",
+        ),
+        CheckConstraint(
+            "(operacoes IS NULL AND tipo IN ("
+            "'adicionar_parada', 'remover_atividade', 'substituir_lugar', "
+            "'alterar_horarios', 'reorganizar_sequencia', 'transferir_entre_dias')) "
+            "OR (operacoes IS NOT NULL AND jsonb_typeof(operacoes) = 'array' "
+            "AND jsonb_array_length(operacoes) BETWEEN 1 AND 8 "
+            "AND tipo IN ('plano_composto', 'ajustar_chegada', 'deslocar_a_partir_de', 'ajustar_ritmo'))",
+            name="confirmacoes_operacoes",
         ),
         CheckConstraint("entidade IN ('parada', 'dia')", name="confirmacoes_entidade"),
         CheckConstraint(
@@ -151,3 +162,7 @@ class Confirmacao(Base):
     )
     data_execucao: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
     data_cancelamento: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+    # B3: plano composto. Nulo = confirmação de uma operação, nas colunas acima (linhas antigas). Com valor =
+    # array de 1 a 8 operações já resolvidas (mesmas chaves de `OperacaoPlanejada`), executadas em ordem e
+    # em uma só transação.
+    operacoes: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB)

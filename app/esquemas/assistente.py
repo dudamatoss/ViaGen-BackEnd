@@ -4,6 +4,8 @@ O corpo traz só o texto. A conta sai do token e a conversa sai da viagem.
 Sugestões e ressalvas desta resposta não são colunas do banco.
 """
 
+from typing import Literal
+
 from pydantic import Field
 
 from app.esquemas.alteracao import PlanoDeAlteracao
@@ -27,6 +29,24 @@ class PedidoDoAssistente(EsquemaCadastro):
     )
 
 
+class LugarRecomendado(EsquemaSaida):
+    """Lugar recomendado neste turno, com os dados que o Google devolveu. Sem identificador do provedor.
+
+    `numero` é a posição na lista que a pessoa vê (a mesma de "a opção 2"). Campo que o Google não trouxe
+    fica nulo: nada é inferido. `faixa_de_preco` já vem legível ("moderado ($$)").
+    """
+
+    numero: int
+    nome: str
+    endereco: str | None = None
+    categoria: str | None = None
+    avaliacao: float | None = None
+    quantidade_de_avaliacoes: int | None = None
+    faixa_de_preco: str | None = None
+    horarios: list[str] = Field(default_factory=list, description="Horário de funcionamento, só se foi pedido.")
+    motivo: str | None = None
+
+
 class TurnoDoAssistenteSaida(EsquemaSaida):
     """Turno gravado. A fala do assistente falta quando a consulta não produziu resposta."""
 
@@ -44,4 +64,12 @@ class TurnoDoAssistenteSaida(EsquemaSaida):
     plano: PlanoDeAlteracao | None = Field(
         default=None,
         description="Leitura de uma alteração pedida neste turno. Não grava parada nem proposta.",
+    )
+    intencao: Literal["pergunta", "recomendacao", "alteracao", "informacao_nova", "esclarecimento"] | None = Field(
+        default=None,
+        description="Intenção entendida no turno (aditivo). Nula nos turnos do caminho legado.",
+    )
+    lugares: list[LugarRecomendado] = Field(
+        default_factory=list,
+        description="Lugares recomendados com dados verificados do mapa (aditivo). O texto da fala também os lista.",
     )

@@ -57,7 +57,7 @@ As suítes usam cliente e documento falsos. Nenhuma delas chama a rede do Google
 
 ## Pesquisa de lugares
 
-`POST /lugares/pesquisa` exige token. O corpo aceita texto, destino, categoria, coordenadas com raio e limite de 1 a 20. A chamada é `places:searchText`, com `languageCode` `pt-BR`. A máscara pede identificador, nome, endereço, componentes do endereço, coordenada, tipo principal, avaliação, quantidade de avaliações, faixa de preço, horário regular, telefone, site e referência de até cinco fotografias. O arquivo da foto não é baixado. Lista vazia responde `200` com `[]`.
+`POST /lugares/pesquisa` exige token. O corpo aceita texto, destino, categoria, coordenadas com raio e limite de 1 a 20. A categoria é `restaurante`, `cafeteria`, `bar`, `balada`, `museu`, `parque`, `compras`, `hospedagem`, `ponto_turistico`, `atracao`, `atividade` ou `outros` e vira o `includedType` do Places (`restaurant`, `cafe`, `bar`, `night_club`, `museum`, `park`, `shopping_mall`, `lodging`, `tourist_attraction`); `atividade` e `outros` não filtram por tipo. A chamada é `places:searchText`, com `languageCode` `pt-BR`. A máscara pede identificador, nome, endereço, componentes do endereço, coordenada, tipo principal, avaliação, quantidade de avaliações, faixa de preço, horário regular, telefone, site e referência de até cinco fotografias. O arquivo da foto não é baixado. Lista vazia responde `200` com `[]`.
 
 A pesquisa não grava. Avaliação, horário, telefone, site, foto e categoria não cabem em `lugares`. Eles voltam só na resposta. `id_google` já existe e é único: cada resultado diz se esse código já está no catálogo.
 
@@ -138,3 +138,12 @@ import { Mapa } from "@/componentes/mapas/Mapa";
 ```
 
 `zoom` é opcional e começa em 12. Latitude, longitude e zoom inválidos mostram erro e não carregam o script. O carregamento do SDK é único por chave enquanto a página estiver aberta.
+
+
+## Pesquisa do assistente: máscara e custo (Tarefa 10, B2)
+
+A pesquisa que o assistente faz pelas ferramentas usa uma máscara própria (`_MASCARA_DO_ASSISTENTE` em `app/mapas/pesquisa.py`): identificador, nome, endereço, componentes do endereço, coordenada, tipos, tipo principal, nome do tipo, `rating`, `userRatingCount`, `priceLevel` e `regularOpeningHours`. **Não pede telefone, site nem foto.** A decisão da responsável (18/11) foi exibir avaliação, faixa de preço e horário de funcionamento, aceitando o custo maior.
+
+- **Custo.** Nota, número de avaliações, faixa de preço e horário estão na faixa Enterprise do Text Search (Places API New). O nível cobrado é o do campo mais caro pedido: a busca do assistente deixa de ser da faixa de identificação (Pro). Telefone e site, que a máscara completa também pede, estão no mesmo nível, então o ganho da máscara própria é menos dado trafegado, não outra faixa. Os valores em dólar dependem da tabela oficial do Google na data da cobrança e **não são calculados aqui**; confirmar antes de estimar um orçamento.
+- **Limites de uso.** Até 2 pesquisas por turno do assistente; a cota diária de turnos (`VIAGEN_LIMITE_ASSISTENTE_TURNOS_DIA`) continua valendo. A identificação de parada segue com a máscara mínima.
+- **O que é exibido.** Só o que a API devolveu; campo ausente não aparece. Faixa de preço desconhecida não é exibida.

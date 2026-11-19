@@ -5,6 +5,7 @@ import uuid
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.erros import Conflito, RecursoNaoEncontrado
+from app.ia import recomendacoes
 from app.esquemas.conversa import ConversaSaida
 from app.modelos.conversa import Conversa
 from app.repositorios.conversa import ConversaRepository
@@ -83,6 +84,8 @@ class ConversaServico(Servico):
         if removida is None:
             raise RecursoNaoEncontrado()
         await self.concluir()
+        # A lista de lugares recomendados vive na memória do processo: sai junto com a conversa.
+        recomendacoes.esquecer_da_viagem(id_da_viagem)
 
     async def _viagem_da_conta(
         self,

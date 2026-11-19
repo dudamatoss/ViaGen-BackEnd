@@ -1,0 +1,346 @@
+"""Resposta do turno com ferramentas: o que o servidor escreve e o que o modelo pode dizer.
+
+Regras desta camada (todas determinísticas, sem chamar modelo):
+
+- **Estabelecimento só por referência.** Nome, endereço, nota, preço e horário de cada lugar recomendado
+  são escritos aqui a partir do candidato do servidor (dado do Google). O texto livre do modelo passa pela
+  checagem de nome próprio (`ia/verificacao.py`): nome desconhecido faz o texto ser reescrito sem nomes.
+- **Nada de afirmar o que não foi persistido.** Sem alteração preparada pela ferramenta, um texto que
+  declara que algo foi feito ("adicionei", "removi", "já está no roteiro") é trocado por uma frase neutra.
+  Com alteração preparada, a fala é a frase fixa com o resumo (a confirmação é o botão).
+- **Intenção coerente com o que aconteceu.** O servidor corrige a intenção quando o fato a contradiz.
+"""
+
+import logging
+import re
+import unicodedata
+from dataclasses import dataclass, field
+
+from app.esquemas.alteracao import PlanoDeAlteracao
+from app.ia.contexto import ContextoDaViagem
+from app.ia.ferramentas import ExecutorDeFerramentas, preco_legivel
+from app.ia.prompts.saida import IntencaoDoTurno, SaidaDoTurno
+from app.ia.recomendacoes import Candidato, limpar_texto
+from app.ia.verificacao import (
+    AVISO_NOMES_NAO_VERIFICADOS,
+    RESPOSTA_SEM_NOMES,
+    nomes_proprios_nao_verificados,
+)
+
+_registro = logging.getLogger("viagen.ia")
+MAXIMO_DE_LUGARES = 5
+LIMITE_DO_MOTIVO = 200
+RESPOSTA_SEM_ALTERACAO = (
+    "Ainda não alterei o seu roteiro. Posso preparar a alteração se você me disser o que mudar "
+    "(o dia, a atividade e o novo horário, por exemplo)."
+)
+AVISO_SEM_ALTERACAO = "Nenhuma alteração foi preparada ou aplicada neste turno."
+RESPOSTA_SEM_RESULTADO = (
+    "Não encontrei nenhum lugar para essa busca no mapa. Quer tentar outro nome ou grafia, outra categoria "
+    "ou outra região?"
+)
+AVISO_SEM_RESULTADO = "A busca no mapa não devolveu nenhum lugar."
+RESPOSTA_SO_RECOMENDACAO = "Estas opções vieram da pesquisa no mapa. Nada foi incluído no seu roteiro ainda."
+NOTA_SO_DE_CARRO = (
+    "O ViaGen calcula deslocamentos só de carro; para outro meio, use o Google Maps ao abrir a rota do dia."
+)
+# Frase que OFERECE ou SUGERE deslocamento por outro meio (como se o ViaGen o calculasse). Só ela é retirada.
+# Descrever um lugar ("fica ao lado da estação de metrô", "ótima para conhecer caminhando") não é oferta e fica.
+_MEIOS = r"(?:a\s+p[eé]|transporte\s+p[uú]blico|[oô]nibus|metr[oô]|bicicleta|bike|uber|t[aá]xi|trem|bonde)"
+_OFERTA_DE_OUTRO_MEIO = re.compile(
+    rf"\bdesloc\w*\s+(?:todos\s+)?(?:a\s+p[eé]|de\s+{_MEIOS}|por\s+{_MEIOS})"
+    rf"|\b(?:v[aá]|ir|use|usar|usem|pegue|pegar|pegando|ande|andar|caminhe|caminhar|sugiro|recomendo|considere|"
+    rf"prefira|opte|podemos|posso|vamos|v[aã]o)\b[^.!?]{{0,40}}\b{_MEIOS}\b"
+    rf"|\ba\s+p[eé]\s*/\s*transporte\s+p[uú]blico|\btransporte\s+p[uú]blico\s*/\s*a\s+p[eé]",
+    re.IGNORECASE,
+)
+
+
+def sem_outro_meio(texto: str) -> tuple[str, bool]:
+    """Retira só as frases que oferecem deslocamento a pé, de transporte público etc. e põe a nota do produto.
+
+    Frase que apenas descreve um lugar ou a situação da pessoa fica. Se todas as frases fossem ofertas, a resposta
+    vira só a nota do produto (nunca um texto vazio).
+    """
+
+    frases = re.split(r"(?<=[.!?])\s+", texto.strip())
+    mantidas = [frase for frase in frases if not _OFERTA_DE_OUTRO_MEIO.search(frase)]
+    if len(mantidas) == len(frases):
+        return texto, False
+    return " ".join([*mantidas, NOTA_SO_DE_CARRO]).strip(), True
+
+
+# ---------- afirmação de que algo foi preparado/feito ----------
+#
+# Duas checagens, de propósito separadas:
+#
+# - `afirma_preparo` (ESTRITA): a PRIMEIRA PESSOA no passado/perfeito com objeto de alteração do roteiro ("preparei a
+#   remoção", "removi o almoço", "já deixei agendado", "Preparada a remoção…", "já está preparada no roteiro").
+#   Nunca casa com descrição do roteiro ("O dia 2 inclui…", "O Mosteiro está incluído no dia 1"), com oferta ("posso
+#   preparar", "quer que eu prepare"), com pergunta ("a parada foi removida?") nem com negação ("ainda não alterei").
+# - `afirma_execucao`: a estrita OU a voz passiva de execução ("foi removida", "foi adicionada ao roteiro"). A passiva
+#   pode ser verdade depois de uma execução real, então só vale quando a intenção é pedir/avisar alteração (ver
+#   `montar_resposta`).
+#
+# O texto é analisado COM acento: "incluí" (passado) não é "inclui" (presente).
+
+_VERBOS_DE_ACAO = (
+    r"adicionei|incluí|incluimos|removi|retirei|troquei|substituí|alterei|mudei|atualizei|reorganizei|reordenei|"
+    r"movi|transferi|apliquei|gravei|salvei|ajustei|atualizamos|alteramos|coloquei|inseri|agendei|marquei|programei|"
+    r"cadastrei|registrei|adaptei|finalizei|concluí|encurtei|empurrei|atrasei|adiantei|cancelei|excluí|apaguei|"
+    r"tirei|adicionamos|colocamos|removemos|retiramos|trocamos|ajustamos|marcamos|agendamos"
+)
+_VERBOS_COM_OBJETO = r"prepar(?:ei|amos)|deix(?:ei|amos)|fiz|fizemos"
+_OBJETO_DO_ROTEIRO = (
+    r"altera[cç][aãoõ]\w*|mudan[cç]a\w*|remo[cç][aã]o|inclus[aã]o|troca\w*|ajuste\w*|adapta[cç][aã]o|"
+    r"plano|roteiro|dia|atividade\w*|parada\w*|hor[aá]rio\w*|agendad[oa]s?|removid[oa]s?|retirad[oa]s?|"
+    r"incluid[oa]s?|inclu[ií]d[oa]s?|prontos?|prontas?"
+)
+_NEGACAO = re.compile(r"\b(?:n[aã]o|nunca|nem|ainda\s+n[aã]o)\s+(?:\w+\s+){0,1}$")
+_ESTRITA = re.compile(
+    rf"\b(?:{_VERBOS_DE_ACAO})\b"
+    rf"|\b(?:{_VERBOS_COM_OBJETO})\b(?=(?:\s+\S+){{0,8}}?\s+(?:{_OBJETO_DO_ROTEIRO})\b)"
+    r"|\bj[aá]\s+fiz\b"
+    r"|\bj[aá]\s+est[aá]\s+(?:tudo\s+)?(?:preparad[oa]s?|agendad[oa]s?|feit[oa]s?)\b"
+    r"|^\s*(?:agora\s+)?(?:est[aá]\s+)?preparad[oa]s?\s+(?:a|o|as|os)\b"
+    r"|\best[aá]\s+feit[oa]\b",
+    re.IGNORECASE,
+)
+_PASSIVA = re.compile(
+    r"\b(?:foi|foram|ficou|ficaram)\s+(?:j[aá]\s+)?(?:adicionad|inclu[ií]d|removid|retirad|alterad|atualizad|"
+    r"aplicad|gravad|salv|trocad|substitu[ií]d|reorganizad|movid|transferid|colocad|inserid|agendad|marcad|"
+    r"programad|cadastrad|registrad|ajustad|adaptad|conclu[ií]d|cancelad|exclu[ií]d|apagad|empurrad|encurtad)\w*"
+    r"|\b(?:j[aá]|agora)\s+est[aá]\s+no\s+(?:seu\s+)?roteiro\b",
+    re.IGNORECASE,
+)
+
+
+def _sentencas(texto: str) -> list[str]:
+    return [item for item in re.split(r"(?<=[.!?])\s+|\n+", texto.strip()) if item]
+
+
+def _casa_afirmando(padrao: re.Pattern[str], sentenca: str) -> bool:
+    if sentenca.rstrip().endswith("?"):
+        return False  # pergunta ("a parada foi removida?") não afirma nada
+    for achado in padrao.finditer(sentenca.casefold()):
+        antes = sentenca.casefold()[: achado.start()]
+        if _NEGACAO.search(antes):
+            continue  # "ainda não alterei", "não removi"
+        return True
+    return False
+
+
+def afirma_preparo(texto: str) -> bool:
+    """A resposta diz, em primeira pessoa, que preparou/fez/removeu algo do roteiro? (estrita)"""
+
+    return any(_casa_afirmando(_ESTRITA, sentenca) for sentenca in _sentencas(texto))
+
+
+def afirma_execucao(texto: str) -> bool:
+    """`afirma_preparo` ou a voz passiva de execução ("foi removida", "já está no roteiro")."""
+
+    return afirma_preparo(texto) or any(_casa_afirmando(_PASSIVA, sentenca) for sentenca in _sentencas(texto))
+
+
+def _sem_acento(texto: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFKD", texto.casefold()) if not unicodedata.combining(c))
+
+
+# Intenções em que uma passiva de execução é suspeita (a pessoa pediu ou avisou algo para mudar).
+INTENCOES_DE_ALTERACAO = frozenset({"alteracao", "informacao_nova", "esclarecimento"})
+
+
+@dataclass
+class LugarExibido:
+    """Um lugar recomendado, como será mostrado. Sem `place_id`."""
+
+    numero: int
+    candidato: Candidato
+    motivo: str | None = None
+    horarios: tuple[str, ...] = ()
+
+
+@dataclass
+class RespostaDoTurno:
+    texto: str
+    intencao: IntencaoDoTurno
+    lugares: list[LugarExibido] = field(default_factory=list)
+    avisos: list[str] = field(default_factory=list)
+    informacoes_ausentes: list[str] = field(default_factory=list)
+    plano: PlanoDeAlteracao | None = None
+    com_cartao: bool = False
+    # Só reexibiu opções da lista vigente (`r*`): a numeração que a pessoa viu fica e a lista guardada não muda.
+    manter_lista: bool = False
+
+
+def _numero_pt(valor: float) -> str:
+    return f"{valor:.1f}".replace(".", ",")
+
+
+def linhas_do_lugar(lugar: LugarExibido) -> list[str]:
+    """Texto do lugar com os dados do Google que existem. Campo ausente não aparece (nada é inferido)."""
+
+    candidato = lugar.candidato
+    titulo = candidato.nome if not candidato.categoria else f"{candidato.nome} ({candidato.categoria})"
+    if candidato.endereco:
+        titulo = f"{titulo} — {candidato.endereco}"
+    linhas = [f"{lugar.numero}. {titulo}"]
+    fatos = []
+    if candidato.avaliacao is not None:
+        nota = f"nota {_numero_pt(candidato.avaliacao)}"
+        if candidato.quantidade_de_avaliacoes is not None:
+            nota += f" ({candidato.quantidade_de_avaliacoes} avaliações)"
+        fatos.append(nota)
+    preco = preco_legivel(candidato.faixa_de_preco)
+    if preco:
+        fatos.append(f"preço {preco}")
+    if fatos:
+        linhas.append("   " + " · ".join(fatos))
+    if lugar.horarios:
+        linhas.append("   Horário de funcionamento: " + "; ".join(lugar.horarios))
+    if lugar.motivo:
+        linhas.append(f"   Por quê: {lugar.motivo}")
+    return linhas
+
+
+def texto_dos_lugares(lugares: list[LugarExibido]) -> str:
+    linhas: list[str] = []
+    for lugar in lugares:
+        linhas.extend(linhas_do_lugar(lugar))
+    return "\n".join(linhas)
+
+
+def _lugares_exibidos(
+    saida: SaidaDoTurno,
+    executor: ExecutorDeFerramentas,
+    contexto: ContextoDaViagem,
+    avisos: list[str],
+) -> list[LugarExibido]:
+    exibidos: list[LugarExibido] = []
+    vistos: set[str] = set()
+    conhecidos = executor.todos_os_candidatos()
+    for escolhido in saida.lugares:
+        if len(exibidos) == MAXIMO_DE_LUGARES:
+            break
+        candidato = executor.resolver(escolhido.ref)
+        if candidato is None or candidato.id_google in vistos:
+            continue
+        vistos.add(candidato.id_google)
+        motivo = limpar_texto(escolhido.motivo, LIMITE_DO_MOTIVO) or None
+        if motivo and nomes_proprios_nao_verificados(motivo, contexto, conhecidos, executor.mensagem):
+            motivo = None  # o motivo nomeou algo que o servidor não conhece
+        da_lista_vigente = escolhido.ref.strip().casefold()[:1] == "r"
+        exibidos.append(
+            LugarExibido(
+                numero=candidato.numero if da_lista_vigente else len(exibidos) + 1,
+                candidato=candidato,
+                motivo=motivo,
+                horarios=candidato.horarios if escolhido.mostrar_horarios else (),
+            )
+        )
+    return exibidos
+
+
+def montar_resposta(
+    saida: SaidaDoTurno,
+    executor: ExecutorDeFerramentas,
+    contexto: ContextoDaViagem,
+) -> RespostaDoTurno:
+    """Resposta final do turno a partir da saída do modelo e do que as ferramentas fizeram."""
+
+    avisos: list[str] = []
+    plano = executor.plano or executor.plano_recusado
+
+    if executor.plano is not None:
+        # Com cartão a fala é fixa (montada em `ia/assistente.py`); o texto do modelo não é publicado.
+        return RespostaDoTurno(
+            texto="",
+            intencao="alteracao",
+            avisos=[],
+            plano=executor.plano,
+            com_cartao=True,
+        )
+
+    if executor.plano_recusado is not None:
+        recusado = executor.plano_recusado
+        intencao: IntencaoDoTurno = "esclarecimento" if recusado.classificacao == "esclarecimento" else "alteracao"
+        return RespostaDoTurno(
+            texto=recusado.resumo,
+            intencao=intencao,
+            avisos=list(recusado.avisos),
+            plano=recusado,
+        )
+
+    lugares = _lugares_exibidos(saida, executor, contexto, avisos)
+    texto = limpar_texto_do_modelo(saida.texto)
+    conhecidos = executor.todos_os_candidatos()
+    complementos = [
+        item
+        for item in [*saida.avisos, *saida.informacoes_ausentes]
+        if _aviso_publicavel(item) and _complemento_seguro(item, contexto, conhecidos, executor.mensagem)
+    ]
+    descartados = len(saida.avisos) + len(saida.informacoes_ausentes) - len(complementos)
+    if descartados:
+        _registro.info("avisos do modelo descartados quantidade=%s", descartados)
+    if nomes_proprios_nao_verificados(texto, contexto, conhecidos, executor.mensagem):
+        texto = RESPOSTA_SEM_NOMES
+        avisos.append(AVISO_NOMES_NAO_VERIFICADOS)
+    elif afirma_preparo(texto) or (saida.intencao in INTENCOES_DE_ALTERACAO and afirma_execucao(texto)):
+        # Sem plano preparado, qualquer "preparei/removi/já está no roteiro" é falso. Com lugares pesquisados, a
+        # fala honesta é só a da recomendação.
+        texto = RESPOSTA_SO_RECOMENDACAO if lugares else RESPOSTA_SEM_ALTERACAO
+        avisos.append(AVISO_SEM_ALTERACAO)
+    else:
+        texto, trocou = sem_outro_meio(texto)
+        if trocou:
+            avisos.append("O ViaGen só calcula deslocamento de carro.")
+    if executor.sem_resultado and not lugares:
+        # Zero resultado: o aviso e, se o modelo não disse, a frase honesta são do servidor.
+        if "não encontr" not in texto.casefold():
+            texto = f"{texto + ' ' if texto != RESPOSTA_SEM_NOMES else ''}{RESPOSTA_SEM_RESULTADO}".strip()
+        avisos.append(AVISO_SEM_RESULTADO)
+    if lugares:
+        texto = f"{texto}\n\n{texto_dos_lugares(lugares)}" if texto != RESPOSTA_SEM_NOMES else texto_dos_lugares(lugares)
+
+    intencao = saida.intencao
+    if lugares:
+        intencao = "recomendacao"
+    elif intencao == "recomendacao":
+        intencao = "pergunta"  # prometeu lugares e não trouxe nenhum verificado
+    elif intencao == "alteracao":
+        intencao = "esclarecimento"  # nada foi preparado
+    # "A terceira" reexibida mantém o número 3 e não substitui a lista vigente; resultado de busca nova é renumerado.
+    manter = bool(lugares) and all(
+        item.ref.strip().casefold()[:1] == "r" for item in saida.lugares if executor.resolver(item.ref) is not None
+    )
+    return RespostaDoTurno(
+        texto=texto,
+        intencao=intencao,
+        manter_lista=manter,
+        lugares=lugares,
+        avisos=avisos + [a for a in executor.avisos_do_servidor if a not in avisos]
+        + [item for item in saida.avisos if item in complementos],
+        informacoes_ausentes=[item for item in saida.informacoes_ausentes if item in complementos],
+        plano=plano,
+    )
+
+
+def _complemento_seguro(
+    texto: str, contexto: ContextoDaViagem, conhecidos: tuple[Candidato, ...], mensagem: str = ""
+) -> bool:
+    """Aviso ou lacuna do modelo passa pela mesma checagem do texto: nome próprio desconhecido ou "feito" saem."""
+
+    return not nomes_proprios_nao_verificados(texto, contexto, conhecidos, mensagem) and not afirma_execucao(texto)
+
+
+def limpar_texto_do_modelo(texto: str) -> str:
+    return (texto or "").strip()
+
+
+def _aviso_publicavel(texto: str) -> bool:
+    """Aviso do modelo só passa sem nome interno nem referência ao backend."""
+
+    from app.ia.alteracao import NOMES_INTERNOS
+
+    normal = _sem_acento(texto)
+    return "backend" not in normal and not NOMES_INTERNOS.search(texto) and "ferramenta" not in normal

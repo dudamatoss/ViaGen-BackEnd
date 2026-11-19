@@ -496,6 +496,7 @@ CREATE TABLE confirmacoes (
     data_criacao timestamptz NOT NULL DEFAULT now(),
     data_execucao timestamptz,
     data_cancelamento timestamptz,
+    operacoes jsonb,
     CONSTRAINT confirmacoes_situacao CHECK (
         situacao IN ('pendente', 'executada', 'cancelada')
     ),
@@ -506,7 +507,30 @@ CREATE TABLE confirmacoes (
             'substituir_lugar',
             'alterar_horarios',
             'reorganizar_sequencia',
-            'transferir_entre_dias'
+            'transferir_entre_dias',
+            'plano_composto',
+            'ajustar_chegada',
+            'deslocar_a_partir_de',
+            'ajustar_ritmo'
+        )
+    ),
+    CONSTRAINT confirmacoes_operacoes CHECK (
+        (
+            operacoes IS NULL
+            AND tipo IN (
+                'adicionar_parada',
+                'remover_atividade',
+                'substituir_lugar',
+                'alterar_horarios',
+                'reorganizar_sequencia',
+                'transferir_entre_dias'
+            )
+        )
+        OR (
+            operacoes IS NOT NULL
+            AND jsonb_typeof(operacoes) = 'array'
+            AND jsonb_array_length(operacoes) BETWEEN 1 AND 8
+            AND tipo IN ('plano_composto', 'ajustar_chegada', 'deslocar_a_partir_de', 'ajustar_ritmo')
         )
     ),
     CONSTRAINT confirmacoes_entidade CHECK (entidade IN ('parada', 'dia')),

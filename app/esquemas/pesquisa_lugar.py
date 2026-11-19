@@ -12,10 +12,16 @@ from app.esquemas.lugar import Latitude, Longitude, LugarSaida
 CategoriaDeLugar = Literal[
     "restaurante",
     "cafeteria",
+    "bar",
+    "balada",
+    "museu",
+    "parque",
+    "compras",
     "hospedagem",
     "ponto_turistico",
     "atracao",
     "atividade",
+    "outros",
 ]
 
 

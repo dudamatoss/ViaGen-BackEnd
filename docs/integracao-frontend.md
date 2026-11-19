@@ -170,7 +170,7 @@ Leitura `200`, criação `201`, alteração parcial `200`, substituição pontua
 | `GET`, `PATCH`, `DELETE` | `/usuarios/{id}` | `AtualizacaoDeUsuario` no `PATCH` (e-mail novo exige `senha_atual`); `{senha_atual}` no `DELETE` | `UsuarioSaida`; `204` no `DELETE` |
 | `POST`, `GET`, `PATCH`, `DELETE` | `/usuarios/{id}/preferencias` | `CadastroDePreferencia` ou `AtualizacaoDePreferencia` | `PreferenciaSaida` ou `null` no `GET` |
 | `POST`, `GET`, `PATCH`, `DELETE` | `/usuarios/{id}/notificacoes` | interruptores | lista no `GET`; um objeto na escrita |
-| `POST`, `GET`, `PATCH`, `DELETE` | `/usuarios/{id}/configuracao` | `idioma` e `aparencia_da_tela` | `ConfiguracaoSaida` ou `null` no `GET`. O `PATCH` exige os dois campos |
+| `POST`, `GET`, `PATCH`, `DELETE` | `/usuarios/{id}/configuracao` | `idioma`, `aparencia_da_tela` e `tamanho_da_fonte` | `ConfiguracaoSaida` (agora com `tamanho_da_fonte`) ou `null` no `GET`. O `PATCH` exige `idioma` e `aparencia_da_tela`; `tamanho_da_fonte` é opcional (ausente conserva; nulo ou valor fora de `pequeno`, `padrao`, `grande`, `muito_grande` responde `422`). No `POST` ausente fica `padrao` |
 | `POST`, `GET` | `/usuarios/{id}/viagens` | `CadastroDeViagem` | `ViagemSaida` ou lista |
 | `GET`, `PATCH`, `DELETE` | `/viagens/{viagem}` | `AtualizacaoDeViagem` | `ViagemSaida` |
 | `POST`, `GET` | `/viagens/{viagem}/destinos` | `CadastroDeDestino` | `DestinoSaida` ou lista |
@@ -571,7 +571,7 @@ A confirmação é um componente só: o cartão do plano. O texto do assistente 
 
 | Item | Contrato |
 | --- | --- |
-| Fala do turno com alteração preparada | Só a frase fixa "Preparei esta alteração para o seu roteiro. Nada foi aplicado ainda." (é o que fica no histórico). O `resumo` do plano descreve só a alteração (inclusões trazem o horário) e aparece no cartão. Sem pergunta, sem "confirme" |
+| Fala do turno com alteração preparada | Desde a Tarefa 10 (B1): frase fixa + o resumo legível do que foi proposto + "Nada foi aplicado ainda." Ex.: "Preparei esta alteração para o seu roteiro. Retirar Mercado do dia 1. Nada foi aplicado ainda." É o que fica no histórico (o modelo passa a saber qual alteração estava pendente). O `resumo` também aparece no cartão: a interface pode esconder a repetição. Nunca é texto livre do modelo. Sem pergunta, sem "confirme" |
 | Turno recusado ou pedindo esclarecimento | A fala é o `resumo` da recusa. Não fala em "proposta" nem oferece confirmar |
 | `sugestoes` | O backend remove, em todos os turnos, sugestão que peça ou ofereça confirmar/aplicar a alteração ("Confirmar a mudança", "Confirmar o novo horário", "Confirmo", "tem certeza", "pode/posso aplicar"). "Confirmar horário de funcionamento do museu" fica. Em turno de alteração saem também os chips com "propor/proposta" e os que recomeçam a mesma operação (a recusada ou a do cartão); nome interno de campo nunca vai em chip |
 | Pendentes | Todo novo pedido de alteração, inclusive o recusado ou que vira esclarecimento, cancela as pendentes anteriores da viagem. "sim" digitado e perguntas não cancelam |
@@ -596,7 +596,7 @@ O `409` mantém `codigo` `execucao_recusada` e a `mensagem`, e ganha `motivo` (a
 | `horario_invalido` | O horário final não é depois do inicial |
 | `horario`, `ordem`, `parada`, `dia`, `cidade`, `lugar`, `invalida` | Demais recusas da execução |
 
-Horário pedido: "das X às Y" vale como início X e fim Y mesmo se o modelo devolver outro fim. Fim igual ou anterior ao início vira esclarecimento (`plano.codigo` `horario_invalido`: "O horário final precisa ser depois do inicial.") e a execução recusa com o mesmo motivo.
+Horário pedido: "das X às Y" vale como início X e fim Y mesmo se o modelo devolver outro fim. Fim igual ao início vira esclarecimento (`plano.codigo` `horario_invalido`) e a execução recusa com o mesmo motivo. Fim **antes** do início (atividade que passa da meia-noite, como "balada das 23h às 3h") vira o esclarecimento `atividade_cruza_meia_noite`, só nessa operação (ver seção 18).
 
 ## 17. Tipo e conteúdo da atividade, local confirmado e nova tentativa em 18 de novembro de 2026 (Tarefa 9)
 
@@ -634,4 +634,139 @@ Horário pedido: "das X às Y" vale como início X e fim Y mesmo se o modelo dev
 
 **PATCH manual (M7).** `PATCH .../paradas/{id}` que **muda `nome_da_parada` ou `id_lugar`** limpa `atividade_principal`, `descricao`, `destaques`, `dicas` **e `comentario`** que não vierem no mesmo pedido (descreviam o local anterior; R3). `tipo_da_parada` fica. Mudar só horário, ordem ou comentário não limpa nada.
 
-**Assistente.** Substituir ou adicionar atividade pelo assistente **limpa** o conteúdo do local antigo (atividade, descrição, destaques, dicas e comentário). Na **substituição o `tipo_da_parada` é herdado** da atividade trocada (hotel por hotel continua exigindo que o Google o classifique como hospedagem; se for outro tipo de lugar, fica "Local não confirmado", nunca marcador por semelhança). A atividade **adicionada** nasce sem tipo e sem esses textos (a operação confirmada não os carrega: `confirmacoes` não tem colunas para eles). Depois de confirmar, o backend tenta identificar o lugar da atividade nova ou trocada; se não confirmar, a mensagem do resultado cita o nome. Mover, trocar horário e remover outra atividade preservam o conteúdo das demais.
+**Assistente.** Substituir ou adicionar atividade pelo assistente **limpa** o conteúdo do local antigo (atividade, descrição, destaques, dicas e comentário). Na **substituição o `tipo_da_parada` é herdado** da atividade trocada (hotel por hotel continua exigindo que o Google o classifique como hospedagem). Se a primeira confirmação falha por causa do tipo (hotel trocado por balada, por exemplo), o tipo é limpo e há **uma** nova tentativa pela regra de parada sem tipo (pesquisa por nome, mesma cidade, resultado único); se o Google falhou ou a cota acabou, não há nova tentativa. Sem confirmação, fica "Local não confirmado", nunca marcador por semelhança (Tarefa 10, B1/M6). A atividade **adicionada** nasce sem tipo e sem esses textos (a operação confirmada não os carrega: `confirmacoes` não tem colunas para eles). Depois de confirmar, o backend tenta identificar o lugar da atividade nova ou trocada; se não confirmar, a mensagem do resultado cita o nome. Mover, trocar horário e remover outra atividade preservam o conteúdo das demais.
+
+
+## 18. Assistente: esclarecimento, recomendações e memória em 18 de novembro de 2026 (Tarefa 10, etapa B1)
+
+Tudo abaixo é **aditivo** ou muda só texto. Sem migration.
+
+> Atualização B2 (seção 19): a verificação por "estabelecimentos declarados" foi substituída por referência estruturada a candidatos do servidor e checagem conservadora do texto; o `place_id` do candidato vai dentro do plano e só vira `Lugar` do catálogo na execução (seção 21).
+
+| Tema | Contrato |
+| --- | --- |
+| `plano.pergunta` e `plano.opcoes` (novos) | Em plano de esclarecimento (`classificacao` `esclarecimento`), o backend monta uma **pergunta objetiva** a partir do que falta e do roteiro: "Mais de uma atividade combina com “Museu”. Qual delas? 1. Museu de Arte (dia 1, 09:00); 2. …". `opcoes` traz as alternativas (atividades ou dias possíveis), vazia quando não há lista. O `resumo` (e a fala do turno) é a própria pergunta seguida de "Nenhuma alteração foi executada." Nulos nos demais planos. `informacoes_ausentes` segue levando o código |
+| Códigos de esclarecimento | Os de antes mais `atividade_cruza_meia_noite`. Fim antes do início não derruba mais a resposta inteira (antes virava "Tente de novo em instantes"): só essa operação é recusada, com a pergunta do ajuste (terminar até 23:59 ou dividir em duas atividades) |
+| Recomendações | A pesquisa do assistente aceita as categorias `restaurante`, `cafeteria`, `bar`, `balada`, `museu`, `parque`, `compras`, `hospedagem`, `ponto_turistico`, `atracao`, `atividade` e `outros` (as quatro últimas antigas continuam). Mapeamento para `includedType` do Places (New): `restaurant`, `cafe`, `bar`, `night_club`, `museum`, `park`, `shopping_mall`, `lodging`, `tourist_attraction` (atração e ponto turístico); `atividade` e `outros` não filtram por tipo. Antes, atividade e atração viravam `tourist_attraction`, que exclui bar e casa noturna. A mesma lista vale para `categoria` em `POST /lugares/pesquisa` (aditivo) |
+| Onde se pesquisa | Cidade citada no texto, depois a cidade do dia pedido, depois o primeiro destino. Com coordenadas nas atividades do dia, a busca usa o centro do dia e um raio de 2 a 15 km (nunca inventa ponto) |
+| Texto da recomendação | Lista numerada do que o Google devolveu: nome, categoria e endereço. Sem nota, preço ou horário: a máscara paga não mudou e o uso desses campos aguarda decisão da responsável. O `place_id` fica no servidor (memória do processo, 30 minutos, por conta e viagem) e **não vai à OpenAI nem ao cliente** |
+| Estabelecimento no texto livre | O texto do modelo só é publicado se todo estabelecimento que ele nomeia constar do roteiro, do contexto ou de uma pesquisa desta conversa. Caso contrário a fala vira uma resposta genérica sem nomes ("Diga o tipo de lugar…") e `avisos` traz "Nomes de estabelecimentos não conferidos no mapa foram retirados desta resposta." Limite: depende de o modelo declarar os nomes (campo interno `estabelecimentos_citados`) |
+| Inclusão/substituição por lugar pesquisado | O nome que bate com um candidato da pesquisa vale com o nome e o país devolvidos pelo mapa, e o aviso do plano diz que o lugar "veio da pesquisa no mapa". Nome que não veio de pesquisa nem do catálogo avisa que "será conferido no mapa depois da confirmação e pode ficar como local não confirmado" |
+| Memória | O modelo recebe o resumo das últimas 5 alterações (pendente, expirada, executada ou cancelada) e as recomendações numeradas, sem identificadores. A fala persistida de uma alteração preparada inclui o resumo (seção 16). A fala de execução (`POST .../execucao`) passa a incluir, na conversa gravada, o desfecho do mapa e dos deslocamentos que antes só vinha na resposta |
+| Reenvio | Reenviar o mesmo texto quando o turno anterior falhou (a última fala é da pessoa, sem resposta) **reaproveita** a fala: `mensagem_do_usuario.id` é o da primeira tentativa e a conversa não duplica a fala |
+| Mensagens | "Há mais de um dia. Informe numero_do_dia" (que virava "Reformule o que deseja alterar") agora é "A viagem tem mais de um dia. Diga de qual dia você quer saber." O texto de segurança passou a "Não consegui montar uma resposta clara para esta mensagem. Pode reformular ou dar mais detalhes do que você precisa?" |
+| Cidade | Plano e confirmação usam a mesma regra de cidade (inclui a cidade dos pontos escolhidos): um plano validado não recebe mais `409` `cidade` por divergência |
+| Custo | `chamadas_ia` guarda tokens de entrada, reaproveitados e de saída por chamada; o log `viagen.ia` repete essas contagens (sem texto). `custo_dolar` continua nulo: não há tabela de preços confiável no projeto |
+
+
+## 19. Assistente com ferramentas em 18 de novembro de 2026 (Tarefa 10, etapa B2)
+
+O turno do assistente passa a ser **uma conversa com ferramentas**: o modelo entende a intenção, pede ferramentas (pesquisar lugares, ver detalhes, propor uma alteração) e o backend as executa e valida. A classificação prévia em duas chamadas deixa de ser o caminho padrão (continua disponível com `VIAGEN_ASSISTENTE_MODO=legado`, só como chave de retorno). A rota e o corpo não mudam: `POST /viagens/{id}/assistente` com `{"texto"}`. Tudo abaixo é **aditivo**.
+
+| Campo novo em `TurnoDoAssistenteSaida` | Contrato |
+| --- | --- |
+| `intencao` | `pergunta`, `recomendacao`, `alteracao`, `informacao_nova` ou `esclarecimento`. O servidor corrige a intenção quando o fato a contradiz (diz `alteracao` e nada foi preparado → `esclarecimento`; diz `recomendacao` sem lugar verificado → `pergunta`). Nula no modo legado |
+| `lugares` | Lista de `LugarRecomendado` (`numero`, `nome`, `endereco`, `categoria`, `avaliacao`, `quantidade_de_avaliacoes`, `faixa_de_preco`, `horarios`, `motivo`). Só dados do Google; campo que a API não trouxe vem nulo ou vazio (nada é inferido). `horarios` só vem se a pessoa pediu o horário. **Sem `place_id`.** `numero` é a posição na lista que a pessoa vê ("a opção 2"). A fala também traz a lista em texto numerado |
+
+Exemplo de resposta para "Gostaria de curtir a noite em baladas que você pode me recomendar" (recortado):
+
+```json
+{
+  "mensagem_do_assistente": {
+    "texto_da_mensagem": "Separei duas opções para a noite.\n\n1. Casa Azul (Casa noturna) — Rua do Pelô, 10\n   nota 4,6 (1234 avaliações) · preço moderado ($$)\n   Horário de funcionamento: segunda-feira: 22:00–05:00\n   Por quê: Casa noturna bem avaliada\n2. Clube Verde (Casa noturna) — Av. Sete, 20"
+  },
+  "intencao": "recomendacao",
+  "lugares": [
+    {"numero": 1, "nome": "Casa Azul", "endereco": "Rua do Pelô, 10", "categoria": "Casa noturna",
+     "avaliacao": 4.6, "quantidade_de_avaliacoes": 1234, "faixa_de_preco": "moderado ($$)",
+     "horarios": ["segunda-feira: 22:00–05:00"], "motivo": "Casa noturna bem avaliada"},
+    {"numero": 2, "nome": "Clube Verde", "endereco": "Av. Sete, 20", "categoria": "Casa noturna",
+     "avaliacao": null, "quantidade_de_avaliacoes": null, "faixa_de_preco": null, "horarios": [], "motivo": null}
+  ],
+  "sugestoes": [],
+  "plano": {"classificacao": "sugestao", "situacao": "ausente", "pode_executar": false, "executada": false, "...": "..."}
+}
+```
+
+Regras que a interface pode assumir:
+
+- **Estabelecimento só vem do mapa.** O nome de cada lugar recomendado é escrito pelo servidor a partir do candidato pesquisado. O texto livre do modelo passa por uma checagem de nome próprio: se citar um nome que o servidor não conhece, a fala vira uma resposta genérica sem nomes e `avisos` traz "Nomes de estabelecimentos não conferidos no mapa foram retirados desta resposta." A checagem é conservadora e pode barrar um nome legítimo que o servidor não conhece.
+- **Nada de "feito".** Sem cartão (`plano.pode_executar` falso), um texto que declare que algo foi adicionado, removido ou alterado é trocado por "Ainda não alterei o seu roteiro…" e `avisos` traz "Nenhuma alteração foi preparada ou aplicada neste turno." Com cartão, a fala é a frase fixa com o resumo (seção 16).
+- **"Adicione a opção 2".** O modelo resolve por `r2`; o servidor guarda os dados do candidato (incl. o `place_id`) no plano e, **só quando a pessoa confirma**, cria ou reaproveita o lugar no catálogo e liga a parada a ele, sem buscar de novo por nome. Se a lista saiu da memória (30 minutos, outro processo, conversa excluída), o assistente pergunta qual é a opção.
+- **Reparo e esclarecimento.** O resultado da validação volta ao modelo, que corrige o pedido ou pergunta. A pergunta de esclarecimento é a do backend (`plano.pergunta`, `plano.opcoes`), nunca texto livre.
+- **"sim" digitado** não chega ao modelo, não executa e não cria cartão. A confirmação continua sendo o botão.
+- **Tetos por turno:** até 4 chamadas ao modelo (a última não admite ferramenta), 6 ferramentas e 2 pesquisas no mapa. `sugestoes` vem sempre vazia nesse modo.
+- Uma operação por plano (o plano composto é a etapa B3, com migration).
+- Nota, número de avaliações, faixa de preço e horário vêm da pesquisa do assistente, que agora usa uma máscara própria (sem telefone, site e foto). Ver `docs/integracao-google-maps.md`.
+
+
+## 20. Assistente: plano composto e instruções em 18 de novembro de 2026 (Tarefa 10, etapa B3)
+
+Um plano passa a poder ter **várias operações, uma só confirmação e execução atômica** (tudo ou nada). O modelo pede por `propor_alteracao(operacoes[])` (1 a 8); o backend valida cada operação sobre o estado resultante da anterior e só então mostra o cartão. Tudo é **aditivo**; a confirmação, o hash de estado, o `FOR UPDATE` e o `409` são os de sempre.
+
+| Item | Contrato |
+| --- | --- |
+| `plano.operacoes` | Lista com N itens (até 8). Cada item traz o seu `explicacao` legível, com o motivo quando é uma mudança decorrente (ex.: "Mover Parque do dia 1 para o dia 2 (não cabe depois da chegada às 15:00; vai para o dia 2 no mesmo horário)."). O cartão deve listar todos |
+| `plano.tipo_do_plano` (novo) | Só em plano de várias operações ou montado por instrução: `ajustar_chegada`, `deslocar_a_partir_de`, `ajustar_ritmo` ou `plano_composto`. Nulo no plano de uma operação |
+| `plano.resumo` | Cabeçalho + as operações numeradas ("Ajustar o dia 1 para a chegada às 15:00, com 60 minutos de folga. 1. …; 2. …") |
+| `plano.impactos` | Inclui "São N mudanças aplicadas juntas: se alguma não puder ser feita na confirmação, nenhuma é aplicada." |
+| Execução | `POST …/confirmacoes/{id}/execucao` sem mudança. Uma recusa em qualquer operação responde `409` (mesmos `motivo`) e nada é gravado. O `ResultadoDaExecucao.plano.operacoes` traz as N operações; a fala gravada é uma só para o plano |
+| Confirmação antiga | Uma operação, nas colunas de sempre: continua igual |
+| Recusa | Plano recusado volta como pergunta (`plano.pergunta`, `plano.opcoes`); em várias operações a pergunta diz "No pedido 2 de 3: …" |
+
+**Instruções** (o modelo as pede; o servidor as expande em operações simples e mostra cada uma no cartão; nada é apagado fora do cartão):
+
+- `ajustar_chegada` ("meu voo chega às 15h no dia 1"): a atividade de chegada passa para o horário de chegada; hospedagem e deslocamento nunca são retirados (começam depois da chegada mais a folga, padrão 60 min); a atividade em andamento é encurtada (mínimo 30 min); as que não cabem vão para o dia seguinte no mesmo horário se couber, senão são retiradas, **com o motivo no cartão**. Sem nada a mudar, responde que nada precisa mudar.
+- `deslocar_a_partir_de`: empurra a atividade e as seguintes do dia em N minutos (positivo = mais tarde), em cascata e sem sobreposição; passar da meia-noite vira pergunta.
+- `ajustar_ritmo`: **tranquilo** retira as atividades principais acima do limite por dia (padrão 3; refeições, chegada, hospedagem e deslocamento não contam e não saem), pelas indicadas pela pessoa e, no resto, pelo critério "sem lugar confirmado, depois a mais curta, depois a mais tardia", dito no cartão. **Movimentado** inclui lugares **verificados no mapa** (candidatos pesquisados) em horários livres (09:00–22:00, folga de 30 min, duração padrão 90 min); sem lugares pesquisados, o assistente oferece pesquisar.
+- `adaptar_preferencias` deixou de existir como operação: o caminho legado a trata como pergunta ("mais tranquilo ou mais movimentado?"), sem cartão e sem fala de que algo foi feito.
+
+Exemplo (recortado) para "meu voo chega às 15h no dia 1":
+
+```json
+{
+  "intencao": "alteracao",
+  "mensagem_do_assistente": {"texto_da_mensagem": "Preparei esta alteração para o seu roteiro. Ajustar o dia 1 para a chegada às 15:00, com 60 minutos de folga. 1. Mover Parque do dia 1 para o dia 2 (…). … Nada foi aplicado ainda."},
+  "plano": {
+    "classificacao": "alteracao", "situacao": "validada", "pode_executar": true, "executada": false,
+    "tipo_do_plano": "ajustar_chegada", "id_da_confirmacao": "<uuid>",
+    "operacoes": [
+      {"tipo": "transferir_entre_dias", "nome_da_parada": "Parque", "numero_do_dia": 1, "numero_do_dia_destino": 2,
+       "explicacao": "Mover Parque do dia 1 para o dia 2 (não cabe depois da chegada às 15:00; vai para o dia 2 no mesmo horário)."},
+      {"tipo": "alterar_horarios", "nome_da_parada": "Chegada", "hora_de_inicio": "15:00:00", "hora_de_fim": "16:00:00",
+       "explicacao": "Mudar o horário de Chegada no dia 1. Horário atual: 08:00–09:00. Horário pedido: 15:00–16:00. (a chegada é às 15:00)."}
+    ],
+    "resumo": "Ajustar o dia 1 para a chegada às 15:00, com 60 minutos de folga. 1. …; 2. …",
+    "pergunta_de_confirmacao": "Tem certeza de que deseja aplicar essas mudanças ao seu roteiro?"
+  }
+}
+```
+
+
+## 21. Correções da B3.1 em 18 de novembro de 2026
+
+- **Nada é gravado antes do botão.** Preparar o cartão não insere em `lugares` nem em `paradas`. Os dados do candidato verificado (incl. o `place_id`) ficam dentro da operação do plano (`confirmacoes.operacoes[].lugar_verificado`, JSONB) e **não saem na API** (o campo é excluído da resposta). A execução cria ou reaproveita o `Lugar` na mesma transação que aplica o plano; se outra conta criar o mesmo `id_google` ao mesmo tempo, o lugar existente é reaproveitado e a execução segue. Um plano com lugar de candidato é sempre gravado na forma de `operacoes` (`tipo_do_plano` `plano_composto` quando é uma operação só). O aviso do plano passou a dizer: "O lugar veio da pesquisa no mapa e só entra no catálogo quando você confirmar."; o impacto: "O lugar da pesquisa só é cadastrado no catálogo quando você confirmar."
+- **Troca de parada `livre`, `chegada` ou `deslocamento` por um lugar verificado:** o lugar fica ligado e a parada deixa de ter "tipo sem lugar" (antes o `place_id` se perdia).
+- **Texto do modelo:** nome de uma palavra no começo de frase ou depois de ":" ("Fulano é a melhor balada.", "Recomendo: Skye.") agora também é barrado; `avisos` e `informacoes_ausentes` do modelo passam pela mesma checagem (nome desconhecido ou "feito" saem); a detecção de "afirmou que fez" cobre mais verbos ("coloquei", "inseri", "agendei", "marquei", "já fiz", "está feito"…).
+- **Prazo total do turno:** 90 s. Estourado, a rodada seguinte é a final, sem ferramenta. Se o prazo estoura sem plano, a geração fica `falhou` (`prazo_esgotado`) e a conversa recebe uma fala honesta ("Demorei mais do que o esperado… Nenhuma alteração foi feita… Pode tentar de novo?"). Se o plano (ou a pergunta) já estava decidido, o cartão é entregue normalmente.
+- **Modelo de raciocínio:** entre as rodadas, TODOS os itens de saída (raciocínio cifrado, chamada de ferramenta com `id`, mensagem) voltam ao modelo, e o pedido inclui `reasoning.encrypted_content` (`OPENAI_RACIOCINIO_CIFRADO=true`, padrão; desligue só para um modelo que não raciocina). Ainda **não validado com a API real** (bateria B).
+- **Modo do assistente explícito:** `VIAGEN_ASSISTENTE_MODO=ferramentas` (padrão) ou `legado`; injetar o modelo legado nos testes sem `modo="legado"` é erro. Remoção do legado proposta para 2026-12-18, depois da bateria B.
+- Teto de saída por rodada: 6144 tokens (era 16384). Exceção inesperada de uma ferramenta vira erro para o modelo, não derruba o turno.
+
+
+## 22. Correções da B3.2 em 18 de novembro de 2026
+
+- **Cartão validado não dá mais 409 por dia incoerente:** um plano gravado em `operacoes` (várias operações, instrução, ou uma operação com lugar pesquisado) só é apresentado se os dias afetados terminarem em ordem cronológica, com janelas válidas e sem sobreposição. Senão volta como pergunta (`plano.codigo` `dia_incoerente`).
+- **Pergunta de um plano composto:** os pedidos do plano recusado são guardados no servidor (30 min) e entregues ao modelo na resposta da pessoa; responder só com a opção clicada não perde os outros pedidos.
+- **Retiradas na chegada tardia:** cada retirada traz no `explicacao` o motivo e a frase "será RETIRADA do roteiro"; o `resumo` abre com "Saem do roteiro: …" e `impactos` informa quantas.
+- Prazo do turno: ~90 s mais as buscas no mapa e a rodada final (cerca de 2 min no pior caso).
+
+
+## 23. Correções da B4 em 18 de novembro de 2026
+
+- **Nunca "preparei" sem cartão:** uma fala que afirma ter preparado, feito ou deixado algo, sem `plano.pode_executar`, é trocada por "Ainda não alterei o seu roteiro…" (com recomendação: "Estas opções vieram da pesquisa no mapa. Nada foi incluído no seu roteiro ainda."). O servidor também faz uma rodada extra obrigando o modelo a chamar a ferramenta de proposta quando ele afirma algo sem tê-la chamado.
+- **Só de carro:** frases que oferecem deslocamento a pé ou de transporte público são retiradas e substituídas pela frase do produto; `avisos` traz "O ViaGen só calcula deslocamento de carro.".
+- **Busca por proximidade que falha** é repetida pela cidade; o texto diz que o resultado é da cidade inteira.
+- **Lugar nomeado fora das opções:** o assistente pesquisa o lugar antes de propor; a pergunta de "lugar ainda não pesquisado" não traz opções.
+- **Inclusão sem horário:** nunca cria parada sem horário; pergunta com as folgas reais (`plano.codigo` `inclusao_sem_horario`, `plano.opcoes` com os intervalos).
+- **Reexibir uma opção ("a terceira")** mantém o número que a pessoa viu; `lugares[].numero` pode não começar em 1 nesse caso.

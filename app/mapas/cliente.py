@@ -81,12 +81,25 @@ def classificar_falha(erro: BaseException) -> ErroDoGoogleMaps:
         falha: ErroDoGoogleMaps = PrazoDoGoogleMapsEsgotado()
     elif isinstance(erro, httpx.HTTPStatusError):
         falha = classificar_status(erro.response.status_code)
+        _registro.warning(
+            "mapas http status=%s motivo=%s", erro.response.status_code, _motivo_do_google(erro.response)
+        )
     elif isinstance(erro, httpx.HTTPError):
         falha = GoogleMapsIndisponivel()
     else:
         falha = GoogleMapsIndisponivel()
     _registro.warning("mapas codigo=%s", type(falha).__name__)
     return falha
+
+
+def _motivo_do_google(resposta: httpx.Response) -> str:
+    """`status` e `message` do corpo de erro do Google (sem a chave), curtos, para o log. Falha ao ler = vazio."""
+
+    try:
+        corpo = resposta.json().get("error", {})
+        return f"{corpo.get('status', '')}: {str(corpo.get('message', ''))[:160]}".replace("\n", " ")
+    except Exception:  # noqa: BLE001 - só diagnóstico
+        return ""
 
 
 def classificar_status(status: int) -> ErroDoGoogleMaps:

@@ -6,6 +6,7 @@ não grava parada. `executada` só fica verdadeiro no endpoint de confirmação.
 
 import uuid
 from datetime import datetime, time
+from decimal import Decimal
 from typing import Literal
 
 from pydantic import Field
@@ -21,6 +22,25 @@ TipoDeOperacao = Literal[
     "transferir_entre_dias",
     "adaptar_preferencias",
 ]
+
+
+class LugarVerificado(EsquemaSaida):
+    """Lugar de um candidato verificado do Places, guardado no plano até o botão.
+
+    Nada vai ao catálogo `lugares` antes da confirmação: a execução cria ou reaproveita o lugar, na mesma
+    transação que aplica o plano. Este objeto **não é serializado na resposta da API** (o `place_id` fica no
+    servidor); só vai ao JSONB `confirmacoes.operacoes`.
+    """
+
+    id_google: str
+    nome_do_lugar: str
+    endereco_completo: str | None = None
+    cidade: str | None = None
+    pais: str | None = None
+    sigla_do_pais: str | None = None
+    latitude: Decimal | None = None
+    longitude: Decimal | None = None
+    categoria: str | None = None
 
 
 class OperacaoPlanejada(EsquemaSaida):
@@ -48,6 +68,18 @@ class OperacaoPlanejada(EsquemaSaida):
     hora_de_fim: time | None = None
     duracao_em_minutos: int | None = None
     nova_ordem: list[int] = Field(default_factory=list)
+    id_da_nova_parada: uuid.UUID | None = Field(
+        default=None,
+        description=(
+            "Só em adicionar_parada de um plano composto: id que a parada terá, fixado no plano para que "
+            "uma operação seguinte possa se referir a ela e a execução crie exatamente essa parada."
+        ),
+    )
+    lugar_verificado: LugarVerificado | None = Field(
+        default=None,
+        exclude=True,
+        description="Dados do candidato verificado (incl. `place_id`). Fora da resposta da API.",
+    )
     explicacao: str
     justificativa: str = ""
     valida: bool
@@ -81,4 +113,22 @@ class PlanoDeAlteracao(EsquemaSaida):
     pergunta_de_confirmacao: str | None = Field(
         default=None,
         description="Texto fixo do componente de confirmação. Só vem com `pode_executar`.",
+    )
+    tipo_do_plano: str | None = Field(
+        default=None,
+        description=(
+            "Só em plano de várias operações (aditivo): `ajustar_chegada`, `deslocar_a_partir_de`, "
+            "`ajustar_ritmo` ou `plano_composto`. Cada item de `operacoes` traz o seu `explicacao` legível."
+        ),
+    )
+    pergunta: str | None = Field(
+        default=None,
+        description=(
+            "Pergunta objetiva para esclarecer o pedido, montada pelo backend a partir do que falta. "
+            "Só vem em plano de esclarecimento. Aditivo: nulo nos demais planos."
+        ),
+    )
+    opcoes: list[str] = Field(
+        default_factory=list,
+        description="Alternativas legíveis da `pergunta` (atividades ou dias possíveis). Vazia quando não há lista.",
     )

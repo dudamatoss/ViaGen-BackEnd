@@ -36,10 +36,31 @@ from app.ia.alteracao import (
     plano_sem_proposta,
     saida_de_horario_inequivoco,
 )
-from app.ia.cliente import UsoDaAlteracao, UsoDoAssistente, solicitar_alteracao, solicitar_assistente
+from app.ia.cliente import (
+    UsoDaAlteracao,
+    UsoDoAssistente,
+    UsoDoTurno,
+    solicitar_alteracao as _solicitar_alteracao_padrao,
+    solicitar_assistente,
+    solicitar_turno,
+)
+from app.ia.ferramentas import FERRAMENTAS, ExecutorDeFerramentas
+from app.ia.prompts.saida import SaidaDoTurno
+from app.ia.prompts.turno import montar_turno
+from app.ia.turno import RespostaDoTurno
+from app.ia.turno import montar_resposta as montar_resposta_do_turno
+from app.mapas.pesquisa import pesquisar_no_google
+from app.esquemas.assistente import LugarRecomendado
+from app.ia.ferramentas import preco_legivel
+from app.ia import recomendacoes
 from app.ia.consulta import aplicar_consulta
 from app.ia.contexto import ContextoServico
 from app.ia.validacao import viagem_fora_dos_limites
+from app.ia.verificacao import (
+    AVISO_NOMES_NAO_VERIFICADOS,
+    RESPOSTA_SEM_NOMES,
+    nomes_nao_verificados,
+)
 from app.ia.erros import (
     ChaveDaOpenAIAusente,
     CredenciaisDaOpenAIInvalidas,
@@ -223,9 +244,28 @@ _CODIGOS = {
     RespostaDaOpenAIInesperada: "resposta_inesperada",
     RespostaDaOpenAIIncompleta: "resposta_incompleta",
 }
-_SEM_TEXTO_SEGURO = "Não consegui montar uma resposta clara para este pedido. Reformule o que deseja alterar."
+TEXTO_DE_PRAZO_ESGOTADO = (
+    "Demorei mais do que o esperado e não consegui concluir esta resposta. "
+    "Nenhuma alteração foi feita no seu roteiro. Pode tentar de novo?"
+)
+_SEM_TEXTO_SEGURO = (
+    "Não consegui montar uma resposta clara para esta mensagem. "
+    "Pode reformular ou dar mais detalhes do que você precisa?"
+)
 _CODIGOS_DE_CONFIRMACAO_DIGITADA = frozenset({"confirmacao_pendente", "confirmacao_insuficiente"})
-TEXTO_DE_ALTERACAO_PREPARADA = "Preparei esta alteração para o seu roteiro. Nada foi aplicado ainda."
+# Prefixo fixo da fala de um turno com cartão. A fala persistida leva também o resumo legível do que foi
+# proposto (M1): sem ele o histórico enviado ao modelo só diria "preparei uma alteração", sem dizer qual.
+TEXTO_DE_ALTERACAO_PREPARADA = "Preparei esta alteração para o seu roteiro."
+FECHO_DA_ALTERACAO_PREPARADA = "Nada foi aplicado ainda."
+LIMITE_DE_ALTERACOES_NO_ESTADO = 5
+
+
+def texto_de_alteracao_preparada(resumo: str) -> str:
+    """Fala com cartão: frase fixa, o que foi proposto e o aviso de que nada foi aplicado."""
+
+    resumo = " ".join((resumo or "").split())
+    meio = f" {resumo}" if resumo else ""
+    return f"{TEXTO_DE_ALTERACAO_PREPARADA}{meio} {FECHO_DA_ALTERACAO_PREPARADA}"
 AVISO_DE_ROTA_NAO_CALCULADA = (
     "A sugestão de rota pedida junto não foi calculada. "
     "Peça a otimização do dia separadamente, depois desta alteração."
@@ -249,15 +289,35 @@ class AssistenteServico:
         self,
         fabrica: async_sessionmaker[AsyncSession],
         configuracao: Configuracao,
-        solicitar=solicitar_assistente,
-        solicitar_alteracao=solicitar_alteracao,
-        consultar=aplicar_consulta,
+        solicitar=None,
+        solicitar_alteracao=None,
+        consultar=None,
+        *,
+        turno=None,
+        pesquisar=None,
+        modo: str | None = None,
     ) -> None:
+        """`modo` "ferramentas" (padrão do produto): turno único com function tools. "legado": a
+        classificação prévia em 2 chamadas, mantida só como chave de retorno; **explícito** (`modo="legado"`
+        ou `VIAGEN_ASSISTENTE_MODO=legado`). Remoção proposta para 2026-12-18, depois da bateria B com o
+        modelo real. Injetar `solicitar`, `solicitar_alteracao` ou `consultar` sem `modo="legado"` é erro."""
+
         self._fabrica = fabrica
         self._configuracao = configuracao
-        self._solicitar = solicitar
-        self._solicitar_alteracao = solicitar_alteracao
-        self._consultar = consultar
+        escolhido = modo or configuracao.viagen_assistente_modo
+        if escolhido not in {"ferramentas", "legado"}:
+            raise ValueError("modo do assistente fora da lista")
+        injetou_legado = any(item is not None for item in (solicitar, solicitar_alteracao, consultar))
+        if injetou_legado and escolhido != "legado":
+            # O modo é explícito: um teste que injeta o modelo legado precisa pedir `modo="legado"`, senão ele
+            # exercitaria em silêncio um caminho que não é o do produto.
+            raise ValueError("fakes do modo legado exigem modo='legado'")
+        self._legado = escolhido == "legado"
+        self._solicitar = solicitar or solicitar_assistente
+        self._solicitar_alteracao = solicitar_alteracao or _solicitar_alteracao_padrao
+        self._consultar = consultar or aplicar_consulta
+        self._turno = turno or solicitar_turno
+        self._pesquisar = pesquisar or _pesquisar_do_assistente
 
     async def conversar(
         self,
@@ -274,6 +334,8 @@ class AssistenteServico:
                 id_da_viagem,
                 mensagem,
             )
+            candidatos = recomendacoes.recentes(id_da_viagem, id_do_solicitante)
+            estado = await self._estado_da_conversa(id_do_solicitante, id_da_viagem, candidatos)
             if viagem_fora_dos_limites(contexto):
                 # Viagem antiga fora dos limites atuais: nada vai à OpenAI (AUD-10).
                 return await self._encerrar(
@@ -288,7 +350,20 @@ class AssistenteServico:
                     "viagem_fora_dos_limites",
                 )
             try:
-                pedido = montar_assistente(contexto, mensagem, historico)
+                if not self._legado:
+                    return await self._turno_com_ferramentas(
+                        id_do_solicitante,
+                        id_da_viagem,
+                        conversa,
+                        geracao,
+                        fala_do_usuario,
+                        contexto,
+                        mensagem,
+                        historico,
+                        estado,
+                        candidatos,
+                    )
+                pedido = montar_assistente(contexto, mensagem, historico, estado)
                 try:
                     uso = await self._solicitar(
                         self._configuracao,
@@ -317,9 +392,9 @@ class AssistenteServico:
                 elif (forcada := saida_de_horario_inequivoco(contexto, mensagem)) is not None:
                     # Pedido claro de mudar o horário de uma atividade única: não depende de o modelo
                     # classificar como alteração nem de ele interpretar o pedido.
-                    leitura = _Leitura(plano=planejar_alteracao(contexto, forcada, mensagem))
+                    leitura = _Leitura(plano=planejar_alteracao(contexto, forcada, mensagem, candidatos))
                 elif uso.saida.intencao == "alteracao":
-                    leitura = await self._ler_pedido(contexto, mensagem, historico)
+                    leitura = await self._ler_pedido(contexto, mensagem, historico, estado, candidatos)
                 texto_verificado = None
                 rota_suprimida = (
                     leitura is not None
@@ -341,6 +416,19 @@ class AssistenteServico:
                 ):
                     fato = await self._consultar(self._configuracao, contexto, uso.saida.consulta)
                     texto_verificado = fato.texto
+                    # Guarda no servidor o place_id dos candidatos mostrados; o modelo nunca o recebe.
+                    achados = tuple(getattr(fato, "candidatos", ()) or ())
+                    recomendacoes.guardar(id_da_viagem, id_do_solicitante, achados)
+                    candidatos = achados or candidatos
+                texto_substituto = None
+                if leitura is None and texto_verificado is None:
+                    # O texto livre do modelo só é publicado se não nomear estabelecimento não verificado.
+                    nao_verificados = nomes_nao_verificados(
+                        list(uso.saida.estabelecimentos_citados), contexto, candidatos
+                    )
+                    if nao_verificados:
+                        _registro.warning("texto do modelo com nome nao verificado quantidade=%s", len(nao_verificados))
+                        texto_substituto = RESPOSTA_SEM_NOMES
                 try:
                     turno = await self._responder(
                         id_do_solicitante,
@@ -353,6 +441,7 @@ class AssistenteServico:
                         leitura,
                         texto_verificado,
                         rota_suprimida and _pediu_rota(mensagem),
+                        texto_substituto=texto_substituto,
                         # Novo pedido de alteração: classificado pelo modelo, desvio inequívoco ou
                         # detector de verbo. "sim" e perguntas não cancelam.
                         cancelar_pendentes=not confirmacao_digitada
@@ -396,6 +485,217 @@ class AssistenteServico:
                 # Nenhuma exceção inesperada deixa a geração em andamento para sempre.
                 await self._encerrar_orfa(id_da_viagem, geracao)
                 raise
+
+    async def _turno_com_ferramentas(
+        self,
+        id_do_solicitante: uuid.UUID,
+        id_da_viagem: uuid.UUID,
+        conversa: Conversa,
+        geracao: Geracao,
+        fala_do_usuario: Mensagem,
+        contexto,
+        mensagem: str,
+        historico: list[Fala],
+        estado: dict[str, object] | None,
+        candidatos: tuple[recomendacoes.Candidato, ...],
+    ) -> TurnoDoAssistenteSaida:
+        """Turno único: o modelo entende a intenção e pede ferramentas; o servidor valida e escreve.
+
+        "sim" digitado nunca chega ao modelo: não executa e não cria cartão (a confirmação é o botão).
+        """
+
+        executor = ExecutorDeFerramentas(
+            configuracao=self._configuracao,
+            contexto=contexto,
+            mensagem=mensagem,
+            recentes=candidatos,
+            pesquisar=self._pesquisar,
+        )
+        uso: UsoDoTurno | None = None
+        if confirmacao_solta(mensagem):
+            leitura = await self._leitura_da_confirmacao_digitada(id_do_solicitante, id_da_viagem)
+            resposta = RespostaDoTurno(texto=leitura.plano.resumo, intencao="esclarecimento", plano=leitura.plano)
+        else:
+            pedido = montar_turno(contexto, mensagem, historico, estado)
+            try:
+                extras = {"revisar": executor.revisar} if self._turno is solicitar_turno else {}
+                uso = await self._turno(
+                    self._configuracao,
+                    instrucoes=pedido.instrucoes,
+                    entrada=_entrada(pedido),
+                    ferramentas=FERRAMENTAS,
+                    executar=executor.executar,
+                    **extras,
+                )
+            except PrazoDaOpenAIEsgotado as erro:
+                if executor.plano is None and executor.plano_recusado is None:
+                    return await self._encerrar_por_prazo(id_da_viagem, conversa, geracao, fala_do_usuario, erro)
+                # O prazo estourou depois de a ferramenta já ter preparado (ou recusado) a alteração: o cartão
+                # e a pergunta são do servidor e não dependem do texto final do modelo. Responde com eles.
+                _registro.warning("prazo do turno esgotado com plano ja decidido")
+                uso = None
+                resposta = montar_resposta_do_turno(
+                    SaidaDoTurno(intencao="alteracao", texto="Prazo esgotado."), executor, contexto
+                )
+            except ErroDaOpenAI as erro:
+                return await self._encerrar_provedor(id_da_viagem, conversa, geracao, fala_do_usuario, erro)
+            except RespostaEstruturadaInvalida:
+                return await self._encerrar(
+                    id_da_viagem, conversa, geracao, fala_do_usuario,
+                    "bloqueada", "resposta_invalida", "recusada", None, "resposta_invalida",
+                )
+            else:
+                _registro.info(
+                    "turno rodadas=%s ferramentas=%s pesquisas=%s",
+                    uso.rodadas, len(uso.ferramentas), executor.pesquisas,
+                )
+                resposta = montar_resposta_do_turno(uso.saida, executor, contexto)
+        try:
+            return await self._responder_turno(
+                id_do_solicitante, id_da_viagem, conversa, geracao, fala_do_usuario, uso, resposta, executor
+            )
+        except RecursoNaoEncontrado:
+            await self._encerrar(
+                id_da_viagem, conversa, geracao, fala_do_usuario,
+                "falhou", "viagem_indisponivel", "falhou", uso, "viagem_indisponivel",
+            )
+            raise
+        except (IntegrityError, OperationalError):
+            _registro.warning("falha ao gravar a resposta do assistente")
+            return await self._encerrar(
+                id_da_viagem, conversa, geracao, fala_do_usuario,
+                "falhou", "falha_de_gravacao", "concluida", uso, None,
+            )
+
+    async def _encerrar_por_prazo(
+        self,
+        id_da_viagem: uuid.UUID,
+        conversa: Conversa,
+        geracao: Geracao,
+        fala_do_usuario: Mensagem,
+        erro: ErroDaOpenAI,
+    ) -> TurnoDoAssistenteSaida:
+        """O prazo total do turno acabou sem plano: a geração falha (`prazo_esgotado`) e a pessoa recebe uma
+        fala honesta, que não afirma nada: demorou, nada foi alterado, pode tentar de novo."""
+
+        turno = await self._encerrar_provedor(id_da_viagem, conversa, geracao, fala_do_usuario, erro)
+        try:
+            async with self._fabrica() as sessao:
+                conversa_gravada = await ConversaRepository(sessao).bloquear_da_viagem(id_da_viagem)
+                if conversa_gravada is None:
+                    return turno
+                mensagens = MensagemRepository(sessao)
+                agora = _agora()
+                fala = Mensagem(
+                    id_da_conversa=conversa_gravada.id,
+                    ordem_da_mensagem=1 + await mensagens.maior_ordem(conversa_gravada.id),
+                    quem_escreveu="assistente",
+                    texto_da_mensagem=TEXTO_DE_PRAZO_ESGOTADO,
+                    data_envio=agora,
+                )
+                await mensagens.adicionar(fala)
+                conversa_gravada.data_atualizacao = agora
+                await ConversaRepository(sessao).atualizar(conversa_gravada)
+                await sessao.commit()
+                return turno.model_copy(update={"mensagem_do_assistente": _mensagem_saida(fala)})
+        except (IntegrityError, OperationalError):
+            _registro.warning("fala de prazo esgotado nao gravada")
+            return turno
+
+    async def _responder_turno(
+        self,
+        id_do_solicitante: uuid.UUID,
+        id_da_viagem: uuid.UUID,
+        conversa: Conversa,
+        geracao: Geracao,
+        fala_do_usuario: Mensagem,
+        uso: UsoDoTurno | None,
+        resposta: RespostaDoTurno,
+        executor: ExecutorDeFerramentas,
+    ) -> TurnoDoAssistenteSaida:
+        async with self._fabrica() as sessao:
+            if not await ViagemRepository(sessao).pertence_ao_usuario(id_da_viagem, id_do_solicitante):
+                raise RecursoNaoEncontrado()
+            gravada = await GeracaoRepository(sessao).buscar_da_viagem(geracao.id, id_da_viagem)
+            conversa_gravada = await ConversaRepository(sessao).bloquear_da_viagem(id_da_viagem)
+            if gravada is None or conversa_gravada is None or conversa_gravada.id != conversa.id:
+                raise RecursoNaoEncontrado()
+            agora = _agora()
+            mensagens = MensagemRepository(sessao)
+            plano = resposta.plano
+            texto = resposta.texto
+            if resposta.com_cartao and plano is not None:
+                # Com cartão a fala é a frase fixa com o resumo: nunca texto livre do modelo.
+                texto = texto_de_alteracao_preparada(plano.resumo)
+            elif NOMES_INTERNOS.search(texto):
+                texto = ""
+            texto = texto.strip() or _SEM_TEXTO_SEGURO
+            fala = Mensagem(
+                id_da_conversa=conversa_gravada.id,
+                ordem_da_mensagem=1 + await mensagens.maior_ordem(conversa_gravada.id),
+                quem_escreveu="assistente",
+                texto_da_mensagem=texto,
+                data_envio=agora,
+            )
+            await mensagens.adicionar(fala)
+            chamada = None
+            if uso is not None:
+                chamada = _chamada(gravada.id, "concluida", None, uso)
+                await ChamadaIARepository(sessao).adicionar(chamada)
+            gravada.status_geracao = "concluida"
+            gravada.id_proposta_gerada = None
+            gravada.codigo_erro = None
+            gravada.data_fim = agora
+            await GeracaoRepository(sessao).atualizar(gravada)
+            conversa_gravada.data_atualizacao = agora
+            await ConversaRepository(sessao).atualizar(conversa_gravada)
+            if executor.houve_proposta:
+                # Novo pedido de alteração, mesmo recusado: a pendente anterior não pode ser confirmada por engano.
+                await ConfirmacaoRepository(sessao).cancelar_pendentes(id_da_viagem, id_do_solicitante, agora)
+            if plano is not None and resposta.com_cartao:
+                plano = await gravar_plano(
+                    sessao,
+                    id_do_solicitante,
+                    id_da_viagem,
+                    gravada.id,
+                    executor.contexto,
+                    plano,
+                    validade=timedelta(minutes=self._configuracao.viagen_confirmacao_minutos),
+                    candidato=(
+                        executor.candidatos_do_plano[0] if len(executor.candidatos_do_plano) == 1 else None
+                    ),
+                    candidatos_das_operacoes=executor.candidatos_do_plano,
+                )
+                fala_do_cartao = texto_de_alteracao_preparada(plano.resumo)
+                if plano.pode_executar and fala.texto_da_mensagem != fala_do_cartao:
+                    fala.texto_da_mensagem = fala_do_cartao
+            elif plano is None:
+                plano = plano_de_conversa(_CLASSIFICACAO_DO_PLANO.get(resposta.intencao, "esclarecimento"))
+            await sessao.commit()
+            if executor.pedido_recusado is not None:
+                recomendacoes.guardar_pedido(id_da_viagem, id_do_solicitante, executor.pedido_recusado)
+            elif executor.plano is not None:
+                recomendacoes.limpar_pedido(id_da_viagem, id_do_solicitante)
+            if resposta.lugares and not resposta.manter_lista:
+                # A lista que a pessoa viu vira a base de "o segundo". O place_id fica só no servidor.
+                recomendacoes.guardar(
+                    id_da_viagem,
+                    id_do_solicitante,
+                    tuple(item.candidato.com_numero(item.numero) for item in resposta.lugares),
+                )
+            return _turno(
+                conversa_gravada,
+                fala_do_usuario,
+                fala,
+                gravada,
+                chamada,
+                [],
+                [] if resposta.com_cartao else resposta.informacoes_ausentes,
+                resposta.avisos,
+                plano,
+                intencao=resposta.intencao,
+                lugares=[_lugar_recomendado(item) for item in resposta.lugares],
+            )
 
     async def _contexto(self, id_do_solicitante: uuid.UUID, id_da_viagem: uuid.UUID):
         async with self._fabrica() as sessao:
@@ -442,15 +742,26 @@ class AssistenteServico:
                 conversa.id,
                 limite=self._configuracao.viagen_limite_historico_mensagens,
             )
-            ordem = 1 + await mensagens.maior_ordem(conversa.id)
-            fala = Mensagem(
-                id_da_conversa=conversa.id,
-                ordem_da_mensagem=ordem,
-                quem_escreveu="usuario",
-                texto_da_mensagem=texto,
-                data_envio=agora,
-            )
-            await mensagens.adicionar(fala)
+            fala = None
+            if (
+                anteriores
+                and anteriores[-1].quem_escreveu == "usuario"
+                and anteriores[-1].texto_da_mensagem == texto
+            ):
+                # Reenvio de um turno que falhou (M4): a última fala é da pessoa, sem resposta, e é a
+                # mesma. Reaproveita a fala em vez de duplicá-la no histórico. A geração é nova.
+                fala = anteriores[-1]
+                anteriores = anteriores[:-1]
+            if fala is None:
+                ordem = 1 + await mensagens.maior_ordem(conversa.id)
+                fala = Mensagem(
+                    id_da_conversa=conversa.id,
+                    ordem_da_mensagem=ordem,
+                    quem_escreveu="usuario",
+                    texto_da_mensagem=texto,
+                    data_envio=agora,
+                )
+                await mensagens.adicionar(fala)
             geracao = Geracao(
                 id_da_viagem=id_da_viagem,
                 origem=_ORIGEM,
@@ -488,12 +799,73 @@ class AssistenteServico:
             return _Leitura(plano=plano_de_confirmacao_pendente())
         return _Leitura(plano=plano_de_confirmacao_solta())
 
-    async def _ler_pedido(self, contexto, mensagem: str, historico: list[Fala]) -> _Leitura:
+    async def _estado_da_conversa(
+        self,
+        id_do_solicitante: uuid.UUID,
+        id_da_viagem: uuid.UUID,
+        candidatos: tuple[recomendacoes.Candidato, ...],
+    ) -> dict[str, object] | None:
+        """O que a conversa já produziu, sem identificador: alterações recentes e recomendações numeradas.
+
+        Resolve "esse", "o segundo", "desfaz" e "pode ser às 15h" no turno seguinte (M1). Só leitura.
+        """
+
+        agora = _agora()
+        validade = timedelta(minutes=self._configuracao.viagen_confirmacao_minutos)
+        alteracoes: list[dict[str, str]] = []
+        try:
+            async with self._fabrica() as sessao:
+                linhas = await ConfirmacaoRepository(sessao).listar_recentes(
+                    id_da_viagem, id_do_solicitante, LIMITE_DE_ALTERACOES_NO_ESTADO
+                )
+            for linha in linhas:
+                situacao = linha.situacao
+                if (
+                    situacao == "pendente"
+                    and linha.data_criacao is not None
+                    and agora > linha.data_criacao + validade
+                ):
+                    situacao = "expirada"
+                alteracoes.append({"situacao": situacao, "resumo": linha.explicacao})
+        except (OperationalError, IntegrityError):
+            _registro.warning("estado da conversa sem alteracoes recentes")
+        estado: dict[str, object] = {}
+        pendente = recomendacoes.pedido_pendente(id_da_viagem, id_do_solicitante)
+        if pendente is not None:
+            estado["pedido_aguardando_resposta"] = {
+                "pergunta": pendente.pergunta,
+                "pedido_que_travou": pendente.posicao,
+                "total_de_pedidos": pendente.total,
+                "pedidos": list(pendente.itens),
+            }
+        if alteracoes:
+            estado["alteracoes_recentes"] = alteracoes
+        if candidatos:
+            estado["recomendacoes_recentes"] = [
+                {
+                    "ref": f"r{item.numero}",
+                    "numero": item.numero,
+                    "nome": item.nome,
+                    "endereco": item.endereco or item.cidade or "",
+                    "categoria": item.categoria or "",
+                }
+                for item in candidatos
+            ]
+        return estado or None
+
+    async def _ler_pedido(
+        self,
+        contexto,
+        mensagem: str,
+        historico: list[Fala],
+        estado: dict[str, object] | None = None,
+        candidatos: tuple[recomendacoes.Candidato, ...] = (),
+    ) -> _Leitura:
         if confirmacao_solta(mensagem):
             return _Leitura(plano=plano_de_confirmacao_solta())
         if contexto.proposta is None:
             return _Leitura(plano=plano_sem_proposta())
-        pedido = montar_alteracao(contexto, mensagem, historico)
+        pedido = montar_alteracao(contexto, mensagem, historico, estado)
         try:
             uso = await self._solicitar_alteracao(
                 self._configuracao,
@@ -519,7 +891,7 @@ class AssistenteServico:
                 resultado="recusada",
                 codigo="resposta_invalida",
             )
-        plano = planejar_alteracao(contexto, uso.saida, mensagem)
+        plano = planejar_alteracao(contexto, uso.saida, mensagem, candidatos)
         if plano.situacao == "validada":
             return _Leitura(plano=plano, origem=uso, resultado="concluida")
         return _Leitura(
@@ -560,6 +932,7 @@ class AssistenteServico:
         texto_verificado: str | None = None,
         rota_suprimida: bool = False,
         cancelar_pendentes: bool = False,
+        texto_substituto: str | None = None,
     ) -> TurnoDoAssistenteSaida:
         async with self._fabrica() as sessao:
             if not await ViagemRepository(sessao).pertence_ao_usuario(
@@ -574,6 +947,8 @@ class AssistenteServico:
             agora = _agora()
             mensagens = MensagemRepository(sessao)
             texto = texto_verificado if texto_verificado is not None else uso.saida.texto
+            if texto_substituto is not None and texto_verificado is None:
+                texto = texto_substituto
             if NOMES_INTERNOS.search(texto):
                 # Nome de operação ou de consulta é interno: o texto livre não chega à pessoa.
                 texto = ""
@@ -587,7 +962,7 @@ class AssistenteServico:
                 # poderia pedir confirmação, prometer horário ou chamar de proposta o que foi recusado.
                 # Com cartão, a fala é só a frase fixa: o resumo da alteração já está no cartão.
                 if executavel:
-                    texto = TEXTO_DE_ALTERACAO_PREPARADA
+                    texto = texto_de_alteracao_preparada(leitura.plano.resumo)
                 else:
                     partes = [texto_verificado or "", leitura.plano.resumo]
                     if rota_suprimida:
@@ -609,6 +984,8 @@ class AssistenteServico:
                 avisos.append(AVISO_DE_ROTA_NAO_CALCULADA)
             if texto_verificado is not None:
                 avisos.append("A consulta externa não foi gravada no roteiro.")
+            if texto_substituto is not None and texto_verificado is None:
+                avisos.append(AVISO_NOMES_NAO_VERIFICADOS)
             resposta = Mensagem(
                 id_da_conversa=conversa_gravada.id,
                 ordem_da_mensagem=1 + await mensagens.maior_ordem(conversa_gravada.id),
@@ -645,9 +1022,12 @@ class AssistenteServico:
                     plano,
                     validade=timedelta(minutes=self._configuracao.viagen_confirmacao_minutos),
                 )
-                if plano.pode_executar and resposta.texto_da_mensagem != TEXTO_DE_ALTERACAO_PREPARADA:
-                    # Invariante: com cartão válido a fala é sempre a frase fixa, qualquer que seja o caminho.
-                    resposta.texto_da_mensagem = TEXTO_DE_ALTERACAO_PREPARADA
+                if plano.pode_executar:
+                    # Invariante: com cartão válido a fala é sempre a frase fixa com o resumo do plano
+                    # (nunca texto livre do modelo), qualquer que seja o caminho.
+                    fala_do_cartao = texto_de_alteracao_preparada(plano.resumo)
+                    if resposta.texto_da_mensagem != fala_do_cartao:
+                        resposta.texto_da_mensagem = fala_do_cartao
             await sessao.commit()
             return _turno(
                 conversa_gravada,
@@ -830,6 +1210,8 @@ def _turno(
     ausencias: list[str],
     avisos: list[str],
     plano: PlanoDeAlteracao | None = None,
+    intencao: str | None = None,
+    lugares: list[LugarRecomendado] | None = None,
 ) -> TurnoDoAssistenteSaida:
     return TurnoDoAssistenteSaida(
         conversa=ConversaSaida(
@@ -859,7 +1241,39 @@ def _turno(
         informacoes_ausentes=ausencias,
         avisos=avisos,
         plano=plano,
+        intencao=intencao,
+        lugares=lugares or [],
     )
+
+
+def _lugar_recomendado(item) -> LugarRecomendado:
+    candidato = item.candidato
+    return LugarRecomendado(
+        numero=item.numero,
+        nome=candidato.nome,
+        endereco=candidato.endereco,
+        categoria=candidato.categoria,
+        avaliacao=candidato.avaliacao,
+        quantidade_de_avaliacoes=candidato.quantidade_de_avaliacoes,
+        faixa_de_preco=preco_legivel(candidato.faixa_de_preco),
+        horarios=list(item.horarios),
+        motivo=item.motivo,
+    )
+
+
+async def _pesquisar_do_assistente(configuracao, pedido):
+    """Pesquisa do assistente: máscara com nota, preço e horário (sem telefone, site e foto)."""
+
+    return await pesquisar_no_google(configuracao, pedido, para_assistente=True)
+
+
+_CLASSIFICACAO_DO_PLANO = {
+    "pergunta": "pergunta",
+    "recomendacao": "sugestao",
+    "informacao_nova": "sugestao",
+    "esclarecimento": "esclarecimento",
+    "alteracao": "esclarecimento",
+}
 
 
 def _mensagem_saida(mensagem: Mensagem) -> MensagemSaida:

@@ -353,7 +353,7 @@ Um resultado `nao_mostrar` impede `aprovado`. Um resultado só `mostrar_com_avis
 
 ## `confirmacoes`
 
-Uma alteração do assistente que já foi validada e ainda pode ser confirmada uma única vez. O cliente devolve o `id`. A operação fica nestas colunas. Não há JSON do roteiro e não há prazo.
+Uma alteração do assistente que já foi validada e ainda pode ser confirmada uma única vez. O cliente devolve o `id`. A operação fica nestas colunas; o plano composto (várias operações) fica em `operacoes`. Não há JSON do roteiro e não há prazo.
 
 | Coluna | Tipo | Chave | Obrigatório | Padrão | Restrição |
 | --- | --- | --- | --- | --- | --- |
@@ -363,7 +363,7 @@ Uma alteração do assistente que já foi validada e ainda pode ser confirmada u
 | `id_proposta` | `uuid` | FK `propostas.id` | sim | — | proposta vigente no momento do plano. `ON DELETE CASCADE` |
 | `id_geracao` | `uuid` | FK `geracoes.id` | não | — | turno que apresentou o plano. `ON DELETE SET NULL` |
 | `situacao` | `text` | — | sim | `pendente` | `pendente`, `executada` ou `cancelada` |
-| `tipo` | `text` | — | sim | — | as seis operações executáveis do plano |
+| `tipo` | `text` | — | sim | — | as seis operações executáveis do plano (confirmação de uma operação) ou, no plano composto, `plano_composto`, `ajustar_chegada`, `deslocar_a_partir_de` ou `ajustar_ritmo` |
 | `entidade` | `text` | — | sim | — | `parada` ou `dia` |
 | `referencia` | `text` | — | sim | — | texto curto da operação, como `adicionar_parada:2:2` |
 | `id_do_dia` | `uuid` | — | não | — | dia resolvido pelo backend. Não é chave estrangeira |
@@ -387,5 +387,6 @@ Uma alteração do assistente que já foi validada e ainda pode ser confirmada u
 | `data_criacao` | `timestamptz` | — | sim | `now()` | quando o plano foi apresentado |
 | `data_execucao` | `timestamptz` | — | não | — | preenchida só quando `situacao` é `executada` |
 | `data_cancelamento` | `timestamptz` | — | não | — | preenchida só quando `situacao` é `cancelada` |
+| `operacoes` | `jsonb` | — | não | — | plano composto (B3): array de 1 a 8 operações já resolvidas, executadas em ordem e numa só transação. Nulo na confirmação de uma operação (nas colunas acima). `CHECK` `confirmacoes_operacoes`: nulo só com os seis tipos antigos; preenchido exige array de 1 a 8 e um dos quatro tipos novos. Migration `2026-11-18-confirmacoes-plano-composto.sql` |
 
 Índice parcial em `(id_da_viagem, data_criacao)` para `pendente`. A situação e as datas são conferidas juntas: pendente não tem data de execução nem de cancelamento.

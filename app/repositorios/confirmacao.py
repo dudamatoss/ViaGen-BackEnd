@@ -83,3 +83,27 @@ class ConfirmacaoRepository:
         )
         resultado = await self._sessao.execute(consulta)
         return list(resultado.scalars().all())
+
+    async def listar_recentes(
+        self,
+        id_da_viagem: uuid.UUID,
+        id_do_usuario: uuid.UUID,
+        limite: int = 5,
+    ) -> list[Confirmacao]:
+        """Últimas confirmações da conta nesta viagem (qualquer situação), da mais nova à mais antiga.
+
+        Só leitura. Alimenta o estado da conversa que vai ao assistente (o que foi proposto, aplicado ou
+        cancelado). Teto de `LIMITE_MAXIMO`.
+        """
+
+        consulta = (
+            select(Confirmacao)
+            .where(
+                Confirmacao.id_da_viagem == id_da_viagem,
+                Confirmacao.id_do_usuario == id_do_usuario,
+            )
+            .order_by(Confirmacao.data_criacao.desc(), Confirmacao.id)
+            .limit(max(1, min(limite, self.LIMITE_MAXIMO)))
+        )
+        resultado = await self._sessao.execute(consulta)
+        return list(resultado.scalars().all())

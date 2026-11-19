@@ -22,6 +22,7 @@ from app.repositorios.viagem import ViagemRepository
 from app.servicos.aplicar_alteracao import MENSAGEM_JA_EXECUTADA, MENSAGEM_LUGAR, MENSAGEM_ROTEIRO_MUDOU
 from app.servicos.estado_do_roteiro import estado_do_roteiro
 from app.persistencia import registrar_modelos
+from app.ia.contexto import ContextoDaViagem, ContextoServico, DestinoDoContexto, ViagemDoContexto
 from app.servicos.execucao_de_alteracao import ExecucaoDeAlteracao
 
 registrar_modelos()
@@ -132,7 +133,41 @@ class _Sessao:
         self.mundo.commits += 1
 
 
+def _contexto_da_viagem() -> ContextoDaViagem:
+    """Contexto mínimo da viagem falsa: partida e destino no Rio de Janeiro. A execução o usa só para a cidade."""
+
+    return ContextoDaViagem(
+        preferencias=None,
+        viagem=ViagemDoContexto(
+            id=_VIAGEM,
+            local_de_partida="Rio de Janeiro",
+            lugar_de_partida=None,
+            quantidade_de_dias=1,
+            quantidade_de_viajantes=1,
+            data_de_inicio=date(2026, 11, 16),
+            data_de_termino=date(2026, 11, 16),
+            faixa_de_orcamento="medio",
+            moeda="BRL",
+            atracoes=None,
+            observacoes=None,
+            resumo_do_roteiro=None,
+        ),
+        destinos=[
+            DestinoDoContexto(
+                id=uuid.uuid4(), ordem_do_destino=1, nome_destino="Rio de Janeiro", cidade="Rio de Janeiro"
+            )
+        ],
+        proposta=None,
+        ausencias=[],
+    )
+
+
 def _ligar(monkeypatch, mundo: _Mundo):
+    async def contexto(_self, _usuario, _viagem):
+        return _contexto_da_viagem()
+
+    monkeypatch.setattr(ContextoServico, "montar_para_conversa", contexto)
+
     async def pertence(_self, id_da_viagem, id_do_usuario):
         return mundo.posse and id_da_viagem == _VIAGEM and id_do_usuario == _CONTA
 
@@ -605,3 +640,185 @@ def test_toda_mensagem_de_recusa_tem_motivo_e_o_raise_passa_o_motivo():
     for caminho in ("app/servicos/aplicar_alteracao.py", "app/servicos/execucao_de_alteracao.py"):
         texto = (Path(__file__).resolve().parents[1] / caminho).read_text()
         assert not re.findall(r"ExecucaoRecusada\(MENSAGEM_\w+\)", texto), caminho
+
+
+# ---------- Tarefa 10, etapa B1: A9, M6 e M7 ----------
+
+
+def _linha_de_substituicao(mundo: _Mundo, cidade: str) -> None:
+    mundo.linha.tipo = "substituir_lugar"
+    mundo.linha.nome_novo = "Praia de Icaraí"
+    mundo.linha.cidade = cidade
+    mundo.linha.pais = "Brasil"
+    mundo.linha.referencia = "substituir_lugar:1:1"
+
+
+def test_cidade_de_ponto_escolhido_nao_gera_409_na_confirmacao(monkeypatch):
+    """A9: o plano aceitava a cidade de um ponto do questionário e a execução a recusava."""
+
+    from app.ia.contexto import PontoDoContexto
+
+    mundo = _Mundo()
+    _ligar(monkeypatch, mundo)
+    base = _contexto_da_viagem()
+    ponto = PontoDoContexto(ordem=1, nome="Praia de Icaraí", place_id="p1", cidade="Niterói", pais="Brasil")
+    contexto = base.model_copy(update={"destinos": [base.destinos[0].model_copy(update={"pontos": [ponto]})]})
+
+    async def montar(_self, _usuario, _viagem):
+        return contexto
+
+    async def sem_efeito(*_args, **_kwargs):
+        return [], None
+
+    async def sem_medida(*_args, **_kwargs):
+        return "preservados", ""
+
+    monkeypatch.setattr(ContextoServico, "montar_para_conversa", montar)
+    monkeypatch.setattr(ExecucaoDeAlteracao, "_identificar", sem_efeito)
+    monkeypatch.setattr(ExecucaoDeAlteracao, "_medir", sem_medida)
+    _linha_de_substituicao(mundo, "Niterói")
+    mundo.linha.estado = estado_do_roteiro(_PROPOSTA, [_dia(mundo.parada)])
+
+    resultado = _rodar(_servico(mundo, calcular=None).confirmar(_CONTA, _VIAGEM, _CONFIRMACAO))
+
+    assert resultado.plano.executada is True
+
+
+def test_cidade_fora_da_viagem_continua_recusada_na_confirmacao(monkeypatch):
+    mundo = _Mundo()
+    _ligar(monkeypatch, mundo)
+    _linha_de_substituicao(mundo, "Manaus")
+    mundo.linha.estado = estado_do_roteiro(_PROPOSTA, [_dia(mundo.parada)])
+
+    with pytest.raises(ExecucaoRecusada) as erro:
+        _rodar(_servico(mundo, calcular=None).confirmar(_CONTA, _VIAGEM, _CONFIRMACAO))
+
+    assert erro.value.motivo == "cidade"
+    assert mundo.linha.situacao == "pendente"
+    assert mundo.commits == 0
+
+
+def test_desfecho_do_mapa_fica_na_fala_gravada_da_conversa(monkeypatch):
+    """M7: o aviso de local não confirmado vinha depois do commit e sumia ao recarregar."""
+
+    mundo = _Mundo()
+    _ligar(monkeypatch, mundo)
+    falas: dict[uuid.UUID, object] = {}
+
+    async def adicionar(_self, mensagem):
+        mensagem.id = uuid.uuid4()
+        falas[mensagem.id] = mensagem
+        mundo.mensagens.append(mensagem.texto_da_mensagem)
+        return mensagem
+
+    async def buscar(_self, identificador):
+        return falas.get(identificador)
+
+    async def sem_medida(*_args, **_kwargs):
+        return "calculados", "Os deslocamentos afetados foram calculados de novo."
+
+    async def sem_local(_self, _viagem, _ids, _substituidas=None):
+        return ["Praia de Icaraí"], " O mapa não respondeu a todas as consultas."
+
+    monkeypatch.setattr(MensagemRepository, "adicionar", adicionar)
+    monkeypatch.setattr(MensagemRepository, "buscar_por_id", buscar)
+    monkeypatch.setattr(MensagemRepository, "atualizar", lambda _s, m: _devolver(m))
+    monkeypatch.setattr(ExecucaoDeAlteracao, "_identificar", sem_local)
+    monkeypatch.setattr(ExecucaoDeAlteracao, "_medir", sem_medida)
+    _linha_de_substituicao(mundo, "Rio de Janeiro")
+    mundo.linha.estado = estado_do_roteiro(_PROPOSTA, [_dia(mundo.parada)])
+
+    resultado = _rodar(_servico(mundo, calcular=None).confirmar(_CONTA, _VIAGEM, _CONFIRMACAO))
+
+    gravada = next(iter(falas.values())).texto_da_mensagem
+    assert gravada == resultado.mensagem
+    assert "Não foi possível confirmar o local no mapa: Praia de Icaraí." in gravada
+    assert gravada.startswith(mundo.linha.explicacao)
+    assert len(falas) == 1
+
+
+async def _devolver(item):
+    return item
+
+
+class _IdentificacaoFalsa:
+    def __init__(self, resultados) -> None:
+        self.resultados = list(resultados)
+        self.chamadas: list[list] = []
+
+    async def associar(self, _viagem, paradas):
+        self.chamadas.append([parada.tipo_da_parada for parada in paradas])
+        return self.resultados.pop(0)
+
+
+class _RepositorioFalso:
+    def __init__(self) -> None:
+        self.atualizadas: list = []
+
+    async def atualizar(self, parada):
+        self.atualizadas.append(parada)
+
+
+def _associacao(confirmadas=(), nao_confirmadas=(), **campos):
+    from app.servicos.identificacao_de_parada import ResultadoDaAssociacao
+
+    return ResultadoDaAssociacao(
+        confirmadas=list(confirmadas), nao_confirmadas=list(nao_confirmadas), **campos
+    )
+
+
+def _parada_orm(tipo):
+    return type("P", (), {"id": uuid.uuid4(), "nome_da_parada": "Balada X", "tipo_da_parada": tipo})()
+
+
+def test_substituicao_nao_confirmada_pelo_tipo_herdado_e_retentada_sem_tipo(monkeypatch):
+    """M6: hotel trocado por balada ficava "Local não confirmado" por causa do tipo herdado."""
+
+    mundo = _Mundo()
+    servico = _servico(mundo, calcular=None)
+    parada = _parada_orm("hospedagem")
+    identificacao = _IdentificacaoFalsa(
+        [_associacao(confirmadas=[parada.id])]  # segunda tentativa, sem tipo, confirma
+    )
+    repositorio = _RepositorioFalso()
+    primeira = _associacao(nao_confirmadas=[parada])
+
+    _rodar(
+        servico._reidentificar_substituidas(identificacao, repositorio, primeira, _VIAGEM, {parada.id})
+    )
+
+    assert parada.tipo_da_parada is None
+    assert repositorio.atualizadas == [parada]
+    assert identificacao.chamadas == [[None]]
+    assert primeira.nao_confirmadas == []
+    assert primeira.confirmadas == [parada.id]
+
+
+def test_substituicao_continua_nao_confirmada_se_a_segunda_tentativa_tambem_falha():
+    mundo = _Mundo()
+    servico = _servico(mundo, calcular=None)
+    parada = _parada_orm("restaurante")
+    identificacao = _IdentificacaoFalsa([_associacao(nao_confirmadas=[parada])])
+    primeira = _associacao(nao_confirmadas=[parada])
+
+    _rodar(servico._reidentificar_substituidas(identificacao, _RepositorioFalso(), primeira, _VIAGEM, {parada.id}))
+
+    assert primeira.nao_confirmadas == [parada]
+
+
+def test_nao_retenta_com_falha_do_google_nem_parada_que_nao_foi_substituida():
+    mundo = _Mundo()
+    servico = _servico(mundo, calcular=None)
+    parada = _parada_orm("hospedagem")
+    outra = _parada_orm("atracao")
+    identificacao = _IdentificacaoFalsa([])
+
+    falhou = _associacao(nao_confirmadas=[parada], falhas_do_google=1)
+    _rodar(servico._reidentificar_substituidas(identificacao, _RepositorioFalso(), falhou, _VIAGEM, {parada.id}))
+    sem_cota = _associacao(nao_confirmadas=[parada], cota_esgotada=True)
+    _rodar(servico._reidentificar_substituidas(identificacao, _RepositorioFalso(), sem_cota, _VIAGEM, {parada.id}))
+    adicionada = _associacao(nao_confirmadas=[outra])
+    _rodar(servico._reidentificar_substituidas(identificacao, _RepositorioFalso(), adicionada, _VIAGEM, set()))
+
+    assert identificacao.chamadas == []
+    assert parada.tipo_da_parada == "hospedagem" and outra.tipo_da_parada == "atracao"

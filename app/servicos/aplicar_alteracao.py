@@ -100,6 +100,45 @@ def aplicar(operacao: OperacaoPlanejada, dias: list[DiaAlvo]) -> EfeitoDaAlterac
     raise ExecucaoRecusada(MENSAGEM_INVALIDA, "invalida")
 
 
+def aplicar_varias(operacoes: list[OperacaoPlanejada], dias: list[DiaAlvo]) -> EfeitoDaAlteracao:
+    """Aplica as operações em ordem, cada uma sobre o resultado da anterior. Tudo ou nada.
+
+    Nada é gravado aqui: devolve os dias finais (cópias). Qualquer recusa (`ExecucaoRecusada`) em qualquer
+    operação, ou um dia final fora da ordem cronológica ou com horários sobrepostos, descarta o conjunto
+    inteiro. É a mesma função `aplicar` do plano de uma operação, então planejar e executar não divergem.
+    """
+
+    atuais = dias
+    afetados: list[uuid.UUID] = []
+    retirar = False
+    for operacao in operacoes:
+        efeito = aplicar(operacao, atuais)
+        atuais = efeito.dias
+        afetados.extend(item for item in efeito.afetados if item not in afetados)
+        retirar = retirar or efeito.retirar_trajetos
+    for dia in atuais:
+        if dia.id in afetados:
+            _exigir_dia_coerente(dia)
+    return EfeitoDaAlteracao(atuais, afetados, retirar)
+
+
+def _exigir_dia_coerente(dia: DiaAlvo) -> None:
+    ordenadas = sorted(dia.paradas, key=lambda parada: parada.ordem_no_dia)
+    if not ordem_cronologica([parada.hora_de_inicio for parada in ordenadas]):
+        raise ExecucaoRecusada(MENSAGEM_CRONOLOGIA, "cronologia")
+    marcadas = [
+        (_sem_fuso(parada.hora_de_inicio), _sem_fuso(parada.hora_de_fim))
+        for parada in ordenadas
+        if parada.hora_de_inicio is not None and parada.hora_de_fim is not None
+    ]
+    for indice, (inicio, fim) in enumerate(marcadas):
+        if fim <= inicio:
+            raise ExecucaoRecusada(MENSAGEM_JANELA, "horario_invalido")
+        for outro_inicio, outro_fim in marcadas[indice + 1 :]:
+            if inicio < outro_fim and outro_inicio < fim:
+                raise ExecucaoRecusada(MENSAGEM_HORARIO, "horario")
+
+
 def _sem_fuso(valor: time | None) -> time | None:
     """O roteiro guarda relógio sem fuso; comparar com hora com fuso levantaria TypeError."""
 
@@ -170,7 +209,9 @@ def _adicionar(operacao: OperacaoPlanejada, dias: list[DiaAlvo]) -> EfeitoDaAlte
         parada.ordem_no_dia += 1
     dia.paradas.append(
         ParadaAlvo(
-            id=uuid.uuid4(),
+            # Plano composto: o id foi fixado no plano, para a execução criar a parada que uma operação
+            # seguinte já referencia. Confirmação antiga (uma operação) não o traz.
+            id=operacao.id_da_nova_parada or uuid.uuid4(),
             id_do_dia=dia.id,
             ordem_no_dia=operacao.ordem_no_dia,
             nome_da_parada=operacao.nome_da_parada,
@@ -203,10 +244,17 @@ def _substituir(operacao: OperacaoPlanejada, dias: list[DiaAlvo]) -> EfeitoDaAlt
     parada.id_lugar = operacao.id_do_lugar
     # O tipo da parada original é **herdado**: trocar um hotel por outro hotel continua exigindo que o
     # Google o classifique como hospedagem (sem tipo, a identificação seguiria só pelo nome). Se a pessoa
-    # trocou por outro tipo de lugar, o Google não confirma e a atividade fica "Local não confirmado":
-    # a falha é segura (nunca marcador por semelhança). Chegada, deslocamento e livre nunca têm lugar.
+    # trocou por outro tipo de lugar, o Google não confirma com o tipo herdado: a execução limpa o tipo e
+    # tenta uma vez pela regra de parada sem tipo (`ExecucaoDeAlteracao._reidentificar_substituidas`, M6);
+    # sem confirmação fica "Local não confirmado" (nunca marcador por semelhança). Chegada, deslocamento
+    # e livre nunca têm lugar.
     if parada.tipo_da_parada in TIPOS_SEM_LUGAR:
-        parada.id_lugar = None
+        if operacao.id_do_lugar is not None:
+            # Troca de uma parada livre/chegada/deslocamento por um lugar verificado: o lugar fica (o `place_id`
+            # não se perde) e a parada deixa de ter "tipo sem lugar".
+            parada.tipo_da_parada = None
+        else:
+            parada.id_lugar = None
     # O conteúdo descrevia o local antigo (restaurante, museu...). Mantê-lo mostraria a descrição de um
     # lugar no card de outro. A operação confirmada não traz conteúdo novo, então volta ao legado:
     # sem texto detalhado e sem o comentário anterior (F15).

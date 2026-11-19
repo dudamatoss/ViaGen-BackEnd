@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+import time
 import inspect
 import json
 import logging
@@ -35,6 +36,7 @@ from app.ia.erros import (
 from app.ia.prompts.saida import (
     RespostaEstruturadaInvalida,
     SaidaDeAlteracao,
+    SaidaDoTurno,
     SaidaDeGeracao,
     SaidaDeSubstituicao,
     SaidaDoAssistente,
@@ -52,6 +54,13 @@ LIMITE_DE_SAIDA_DO_ASSISTENTE = 24576
 LIMITE_DE_SAIDA_DA_ALTERACAO = 24576
 # Segunda tentativa de locais: poucas vagas (no máximo 8), texto curto por vaga.
 LIMITE_DE_SAIDA_DA_SUBSTITUICAO = 6144
+# O JSON da resposta é curto, mas em modelos de raciocínio os tokens de raciocínio contam no teto: valor menor
+# que isto corta a resposta ("incompleta"). Era 16384; o pior caso (4 rodadas) custava demais.
+LIMITE_DE_SAIDA_DO_TURNO = 6144
+# Prazo total do turno (todas as rodadas). Estourado, a rodada seguinte é a final, sem ferramenta.
+PRAZO_TOTAL_DO_TURNO = 90.0
+# Chamadas ao modelo por turno: a primeira, até duas depois de ferramentas e a última, que não admite ferramenta.
+MAXIMO_DE_RODADAS_DO_TURNO = 4
 PRAZO_MINIMO_DA_SUBSTITUICAO = 60.0
 
 _cliente: AsyncOpenAI | None = None
@@ -308,6 +317,185 @@ async def solicitar_assistente(
     )
 
 
+@dataclass(frozen=True)
+class UsoDoTurno:
+    """Turno com ferramentas. Os tokens são a soma de todas as rodadas; nenhum é texto enviado ou recebido."""
+
+    modelo: str
+    saida: SaidaDoTurno
+    texto_enviado: int | None
+    texto_reusado: int | None
+    texto_resposta: int | None
+    rodadas: int
+    ferramentas: tuple[str, ...]
+
+
+def _soma(atual: int | None, novo: int | None) -> int | None:
+    if novo is None:
+        return atual
+    return novo + (atual or 0)
+
+
+def _ferramentas_da_resposta(resposta: object) -> list[object]:
+    """Pedidos de ferramenta de uma resposta: do envelope recuperado ou do objeto do SDK (testes)."""
+
+    recuperadas = getattr(resposta, "chamadas_de_ferramenta", None)
+    if isinstance(recuperadas, list):
+        return recuperadas
+    itens = getattr(resposta, "output", None) or []
+    return [item for item in itens if getattr(item, "type", None) == "function_call"]
+
+
+def _itens_para_reenviar(resposta: object, chamadas: list[object]) -> list[dict[str, object]]:
+    """Itens de `output` a devolver ao modelo na rodada seguinte (documentação da Responses API, `store=false`).
+
+    Modelo de raciocínio exige TODOS os itens de saída de volta, na ordem: o raciocínio (cifrado) e a chamada
+    de ferramenta com o seu `id`, antes do `function_call_output`. No envelope cru eles já vêm como `dict`.
+    Com o objeto do SDK, cada item é serializado; sem isso, cai no mínimo (a chamada, sem `id`).
+    """
+
+    recuperados = getattr(resposta, "itens_de_saida", None)
+    if isinstance(recuperados, list) and recuperados:
+        return [dict(item) for item in recuperados]
+    itens: list[dict[str, object]] = []
+    for item in getattr(resposta, "output", None) or []:
+        if hasattr(item, "model_dump"):
+            itens.append(item.model_dump(exclude_none=True))
+    if itens:
+        return itens
+    return [
+        {
+            "type": "function_call",
+            "call_id": str(getattr(chamada, "call_id", "")),
+            "name": str(getattr(chamada, "name", "")),
+            "arguments": getattr(chamada, "arguments", "{}") if isinstance(getattr(chamada, "arguments", "{}"), str) else "{}",
+        }
+        for chamada in chamadas
+    ]
+
+
+async def solicitar_turno(
+    configuracao: Configuracao,
+    *,
+    instrucoes: str,
+    entrada: list[dict[str, str]],
+    ferramentas: list[dict[str, object]],
+    executar,
+    maximo_de_rodadas: int = MAXIMO_DE_RODADAS_DO_TURNO,
+    prazo_total: float = PRAZO_TOTAL_DO_TURNO,
+    relogio=time.monotonic,
+    revisar=None,
+) -> UsoDoTurno:
+    """Um turno do assistente: o modelo pede ferramentas, o backend as executa e devolve a observação.
+
+    Não grava, não lê o banco e não altera roteiro. `executar(nome, argumentos)` é o executor do servidor
+    (valida argumentos, aplica tetos e devolve a observação em JSON). Na última rodada a ferramenta é
+    proibida (`tool_choice="none"`), então o turno sempre termina em resposta final ou em erro.
+    """
+
+    if not configuracao.openai_api_key:
+        raise ChaveDaOpenAIAusente()
+    if not configuracao.openai_model:
+        raise ModeloDaOpenAIAusente()
+    cliente = obter_cliente(configuracao)
+    itens: list[dict[str, object]] = [dict(item) for item in entrada]
+    total_entrada = total_reusado = total_saida = None
+    usadas: list[str] = []
+    inicio = relogio()
+    forcar: str | None = None
+    revisou = False
+    for rodada in range(1, maximo_de_rodadas + 1):
+        restante = prazo_total - (relogio() - inicio)
+        # Prazo do turno esgotado: esta é a rodada final (sem ferramenta), com o tempo que sobrou (mínimo 10 s).
+        # (Folga de 20 s: uma rodada de ferramentas pode incluir buscas no Google, que também gastam o prazo.)
+        ultima = rodada == maximo_de_rodadas or (rodada > 1 and restante <= 20.0)
+        pedido: dict[str, object] = {
+            "model": configuracao.openai_model,
+            "instructions": instrucoes,
+            "input": itens,
+            "text_format": SaidaDoTurno,
+            "store": False,
+            "max_output_tokens": LIMITE_DE_SAIDA_DO_TURNO,
+            "tools": ferramentas,
+            "tool_choice": "none" if ultima else ({"type": "function", "name": forcar} if forcar else "auto"),
+            "parallel_tool_calls": False,
+            "timeout": max(10.0, min(float(configuracao.openai_timeout) * 2, restante if restante > 0 else 10.0)),
+        }
+        if configuracao.openai_raciocinio_cifrado:
+            pedido["include"] = ["reasoning.encrypted_content"]
+        try:
+            resposta = await _chamar(cliente, pedido, SaidaDoTurno)
+        except ErroDaOpenAI:
+            raise
+        except Exception as erro:
+            raise _classificar(erro) from None
+        modelo, enviado, reusado, saiu = _uso(resposta)
+        total_entrada, total_reusado, total_saida = (
+            _soma(total_entrada, enviado),
+            _soma(total_reusado, reusado),
+            _soma(total_saida, saiu),
+        )
+        _registro.info(
+            "openai tokens formato=SaidaDoTurno rodada=%s modelo=%s entrada=%s reusado=%s saida=%s",
+            rodada,
+            modelo or configuracao.openai_model,
+            enviado,
+            reusado,
+            saiu,
+        )
+        if getattr(resposta, "status", None) not in (None, "completed"):
+            incompleta = RespostaDaOpenAIIncompleta()
+            incompleta.modelo = modelo
+            incompleta.texto_enviado, incompleta.texto_reusado, incompleta.texto_resposta = (
+                total_entrada, total_reusado, total_saida,
+            )
+            raise incompleta
+        forcar = None
+        pedidos = [] if ultima else _ferramentas_da_resposta(resposta)
+        if not pedidos:
+            parsed = getattr(resposta, "output_parsed", None)
+            try:
+                saida = parsed if isinstance(parsed, SaidaDoTurno) else SaidaDoTurno.model_validate(parsed)
+            except Exception:
+                _registro.warning("resposta do turno ausente ou fora do contrato")
+                raise RespostaDaOpenAIInesperada() from None
+            if revisar is not None and not revisou and rodada <= maximo_de_rodadas - 2 and restante > 40.0:
+                # Rodada extra (uma vez): a resposta afirmou algo que só a ferramenta pode fazer. O pedido de
+                # correção vem do servidor; a ferramenta é forçada; depois há ainda uma rodada final.
+                correcao = revisar(saida)
+                if correcao is not None:
+                    revisou = True
+                    mensagem, ferramenta = correcao
+                    _registro.info("rodada extra forcando a ferramenta %s", ferramenta)
+                    # O aviso do servidor não entra como fala da pessoa: vem como mensagem de desenvolvedor, depois
+                    # da resposta que o motivou (para o modelo ver o que ele mesmo disse).
+                    itens.append({"role": "assistant", "content": saida.texto})
+                    itens.append({"role": "developer", "content": mensagem})
+                    forcar = ferramenta
+                    continue
+            return UsoDoTurno(
+                modelo=modelo or configuracao.openai_model,
+                saida=saida,
+                texto_enviado=total_entrada,
+                texto_reusado=total_reusado,
+                texto_resposta=total_saida,
+                rodadas=rodada,
+                ferramentas=tuple(usadas),
+            )
+        saidas: list[dict[str, object]] = []
+        for chamada in pedidos:
+            nome = str(getattr(chamada, "name", ""))
+            identificador = str(getattr(chamada, "call_id", ""))
+            argumentos = getattr(chamada, "arguments", "{}")
+            argumentos = argumentos if isinstance(argumentos, str) else "{}"
+            usadas.append(nome)
+            observacao = await executar(nome, argumentos)
+            saidas.append({"type": "function_call_output", "call_id": identificador, "output": observacao})
+        itens.extend(_itens_para_reenviar(resposta, pedidos))
+        itens.extend(saidas)
+    raise RespostaDaOpenAIInesperada()  # inalcançável: a última rodada não admite ferramenta
+
+
 async def _pedir(
     configuracao: Configuracao,
     *,
@@ -340,6 +528,17 @@ async def _pedir(
     except Exception as erro:
         raise _classificar(erro) from None
     uso = _uso(resposta)
+    # Tokens por chamada no log (sem texto, sem identificador). O mesmo dado vai a `chamadas_ia`
+    # (texto_enviado_para_ia, texto_reusado, texto_resposta). Custo em dólar não é calculado: não há
+    # tabela de preços confiável no projeto, e `custo_dolar` fica nulo.
+    _registro.info(
+        "openai tokens formato=%s modelo=%s entrada=%s reusado=%s saida=%s",
+        formato.__name__,
+        uso[0] or configuracao.openai_model,
+        uso[1],
+        uso[2],
+        uso[3],
+    )
     if getattr(resposta, "status", None) not in (None, "completed"):
         detalhes = getattr(getattr(resposta, "incomplete_details", None), "reason", None)
         _registro.warning(
@@ -403,6 +602,9 @@ async def _resposta_do_corpo(envelope: object, formato: type[object]) -> object:
         corpo = json.loads(texto)
     if not isinstance(corpo, dict):
         raise RespostaDaOpenAIInesperada()
+    chamadas = _chamadas_de_ferramenta(corpo)
+    if chamadas:
+        return _RespostaRecuperada(corpo, None, chamadas, _itens_de_saida(corpo))
     texto = _json_do_texto(_texto_da_saida(corpo))
     if not texto:
         _registro.warning("forma da resposta da openai %s", _forma_da_resposta(corpo))
@@ -429,6 +631,32 @@ async def _resposta_do_corpo(envelope: object, formato: type[object]) -> object:
             )
             parsed = None
     return _RespostaRecuperada(corpo, parsed)
+
+
+def _itens_de_saida(corpo: dict[str, object]) -> list[dict[str, object]]:
+    """TODOS os itens de `output`, na ordem (raciocínio, chamadas de ferramenta, mensagens)."""
+
+    saida = corpo.get("output")
+    return [item for item in saida if isinstance(item, dict)] if isinstance(saida, list) else []
+
+
+def _chamadas_de_ferramenta(corpo: dict[str, object]) -> list[SimpleNamespace]:
+    saida = corpo.get("output")
+    if not isinstance(saida, list):
+        return []
+    chamadas = []
+    for item in saida:
+        if isinstance(item, dict) and item.get("type") == "function_call":
+            nome, argumentos, identificador = item.get("name"), item.get("arguments"), item.get("call_id")
+            if isinstance(nome, str) and isinstance(identificador, str):
+                chamadas.append(
+                    SimpleNamespace(
+                        name=nome,
+                        arguments=argumentos if isinstance(argumentos, str) else "{}",
+                        call_id=identificador,
+                    )
+                )
+    return chamadas
 
 
 def _json_do_texto(texto: str) -> str:
@@ -503,7 +731,15 @@ def _forma_da_resposta(corpo: dict[str, object]) -> dict[str, object]:
 
 
 class _RespostaRecuperada:
-    def __init__(self, corpo: dict[str, object], parsed: object) -> None:
+    def __init__(
+        self,
+        corpo: dict[str, object],
+        parsed: object,
+        chamadas_de_ferramenta: list[SimpleNamespace] | None = None,
+        itens_de_saida: list[dict[str, object]] | None = None,
+    ) -> None:
+        self.chamadas_de_ferramenta = chamadas_de_ferramenta or []
+        self.itens_de_saida = itens_de_saida or []
         modelo = corpo.get("model")
         self.model = modelo if isinstance(modelo, str) else ""
         self.status = corpo.get("status")

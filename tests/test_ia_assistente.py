@@ -18,6 +18,7 @@ from app.ia.assistente import (
     AVISO_DE_ROTA_NAO_CALCULADA,
     JANELA_DE_MENSAGENS,
     TEXTO_DE_ALTERACAO_PREPARADA,
+    texto_de_alteracao_preparada,
     AssistenteServico,
 )
 from app.ia.cliente import (
@@ -270,8 +271,7 @@ def _servico(memoria: _Memoria, pedir, **configuracao) -> AssistenteServico:
     return AssistenteServico(
         _fabrica(memoria),
         _configuracao(**configuracao),
-        solicitar=pedir,
-    )
+        solicitar=pedir, modo="legado")
 
 
 def _falar(servico: AssistenteServico, texto: str = "O que fazer no primeiro dia?"):
@@ -791,8 +791,7 @@ def test_alteracao_validada_nao_grava_roteiro(monkeypatch):
             _fabrica(memoria),
             _configuracao(),
             solicitar=pedir,
-            solicitar_alteracao=interpretar,
-        ),
+            solicitar_alteracao=interpretar, modo="legado"),
         "Quero adicionar um passeio de barco no segundo dia.",
     )
 
@@ -830,8 +829,7 @@ def test_pergunta_e_confirmacao_solta_nao_executam(monkeypatch):
             _fabrica(memoria),
             _configuracao(),
             solicitar=pedir,
-            solicitar_alteracao=interpretar,
-        )
+            solicitar_alteracao=interpretar, modo="legado")
     )
 
     assert resultado.plano is not None
@@ -859,8 +857,7 @@ def test_pergunta_e_confirmacao_solta_nao_executam(monkeypatch):
             _fabrica(memoria_confirmacao),
             _configuracao(),
             solicitar=classificar,
-            solicitar_alteracao=interpretar,
-        ),
+            solicitar_alteracao=interpretar, modo="legado"),
         "pode fazer",
     )
 
@@ -896,8 +893,7 @@ def test_interpretacao_invalida_nao_grava_parada(monkeypatch):
             _fabrica(memoria),
             _configuracao(),
             solicitar=pedir,
-            solicitar_alteracao=interpretar,
-        ),
+            solicitar_alteracao=interpretar, modo="legado"),
         "Tire aquela atividade.",
     )
 
@@ -945,8 +941,7 @@ def test_consulta_substitui_lugar_inventado_e_nao_grava(monkeypatch):
             _fabrica(memoria),
             _configuracao(),
             solicitar=pedir,
-            consultar=consultar,
-        ).conversar(_CONTA, _VIAGEM, "Quero restaurantes em Salvador.")
+            consultar=consultar, modo="legado").conversar(_CONTA, _VIAGEM, "Quero restaurantes em Salvador.")
     )
 
     assert consultas == ["pesquisar_lugares"]
@@ -1045,8 +1040,7 @@ def test_pedido_explicito_de_ordem_vira_plano_sem_consultar_o_google(
             _configuracao(),
             solicitar=pedir,
             solicitar_alteracao=interpretar,
-            consultar=consultar,
-        ),
+            consultar=consultar, modo="legado"),
         pedido,
     )
 
@@ -1057,7 +1051,7 @@ def test_pedido_explicito_de_ordem_vira_plano_sem_consultar_o_google(
     assert resultado.plano.exige_confirmacao is True
     texto = resultado.mensagem_do_assistente.texto_da_mensagem
     assert esperado in resultado.plano.resumo
-    assert texto == "Preparei esta alteração para o seu roteiro. Nada foi aplicado ainda."
+    assert texto == texto_de_alteracao_preparada(resultado.plano.resumo)
     assert "coordenadas" not in texto
     assert "já é adequada" not in texto
 
@@ -1105,8 +1099,7 @@ def test_excecao_inesperada_no_turno_nao_deixa_a_geracao_em_andamento(monkeypatc
                 _fabrica(memoria),
                 _configuracao(),
                 solicitar=pedir,
-                solicitar_alteracao=interpretar,
-            ),
+                solicitar_alteracao=interpretar, modo="legado"),
             "Inclua um passeio.",
         )
 
@@ -1162,15 +1155,14 @@ def test_pedido_misto_suprime_a_rota_e_usa_texto_deterministico(monkeypatch):
             _configuracao(),
             solicitar=pedir,
             solicitar_alteracao=interpretar,
-            consultar=consultar,
-        ),
+            consultar=consultar, modo="legado"),
         "Inverta a ordem do dia 1 e otimize a rota.",
     )
 
     texto = resultado.mensagem_do_assistente.texto_da_mensagem
     assert "3 km" not in texto and "20 minutos" not in texto
     assert "1. Mosteiro dos Jerónimos; 2. Torre de Belém" in resultado.plano.resumo
-    assert texto == TEXTO_DE_ALTERACAO_PREPARADA
+    assert texto == texto_de_alteracao_preparada(resultado.plano.resumo)
     assert AVISO_DE_ROTA_NAO_CALCULADA in resultado.avisos
     assert "adicionar_parada:" not in texto and "reorganizar_sequencia:" not in texto
     assert "Nada foi aplicado ainda" in texto
@@ -1217,8 +1209,7 @@ def test_assistente_nao_promete_horarios_quando_a_ordem_contradiz_os_atuais(monk
             _fabrica(memoria),
             _configuracao(),
             solicitar=pedir,
-            solicitar_alteracao=interpretar,
-        ),
+            solicitar_alteracao=interpretar, modo="legado"),
         "Inverta a ordem do dia 1: Praça do Comércio primeiro e depois Mosteiro dos Jerónimos.",
     )
 
@@ -1228,7 +1219,7 @@ def test_assistente_nao_promete_horarios_quando_a_ordem_contradiz_os_atuais(monk
     texto = resultado.mensagem_do_assistente.texto_da_mensagem
     assert "Horários sugeridos" not in texto
     assert "09:00" not in texto
-    assert "Basta informar os novos horários" in texto
+    assert "Quer informar os novos horários" in texto
 
 
 def test_instrucoes_dizem_que_reordenar_nao_muda_horarios():
@@ -1280,15 +1271,14 @@ def test_texto_do_modelo_com_nome_interno_nao_chega_a_pessoa_no_pedido_misto(mon
             _configuracao(),
             solicitar=pedir,
             solicitar_alteracao=interpretar,
-            consultar=consultar,
-        ),
+            consultar=consultar, modo="legado"),
         "Inverta a ordem do dia 1 e otimize a rota.",
     )
 
     texto = resultado.mensagem_do_assistente.texto_da_mensagem
     assert "propor_ordem" not in texto
     assert "1. Mosteiro dos Jerónimos; 2. Torre de Belém" in resultado.plano.resumo
-    assert texto == TEXTO_DE_ALTERACAO_PREPARADA
+    assert texto == texto_de_alteracao_preparada(resultado.plano.resumo)
     assert AVISO_DE_ROTA_NAO_CALCULADA in resultado.avisos
     assert resultado.plano.situacao == "validada"
 
@@ -1307,11 +1297,11 @@ def test_nome_interno_no_texto_livre_e_trocado_por_resposta_neutra(monkeypatch):
             texto_resposta=1,
         )
 
-    resultado = _falar(AssistenteServico(_fabrica(memoria), _configuracao(), solicitar=pedir), "O que posso fazer?")
+    resultado = _falar(AssistenteServico(_fabrica(memoria), _configuracao(), solicitar=pedir, modo="legado"), "O que posso fazer?")
 
     texto = resultado.mensagem_do_assistente.texto_da_mensagem
     assert "reorganizar_sequencia" not in texto and "adicionar_parada" not in texto
-    assert texto == "Não consegui montar uma resposta clara para este pedido. Reformule o que deseja alterar."
+    assert texto == "Não consegui montar uma resposta clara para esta mensagem. Pode reformular ou dar mais detalhes do que você precisa?"
 
 
 # ---- uma única confirmação, no cartão --------------------------------------
@@ -1385,12 +1375,12 @@ def test_turno_com_confirmacao_tem_fala_fixa_sem_pergunta_e_chips_filtrados(monk
     )
 
     resultado = _falar(
-        AssistenteServico(_fabrica(memoria), _configuracao(), solicitar=pedir, solicitar_alteracao=interpretar),
+        AssistenteServico(_fabrica(memoria), _configuracao(), solicitar=pedir, solicitar_alteracao=interpretar, modo="legado"),
         "Inclua um passeio de barco no dia 2, das 14:00 às 16:00.",
     )
 
     texto = resultado.mensagem_do_assistente.texto_da_mensagem
-    assert texto == "Preparei esta alteração para o seu roteiro. Nada foi aplicado ainda."
+    assert texto == texto_de_alteracao_preparada(resultado.plano.resumo)
     for proibido in ("confirm", "certeza", "Deseja", "proposta", "Confirme"):
         assert proibido.casefold() not in texto.casefold()
     assert resultado.sugestoes == ["Ver o dia 2", "Mostrar restaurantes perto"]
@@ -1407,7 +1397,7 @@ def test_chips_de_confirmacao_sao_filtrados_em_turno_de_pergunta(monkeypatch):
     _ligar(monkeypatch, memoria)
     pedir = _assistente_que_diz("Visite o centro.", intencao="pergunta", sugestoes=_CHIPS_DE_CONFIRMACAO)
 
-    resultado = _falar(AssistenteServico(_fabrica(memoria), _configuracao(), solicitar=pedir), "O que ver?")
+    resultado = _falar(AssistenteServico(_fabrica(memoria), _configuracao(), solicitar=pedir, modo="legado"), "O que ver?")
 
     assert resultado.sugestoes == ["Ver o dia 2", "Mostrar restaurantes perto"]
 
@@ -1427,7 +1417,7 @@ def test_recusa_nao_fala_em_proposta_nem_oferece_confirmar(monkeypatch):
     )
 
     resultado = _falar(
-        AssistenteServico(_fabrica(memoria), _configuracao(), solicitar=pedir, solicitar_alteracao=interpretar),
+        AssistenteServico(_fabrica(memoria), _configuracao(), solicitar=pedir, solicitar_alteracao=interpretar, modo="legado"),
         "Inverta a ordem do dia 1: Praça do Comércio primeiro e depois Mosteiro dos Jerónimos.",
     )
 
@@ -1446,7 +1436,7 @@ def test_sim_sem_alteracao_pendente_diz_que_nao_ha_o_que_confirmar(monkeypatch):
     pedir = _assistente_que_diz("Posso confirmar para você?", sugestoes=_CHIPS_DE_CONFIRMACAO)
 
     resultado = _falar(
-        AssistenteServico(_fabrica(memoria), _configuracao(), solicitar=pedir, solicitar_alteracao=interpretar),
+        AssistenteServico(_fabrica(memoria), _configuracao(), solicitar=pedir, solicitar_alteracao=interpretar, modo="legado"),
         "sim",
     )
 
@@ -1481,7 +1471,7 @@ def test_sim_com_alteracao_pendente_orienta_o_botao_sem_novo_cartao_nem_execucao
 
     for frase in ("sim", "Confirmo", "pode aplicar"):
         resultado = _falar(
-            AssistenteServico(_fabrica(memoria), _configuracao(), solicitar=pedir, solicitar_alteracao=interpretar),
+            AssistenteServico(_fabrica(memoria), _configuracao(), solicitar=pedir, solicitar_alteracao=interpretar, modo="legado"),
             frase,
         )
 
@@ -1512,7 +1502,7 @@ def test_horario_final_do_pedido_chega_ao_cartao(monkeypatch):
     pedir = _assistente_que_diz("Posso propor 14:30 às 15:30.")
 
     resultado = _falar(
-        AssistenteServico(_fabrica(memoria), _configuracao(), solicitar=pedir, solicitar_alteracao=interpretar),
+        AssistenteServico(_fabrica(memoria), _configuracao(), solicitar=pedir, solicitar_alteracao=interpretar, modo="legado"),
         "Mude o horário da Praça do Comércio para 14:30 às 15:30.",
     )
 
@@ -1593,7 +1583,7 @@ def test_avisos_tecnicos_do_modelo_nao_chegam_ao_turno_de_alteracao_nem_citam_o_
         )
 
     resultado = _falar(
-        AssistenteServico(_fabrica(memoria), _configuracao(), solicitar=pedir, solicitar_alteracao=interpretar),
+        AssistenteServico(_fabrica(memoria), _configuracao(), solicitar=pedir, solicitar_alteracao=interpretar, modo="legado"),
         "Remova o Mercado do dia 1.",
     )
 
@@ -1616,7 +1606,7 @@ def test_aviso_com_backend_sai_tambem_fora_de_alteracao(monkeypatch):
             texto_enviado=1, texto_reusado=0, texto_resposta=1,
         )
 
-    resultado = _falar(AssistenteServico(_fabrica(memoria), _configuracao(), solicitar=pedir), "O que ver?")
+    resultado = _falar(AssistenteServico(_fabrica(memoria), _configuracao(), solicitar=pedir, modo="legado"), "O que ver?")
 
     assert resultado.avisos == ["Confirme o horário no local."]
 
@@ -1630,13 +1620,12 @@ def test_fala_persistida_com_confirmacao_e_so_a_frase_fixa(monkeypatch):
     resultado = _falar(
         AssistenteServico(
             _fabrica(memoria), _configuracao(),
-            solicitar=_assistente_que_diz("Vou retirar."), solicitar_alteracao=interpretar,
-        ),
+            solicitar=_assistente_que_diz("Vou retirar."), solicitar_alteracao=interpretar, modo="legado"),
         "Remova o Mercado do dia 1.",
     )
 
-    assert resultado.mensagem_do_assistente.texto_da_mensagem == TEXTO_DE_ALTERACAO_PREPARADA
-    assert memoria.mensagens[-1].texto_da_mensagem == TEXTO_DE_ALTERACAO_PREPARADA
+    assert resultado.mensagem_do_assistente.texto_da_mensagem == texto_de_alteracao_preparada(resultado.plano.resumo)
+    assert memoria.mensagens[-1].texto_da_mensagem == texto_de_alteracao_preparada(resultado.plano.resumo)
     assert resultado.plano.resumo.startswith("Retirar Mercado")  # o resumo vai no cartão
 
 
@@ -1666,8 +1655,7 @@ def test_aviso_de_rota_so_aparece_quando_a_pessoa_pediu_rota(monkeypatch, pedido
 
     resultado = _falar(
         AssistenteServico(
-            _fabrica(memoria), _configuracao(), solicitar=pedir, solicitar_alteracao=interpretar, consultar=consultar
-        ),
+            _fabrica(memoria), _configuracao(), solicitar=pedir, solicitar_alteracao=interpretar, consultar=consultar, modo="legado"),
         pedido,
     )
 
@@ -1697,7 +1685,7 @@ def test_recusa_remove_chips_que_repetem_a_operacao_recusada(monkeypatch):
     )
 
     resultado = _falar(
-        AssistenteServico(_fabrica(memoria), _configuracao(), solicitar=pedir, solicitar_alteracao=interpretar),
+        AssistenteServico(_fabrica(memoria), _configuracao(), solicitar=pedir, solicitar_alteracao=interpretar, modo="legado"),
         "Inverta a ordem do dia 1: Praça do Comércio primeiro e depois Mosteiro dos Jerónimos.",
     )
 
@@ -1716,8 +1704,7 @@ def test_chips_da_mesma_operacao_do_cartao_saem_e_os_outros_ficam(monkeypatch):
         AssistenteServico(
             _fabrica(memoria), _configuracao(),
             solicitar=_assistente_que_diz("x", sugestoes=["Reordenar o dia 2", "Ver restaurantes perto"]),
-            solicitar_alteracao=interpretar,
-        ),
+            solicitar_alteracao=interpretar, modo="legado"),
         "Inverta a ordem do dia 1.",
     )
 
@@ -1749,8 +1736,7 @@ def test_mude_o_horario_do_elevador_de_16_para_15_vira_cartao_mesmo_com_lacuna_d
     resultado = _falar(
         AssistenteServico(
             _fabrica(memoria), _configuracao(),
-            solicitar=_assistente_que_diz("Qual dia?"), solicitar_alteracao=interpretar,
-        ),
+            solicitar=_assistente_que_diz("Qual dia?"), solicitar_alteracao=interpretar, modo="legado"),
         "Mude o horário do Elevador de Santa Justa de 16:00 para 15:00.",
     )
 
@@ -1801,7 +1787,7 @@ def test_recusa_de_horario_remove_so_chips_de_horario(monkeypatch):
     )
 
     resultado = _falar(
-        AssistenteServico(_fabrica(memoria), _configuracao(), solicitar=pedir, solicitar_alteracao=interpretar),
+        AssistenteServico(_fabrica(memoria), _configuracao(), solicitar=pedir, solicitar_alteracao=interpretar, modo="legado"),
         "Pode mudar a Praça do Comércio para as 14:30?",
     )
 
@@ -1829,8 +1815,7 @@ def test_notas_tecnicas_do_modelo_nao_aparecem_no_cartao(monkeypatch):
     resultado = _falar(
         AssistenteServico(
             _fabrica(memoria), _configuracao(),
-            solicitar=_assistente_que_diz("x"), solicitar_alteracao=interpretar,
-        ),
+            solicitar=_assistente_que_diz("x"), solicitar_alteracao=interpretar, modo="legado"),
         "Remova o Mercado do dia 1.",
     )
 
@@ -1859,13 +1844,12 @@ def test_com_cartao_a_fala_e_sempre_a_frase_fixa_em_qualquer_caminho(monkeypatch
 
     resultado = _falar(
         AssistenteServico(
-            _fabrica(memoria), _configuracao(), solicitar=pedir, solicitar_alteracao=interpretar, consultar=consultar
-        ),
+            _fabrica(memoria), _configuracao(), solicitar=pedir, solicitar_alteracao=interpretar, consultar=consultar, modo="legado"),
         "Remova o Mercado do dia 1.",
     )
 
     assert resultado.plano.pode_executar is True
-    assert resultado.mensagem_do_assistente.texto_da_mensagem == TEXTO_DE_ALTERACAO_PREPARADA
+    assert resultado.mensagem_do_assistente.texto_da_mensagem == texto_de_alteracao_preparada(resultado.plano.resumo)
     assert consultas == []
 
 
@@ -1880,14 +1864,13 @@ def test_invariante_da_fala_mesmo_se_o_caminho_do_texto_divergir(monkeypatch):
     resultado = _falar(
         AssistenteServico(
             _fabrica(memoria), _configuracao(),
-            solicitar=_assistente_que_diz("Preciso localizar a parada exata."), solicitar_alteracao=interpretar,
-        ),
+            solicitar=_assistente_que_diz("Preciso localizar a parada exata."), solicitar_alteracao=interpretar, modo="legado"),
         "Remova o Mercado do dia 1.",
     )
 
     assert resultado.plano.pode_executar is True
-    assert resultado.mensagem_do_assistente.texto_da_mensagem == TEXTO_DE_ALTERACAO_PREPARADA
-    assert memoria.mensagens[-1].texto_da_mensagem == TEXTO_DE_ALTERACAO_PREPARADA
+    assert resultado.mensagem_do_assistente.texto_da_mensagem == texto_de_alteracao_preparada(resultado.plano.resumo)
+    assert memoria.mensagens[-1].texto_da_mensagem == texto_de_alteracao_preparada(resultado.plano.resumo)
 
 
 def test_com_cartao_nao_ha_chips_de_lacuna_nem_informacoes_ausentes(monkeypatch):
@@ -1914,7 +1897,7 @@ def test_com_cartao_nao_ha_chips_de_lacuna_nem_informacoes_ausentes(monkeypatch)
         )
 
     resultado = _falar(
-        AssistenteServico(_fabrica(memoria), _configuracao(), solicitar=pedir, solicitar_alteracao=interpretar),
+        AssistenteServico(_fabrica(memoria), _configuracao(), solicitar=pedir, solicitar_alteracao=interpretar, modo="legado"),
         "Remova o Mercado do dia 1.",
     )
 
@@ -1948,8 +1931,7 @@ def test_praca_unica_com_lacuna_do_modelo_vira_cartao_em_hora_cheia(monkeypatch)
     resultado = _falar(
         AssistenteServico(
             _fabrica(memoria), _configuracao(),
-            solicitar=_assistente_que_diz("Qual dia?"), solicitar_alteracao=interpretar,
-        ),
+            solicitar=_assistente_que_diz("Qual dia?"), solicitar_alteracao=interpretar, modo="legado"),
         "Mude o horário da Praça do Comércio das 14 às 15.",
     )
 
@@ -1958,7 +1940,7 @@ def test_praca_unica_com_lacuna_do_modelo_vira_cartao_em_hora_cheia(monkeypatch)
     assert (operacao.nome_da_parada, operacao.hora_de_inicio, operacao.hora_de_fim) == (
         "Praça do Comércio", time(14, 0), time(15, 0),
     )
-    assert resultado.mensagem_do_assistente.texto_da_mensagem == TEXTO_DE_ALTERACAO_PREPARADA
+    assert resultado.mensagem_do_assistente.texto_da_mensagem == texto_de_alteracao_preparada(resultado.plano.resumo)
 
 
 def test_atividade_repetida_continua_esclarecimento_mesmo_com_horario_inequivoco(monkeypatch):
@@ -1983,8 +1965,7 @@ def test_atividade_repetida_continua_esclarecimento_mesmo_com_horario_inequivoco
     resultado = _falar(
         AssistenteServico(
             _fabrica(memoria), _configuracao(),
-            solicitar=_assistente_que_diz("x"), solicitar_alteracao=interpretar,
-        ),
+            solicitar=_assistente_que_diz("x"), solicitar_alteracao=interpretar, modo="legado"),
         "Mude o horário da Praça do Comércio das 14 às 15.",
     )
 
@@ -1995,7 +1976,7 @@ def test_atividade_repetida_continua_esclarecimento_mesmo_com_horario_inequivoco
 
 
 def _servico_com(memoria, pedir, interpretar=None):
-    return AssistenteServico(_fabrica(memoria), _configuracao(), solicitar=pedir, solicitar_alteracao=interpretar)
+    return AssistenteServico(_fabrica(memoria), _configuracao(), solicitar=pedir, solicitar_alteracao=interpretar, modo="legado")
 
 
 @pytest.mark.parametrize(
@@ -2030,7 +2011,7 @@ def test_pedido_de_horario_com_atividade_unica_gera_cartao_mesmo_se_o_modelo_cla
     assert resultado.plano.pode_executar is True
     assert operacao.tipo == "alterar_horarios" and operacao.nome_da_parada == nome
     assert (operacao.hora_de_inicio, operacao.hora_de_fim) == janela
-    assert resultado.mensagem_do_assistente.texto_da_mensagem == TEXTO_DE_ALTERACAO_PREPARADA
+    assert resultado.mensagem_do_assistente.texto_da_mensagem == texto_de_alteracao_preparada(resultado.plano.resumo)
     assert resultado.sugestoes == ["Ver o dia 2"]
     assert resultado.informacoes_ausentes == []
     assert len(memoria.chamadas) == 1

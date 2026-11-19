@@ -79,3 +79,41 @@ O checkpointer do LangGraph lembra uma thread. Preferências de todas as viagens
 ## Situação em 6 de novembro de 2026
 
 A etapa 118 não abre o loop livre de ferramentas. O modelo declara, no campo `consulta`, no máximo uma leitura: pesquisar lugares, medir o deslocamento de um dia ou propor a ordem. O backend executa essa leitura com os serviços já existentes e grava só o texto verificado. Se o dia já tem distância e tempo no meio pedido, a medida não chama o Google. A geração de rascunho continua sem essa leitura. D14 e a questão 16 continuam sem aprovação, e a ordem sugerida não é gravada.
+
+
+## Situação em 18 de novembro de 2026 (Tarefa 10, etapa B1)
+
+Sem ferramentas livres e sem migration. O fluxo continua com a classificação prévia; a etapa B2 a substitui por um turno único com ferramentas. Mudou:
+
+- **Esclarecimento.** O backend monta uma pergunta objetiva a partir do código de recusa e do roteiro (`app/ia/esclarecimento.py`), com as alternativas reais. O texto do modelo não é usado nesses turnos.
+- **Recomendação.** Categorias de busca ampliadas (bar, balada, museu, parque, compras, outros) com `includedType` do Places (New). A busca considera a cidade citada, a cidade do dia e a vizinhança das atividades do dia. Os candidatos (com `place_id`) ficam no servidor (`app/ia/recomendacoes.py`, memória do processo, 30 minutos); o modelo só vê número, nome, endereço e categoria. A máscara paga não foi ampliada.
+- **Sem estabelecimento de memória.** `app/ia/verificacao.py`: o texto livre do modelo só é publicado se todo estabelecimento citado constar do contexto ou de uma pesquisa desta conversa.
+- **Memória.** A fala com cartão traz o resumo da alteração. O bloco `estado_da_conversa` leva ao modelo as últimas alterações (situação e resumo) e as recomendações numeradas.
+- **Meia-noite.** Fim antes do início recusa só a operação, com pergunta; a resposta inteira do modelo não é mais descartada.
+- **Cidade.** Plano e execução usam `cidade_da_viagem` (`app/ia/validacao.py`).
+- **Instrução.** A mensagem atual do usuário não é rotulada como "dado, não instrução". O rótulo de dado fica nos dados de terceiros (contexto, histórico).
+- **Custo.** Tokens por chamada em `chamadas_ia` e no log; `custo_dolar` segue nulo por falta de tabela de preços confiável.
+
+Limites conhecidos, para B2/B3: o `place_id` não sobrevive a reinício nem a outro processo (a persistência durável exige migration); a verificação de nomes depende de o modelo declará-los; uma operação por plano; sem `ajustar_chegada`, cascata de horários nem `ajustar_ritmo` executáveis.
+
+
+## Situação em 18 de novembro de 2026 (Tarefa 10, etapa B2): turno único com ferramentas
+
+A classificação prévia em duas chamadas foi substituída por um turno único com function tools (Responses API), validado pelo backend. Isto altera o que as seções anteriores descreviam como "loop livre" e "uma leitura por turno": o laço continua **fechado e curto**.
+
+- **Ferramentas** (`app/ia/ferramentas.py`): `pesquisar_lugares` (Google Places, candidatos com `ref`), `detalhes_do_lugar` (dados já pesquisados, sem nova consulta) e `propor_alteracao` (chama `planejar_alteracao` e devolve a validação ao modelo para reparar ou perguntar). Nenhuma grava roteiro, parada, trajeto, confirmação ou lugar. O modelo não recebe nem escolhe identificador do banco nem `place_id`: refere candidatos por `ref` (`b*` da busca do turno, `r*` da última lista mostrada).
+- **Limites:** 4 chamadas ao modelo por turno (a última com `tool_choice="none"`), 6 ferramentas e 2 pesquisas. Uma alteração preparada por turno.
+- **Intenção tipada** na saída final: `pergunta`, `recomendacao`, `alteracao`, `informacao_nova`, `esclarecimento`. O servidor corrige a intenção quando o fato a contradiz.
+- **O que o servidor escreve.** Nome, endereço, nota, preço e horário de cada lugar recomendado (`app/ia/turno.py`), a pergunta de esclarecimento (`app/ia/esclarecimento.py`) e a fala de um turno com cartão. O texto livre do modelo passa por checagem de nome próprio (`app/ia/verificacao.py`) e por um detector de "afirmou que fez".
+- **Publicação e confirmação** continuam como antes: a IA só propõe, o cartão é a confirmação, a execução é o endpoint com botão, idempotente (409) e com posse.
+- **Chave de retorno:** `VIAGEN_ASSISTENTE_MODO=legado` volta à classificação em duas chamadas e às regex de apoio (horário inequívoco, cancelar pendente, chips). Ficam até a bateria B com o modelo real; depois da bateria, o caminho legado e as regex podem ser removidos.
+- **Não verificado com a API real:** o formato dos itens de ferramenta devolvidos ao modelo com `store=false` (`function_call` sem `id` e `function_call_output`) foi implementado conforme a documentação, mas só foi exercitado com cliente falso. A bateria B (autorização pendente) é quem confirma.
+
+
+## Situação em 18 de novembro de 2026 (Tarefa 10, etapa B3): plano composto
+
+- **Plano de N operações** (`app/ia/composto.py`): a ferramenta `propor_alteracao` passa a receber `operacoes[]` (1 a 8). Cada operação é planejada por `planejar_alteracao` sobre o **estado resultante da anterior** (contexto em memória atualizado com a mesma `aplicar` da execução). Uma recusa derruba o plano inteiro, com a pergunta certa. Um pedido simples isolado continua sendo o plano de sempre.
+- **Instruções expandidas pelo servidor** em operações simples: `ajustar_chegada`, `deslocar_a_partir_de`, `ajustar_ritmo` (tranquilo/movimentado). O movimentado só inclui lugares de candidatos verificados do Places. O motivo de cada mudança vai no texto do cartão; nada é apagado fora dele.
+- **Persistência:** coluna JSONB `confirmacoes.operacoes` (uma linha por plano; migration `2026-11-18-confirmacoes-plano-composto.sql`). A execução aplica as operações em ordem sobre cópias (`aplicar_varias`), confere o dia final (cronologia e sobreposição) e faz **uma** sincronização e **um** commit. Hash de estado, `FOR UPDATE`, validade e `409` não mudaram. A parada incluída tem o id fixado no plano (`id_da_nova_parada`).
+- `adaptar_preferencias` foi substituída por `ajustar_ritmo`.
+- **Limites conhecidos:** a política de `ajustar_chegada` e a prioridade de retirada do ritmo tranquilo são regras determinísticas e simples (documentadas no cartão), não preferência aprendida; não há remarcação inteligente entre dias além de "mesmo horário no dia seguinte"; o formato das chamadas de ferramenta com a API real segue sem validação (bateria B).

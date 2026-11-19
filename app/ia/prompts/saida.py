@@ -201,10 +201,16 @@ class ConsultaGeografica(EsquemaSaida):
     categoria: Literal[
         "restaurante",
         "cafeteria",
+        "bar",
+        "balada",
+        "museu",
+        "parque",
+        "compras",
         "hospedagem",
         "ponto_turistico",
         "atracao",
         "atividade",
+        "outros",
     ] | None = None
     numero_do_dia: int | None = Field(default=None, ge=1)
     ordem_no_dia: int | None = Field(default=None, ge=1)
@@ -219,6 +225,34 @@ class SaidaDoAssistente(EsquemaSaida):
     avisos: list[_TEXTO] = Field(default_factory=list)
     intencao: Literal["pergunta", "sugestao", "alteracao", "esclarecimento"] = "pergunta"
     consulta: ConsultaGeografica = Field(default_factory=ConsultaGeografica)
+    # Cada estabelecimento que `texto` nomeia. O backend só publica o texto se todos constarem do contexto
+    # da viagem ou de uma pesquisa do mapa (ia/verificacao.py).
+    estabelecimentos_citados: list[_TEXTO] = Field(default_factory=list)
+
+
+IntencaoDoTurno = Literal["pergunta", "recomendacao", "alteracao", "informacao_nova", "esclarecimento"]
+
+
+class LugarEscolhido(EsquemaSaida):
+    """Candidato que o modelo quer mostrar. O modelo dá só o `ref`: o servidor escreve nome e dados."""
+
+    ref: str = Field(min_length=1)
+    motivo: str | None = None
+    mostrar_horarios: bool = False
+
+
+class SaidaDoTurno(EsquemaSaida):
+    """Resposta final do turno com ferramentas. Não traz operação de escrita nem identificador.
+
+    `texto` não nomeia estabelecimento: quem aparece na recomendação vem de `lugares` (referências a
+    candidatos do servidor). A alteração não vem aqui: ela é preparada pela ferramenta `propor_alteracao`.
+    """
+
+    intencao: IntencaoDoTurno
+    texto: str = Field(min_length=1)
+    lugares: list[LugarEscolhido] = Field(default_factory=list)
+    informacoes_ausentes: list[_TEXTO] = Field(default_factory=list)
+    avisos: list[_TEXTO] = Field(default_factory=list)
 
 
 class ParametrosDeAlteracao(EsquemaSaida):
@@ -247,10 +281,9 @@ class ParametrosDeAlteracao(EsquemaSaida):
             raise PydanticCustomError("literal_error", "valor não permitido")
         return valor
 
-    @model_validator(mode="after")
-    def _janela(self) -> "ParametrosDeAlteracao":
-        _recusar_janela(self.hora_de_inicio, self.hora_de_fim)
-        return self
+    # A janela (fim depois do início) NÃO é validada aqui. Uma atividade que cruza a meia-noite ("balada das
+    # 23h às 3h") invalidava a resposta inteira do modelo e virava "tente de novo". O planejador recusa só
+    # a operação, com a pergunta certa (ia/alteracao.py, código atividade_cruza_meia_noite).
 
 
 class SaidaDeAlteracao(EsquemaSaida):

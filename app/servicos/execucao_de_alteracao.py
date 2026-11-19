@@ -16,13 +16,15 @@ from app.erros import (
 )
 from app.esquemas.confirmacao import ResultadoDaExecucao
 from app.esquemas.deslocamento import PedidoDoDia
-from app.ia.validacao import _compativel, _normalizar
+from app.ia.contexto import ContextoServico
+from app.ia.validacao import cidade_da_viagem
 from app.mapas.erros import CotaDoGoogleExcedida, ErroDoGoogleMaps
+from app.esquemas.lugar import TETO_DE_CIDADE_E_PAIS, TETO_DO_ENDERECO, TETO_DO_NOME, aparar
+from app.modelos.lugar import Lugar
 from app.modelos.mensagem import Mensagem
 from app.modelos.parada import Parada
 from app.repositorios.confirmacao import ConfirmacaoRepository
 from app.repositorios.conversa import ConversaRepository
-from app.repositorios.destino import DestinoRepository
 from app.repositorios.dia_roteiro import DiaRoteiroRepository
 from app.repositorios.lugar import LugarRepository
 from app.repositorios.mensagem import MensagemRepository
@@ -44,8 +46,9 @@ from app.servicos.aplicar_alteracao import (
     DiaAlvo,
     ParadaAlvo,
     aplicar,
+    aplicar_varias,
 )
-from app.servicos.confirmacao_de_alteracao import operacao_da_linha, plano_da_linha
+from app.servicos.confirmacao_de_alteracao import operacoes_da_linha, plano_da_linha
 from app.servicos.deslocamento import DeslocamentoServico
 from app.servicos.estado_do_roteiro import estado_do_roteiro
 from app.servicos.identificacao_de_parada import IdentificacaoDeParada
@@ -183,18 +186,32 @@ class ExecucaoDeAlteracao:
             _dias_orm, paradas_orm, alvos = await _carregar_alvos(sessao, linha.id_proposta)
             if estado_do_roteiro(proposta.id, alvos) != linha.estado:
                 raise ExecucaoRecusada(MENSAGEM_ROTEIRO_MUDOU, "roteiro_mudou")
-            operacao = operacao_da_linha(linha)
-            if operacao.tipo in {"adicionar_parada", "substituir_lugar"}:
-                viagem = await ViagemRepository(sessao).buscar_do_usuario(id_da_viagem, id_do_usuario)
-                destinos = await _paginar(DestinoRepository(sessao).listar, id_da_viagem)
-                if viagem is None or not _cidade_permitida(operacao.cidade or "", viagem, destinos):
-                    raise ExecucaoRecusada(MENSAGEM_CIDADE, "cidade")
-            if operacao.id_do_lugar is not None and not await LugarRepository(sessao).existe(
-                operacao.id_do_lugar
-            ):
-                raise ExecucaoRecusada(MENSAGEM_LUGAR, "lugar")
+            operacoes = operacoes_da_linha(linha)
+            if any(item.tipo in {"adicionar_parada", "substituir_lugar"} for item in operacoes):
+                # A mesma regra do plano (ia.validacao.cidade_da_viagem, sobre o mesmo contexto): antes a
+                # execução usava um conjunto menor de cidades e recusava com 409 um plano já validado (A9).
+                contexto = await ContextoServico(sessao).montar_para_conversa(id_do_usuario, id_da_viagem)
+                for item in operacoes:
+                    if item.tipo in {"adicionar_parada", "substituir_lugar"} and not cidade_da_viagem(
+                        contexto, item.cidade or ""
+                    ):
+                        raise ExecucaoRecusada(MENSAGEM_CIDADE, "cidade")
+            # Lugar de candidato verificado: criado ou reaproveitado AQUI, na transação da execução. Preparar o
+            # cartão não grava nada no catálogo.
+            operacoes = [await self._com_lugar_do_candidato(sessao, item) for item in operacoes]
+            for item in operacoes:
+                if item.id_do_lugar is not None and not await LugarRepository(sessao).existe(
+                    item.id_do_lugar
+                ):
+                    raise ExecucaoRecusada(MENSAGEM_LUGAR, "lugar")
             try:
-                efeito = aplicar(operacao, alvos)
+                # Plano composto: todas as operações sobre cópias, em ordem, e uma só sincronização.
+                # Qualquer recusa levanta antes de gravar e o conjunto inteiro é descartado (tudo ou nada).
+                efeito = (
+                    aplicar_varias(operacoes, alvos)
+                    if linha.operacoes is not None
+                    else aplicar(operacoes[0], alvos)
+                )
                 if efeito.retirar_trajetos:
                     await self._retirar_trajetos(sessao, paradas_orm, efeito.afetados)
                 await self._sincronizar(sessao, paradas_orm, efeito)
@@ -204,7 +221,9 @@ class ExecucaoDeAlteracao:
             linha.situacao = "executada"
             linha.data_execucao = agora
             mensagem = f"{linha.explicacao} A alteração foi aplicada ao roteiro."
-            await self._registrar_fala(sessao, id_da_viagem, mensagem, agora)
+            fala = await self._registrar_fala(sessao, id_da_viagem, mensagem, agora)
+            id_da_fala = None if fala is None else fala.id
+            mensagem_inicial = mensagem
             await ConfirmacaoRepository(sessao).atualizar(linha)
             try:
                 await sessao.commit()
@@ -226,9 +245,13 @@ class ExecucaoDeAlteracao:
                 for parada in dia.paradas
                 if parada.id not in existentes
             ]
-            if operacao.tipo == "substituir_lugar" and operacao.id_da_parada is not None:
-                novas.append(operacao.id_da_parada)
-        sem_local, motivo_do_mapa = await self._identificar(id_da_viagem, novas)
+            substituidas = {
+                item.id_da_parada
+                for item in operacoes
+                if item.tipo == "substituir_lugar" and item.id_da_parada is not None
+            }
+            novas.extend(sorted(substituidas, key=str))
+        sem_local, motivo_do_mapa = await self._identificar(id_da_viagem, novas, substituidas)
         deslocamentos, aviso = await self._medir(
             id_do_usuario,
             id_da_viagem,
@@ -243,12 +266,70 @@ class ExecucaoDeAlteracao:
             mensagem = f"{mensagem}{motivo_do_mapa}"
         if aviso:
             mensagem = f"{mensagem} {aviso}"
+        if id_da_fala is not None and mensagem != mensagem_inicial:
+            # M7: o aviso de local não confirmado ou de falha do mapa vem depois do commit. Sem isto ele
+            # sumia ao recarregar a conversa, que guardava só "foi aplicada".
+            await self._completar_fala(id_da_fala, mensagem)
         return ResultadoDaExecucao(plano=plano, deslocamentos=deslocamentos, mensagem=mensagem)
+
+    async def _com_lugar_do_candidato(self, sessao, operacao):
+        """Operação com `id_do_lugar` do candidato verificado (criando ou reaproveitando o `Lugar`).
+
+        O `id_google` é único no banco. Se outra transação criar o mesmo lugar entre a leitura e a gravação,
+        o `INSERT` falha dentro de um savepoint, o lugar existente é relido e a execução segue: a corrida não
+        derruba a confirmação nem desfaz o que já foi aplicado.
+        """
+
+        dados = operacao.lugar_verificado
+        if dados is None or operacao.tipo not in {"adicionar_parada", "substituir_lugar"}:
+            return operacao
+        repositorio = LugarRepository(sessao)
+        lugar = await repositorio.buscar_por_id_google(dados.id_google)
+        if lugar is None:
+            candidato = Lugar(
+                id_google=dados.id_google,
+                nome_do_lugar=aparar(dados.nome_do_lugar, TETO_DO_NOME),
+                endereco_completo=aparar(dados.endereco_completo, TETO_DO_ENDERECO),
+                cidade=aparar(dados.cidade, TETO_DE_CIDADE_E_PAIS),
+                pais=aparar(dados.pais, TETO_DE_CIDADE_E_PAIS),
+                sigla_do_pais=dados.sigla_do_pais,
+                latitude=dados.latitude,
+                longitude=dados.longitude,
+                tipo_busca="busca_de_texto_no_google",
+            )
+            try:
+                async with sessao.begin_nested():
+                    await repositorio.adicionar(candidato)
+                lugar = candidato
+            except IntegrityError:
+                lugar = await repositorio.buscar_por_id_google(dados.id_google)
+                if lugar is None:
+                    raise ExecucaoRecusada(MENSAGEM_LUGAR, "lugar") from None
+        elif (lugar.latitude is None or lugar.longitude is None) and dados.latitude is not None:
+            lugar.latitude, lugar.longitude = dados.latitude, dados.longitude
+            await repositorio.atualizar(lugar)
+        return operacao.model_copy(update={"id_do_lugar": lugar.id})
+
+    async def _completar_fala(self, id_da_fala: uuid.UUID, texto: str) -> None:
+        """Acrescenta o desfecho (mapa, deslocamentos) à fala já gravada. Falha de banco não desfaz a alteração."""
+
+        try:
+            async with self._fabrica() as sessao:
+                mensagens = MensagemRepository(sessao)
+                fala = await mensagens.buscar_por_id(id_da_fala)
+                if fala is None:
+                    return
+                fala.texto_da_mensagem = texto
+                await mensagens.atualizar(fala)
+                await sessao.commit()
+        except SQLAlchemyError:
+            _registro.warning("desfecho da alteracao nao gravado na conversa")
 
     async def _identificar(
         self,
         id_da_viagem: uuid.UUID,
         ids_das_paradas: list[uuid.UUID],
+        substituidas: set[uuid.UUID] | None = None,
     ) -> tuple[list[str], str | None]:
         """Parada nova ou trocada passa pela mesma identificação da geração (Places, tipo, cidade).
 
@@ -270,8 +351,10 @@ class ExecucaoDeAlteracao:
                     if parada is not None
                 ]
                 nomes = [parada.nome_da_parada for parada in paradas]
-                associacao = await IdentificacaoDeParada.da_sessao(sessao, self._configuracao).associar(
-                    id_da_viagem, paradas
+                identificacao = IdentificacaoDeParada.da_sessao(sessao, self._configuracao)
+                associacao = await identificacao.associar(id_da_viagem, paradas)
+                await self._reidentificar_substituidas(
+                    identificacao, repositorio, associacao, id_da_viagem, substituidas or set()
                 )
                 await sessao.commit()
         except ErroDoGoogleMaps as erro:
@@ -286,6 +369,55 @@ class ExecucaoDeAlteracao:
         elif associacao.falhas_do_google:
             motivo = _MOTIVO_MAPA
         return [parada.nome_da_parada for parada in associacao.nao_confirmadas], motivo
+
+    async def _reidentificar_substituidas(
+        self,
+        identificacao,
+        repositorio,
+        associacao,
+        id_da_viagem: uuid.UUID,
+        substituidas: set[uuid.UUID],
+    ) -> None:
+        """M6: o tipo herdado da atividade trocada não vale para um lugar de outro tipo.
+
+        Hotel trocado por restaurante, restaurante por balada: o Google não confirma o lugar novo como o
+        tipo antigo e a parada ficaria "Local não confirmado" por causa do tipo, não do lugar. Se a
+        primeira tentativa não confirmou, o tipo é limpo e a parada segue a regra de parada sem tipo
+        (pesquisa por nome, mesma cidade, resultado único). **Se essa tentativa também não confirmar, o
+        tipo original é restaurado** (M1): só fica sem tipo quando a regra sem tipo confirmou o lugar. Se
+        o Google falhou ou a cota acabou, nada é retentado. Troca vinda de um candidato pesquisado já
+        chega ligada pelo `place_id` e não usa este caminho.
+        """
+
+        if associacao.cota_esgotada or associacao.falhas_do_google or associacao.tempo_esgotado:
+            return
+        retentar = [
+            parada
+            for parada in associacao.nao_confirmadas
+            if parada.id in substituidas and parada.tipo_da_parada is not None
+        ]
+        if not retentar:
+            return
+        originais = {parada.id: parada.tipo_da_parada for parada in retentar}
+        for parada in retentar:
+            parada.tipo_da_parada = None
+            await repositorio.atualizar(parada)
+        segunda = await identificacao.associar(id_da_viagem, retentar)
+        ainda_sem_lugar = {parada.id for parada in segunda.nao_confirmadas}
+        for parada in retentar:
+            if parada.id in ainda_sem_lugar:
+                # A segunda tentativa também não confirmou: a parada volta ao tipo que tinha (M1). Só
+                # fica sem tipo quando a regra sem tipo realmente confirmou o lugar.
+                parada.tipo_da_parada = originais[parada.id]
+                await repositorio.atualizar(parada)
+        ids = set(originais)
+        associacao.confirmadas.extend(segunda.confirmadas)
+        associacao.nao_confirmadas = [
+            parada for parada in associacao.nao_confirmadas if parada.id not in ids
+        ] + segunda.nao_confirmadas
+        associacao.cota_esgotada = associacao.cota_esgotada or segunda.cota_esgotada
+        associacao.tempo_esgotado = associacao.tempo_esgotado or segunda.tempo_esgotado
+        associacao.falhas_do_google += segunda.falhas_do_google
 
     async def _linha_pendente(self, sessao, id_do_usuario, id_da_viagem, id_da_confirmacao):
         if not await ViagemRepository(sessao).pertence_ao_usuario(id_da_viagem, id_do_usuario):
@@ -387,22 +519,22 @@ class ExecucaoDeAlteracao:
                 )
             )
 
-    async def _registrar_fala(self, sessao, id_da_viagem, texto, agora) -> None:
+    async def _registrar_fala(self, sessao, id_da_viagem, texto, agora) -> Mensagem | None:
         conversa = await ConversaRepository(sessao).bloquear_da_viagem(id_da_viagem)
         if conversa is None:
-            return
+            return None
         mensagens = MensagemRepository(sessao)
-        await mensagens.adicionar(
-            Mensagem(
-                id_da_conversa=conversa.id,
-                ordem_da_mensagem=1 + await mensagens.maior_ordem(conversa.id),
-                quem_escreveu="assistente",
-                texto_da_mensagem=texto,
-                data_envio=agora,
-            )
+        fala = Mensagem(
+            id_da_conversa=conversa.id,
+            ordem_da_mensagem=1 + await mensagens.maior_ordem(conversa.id),
+            quem_escreveu="assistente",
+            texto_da_mensagem=texto,
+            data_envio=agora,
         )
+        await mensagens.adicionar(fala)
         conversa.data_atualizacao = agora
         await ConversaRepository(sessao).atualizar(conversa)
+        return fala
 
     async def _medir(self, id_do_usuario, id_da_viagem, id_proposta, dias, retirar):
         if not retirar:
@@ -472,17 +604,6 @@ def _alvos(dias_orm, paradas_orm) -> list[DiaAlvo]:
         )
         for dia in dias_orm
     ]
-
-
-def _cidade_permitida(cidade: str, viagem, destinos) -> bool:
-    nomes = {_normalizar(viagem.local_de_partida)}
-    for destino in destinos:
-        nomes.add(_normalizar(destino.nome_destino))
-        if destino.cidade:
-            nomes.add(_normalizar(destino.cidade))
-    nomes.discard("")
-    alvo = _normalizar(cidade)
-    return any(_compativel(alvo, nome) for nome in nomes)
 
 
 async def _carregar_alvos(sessao, id_da_proposta):

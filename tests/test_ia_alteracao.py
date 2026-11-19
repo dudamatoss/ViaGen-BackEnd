@@ -465,24 +465,14 @@ def test_plano_aceita_conjunto_e_candidato_sem_publicar():
             candidato=_candidato(),
         ),
     )
-    recusado = _candidato()
-    recusado = recusado.model_copy(update={"moeda": "USD"})
-    rejeitado = planejar_alteracao(
-        contexto,
-        SaidaDeAlteracao(
-            texto="Adaptar.",
-            operacao="adaptar_preferencias",
-            candidato=recusado,
-        ),
-    )
-
     assert conjunto.executada is False
     assert len(conjunto.operacoes) == 2
-    assert aceito.situacao == "validada"
-    assert aceito.operacoes[0].entidade == "roteiro"
-    assert aceito.pode_executar is False
-    assert rejeitado.situacao == "interpretada"
-    assert rejeitado.codigo == "moeda_divergente"
+    # B3: adaptar_preferencias deixou de ser "validada sem cartão": vira a pergunta de ritmo, sem fala de feito.
+    assert aceito.situacao == "ausente" and aceito.classificacao == "esclarecimento"
+    assert aceito.codigo == "operacao_nao_suportada" and aceito.operacoes == []
+    assert aceito.pode_executar is False and aceito.executada is False
+    assert "mais tranquilo" in aceito.pergunta and "mais movimentado" in aceito.pergunta
+    assert "foi aplicad" not in aceito.resumo
 
 
 def test_historico_entra_na_entrada_e_nao_nas_instrucoes():
@@ -795,7 +785,7 @@ def test_inverter_ordem_que_contradiz_horarios_vira_esclarecimento_sem_confirmac
     assert plano.operacoes == []
     assert plano.exige_confirmacao is False
     assert plano.referencia_de_confirmacao is None
-    assert "Basta informar os novos horários" in plano.resumo
+    assert "Quer informar os novos horários" in plano.resumo
     assert "Nenhuma alteração foi executada" in plano.resumo
 
 
@@ -1014,7 +1004,7 @@ def test_fim_igual_ou_antes_do_inicio_vira_esclarecimento_sem_confirmacao(parame
 
     assert plano.classificacao == "esclarecimento"
     assert plano.codigo == "horario_invalido"
-    assert "O horário final precisa ser depois do inicial." in plano.resumo
+    assert "O horário final precisa ser depois do inicial, no mesmo dia." in plano.resumo
     assert plano.operacoes == [] and plano.pode_executar is False
 
 
@@ -1356,7 +1346,8 @@ def test_avisos_e_justificativa_do_modelo_nao_entram_no_plano():
 
     assert plano.situacao == "validada"
     assert plano.avisos == [
-        "O lugar não está no catálogo desta viagem e não será criado agora.",
+        "O lugar não está no catálogo desta viagem nem veio de uma pesquisa no mapa. "
+        "Ele será conferido no mapa depois da confirmação e pode ficar como local não confirmado.",
     ]
     assert plano.operacoes[0].justificativa == ""
     textos = " ".join([*plano.avisos, *plano.impactos, plano.resumo])
@@ -1633,7 +1624,7 @@ def test_resposta_invalida_do_modelo_vira_mensagem_clara_e_mantem_o_codigo():
 
     assert invalida.codigo == "resposta_invalida"
     assert invalida.resumo == (
-        "Não consegui entender a alteração pedida. Diga a atividade e o novo horário. "
+        "Não consegui entender a alteração pedida. Diga o que mudar (por exemplo, o dia, a atividade e o novo horário). "
         "Nenhuma alteração foi executada."
     )
     assert falha.resumo == (

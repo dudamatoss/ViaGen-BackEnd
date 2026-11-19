@@ -120,6 +120,13 @@ class Configuracao(Limites):
     # Versão vigente dos termos de uso; precisa coincidir com a constante da página que o FE exibe.
     viagen_versao_dos_termos: str = VERSAO_DOS_TERMOS_PADRAO
     viagen_confirmacao_minutos: int = 30
+    # Assistente: "ferramentas" (turno único com function tools, padrão) ou "legado" (classificação prévia
+    # em 2 chamadas, mantida só como chave de retorno até a bateria B com o modelo real).
+    viagen_assistente_modo: str = "ferramentas"
+    # Com `store=false`, modelos de raciocínio só aceitam os itens de raciocínio de volta se vierem cifrados:
+    # o turno com ferramentas pede `reasoning.encrypted_content`. Desligue só com um modelo que não raciocina
+    # (a API recusa o parâmetro nesses modelos).
+    openai_raciocinio_cifrado: bool = True
     openai_api_key: str = Field(default="", repr=False)
     openai_model: str = ""
     openai_timeout: float = PRAZO_PADRAO_OPENAI
@@ -170,6 +177,14 @@ class Configuracao(Limites):
         if not 1 <= valor <= 1440:
             raise ValueError("expiração jwt fora do limite")
         return valor
+
+    @field_validator("viagen_assistente_modo")
+    @classmethod
+    def modo_do_assistente_valido(cls, valor: str) -> str:
+        texto = valor.strip().casefold()
+        if texto not in {"ferramentas", "legado"}:
+            raise ValueError("modo do assistente fora da lista")
+        return texto
 
     @field_validator("viagen_confirmacao_minutos")
     @classmethod

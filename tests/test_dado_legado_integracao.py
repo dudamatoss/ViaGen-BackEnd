@@ -168,8 +168,7 @@ def test_turno_do_assistente_em_viagem_legada_bloqueia_antes_da_openai(banco, ro
             configuracao,
             solicitar=_proibido,
             solicitar_alteracao=_proibido,
-            consultar=_proibido,
-        )
+            consultar=_proibido, modo="legado")
         cliente.app.dependency_overrides[obter_assistente] = lambda: servico
         resposta = cliente.post(
             f"/viagens/{id_da_viagem}/assistente", headers=cabecalho, json={"texto": "O que fazer no primeiro dia?"}

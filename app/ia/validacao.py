@@ -459,6 +459,13 @@ def _cidades_permitidas(contexto: ContextoDaViagem) -> set[str]:
     return nomes
 
 
+def cidade_da_viagem(contexto: ContextoDaViagem, cidade: str) -> bool:
+    """A cidade pertence à viagem. Regra única do plano do assistente e da execução confirmada."""
+
+    alvo = _normalizar(cidade)
+    return any(_compativel(alvo, permitida) for permitida in _cidades_permitidas(contexto))
+
+
 def _normalizar(texto: str) -> str:
     decomposto = unicodedata.normalize("NFKD", texto)
     sem_acento = "".join(letra for letra in decomposto if not unicodedata.combining(letra))

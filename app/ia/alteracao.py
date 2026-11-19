@@ -9,6 +9,8 @@ from pydantic import ValidationError
 
 from app.esquemas.alteracao import OperacaoPlanejada, PlanoDeAlteracao
 from app.ia.contexto import ContextoDaViagem, DiaDoContexto, ParadaDoContexto
+from app.ia.esclarecimento import pergunta_de_esclarecimento
+from app.ia.recomendacoes import Candidato
 from app.ia.prompts.saida import (
     OPERACOES,
     ParadaCandidata,
@@ -23,8 +25,8 @@ from app.servicos.aplicar_alteracao import (
 )
 from app.ia.validacao import (
     CandidatoRejeitado,
-    _cidades_permitidas,
     _compativel,
+    cidade_da_viagem,
     _normalizar,
     lugar_da_parada,
     validar_candidato,
@@ -47,6 +49,21 @@ _CONFIRMACOES = frozenset(
         "aplique",
     }
 )
+# Confirmação solta, além da lista fixa: só palavras de assentimento e de enfeite ("ok, pode aplicar", "sim por favor",
+# "pode confirmar", "claro", "isso mesmo", "aplica aí"). Qualquer outra palavra ("não", "mas", "dia", "inclui"…) tira a frase
+# daqui: ela é um pedido e vai ao modelo. Nunca autoriza nada: só decide responder "use o botão" sem chamar o modelo.
+_NUCLEO_DA_CONFIRMACAO = frozenset(
+    """
+    sim ok okay claro certo beleza blz fechado isso confirmo confirma confirmar confirmado aplica aplique aplicar
+    pode fazer faz yes bora vai manda mande perfeito exato positivo
+    """.split()
+)
+_ENFEITE_DA_CONFIRMACAO = frozenset(
+    "por favor aí ai então entao mesmo tá ta tudo bem bom com certeza sem dúvida duvida agora pode".split()
+)
+_SEM_LETRA = re.compile(r"[^\w\s]", re.UNICODE)
+
+
 _PONTUACAO = re.compile(r"[.!?]+$")
 _IMPACTO = "Nenhuma parada, dia, proposta ou trajeto foi gravado."
 
@@ -55,7 +72,13 @@ def confirmacao_solta(texto: str) -> bool:
     """Uma confirmação sem operação identificável não autoriza execução."""
 
     normal = _PONTUACAO.sub("", " ".join(texto.casefold().split()))
-    return normal in _CONFIRMACOES
+    if normal in _CONFIRMACOES:
+        return True
+    palavras = _SEM_LETRA.sub(" ", normal).split()
+    if not palavras or len(palavras) > 6:
+        return False
+    vocabulario = _NUCLEO_DA_CONFIRMACAO | _ENFEITE_DA_CONFIRMACAO
+    return all(item in vocabulario for item in palavras) and any(item in _NUCLEO_DA_CONFIRMACAO for item in palavras)
 
 
 def plano_de_conversa(classificacao: str) -> PlanoDeAlteracao:
@@ -123,7 +146,7 @@ def plano_de_resposta_invalida() -> PlanoDeAlteracao:
     return _plano(
         classificacao="esclarecimento",
         codigo="resposta_invalida",
-        resumo="Não consegui entender a alteração pedida. Diga a atividade e o novo horário. Nenhuma alteração foi executada.",
+        resumo="Não consegui entender a alteração pedida. Diga o que mudar (por exemplo, o dia, a atividade e o novo horário). Nenhuma alteração foi executada.",
     )
 
 
@@ -449,19 +472,26 @@ def planejar_alteracao(
     contexto: ContextoDaViagem,
     saida: SaidaDeAlteracao,
     mensagem: str | None = None,
+    candidatos: tuple[Candidato, ...] = (),
 ) -> PlanoDeAlteracao:
-    """Resolve a operação no contexto autorizado. Não escreve no banco."""
+    """Resolve a operação no contexto autorizado. Não escreve no banco.
+
+    `candidatos` são os lugares já pesquisados nesta conversa (servidor, com `place_id`): um nome que
+    bate com um deles é tratado como lugar verificado pela pesquisa do mapa.
+    """
 
     saida = _com_horarios_da_mensagem(saida, mensagem)
     saida = _com_alvo_da_mensagem(contexto, saida, mensagem)
     if saida.informacoes_ausentes:
-        return _plano(
-            classificacao="esclarecimento",
-            codigo="informacao_insuficiente",
-            resumo="Falta informação para identificar a alteração. Nenhuma alteração foi executada.",
-            informacoes_ausentes=[item for item in saida.informacoes_ausentes if not NOMES_INTERNOS.search(item.casefold())],
-            avisos=[],
-            )
+        dia_citado = _dia_citado(contexto, saida)
+        plano = _esclarecer("informacao_insuficiente", saida, contexto, dia_citado)
+        return plano.model_copy(
+            update={
+                "informacoes_ausentes": [
+                    item for item in saida.informacoes_ausentes if not NOMES_INTERNOS.search(item.casefold())
+                ]
+            }
+        )
     proposta = contexto.proposta
     if proposta is None:
         return plano_sem_proposta()
@@ -470,17 +500,84 @@ def planejar_alteracao(
     if saida.operacao == "reorganizar_sequencia":
         return _reorganizar(contexto, saida)
     if saida.operacao == "adicionar_parada":
-        return _adicionar(contexto, saida)
-    return _sobre_parada(contexto, saida)
+        return _adicionar(contexto, saida, candidatos)
+    return _sobre_parada(contexto, saida, candidatos)
 
 
-def _adicionar(contexto: ContextoDaViagem, saida: SaidaDeAlteracao) -> PlanoDeAlteracao:
+def _dia_citado(contexto: ContextoDaViagem, saida: SaidaDeAlteracao) -> DiaDoContexto | None:
+    numero = saida.parametros.numero_do_dia
+    if numero is None or contexto.proposta is None:
+        return None
+    return next((dia for dia in contexto.proposta.dias if dia.numero_do_dia == numero), None)
+
+
+def _codigo_do_horario_invalido(inicio: time | None, fim: time | None) -> str:
+    """Fim antes do início é atividade que passa da meia-noite; fim igual ao início é janela vazia."""
+
+    if inicio is not None and fim is not None and fim < inicio:
+        return "atividade_cruza_meia_noite"
+    return "horario_invalido"
+
+
+def _candidato_citado(candidatos: tuple[Candidato, ...], nome: str | None) -> Candidato | None:
+    """O candidato da pesquisa que o nome designa, ou nenhum quando não há um só."""
+
+    if not nome or not candidatos:
+        return None
+    alvo = _normalizar(nome)
+    exatos = [item for item in candidatos if _normalizar(item.nome) == alvo]
+    if len(exatos) == 1:
+        return exatos[0]
+    parecidos = [item for item in candidatos if _compativel(_normalizar(item.nome), alvo)]
+    return parecidos[0] if len(parecidos) == 1 else None
+
+
+def _identidade_do_lugar(
+    contexto: ContextoDaViagem,
+    nome: str,
+    cidade: str,
+    pais: str,
+    candidatos: tuple[Candidato, ...],
+) -> tuple[str, str, str, Candidato | None]:
+    """Nome, cidade e país da operação. Com candidato da pesquisa, vale o que o mapa devolveu.
+
+    A cidade do mapa sempre substitui a do modelo; a validação de cidade decide depois.
+    """
+
+    candidato = _candidato_citado(candidatos, nome)
+    if candidato is None:
+        return nome, cidade, pais, None
+    # Com candidato, vale a cidade do mapa, mesmo fora da viagem: o lugar real manda e a validação de cidade
+    # recusa (destino_extra). O modelo não pode "declarar" a cidade certa para um lugar que está fora.
+    cidade = candidato.cidade or cidade
+    return candidato.nome, cidade, candidato.pais or pais, candidato
+
+
+def _adicionar(
+    contexto: ContextoDaViagem,
+    saida: SaidaDeAlteracao,
+    candidatos: tuple[Candidato, ...] = (),
+) -> PlanoDeAlteracao:
     dia, erro = _dia_pedido(contexto, saida.parametros.numero_do_dia)
     if erro is not None or dia is None:
-        return _esclarecer(erro or "dia_inexistente", saida)
+        return _esclarecer(erro or "dia_inexistente", saida, contexto, dia)
     parametros = saida.parametros
-    if not _cidade_permitida(contexto, parametros.cidade or ""):
+    nome, cidade, pais, candidato = _identidade_do_lugar(
+        contexto, parametros.nome_da_parada or "", parametros.cidade or "", parametros.pais or "", candidatos
+    )
+    if not _cidade_permitida(contexto, cidade):
         return _interpretada(contexto, saida, dia, None, "destino_extra", "A cidade não pertence à viagem.")
+    if (
+        parametros.hora_de_inicio is not None
+        and parametros.hora_de_fim is not None
+        and parametros.hora_de_fim <= parametros.hora_de_inicio
+    ):
+        return _esclarecer(
+            _codigo_do_horario_invalido(parametros.hora_de_inicio, parametros.hora_de_fim),
+            saida,
+            contexto,
+            dia,
+        )
     ordenadas = sorted(dia.paradas, key=lambda item: item.ordem_no_dia)
     ordem = parametros.ordem_no_dia
     if parametros.hora_de_inicio is not None or ordem is None:
@@ -496,10 +593,10 @@ def _adicionar(contexto: ContextoDaViagem, saida: SaidaDeAlteracao) -> PlanoDeAl
             "O horário pedido cruza outra atividade do dia.",
             ordem_no_dia=ordem,
         )
-    lugar = _lugar(contexto, parametros.nome_da_parada or "", parametros.cidade or "", parametros.pais or "", parametros)
+    lugar = _lugar(contexto, nome, cidade, pais, parametros)
     if lugar == "ambiguo":
-        return _esclarecer("lugar_ambiguo", saida)
-    avisos = [] if lugar is not None else ["O lugar não está no catálogo desta viagem e não será criado agora."]
+        return _esclarecer("lugar_ambiguo", saida, contexto, dia)
+    avisos = _avisos_do_lugar(lugar, candidato, "O lugar")
     return _validada(
         contexto,
         saida,
@@ -510,23 +607,44 @@ def _adicionar(contexto: ContextoDaViagem, saida: SaidaDeAlteracao) -> PlanoDeAl
             dia=dia,
             parada=None,
             ordem_no_dia=ordem,
-            nome_da_parada=_curto(parametros.nome_da_parada),
-            cidade=_curto(parametros.cidade),
-            pais=_curto(parametros.pais),
+            nome_da_parada=_curto(nome),
+            cidade=_curto(cidade),
+            pais=_curto(pais),
             hora_de_inicio=parametros.hora_de_inicio,
             hora_de_fim=parametros.hora_de_fim,
             id_do_lugar=lugar,
-            explicacao=_explicacao_da_inclusao(parametros, dia),
+            explicacao=_explicacao_da_inclusao(parametros, dia, nome),
             codigo=None,
             valida=True,
         ),
-        [_IMPACTO, "Um lugar novo não é criado. O horário de visita não é marcado como verificado.", *avisos],
+        [
+            _IMPACTO,
+            (
+                "O lugar da pesquisa só é cadastrado no catálogo quando você confirmar. O horário de visita não é marcado como verificado."
+                if candidato is not None
+                else "Um lugar novo não é criado. O horário de visita não é marcado como verificado."
+            ),
+            *avisos,
+        ],
         avisos,
     )
 
 
-def _explicacao_da_inclusao(parametros, dia: DiaDoContexto) -> str:
-    texto = f"Incluir {_curto(parametros.nome_da_parada)} no dia {dia.numero_do_dia}"
+def _avisos_do_lugar(lugar, candidato: Candidato | None, sujeito: str) -> list[str]:
+    """Aviso honesto sobre a origem do lugar: catálogo, pesquisa do mapa ou só o nome dito."""
+
+    if lugar is not None:
+        return []
+    if candidato is not None:
+        return [f"{sujeito} veio da pesquisa no mapa e só entra no catálogo quando você confirmar."]
+    return [
+        f"{sujeito} não está no catálogo desta viagem nem veio de uma pesquisa no mapa. "
+        "Ele será conferido no mapa depois da confirmação e pode ficar como local não confirmado."
+    ]
+
+
+def _explicacao_da_inclusao(parametros, dia: DiaDoContexto, nome: str | None = None) -> str:
+    texto = f"Incluir {_curto(nome or parametros.nome_da_parada)} no dia {dia.numero_do_dia}"
     if parametros.hora_de_inicio is not None and parametros.hora_de_fim is not None:
         texto += f", das {_hora(parametros.hora_de_inicio)} às {_hora(parametros.hora_de_fim)}"
     return texto + "."
@@ -542,13 +660,17 @@ def _ordem_cronologica(dia: DiaDoContexto, inicio: time | None) -> int:
     return max((parada.ordem_no_dia for parada in dia.paradas), default=0) + 1
 
 
-def _sobre_parada(contexto: ContextoDaViagem, saida: SaidaDeAlteracao) -> PlanoDeAlteracao:
+def _sobre_parada(
+    contexto: ContextoDaViagem,
+    saida: SaidaDeAlteracao,
+    candidatos: tuple[Candidato, ...] = (),
+) -> PlanoDeAlteracao:
     dia, erro = _dia_pedido(contexto, saida.parametros.numero_do_dia)
     if erro is not None or dia is None:
-        return _esclarecer(erro or "dia_inexistente", saida)
+        return _esclarecer(erro or "dia_inexistente", saida, contexto, dia)
     parada, codigo = _achar_parada(dia, saida)
     if parada is None:
-        return _esclarecer(codigo or "parada_inexistente", saida)
+        return _esclarecer(codigo or "parada_inexistente", saida, contexto, dia)
     if saida.operacao == "remover_atividade":
         return _validada(
             contexto,
@@ -566,12 +688,12 @@ def _sobre_parada(contexto: ContextoDaViagem, saida: SaidaDeAlteracao) -> PlanoD
             [_IMPACTO, "Os trajetos ligados a essa parada não são apagados nesta etapa."],
         )
     if saida.operacao == "substituir_lugar":
-        return _substituir(contexto, saida, dia, parada)
+        return _substituir(contexto, saida, dia, parada, candidatos)
     if saida.operacao == "alterar_horarios":
         return _horarios(contexto, saida, dia, parada)
     if saida.operacao == "transferir_entre_dias":
         return _transferir(contexto, saida, dia, parada)
-    return _esclarecer("operacao_nao_suportada", saida)
+    return _esclarecer("operacao_nao_suportada", saida, contexto, dia)
 
 
 def _substituir(
@@ -579,14 +701,18 @@ def _substituir(
     saida: SaidaDeAlteracao,
     dia: DiaDoContexto,
     parada: ParadaDoContexto,
+    candidatos: tuple[Candidato, ...] = (),
 ) -> PlanoDeAlteracao:
     parametros = saida.parametros
-    if not _cidade_permitida(contexto, parametros.cidade or ""):
+    nome, cidade, pais, candidato = _identidade_do_lugar(
+        contexto, parametros.nome_novo or "", parametros.cidade or "", parametros.pais or "", candidatos
+    )
+    if not _cidade_permitida(contexto, cidade):
         return _interpretada(contexto, saida, dia, parada, "destino_extra", "A cidade nova não pertence à viagem.")
-    lugar = _lugar(contexto, parametros.nome_novo or "", parametros.cidade or "", parametros.pais or "", parametros)
+    lugar = _lugar(contexto, nome, cidade, pais, parametros)
     if lugar == "ambiguo":
-        return _esclarecer("lugar_ambiguo", saida)
-    avisos = [] if lugar is not None else ["O lugar novo não está no catálogo desta viagem e não será criado agora."]
+        return _esclarecer("lugar_ambiguo", saida, contexto, dia)
+    avisos = _avisos_do_lugar(lugar, candidato, "O lugar novo")
     return _validada(
         contexto,
         saida,
@@ -596,12 +722,12 @@ def _substituir(
             entidade="parada",
             dia=dia,
             parada=parada,
-            nome_novo=_curto(parametros.nome_novo),
-            cidade=_curto(parametros.cidade),
-            pais=_curto(parametros.pais),
+            nome_novo=_curto(nome),
+            cidade=_curto(cidade),
+            pais=_curto(pais),
             id_do_lugar=lugar,
             explicacao=(
-                f"Trocar {parada.nome_da_parada} por {_curto(parametros.nome_novo)} "
+                f"Trocar {parada.nome_da_parada} por {_curto(nome)} "
                 f"no dia {dia.numero_do_dia}."
             ),
             codigo=None,
@@ -632,7 +758,7 @@ def _horarios(
         f"Horário pedido: {_hora(inicio)}–{_hora(fim)}."
     )
     if inicio is not None and fim is not None and fim <= inicio:
-        return _esclarecer("horario_invalido", saida)
+        return _esclarecer(_codigo_do_horario_invalido(inicio, fim), saida, contexto, dia)
     if _conflito(dia, inicio, fim, parada.id):
         return _interpretada(contexto, saida, dia, parada, "horarios_sobrepostos", explicacao)
     avisos = []
@@ -681,11 +807,11 @@ def _transferir(
 ) -> PlanoDeAlteracao:
     destino, erro = _dia_pedido(contexto, saida.parametros.numero_do_dia_destino)
     if destino is None or erro == "dia_inexistente":
-        return _esclarecer("dia_inexistente", saida)
+        return _esclarecer("dia_inexistente", saida, contexto, dia)
     if erro is not None:
-        return _esclarecer(erro, saida)
+        return _esclarecer(erro, saida, contexto, dia)
     if destino.numero_do_dia == dia.numero_do_dia:
-        return _esclarecer("dia_destino_igual", saida)
+        return _esclarecer("dia_destino_igual", saida, contexto, dia)
     ordem = _ordem_cronologica(destino, parada.hora_de_inicio)
     if _conflito(destino, parada.hora_de_inicio, parada.hora_de_fim, None):
         return _interpretada(
@@ -726,19 +852,19 @@ def _transferir(
 def _reorganizar(contexto: ContextoDaViagem, saida: SaidaDeAlteracao) -> PlanoDeAlteracao:
     dia, erro = _dia_pedido(contexto, saida.parametros.numero_do_dia)
     if erro is not None or dia is None:
-        return _esclarecer(erro or "dia_inexistente", saida)
+        return _esclarecer(erro or "dia_inexistente", saida, contexto, dia)
     atuais = [parada.ordem_no_dia for parada in sorted(dia.paradas, key=lambda item: item.ordem_no_dia)]
     pedidas = list(saida.parametros.nova_ordem or [])
     completa = _completar_ordem(atuais, pedidas)
     if completa is None and len(pedidas) == 1:
         parada, falha = _achar_parada(dia, saida)
         if falha == "referencia_ambigua":
-            return _esclarecer(falha, saida)
+            return _esclarecer(falha, saida, contexto, dia)
         if parada is not None:
             completa = _mover_atividade(atuais, parada.ordem_no_dia, pedidas[0])
     if completa is None:
         if not pedidas:
-            return _esclarecer("informacao_insuficiente", saida)
+            return _esclarecer("informacao_insuficiente", saida, contexto, dia)
         logging.getLogger("viagen.ia").warning(
             "ordem incompativel atuais=%s pedidas=%s",
             atuais,
@@ -763,7 +889,7 @@ def _reorganizar(contexto: ContextoDaViagem, saida: SaidaDeAlteracao) -> PlanoDe
         )
     por_ordem = {parada.ordem_no_dia: parada for parada in dia.paradas}
     if not ordem_cronologica([por_ordem[numero].hora_de_inicio for numero in completa]):
-        return _esclarecer("horarios_conflitam_com_a_ordem", saida)
+        return _esclarecer("horarios_conflitam_com_a_ordem", saida, contexto, dia)
     return _validada(
         contexto,
         saida,
@@ -830,32 +956,23 @@ def _texto_da_ordem(dia: DiaDoContexto, completa: list[int]) -> str:
 
 
 def _adaptar(contexto: ContextoDaViagem, saida: SaidaDeAlteracao) -> PlanoDeAlteracao:
-    if saida.candidato is None:
-        return _esclarecer("informacao_insuficiente", saida)
-    embrulho = SaidaDeGeracao(
-        texto=saida.texto,
-        candidato=saida.candidato,
-        informacoes_ausentes=[],
-        avisos=list(saida.avisos),
-    )
-    try:
-        validar_candidato(contexto, embrulho, exigir_conteudo=False)
-    except CandidatoRejeitado as erro:
-        return _interpretada(contexto, saida, None, None, erro.codigo, "O roteiro proposto não confere com a viagem.")
-    return _validada(
-        contexto,
-        saida,
-        _montar(
-            saida,
-            tipo="adaptar_preferencias",
-            entidade="roteiro",
-            dia=None,
-            parada=None,
-            explicacao="Adaptar o roteiro às preferências já gravadas.",
-            codigo=None,
-            valida=True,
+    """`adaptar_preferencias` não é mais uma operação: ela devolvia "validada" sem cartão e sem nada a executar.
+
+    O ajuste de ritmo é `ajustar_ritmo` (plano composto, com cartão). Aqui só vira uma pergunta, sem
+    nenhuma fala de que algo foi feito.
+    """
+
+    del contexto
+    return _plano(
+        classificacao="esclarecimento",
+        codigo="operacao_nao_suportada",
+        resumo=(
+            "Quer um roteiro mais tranquilo (menos atividades por dia) ou mais movimentado (mais lugares "
+            "nos horários livres)? Nenhuma alteração foi executada."
         ),
-        [_IMPACTO, "O candidato foi conferido e descartado. A proposta vigente não muda."],
+        informacoes_ausentes=["operacao_nao_suportada"],
+        avisos=[],
+        pergunta="Quer um roteiro mais tranquilo (menos atividades por dia) ou mais movimentado (mais lugares nos horários livres)?",
     )
 
 
@@ -911,8 +1028,9 @@ def _achar_parada(
 
 
 def _cidade_permitida(contexto: ContextoDaViagem, cidade: str) -> bool:
-    alvo = _normalizar(cidade)
-    return any(_compativel(alvo, permitida) for permitida in _cidades_permitidas(contexto))
+    """Mesma regra da execução (`ia.validacao.cidade_da_viagem`): plano e confirmação não divergem."""
+
+    return cidade_da_viagem(contexto, cidade)
 
 
 def _lugar(contexto, nome: str, cidade: str, pais: str, parametros):
@@ -986,28 +1104,27 @@ def _conflito(
     return False
 
 
-def _esclarecer(codigo: str, saida: SaidaDeAlteracao) -> PlanoDeAlteracao:
-    textos = {
-        "dia_inexistente": "O dia indicado não pertence à proposta vigente.",
-        "dia_destino_igual": "O dia de destino precisa ser outro dia da mesma viagem.",
-        "data_fora_do_periodo": "A data do dia está fora do período da viagem.",
-        "parada_inexistente": "A parada indicada não pertence à proposta vigente.",
-        "referencia_ambigua": "A referência casa com mais de uma atividade. Nada foi presumido.",
-        "lugar_ambiguo": "O lugar casa com mais de um cadastro. Nada foi presumido.",
-        "informacao_insuficiente": "Falta informação para identificar a alteração.",
-        "horarios_conflitam_com_a_ordem": (
-            "A ordem pedida contradiz os horários atuais das atividades, e reordenar não muda horários. "
-            "Basta informar os novos horários: a ordem do dia se ajusta pelos horários."
-        ),
-        "operacao_nao_suportada": "A operação não está preparada.",
-        "horario_invalido": "O horário final precisa ser depois do inicial.",
-    }
+def _esclarecer(
+    codigo: str,
+    saida: SaidaDeAlteracao,
+    contexto: ContextoDaViagem | None = None,
+    dia: DiaDoContexto | None = None,
+) -> PlanoDeAlteracao:
+    """Plano de esclarecimento com uma pergunta objetiva, montada do que falta e do contexto.
+
+    O `resumo` (fala do turno) é a própria pergunta. `pergunta` e `opcoes` vão também no plano, para a
+    interface mostrar as alternativas. `informacoes_ausentes` segue levando o código, como antes.
+    """
+
+    pergunta, opcoes = pergunta_de_esclarecimento(codigo, saida, contexto, dia)
     return _plano(
         classificacao="esclarecimento",
         codigo=codigo,
-        resumo=f"{textos.get(codigo, 'A alteração não ficou clara.')} Nenhuma alteração foi executada.",
+        resumo=f"{pergunta} Nenhuma alteração foi executada.",
         informacoes_ausentes=[codigo],
         avisos=[],
+        pergunta=pergunta,
+        opcoes=opcoes,
     )
 
 
@@ -1021,7 +1138,7 @@ def _interpretada(
     **campos,
 ) -> PlanoDeAlteracao:
     if saida.parametros.numero_do_dia is not None and dia is not None and _dia_pedido(contexto, dia.numero_do_dia)[1]:
-        return _esclarecer("data_fora_do_periodo", saida)
+        return _esclarecer("data_fora_do_periodo", saida, contexto, dia)
     if parada is None and saida.parametros.nome_da_parada and "nome_da_parada" not in campos:
         campos["nome_da_parada"] = _curto(saida.parametros.nome_da_parada)
     entidade = "roteiro" if saida.operacao == "adaptar_preferencias" else "dia" if saida.operacao == "reorganizar_sequencia" else "parada"

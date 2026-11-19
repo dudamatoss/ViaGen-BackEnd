@@ -40,6 +40,28 @@ _MASCARA_DA_BUSCA = ",".join(
         "places.photos.heightPx",
     )
 )
+# Pesquisa do assistente (Tarefa 10, B2): decisão da responsável de ampliar para avaliação, faixa de preço e
+# horário de funcionamento. Pede só o que o assistente exibe: sem telefone, site nem foto (a máscara
+# completa de `_MASCARA_DA_BUSCA` os traz e não são usados aqui). Nota, número de avaliações, preço e
+# horário estão na faixa de cobrança Enterprise do Text Search (Places API New); o nível da busca é o do
+# campo mais caro pedido, então o custo por busca sobe em relação à máscara de identificação (Pro).
+# Valores em dólar: ver a tabela oficial do Google na data da cobrança. Não são calculados aqui.
+_MASCARA_DO_ASSISTENTE = ",".join(
+    (
+        "places.id",
+        "places.displayName",
+        "places.formattedAddress",
+        "places.addressComponents",
+        "places.location",
+        "places.primaryType",
+        "places.types",
+        "places.primaryTypeDisplayName",
+        "places.rating",
+        "places.userRatingCount",
+        "places.priceLevel",
+        "places.regularOpeningHours",
+    )
+)
 # Identificação automática de parada: só o que decide o lugar. Sem avaliação, horário, telefone,
 # site nem foto, para não elevar a faixa de cobrança de cada busca (R1.4).
 _MASCARA_DA_IDENTIFICACAO = ",".join(
@@ -64,21 +86,34 @@ _MASCARA_DO_DETALHE = ",".join(
         "primaryType",
     )
 )
+# Categoria do ViaGen -> `includedType` da Places API (New, Tabela A). O Places casa o tipo com qualquer
+# um dos tipos do lugar (não só o principal). `atividade` e `outros` não filtram por tipo: a busca fica
+# só no texto. Antes `atividade`/`atracao` viravam `tourist_attraction`, que exclui bar e casa noturna.
 _TIPOS = {
     "restaurante": "restaurant",
     "cafeteria": "cafe",
+    "bar": "bar",
+    "balada": "night_club",
+    "museu": "museum",
+    "parque": "park",
+    "compras": "shopping_mall",
     "hospedagem": "lodging",
     "ponto_turistico": "tourist_attraction",
     "atracao": "tourist_attraction",
-    "atividade": "tourist_attraction",
 }
 _ROTULOS = {
     "restaurante": "restaurante",
     "cafeteria": "cafeteria",
+    "bar": "bar",
+    "balada": "balada casa noturna",
+    "museu": "museu",
+    "parque": "parque",
+    "compras": "compras",
     "hospedagem": "hospedagem",
     "ponto_turistico": "ponto turístico",
     "atracao": "atração",
     "atividade": "atividade",
+    "outros": "lugares",
 }
 _PRECOS = frozenset(
     {
@@ -107,7 +142,7 @@ def montar_consulta(pedido: PedidoDePesquisa) -> dict[str, object]:
         "pageSize": pedido.limite,
         "languageCode": "pt-BR",
     }
-    if pedido.categoria:
+    if pedido.categoria and pedido.categoria in _TIPOS:
         corpo["includedType"] = _TIPOS[pedido.categoria]
     if pedido.latitude is not None and pedido.longitude is not None and pedido.raio_metros is not None:
         corpo["locationBias"] = {
@@ -127,11 +162,13 @@ async def pesquisar_no_google(
     pedido: PedidoDePesquisa,
     *,
     para_identificacao: bool = False,
+    para_assistente: bool = False,
 ) -> list[ResultadoDePesquisa]:
     """Consulta a busca textual. Não grava lugar e não baixa fotografia.
 
-    `para_identificacao` usa a máscara mínima (identificar a parada). A pesquisa do usuário
-    e a do assistente seguem com a máscara completa.
+    `para_identificacao` usa a máscara mínima (identificar a parada). `para_assistente` usa a máscara
+    do assistente (nota, preço e horário, sem telefone, site e foto). A pesquisa do usuário segue com a
+    máscara completa.
     """
 
     cliente = obter_cliente(configuracao)
@@ -139,7 +176,11 @@ async def pesquisar_no_google(
         resposta = await cliente.post(
             _URL_DA_BUSCA,
             headers={
-                "X-Goog-FieldMask": _MASCARA_DA_IDENTIFICACAO if para_identificacao else _MASCARA_DA_BUSCA
+                "X-Goog-FieldMask": _MASCARA_DA_IDENTIFICACAO
+                if para_identificacao
+                else _MASCARA_DO_ASSISTENTE
+                if para_assistente
+                else _MASCARA_DA_BUSCA
             },
             json=montar_consulta(pedido),
         )
@@ -176,12 +217,22 @@ async def detalhar_lugar(configuracao: Configuracao, id_google: str) -> Cadastro
 
 
 def ler_busca(corpo: object) -> list[ResultadoDePesquisa]:
-    """Lê a lista devolvida. Lista vazia é resultado válido."""
+    """Lê a lista devolvida. Zero resultado é resultado válido, não falha.
 
-    if not isinstance(corpo, dict) or not isinstance(corpo.get("places"), list):
+    Sem nenhum lugar, o Places (New) responde o corpo `{}`, sem a chave `places` (confirmado com chamada real na
+    bateria B, D-7). Chave ausente ou nula é lista vazia. Continua erro o que não é objeto (`[]`, texto, nulo) e
+    `places` que não seja lista.
+    """
+
+    if not isinstance(corpo, dict):
+        raise RespostaDoGoogleMapsInesperada()
+    lugares = corpo.get("places")
+    if lugares is None:
+        return []
+    if not isinstance(lugares, list):
         raise RespostaDoGoogleMapsInesperada()
     resultados = []
-    for item in corpo["places"]:
+    for item in lugares:
         lugar = _resultado(item)
         if lugar is not None:
             resultados.append(lugar)
