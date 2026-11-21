@@ -640,7 +640,8 @@ def test_inclusao_sem_horario_vai_para_o_fim_e_apos_o_ultimo_vai_para_o_fim():
         ),
     )
 
-    assert sem_horario.operacoes[0].ordem_no_dia == 3
+    # B18 (B17-B3): inclusão sem horário não é mais gravada com horário NULL: pergunta o horário. A posição cronológica segue valendo.
+    assert sem_horario.situacao != "validada" and sem_horario.codigo == "inclusao_sem_horario"
     assert tarde.operacoes[0].ordem_no_dia == 3
 
 
@@ -672,7 +673,8 @@ def test_ordem_do_modelo_e_ignorada_quando_ha_horario_e_honrada_sem_ele():
     )
 
     assert com_horario.operacoes[0].ordem_no_dia == 2
-    assert sem_horario.operacoes[0].ordem_no_dia == 2
+    # B18 (B17-B3): sem horário a inclusão pergunta o horário em vez de gravar a atividade com horário NULL.
+    assert sem_horario.situacao != "validada" and sem_horario.codigo == "inclusao_sem_horario"
 
 
 def test_execucao_recusa_inclusao_que_ficaria_fora_da_ordem_cronologica():
@@ -1243,7 +1245,8 @@ def test_janela_de_funcionamento_do_lugar_nao_vira_o_pedido(mensagem):
 
     assert plano.situacao == "validada"
     assert plano.operacoes[0].hora_de_inicio == time(15, 0)
-    assert plano.operacoes[0].hora_de_fim is None
+    # B17/D-H1: o museu sem fim nunca fica com fim NULL; o fim vem da duração padrão (1h30), jamais da janela de funcionamento.
+    assert plano.operacoes[0].hora_de_fim == time(16, 30)
     assert "09:00" not in plano.resumo and "17:00" not in plano.resumo
 
 
@@ -1262,7 +1265,9 @@ def test_inclusao_com_janela_de_funcionamento_na_fala_fica_so_com_o_inicio_pedid
     )
 
     assert plano.situacao == "validada"
-    assert (plano.operacoes[0].hora_de_inicio, plano.operacoes[0].hora_de_fim) == (time(14, 0), None)
+    # B17/D-H1: só o início pedido; o fim é a duração padrão (1h30) e não a janela de funcionamento (17h).
+    assert (plano.operacoes[0].hora_de_inicio, plano.operacoes[0].hora_de_fim) == (time(14, 0), time(15, 30))
+    assert any("duração padrão" in a for a in plano.avisos)
 
 
 def test_janela_antes_da_frase_de_funcionamento_continua_valendo():
@@ -1672,3 +1677,85 @@ def test_mensagens_ao_usuario_nao_trazem_jargao_tecnico():
         ).resumo
     )
     assert textos and not [texto for texto in textos if jargao.search(texto)]
+
+
+# ---------------------------------------------------------------- B17 (D-H1): nunca persistir parada com um dos horários NULL
+
+
+def _inclusao_so_com_inicio(contexto, inicio):
+    return planejar_alteracao(
+        contexto,
+        _saida("adicionar_parada", numero_do_dia=1, nome_da_parada="Museu X", cidade="Salvador", pais="Brasil", hora_de_inicio=inicio),
+        "Inclua o Museu X.",
+    )
+
+
+def test_B17_inclusao_so_com_inicio_completa_o_fim_pela_duracao_padrao_e_declara_no_cartao():
+    plano = _inclusao_so_com_inicio(_dia_da_torre(), time(14, 0))
+
+    assert plano.situacao == "validada"
+    operacao = plano.operacoes[0]
+    assert (operacao.hora_de_inicio, operacao.hora_de_fim) == (time(14, 0), time(15, 30))
+    assert "14:00" in plano.resumo and "15:30" in plano.resumo  # o cartão diz o horário resultante
+    assert any("duração padrão de 1h30 (14:00–15:30)" in a for a in plano.avisos)
+
+
+def test_B17_fim_assumido_que_cruza_outra_atividade_segue_a_regra_de_conflito():
+    # Café 12:00–13:00: início às 11:30 + 1h30 = 13:00 cruza ⇒ pergunta de sobreposição (regra atual), sem plano.
+    plano = _inclusao_so_com_inicio(_museu(), time(11, 30))
+    assert plano.situacao != "validada" and plano.codigo == "horarios_sobrepostos"
+
+
+def test_B17_fim_nunca_passa_de_2359_e_sem_tempo_no_dia_pergunta():
+    tarde = _inclusao_so_com_inicio(_dia_da_torre(), time(23, 0))
+    assert tarde.situacao == "validada" and tarde.operacoes[0].hora_de_fim == time(23, 59)
+    sem_tempo = _inclusao_so_com_inicio(_dia_da_torre(), time(23, 59))
+    assert sem_tempo.situacao != "validada" and sem_tempo.codigo == "horario_invalido"
+
+
+def test_B17_alterar_horarios_de_parada_antiga_sem_fim_completa_o_fim():
+    contexto = _museu(fim=None)  # Museu 10:00 sem fim (registro antigo)
+    saida = _saida("alterar_horarios", numero_do_dia=1, nome_da_parada="Museu", hora_de_inicio=time(15, 0))
+
+    plano = planejar_alteracao(contexto, saida, "Mude o museu para as 15h.")
+
+    assert plano.situacao == "validada"
+    assert (plano.operacoes[0].hora_de_inicio, plano.operacoes[0].hora_de_fim) == (time(15, 0), time(16, 30))
+    assert any("duração padrão" in a for a in plano.avisos)
+
+
+def test_B17_alterar_horarios_com_duracao_conhecida_mantem_a_duracao_sem_aviso_de_padrao():
+    contexto = _museu(fim=time(11, 0))  # 1h
+    saida = _saida("alterar_horarios", numero_do_dia=1, nome_da_parada="Museu", hora_de_inicio=time(15, 0))
+
+    plano = planejar_alteracao(contexto, saida, "Mude o museu para as 15h.")
+
+    assert (plano.operacoes[0].hora_de_inicio, plano.operacoes[0].hora_de_fim) == (time(15, 0), time(16, 0))
+    assert not any("duração padrão" in a for a in plano.avisos)
+
+
+def test_B18_B17B1_conflito_com_fim_assumido_diz_a_duracao_assumida():
+    contexto = _museu()  # Museu 10:00 (sem fim) e Café 12:00–13:00
+    saida = _saida("adicionar_parada", numero_do_dia=1, nome_da_parada="Museu X", cidade="Salvador", pais="Brasil", hora_de_inicio=time(11, 30))
+
+    plano = planejar_alteracao(contexto, saida, "Inclua o Museu X às 11:30.")
+
+    assert plano.codigo == "horarios_sobrepostos"
+    assert "assumi 1h30" in plano.resumo and "11:30–13:00" in plano.resumo
+
+
+@pytest.mark.parametrize("inicio,fim", [(None, None), (None, time(20, 0))])
+def test_B18_B17B3_inclusao_sem_inicio_nunca_e_validada_pergunta_o_horario(inicio, fim):
+    saida = _saida("adicionar_parada", numero_do_dia=1, nome_da_parada="Museu X", cidade="Salvador", pais="Brasil", hora_de_inicio=inicio, hora_de_fim=fim)
+
+    plano = planejar_alteracao(_dia_da_torre(), saida, "Inclua o Museu X.")
+
+    assert plano.situacao != "validada" and plano.codigo == "inclusao_sem_horario" and "Museu X" in plano.pergunta
+
+
+def test_B18_B17B2_aviso_com_teto_de_2359_nao_fala_em_1h30():
+    from app.ia.alteracao import _aviso_de_fim_assumido
+
+    assert "1h30" in _aviso_de_fim_assumido(time(14, 0), time(15, 30))
+    teto = _aviso_de_fim_assumido(time(23, 0), time(23, 59))
+    assert "1h30" not in teto and "23:59" in teto

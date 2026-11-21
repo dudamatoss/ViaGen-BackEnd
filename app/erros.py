@@ -109,6 +109,24 @@ class CalculoDeRotaRecusado(Exception):
         super().__init__(mensagem)
 
 
+class AcaoIndisponivel(CoordenadasAusentes, CalculoDeRotaRecusado):
+    """A ação de deslocamento não é possível com a localização que o dia tem. Sai antes de qualquer chamada paga.
+
+    É também `CoordenadasAusentes` e `CalculoDeRotaRecusado` (compatibilidade de quem já tratava esses erros).
+    `motivo` é o código estável da disponibilidade; `paradas_sem_localizacao` lista o que falta confirmar.
+    """
+
+    def __init__(
+        self,
+        mensagem: str,
+        motivo: str,
+        paradas_sem_localizacao: list[dict[str, Any]] | None = None,
+    ) -> None:
+        super().__init__(mensagem)
+        self.motivo = motivo
+        self.paradas_sem_localizacao = paradas_sem_localizacao or []
+
+
 class Conflito(Exception):
     """A operação esbarra numa regra já gravada. A mensagem não leva o valor recebido."""
 
@@ -178,10 +196,13 @@ def resposta_erro(
     mensagem: str,
     campos: list[dict[str, str]] | None = None,
     motivo: str | None = None,
+    extras: dict[str, Any] | None = None,
 ) -> JSONResponse:
     corpo: dict[str, Any] = {"codigo": codigo, "mensagem": mensagem}
     if motivo:
         corpo["motivo"] = motivo
+    if extras:
+        corpo.update(extras)
     if campos:
         corpo["campos"] = campos
     return JSONResponse(status_code=status, content=corpo)
@@ -244,6 +265,17 @@ async def tratar_dependencia(_pedido: Request, erro: Exception) -> JSONResponse:
 
 async def tratar_coordenadas_ausentes(_pedido: Request, erro: Exception) -> JSONResponse:
     return resposta_erro(422, "coordenadas_ausentes", str(erro))
+
+
+async def tratar_acao_indisponivel(_pedido: Request, erro: Exception) -> JSONResponse:
+    faltantes = getattr(erro, "paradas_sem_localizacao", None)
+    return resposta_erro(
+        422,
+        "acao_indisponivel",
+        str(erro),
+        motivo=getattr(erro, "motivo", None),
+        extras={"paradas_sem_localizacao": faltantes} if faltantes else None,
+    )
 
 
 async def tratar_calculo_recusado(_pedido: Request, erro: Exception) -> JSONResponse:
@@ -338,6 +370,7 @@ def registrar_tratadores(aplicacao: FastAPI) -> None:
     aplicacao.add_exception_handler(HTTPException, tratar_http)
     aplicacao.add_exception_handler(HTTPExceptionDaApi, tratar_http)
     aplicacao.add_exception_handler(RecursoNaoEncontrado, tratar_nao_encontrado)
+    aplicacao.add_exception_handler(AcaoIndisponivel, tratar_acao_indisponivel)
     aplicacao.add_exception_handler(CoordenadasAusentes, tratar_coordenadas_ausentes)
     aplicacao.add_exception_handler(CalculoDeRotaRecusado, tratar_calculo_recusado)
     aplicacao.add_exception_handler(Conflito, tratar_conflito)

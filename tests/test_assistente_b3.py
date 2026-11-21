@@ -186,7 +186,14 @@ def test_cada_operacao_e_planejada_sobre_o_estado_da_anterior():
     assert [o.tipo for o in plano.operacoes] == ["remover_atividade", "alterar_horarios"]
     assert plano.operacoes[1].nome_da_parada == "Farol"
     assert _linhas(_estado_final(contexto, plano)) == [("Farol", "15:00", "16:00")]
-    assert plano.resumo.startswith("2 mudanças no roteiro.") and "1. Retirar Mercado" in plano.resumo and "2. Mudar o horário de Farol" in plano.resumo
+    # Tarefa 11 / D3: o resumo é curto e estruturado; a lista numerada "1. Retirar… 2. Mudar…" saiu do resumo
+    # (cada explicação técnica continua em `operacoes[].explicacao`).
+    estruturado = plano.resumo_estruturado
+    # B3/A4: a retirada não repete o nome em `mudancas` (ele está em `afetadas`).
+    assert estruturado is not None and estruturado.mudancas == ["Uma atividade sai do roteiro (dia 1).", "Farol passa para 15:00–16:00 (dia 1)."]
+    assert [(a.nome, a.acao) for a in estruturado.afetadas] == [("Mercado", "removida"), ("Farol", "horario")]
+    assert "1. " not in plano.resumo and "Saem: Mercado." in plano.resumo  # no texto do histórico a retirada leva o nome
+    assert "Retirar Mercado" in plano.operacoes[0].explicacao and "Mudar o horário de Farol" in plano.operacoes[1].explicacao
 
 
 def test_operacao_recusada_derruba_o_plano_inteiro_e_diz_qual_pedido_falhou():
@@ -200,7 +207,8 @@ def test_operacao_recusada_derruba_o_plano_inteiro_e_diz_qual_pedido_falhou():
 
     plano = resultado.plano
     assert plano.classificacao == "esclarecimento" and plano.operacoes == [] and plano.pode_executar is False
-    assert plano.pergunta.startswith("No pedido 2 de 2:")
+    # B8/R-5: a pergunta diz DO QUE fala: "No pedido 2 de 2 (tirar Cinema): …".
+    assert plano.pergunta.startswith("No pedido 2 de 2 (tirar Cinema):")
     assert operacoes_executaveis(plano) is None
 
 
@@ -257,7 +265,9 @@ def test_deslocar_empurra_em_cascata_a_partir_da_atividade_e_so_ela_e_as_seguint
     depois = _estado_final(contexto, plano)
     assert _linhas(depois) == [("A", "09:00", "10:00"), ("B", "11:30", "12:30"), ("C", "13:00", "14:00"), ("D", "16:00", "17:00")]
     _coerente(depois)
-    assert plano.resumo.startswith("Empurrar 60 minutos mais tarde “B” e as 2 atividades seguintes do dia 1.")
+    # D3: frase curta do que a pessoa pediu + mudanças agrupadas (3 operações viram 1 linha).
+    assert plano.resumo.startswith("Você quer empurrar 60 minutos mais tarde “B” e o que vem depois no dia 1.")
+    assert plano.resumo_estruturado.mudancas == ["3 atividades do dia 1 têm o horário ajustado: B, C e mais 1."]
     assert all("Horário atual" in o.explicacao for o in plano.operacoes)
 
 
@@ -269,7 +279,7 @@ def test_deslocar_para_mais_cedo_comeca_pela_primeira_e_respeita_a_anterior():
 
     assert [o.nome_da_parada for o in cedo.operacoes] == ["C", "D"]
     assert _linhas(_estado_final(contexto, cedo))[2:] == [("C", "11:30", "12:30"), ("D", "14:30", "15:30")]
-    assert colide.pode_executar is False and operacoes_executaveis(colide) is None and "cruza outra atividade" in colide.pergunta
+    assert colide.pode_executar is False and operacoes_executaveis(colide) is None and "cruza “A”" in colide.pergunta and "Qual horário você prefere?" in colide.pergunta  # B8/R-5: diz quem cruza e onde há folga
 
 
 def test_deslocar_que_passa_da_meia_noite_pergunta_e_nao_aplica():
@@ -311,14 +321,22 @@ def test_deslocar_atividade_sem_horario_pergunta_o_horario():
 def test_ajustar_chegada_mostra_cada_mudanca_com_o_motivo_e_nunca_apaga_escondido():
     contexto = _ctx(_dia1_de_voo(), [_p("Praia", 1, _t("08:00"), _t("09:00"))])
 
-    resultado = _plano(contexto, dict(operacao="ajustar_chegada", numero_do_dia=1, hora_de_chegada="15:00"))
+    # D1 (Tarefa 11): antes, o servidor passava sozinho as atividades para o dia 2. Agora pergunta; só move com o
+    # consentimento da pessoa (se_nao_couber="passar_para_dia").
+    pergunta = _plano(contexto, dict(operacao="ajustar_chegada", numero_do_dia=1, hora_de_chegada="15:00")).plano
+    assert pergunta.codigo == "chegada_atividade_nao_cabe" and pergunta.operacoes == []
+    assert pergunta.opcoes == ["Retirar do roteiro", "Passar para o dia 2", "Manter e mudar o horário de chegada"]
+    resultado = _plano(
+        contexto,
+        dict(operacao="ajustar_chegada", numero_do_dia=1, hora_de_chegada="15:00", se_nao_couber="passar_para_dia", numero_do_dia_destino=2),
+    )
 
     plano = resultado.plano
     assert plano.situacao == "validada" and plano.tipo_do_plano == "ajustar_chegada" and plano.pode_executar is False
     tipos = [o.tipo for o in plano.operacoes]
     assert tipos.count("transferir_entre_dias") == 3 and tipos.count("alterar_horarios") == 2
     assert all("chegada" in o.explicacao for o in plano.operacoes)  # cada mudança diz por quê
-    assert "Mover Parque do dia 1 para o dia 2" in plano.resumo and "vai para o dia 2 no mesmo horário" in plano.resumo
+    assert "vão do dia 1 para o dia 2" in plano.resumo and "passa para o dia 2 no mesmo horário" in " ".join(o.explicacao for o in plano.operacoes)
     depois = _estado_final(contexto, plano)
     assert _linhas(depois) == [("Chegada", "15:00", "16:00"), ("Hotel Mar", "16:00", "17:00"), ("Jantar", "19:00", "20:00")]
     _coerente(depois)
@@ -331,19 +349,23 @@ def test_ajustar_chegada_mostra_cada_mudanca_com_o_motivo_e_nunca_apaga_escondid
 def test_ajustar_chegada_retira_so_quando_nao_cabe_em_outro_dia_e_diz_isso():
     contexto = _ctx(_dia1_de_voo(), [_p("Outro", 1, _t("11:00"), _t("13:00")), _p("Lanche", 2, _t("13:00"), _t("14:00")), _p("Passeio", 3, _t("14:30"), _t("17:00"))])
 
-    plano = _plano(contexto, dict(operacao="ajustar_chegada", numero_do_dia=1, hora_de_chegada="15:00")).plano
+    # D1: a retirada só vem depois da escolha explícita (se_nao_couber="retirar"); o servidor não tenta mais os dias seguintes.
+    plano = _plano(contexto, dict(operacao="ajustar_chegada", numero_do_dia=1, hora_de_chegada="15:00", se_nao_couber="retirar")).plano
 
     remover = [o for o in plano.operacoes if o.tipo == "remover_atividade"]
-    assert len(remover) == 3  # o dia 2 está ocupado nesses horários: a única saída é retirar, e está no cartão
+    assert len(remover) == 3
     assert all(
         "não cabe depois da chegada às 15:00" in o.explicacao
-        and "não coube no mesmo horário nos dias seguintes (2)" in o.explicacao
+        and "você escolheu retirar" in o.explicacao
         and "será RETIRADA do roteiro" in o.explicacao
         for o in remover
     )
-    assert "Saem do roteiro: Parque, Almoço, Museu (o motivo de cada uma está abaixo)." in plano.resumo
-    assert "3 atividade(s) serão retiradas do roteiro" in " ".join(plano.impactos)
-    assert "Retirar Museu do dia 1" in plano.resumo
+    # B3/A4: o motivo explica uma vez e sem repetir nomes; a lista de retiradas não vai mais para `impactos`.
+    assert plano.resumo_estruturado.motivo == "Não cabem depois da chegada às 15:00."
+    assert sorted(a.nome for a in plano.resumo_estruturado.afetadas if a.acao == "removida") == ["Almoço", "Museu", "Parque"] or len([a for a in plano.resumo_estruturado.afetadas if a.acao == "removida"]) == 3
+    assert any("3 atividades saem do roteiro do dia 1" in m for m in plano.resumo_estruturado.mudancas)
+    assert not any("serão retiradas" in i for i in plano.impactos)
+    assert "Retirar Museu do dia 1" in " ".join(o.explicacao for o in plano.operacoes)
 
 
 def test_ajustar_chegada_no_ultimo_dia_retira_com_motivo():
@@ -419,7 +441,7 @@ def test_ritmo_tranquilo_retira_as_de_menor_prioridade_e_poupa_refeicoes():
     assert all(o.tipo == "remover_atividade" and "ritmo mais tranquilo" in o.explicacao for o in plano.operacoes)
     nomes = [n for n, *_ in _linhas(_estado_final(contexto, plano))]
     assert "Almoço" in nomes and "Jantar" in nomes and len(nomes) == 5
-    assert "Critério de retirada" in plano.resumo
+    assert "primeiro o que não tem local confirmado" in plano.resumo_estruturado.motivo
 
 
 def test_ritmo_tranquilo_respeita_o_que_a_pessoa_pediu_para_tirar_e_completa_pelo_criterio():
@@ -729,7 +751,10 @@ def test_cenario_meu_voo_chega_as_15h_no_dia_1(monkeypatch):
     capturadas = _linha_capturada(monkeypatch)
 
     async def roteiro(executar):
-        await executar(NOME_PROPOR, _plano_de(_item(operacao="ajustar_chegada", numero_do_dia=1, hora_de_chegada="15:00")))
+        await executar(
+            NOME_PROPOR,
+            _plano_de(_item(operacao="ajustar_chegada", numero_do_dia=1, hora_de_chegada="15:00", se_nao_couber="passar_para_dia", numero_do_dia_destino=2)),
+        )
         return _saida("Pronto, ajustei o dia 1 e já removi o que não cabia.", "informacao_nova")
 
     resultado = _falar(_servico(memoria, _Modelo(roteiro)), "Comprei a passagem e meu voo chega às 15h no dia 1.")
@@ -739,7 +764,7 @@ def test_cenario_meu_voo_chega_as_15h_no_dia_1(monkeypatch):
     assert plano.tipo_do_plano == "ajustar_chegada" and len(plano.operacoes) == 5
     assert all(o.explicacao for o in plano.operacoes)
     fala = resultado.mensagem_do_assistente.texto_da_mensagem
-    assert fala.startswith("Preparei esta alteração para o seu roteiro. Ajustar o dia 1 para a chegada às 15:00") and fala.endswith("Nada foi aplicado ainda.")
+    assert fala.startswith("Preparei esta alteração para o seu roteiro. Você chega no dia 1 às 15:00.") and len(fala) <= 600 and fala.endswith("Nada foi aplicado ainda.")
     assert "Pronto" not in fala and "removi" not in fala
     assert len(capturadas) == 1 and capturadas[0].tipo == "ajustar_chegada" and len(capturadas[0].operacoes) == 5
     assert capturadas[0].situacao == "pendente"

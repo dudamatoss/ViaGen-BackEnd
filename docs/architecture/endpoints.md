@@ -296,6 +296,10 @@ Não há uma lista única da parada. Há duas consultas, cada uma com no máximo
 
 A rota está em `app/rotas/planejamento.py`. O caminho é `POST /viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/otimizacao`. Ela declara `obter_usuario_atual`. O corpo é o mesmo `PedidoDoDia` do cálculo de deslocamento. A resposta é `PropostaDeOrdem`.
 
+### Disponibilidade das ações de deslocamento (Tarefa 11)
+
+`GET /viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/acoes-de-deslocamento` (`DisponibilidadeDoDia`) e `GET /viagens/{id_da_viagem}/propostas/{id_da_proposta}/acoes-de-deslocamento` (`DisponibilidadeDaProposta`). Só leem o banco: nenhuma chamada ao Google. A regra está em `app/servicos/disponibilidade_de_deslocamento.py:avaliar_dia`, a mesma que valida `POST .../trajetos/calculo` e `POST .../otimizacao` antes de qualquer chamada paga; recusa com `422` e `codigo: "acao_indisponivel"` (`motivo`, `mensagem`, `paradas_sem_localizacao`). Chegada, livre e deslocamento são transparentes (não bloqueiam nem quebram trechos). Parada que exige estabelecimento e ainda não foi identificada conta como localizável (`paradas_a_identificar`) e é identificada no clique; a que já falhou (memória do processo, sem migration) bloqueia. Sempre que uma ação está indisponível, `motivo` vem preenchido.
+
 A operação lê o dia e devolve a comparação. Não altera a ordem, não grava trajeto e não grava confirmação. Pode gravar lugar e coordenada da parada quando a identificação for segura. Não há rota de consulta posterior nem rota de aplicação: a proposta existe na resposta deste pedido. Elo quebrado na cadeia da conta responde `404`. Sem identificação segura do local, `422` com `coordenadas_ausentes` e o nome da parada. Dia acima do limite de elementos da matriz, meio sem rota, ou horários marcados que se cruzam ou não cabem no deslocamento, `422` com `calculo_recusado`. Ordem atual sem rota no Google, `404` com `rota_nao_encontrada`. Dia com menos de duas paradas responde `200`, com totais nulos e `adequada` verdadeiro. Token ausente ou inválido responde `401`.
 
 ## Lugar
@@ -426,3 +430,8 @@ A listagem usa a página de 1 a 100, padrão 20, por `data_criacao` e, no empate
 - Alteração do lugar, até `LugarServico.atualizar` gravar só `campos_informados`. O catálogo autenticado publica só a consulta de um lugar, a pesquisa e a seleção; cadastro, listagem e exclusão ficaram fora da API (AUD-01).
 - Troca de senha, refresh token, logout, login social e papéis de acesso. `POST /auth/login` emite o token. `GET /auth/me` lê a conta desse token.
 - Alterar model, repositório, esquema físico ou frontend.
+
+
+### Roteiro completo para o PDF (Tarefa 11, B12)
+
+`GET /viagens/{id_da_viagem}/propostas/{id_da_proposta}/roteiro-completo` devolve `RoteiroCompleto` (`app/esquemas/roteiro_completo.py`, `app/servicos/roteiro_completo.py`): dados da viagem (sem `id_do_usuario`, capa ou auditoria), destinos, dias ordenados, paradas ordenadas com o lugar embutido (`id_google` é o place_id, não o id interno) e o trajeto gravado que sai da parada (`deslocamento.id_chegada` pode pular paradas sem lugar). Só lê o banco: nenhuma chamada ao Google, sem cota, sem gravação. A posse é a das demais rotas: viagem ou proposta de outra conta ⇒ `404 nao_encontrado`. Contrato completo em `tarefa11-mapa-assistente-pdf-2026-11-20/etapas/contratos.md` §11.

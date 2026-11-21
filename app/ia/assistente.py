@@ -23,6 +23,7 @@ from app.esquemas.conversa import ConversaSaida
 from app.esquemas.geracao import GeracaoSaida
 from app.esquemas.mensagem import MensagemSaida
 from app.esquemas.alteracao import PlanoDeAlteracao
+from app.ia.destino_citado import destino_inviavel_citado, dica_de_destino_inviavel
 from app.ia.alteracao import (
     NOMES_INTERNOS,
     confirmacao_solta,
@@ -513,10 +514,25 @@ class AssistenteServico:
             anteriores=tuple(fala.texto for fala in historico[-3:] if fala.texto != mensagem),
         )
         uso: UsoDoTurno | None = None
-        if confirmacao_solta(mensagem):
+        # D-F1: "Sim", "Pode", "Isso mesmo" só são confirmação solta quando NÃO há pergunta pendente. Havendo (por
+        # exemplo, a da guarda de escopo: "Você não pediu para retirar X…"), a resposta é dessa pergunta e vai ao
+        # modelo, que reaproveita o pedido (`pedido_aguardando_resposta`); a guarda lê o consentimento.
+        pergunta_pendente = recomendacoes.pedido_pendente(id_da_viagem, id_do_solicitante) is not None
+        # B12: a pergunta pendente é SEMPRE mais recente que qualquer cartão que exista: preparar um cartão apaga o pedido
+        # pendente (`_responder_turno`) e uma pergunta nova só nasce de uma proposta recusada. Portanto "sim" digitado
+        # responde à pergunta, e o "use o botão" de um cartão anterior não é dado no lugar dela.
+        cidade_inviavel = None if confirmacao_solta(mensagem) else destino_inviavel_citado(contexto, mensagem)
+        if confirmacao_solta(mensagem) and not pergunta_pendente:
             leitura = await self._leitura_da_confirmacao_digitada(id_do_solicitante, id_da_viagem)
             resposta = RespostaDoTurno(texto=leitura.plano.resumo, intencao="esclarecimento", plano=leitura.plano)
         else:
+            if cidade_inviavel is not None:
+                # D18: o servidor não responde sozinho; acrescenta a dica ao contexto e o modelo decide (explica a
+                # limitação e oferece alternativas, ou atende o outro pedido da mesma mensagem).
+                dica = dica_de_destino_inviavel(contexto, cidade_inviavel)
+                estado = {**(estado or {}), "dica_do_servidor": dica}
+                # B10: o modelo vai citar a cidade ao explicar a limitação; o verificador não pode trocá-la pela resposta genérica
+                executor.nomes_extras = (cidade_inviavel, *dica["destinos_da_viagem"])  # type: ignore[arg-type]
             pedido = montar_turno(contexto, mensagem, historico, estado)
             try:
                 extras = {"revisar": executor.revisar} if self._turno is solicitar_turno else {}
@@ -673,10 +689,12 @@ class AssistenteServico:
             elif plano is None:
                 plano = plano_de_conversa(_CLASSIFICACAO_DO_PLANO.get(resposta.intencao, "esclarecimento"))
             await sessao.commit()
-            if executor.pedido_recusado is not None:
-                recomendacoes.guardar_pedido(id_da_viagem, id_do_solicitante, executor.pedido_recusado)
-            elif executor.plano is not None:
+            if executor.plano is not None:
+                # F-B6: cartão preparado no turno: o pedido pendente (pergunta) some, mesmo que uma chamada anterior
+                # do mesmo turno tenha sido recusada. Cartão mais recente prevalece sobre pergunta mais antiga.
                 recomendacoes.limpar_pedido(id_da_viagem, id_do_solicitante)
+            elif executor.pedido_recusado is not None:
+                recomendacoes.guardar_pedido(id_da_viagem, id_do_solicitante, executor.pedido_recusado)
             if resposta.lugares and not resposta.manter_lista:
                 # A lista que a pessoa viu vira a base de "o segundo". O place_id fica só no servidor.
                 recomendacoes.guardar(
@@ -786,6 +804,13 @@ class AssistenteServico:
                 self._configuracao.viagen_limite_historico_caracteres,
             )
             return conversa, historico, geracao, fala
+
+    async def _ha_cartao_pendente(self, id_do_solicitante: uuid.UUID, id_da_viagem: uuid.UUID) -> bool:
+        pendentes = await ExecucaoDeAlteracao(self._fabrica, self._configuracao).listar_pendentes(
+            id_do_solicitante,
+            id_da_viagem,
+        )
+        return bool(pendentes)
 
     async def _leitura_da_confirmacao_digitada(
         self,

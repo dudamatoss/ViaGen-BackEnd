@@ -141,31 +141,38 @@ def _tres_dias(dia2, dia3):
     return base.model_copy(update={"viagem": viagem, "proposta": base.proposta.model_copy(update={"dias": dias})})
 
 
-def test_chegada_tardia_tenta_os_dias_seguintes_antes_de_retirar():
-    # Dia 2 ocupado nos horários do Mosteiro e da Torre; o dia 3 está livre.
+def test_chegada_tardia_passa_para_o_dia_escolhido_e_nunca_tenta_outros_dias_sozinha():
+    # Tarefa 11 / D1: antes o servidor tentava o dia 2, depois o 3, depois retirava. Agora só o dia que a pessoa
+    # escolheu; se não couber lá, pergunta (não cai para outro dia nem retira por conta própria).
     contexto = _tres_dias(
         [_p("Castelo", 1, _t("09:30"), _t("12:30")), _p("Bairro", 2, _t("13:30"), _t("16:30"))],
         [_p("Praia", 1, _t("07:00"), _t("08:00"))],
     )
+    chegada = dict(operacao="ajustar_chegada", numero_do_dia=1, hora_de_chegada="19:00")
 
-    plano = _plano(contexto, dict(operacao="ajustar_chegada", numero_do_dia=1, hora_de_chegada="19:00")).plano
+    pergunta = _plano(contexto, chegada).plano
+    assert pergunta.codigo == "chegada_atividade_nao_cabe" and "Passar para o dia 2" in pergunta.opcoes
 
-    movimentos = {o.nome_da_parada: o.numero_do_dia_destino for o in plano.operacoes if o.tipo == "transferir_entre_dias"}
-    assert movimentos == {"Mosteiro": 3, "Torre": 3}  # o dia 2 estava ocupado; foram para o 3, no mesmo horário
-    assert not [o for o in plano.operacoes if o.tipo == "remover_atividade"]
-    assert all("vai para o dia 3 no mesmo horário (não coube nos dias 2)" in o.explicacao for o in plano.operacoes if o.tipo == "transferir_entre_dias")
-    assert "Saem do roteiro" not in plano.resumo
+    escolhido_3 = _plano(contexto, {**chegada, "se_nao_couber": "passar_para_dia", "numero_do_dia_destino": 3}).plano
+    movimentos = {o.nome_da_parada: o.numero_do_dia_destino for o in escolhido_3.operacoes if o.tipo == "transferir_entre_dias"}
+    assert movimentos == {"Mosteiro": 3, "Torre": 3}  # o dia 3 estava livre; foram no mesmo horário
+    assert not [o for o in escolhido_3.operacoes if o.tipo == "remover_atividade"]
+    assert all("passa para o dia 3 no mesmo horário" in o.explicacao for o in escolhido_3.operacoes if o.tipo == "transferir_entre_dias")
+
+    escolhido_2 = _plano(contexto, {**chegada, "se_nao_couber": "passar_para_dia", "numero_do_dia_destino": 2})
+    assert escolhido_2.plano.situacao != "validada" and escolhido_2.plano.pode_executar is False  # o dia 2 está ocupado
+    assert escolhido_2.plano.codigo == "chegada_destino_ocupado" and "Retirar do roteiro" in escolhido_2.plano.opcoes
 
 
-def test_chegada_tardia_so_retira_se_nenhum_dia_seguinte_comporta_e_diz_quais_tentou():
+def test_chegada_tardia_retira_so_quando_a_pessoa_escolhe_retirar():
     contexto = _tres_dias(
         [_p("Castelo", 1, _t("09:30"), _t("12:30")), _p("Bairro", 2, _t("13:30"), _t("16:30"))],
         [_p("Praia", 1, _t("09:00"), _t("12:00")), _p("Parque", 2, _t("13:00"), _t("17:00"))],
     )
 
-    plano = _plano(contexto, dict(operacao="ajustar_chegada", numero_do_dia=1, hora_de_chegada="19:00")).plano
+    plano = _plano(contexto, dict(operacao="ajustar_chegada", numero_do_dia=1, hora_de_chegada="19:00", se_nao_couber="retirar")).plano
 
     retiradas = [o for o in plano.operacoes if o.tipo == "remover_atividade"]
     assert sorted(o.nome_da_parada for o in retiradas) == ["Mosteiro", "Torre"]
-    assert all("não coube no mesmo horário nos dias seguintes (2, 3); será RETIRADA do roteiro" in o.explicacao for o in retiradas)
-    assert "Saem do roteiro: Torre, Mosteiro" in plano.resumo
+    assert all("você escolheu retirar; será RETIRADA do roteiro" in o.explicacao for o in retiradas)
+    assert not [o for o in plano.operacoes if o.tipo == "transferir_entre_dias"]

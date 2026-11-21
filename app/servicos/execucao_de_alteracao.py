@@ -17,7 +17,7 @@ from app.erros import (
 from app.esquemas.confirmacao import ResultadoDaExecucao
 from app.esquemas.deslocamento import PedidoDoDia
 from app.ia.contexto import ContextoServico
-from app.ia.validacao import cidade_da_viagem
+from app.ia.validacao import cidade_da_viagem, lugar_verificado_aceito
 from app.mapas.erros import CotaDoGoogleExcedida, ErroDoGoogleMaps
 from app.esquemas.lugar import TETO_DE_CIDADE_E_PAIS, TETO_DO_ENDERECO, TETO_DO_NOME, aparar
 from app.modelos.lugar import Lugar
@@ -60,6 +60,17 @@ _MOTIVO_BANCO = " Não foi possível salvar a confirmação do local."
 _CALCULO_INDISPONIVEL = (
     "Os deslocamentos afetados foram retirados. O cálculo pode ser tentado de novo."
 )
+
+
+def _cidade_aceita(contexto, item) -> bool:
+    """A mesma regra do plano (D12/D14): lugar verificado vale pela cidade do Google ou por até 100 km das paradas."""
+
+    verificado = item.lugar_verificado
+    if verificado is None:
+        return cidade_da_viagem(contexto, item.cidade or "")
+    return lugar_verificado_aceito(
+        contexto, verificado.cidade, verificado.pais, verificado.latitude, verificado.longitude, verificado.sigla_do_pais
+    )
 
 
 class ExecucaoDeAlteracao:
@@ -192,9 +203,7 @@ class ExecucaoDeAlteracao:
                 # execução usava um conjunto menor de cidades e recusava com 409 um plano já validado (A9).
                 contexto = await ContextoServico(sessao).montar_para_conversa(id_do_usuario, id_da_viagem)
                 for item in operacoes:
-                    if item.tipo in {"adicionar_parada", "substituir_lugar"} and not cidade_da_viagem(
-                        contexto, item.cidade or ""
-                    ):
+                    if item.tipo in {"adicionar_parada", "substituir_lugar"} and not _cidade_aceita(contexto, item):
                         raise ExecucaoRecusada(MENSAGEM_CIDADE, "cidade")
             # Lugar de candidato verificado: criado ou reaproveitado AQUI, na transação da execução. Preparar o
             # cartão não grava nada no catálogo.

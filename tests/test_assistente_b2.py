@@ -146,6 +146,7 @@ ITEM_VAZIO = {
     "hora_de_inicio": None, "hora_de_fim": None, "nova_ordem": None, "lugar_ref": None,
     "hora_de_chegada": None, "margem_minutos": None, "minutos": None, "nivel": None,
     "maximo_por_dia": None, "nomes_a_remover": None, "lugares_refs": None, "duracao_minutos": None,
+    "se_nao_couber": None,
 }
 
 
@@ -196,7 +197,7 @@ def test_pedido_de_baladas_vira_pesquisa_e_recomendacao_com_dados_do_mapa(monkey
     resultados = [_balada("Casa Azul", "ChIJ-azul"), _balada("Clube Verde", "ChIJ-verde", avaliacao=None)]
     resultado = _falar(
         _servico(memoria, modelo, resultados, vistos),
-        "Gostaria de curtir a noite em baladas que você pode me recomendar.",
+        "Gostaria de curtir a noite em baladas que você pode me recomendar e dizer o horário de funcionamento.",  # B8/R-6: o horário só sai se foi pedido
     )
 
     assert vistos[0].categoria == "balada" and vistos[0].destino == "Salvador"
@@ -314,7 +315,9 @@ def test_adicione_o_segundo_resolve_pelo_numero_e_guarda_o_candidato_no_plano_se
     assert fala == texto_de_alteracao_preparada(resultado.plano.resumo)
     assert "Feito" not in fala and "Já está" not in fala
     assert "só entra no catálogo quando você confirmar" in " ".join(resultado.plano.avisos)
-    assert "só é cadastrado no catálogo quando você confirmar" in " ".join(resultado.plano.impactos)
+    # Tarefa 11 / A4: a nota técnica do catálogo saiu de `impactos` (o cartão não a mostra) e foi para `detalhes`.
+    assert "só é cadastrado no catálogo quando você confirmar" in " ".join(resultado.plano.detalhes)
+    assert "catálogo" not in " ".join(resultado.plano.impactos)
     assert "Um lugar novo não é criado" not in " ".join(resultado.plano.impactos)
     assert modelo.observacoes[0]["preparada"] is True
 
@@ -455,14 +458,26 @@ def test_pedidos_informais_viram_cartao_pelo_planejador_sem_regex(monkeypatch, p
         await executar(NOME_PROPOR, _proposta(**pedido))
         return _saida("ok")
 
-    resultado = _falar(_servico(memoria, _Modelo(roteiro)), "Ajusta isso do dia 1 para mim")
+    # Tarefa 11 / D2: o pedido vago ("ajusta isso") não licencia tirar o Farol nem mexer no dia 2. A mensagem agora
+    # cita o dia 1 e as atividades: remover o Farol, mover o Farol para o dia 2.
+    resultado = _falar(_servico(memoria, _Modelo(roteiro)), "Muda o Mercado para as 15h, tira o Farol ou passa o Farol do dia 1 para o dia 2")
 
     assert resultado.plano.pode_executar is True and resultado.plano.operacoes[0].tipo == esperado
     assert resultado.mensagem_do_assistente.texto_da_mensagem.startswith(TEXTO_DE_ALTERACAO_PREPARADA)
 
 
-def test_reordenar_contra_os_horarios_atuais_volta_como_pergunta_e_nao_como_cartao(monkeypatch):
+def test_reordenar_contra_os_horarios_atuais_vira_troca_de_faixas_e_cartao(monkeypatch):
+    """Tarefa 11 / B8 (R-2): antes voltava como pergunta ("Quer informar os novos horários?"), e na rodada real o
+    pedido de reorganizar nunca executava. Agora o servidor troca as faixas (cada atividade mantém a duração) e
+    prepara o cartão, sem pedir dado desnecessário."""
+
     memoria = _cenario(monkeypatch)
+
+    async def linha(_self, item):
+        item.id = uuid.uuid4()
+        return item
+
+    monkeypatch.setattr(ConfirmacaoRepository, "adicionar", linha)
 
     async def roteiro(executar):
         await executar(NOME_PROPOR, _proposta(operacao="reorganizar_sequencia", numero_do_dia=1, nova_ordem=[2, 1]))
@@ -470,8 +485,9 @@ def test_reordenar_contra_os_horarios_atuais_volta_como_pergunta_e_nao_como_cart
 
     resultado = _falar(_servico(memoria, _Modelo(roteiro)), "Inverta o dia 1.")
 
-    assert resultado.plano.pode_executar is False and resultado.intencao == "esclarecimento"
-    assert "Quer informar os novos horários" in resultado.mensagem_do_assistente.texto_da_mensagem
+    assert resultado.plano.pode_executar is True and resultado.intencao == "alteracao"
+    assert {o.tipo for o in resultado.plano.operacoes} == {"alterar_horarios"}
+    assert "Quer informar os novos horários" not in resultado.mensagem_do_assistente.texto_da_mensagem
 
 
 def test_atividade_que_cruza_a_meia_noite_pergunta_e_nao_derruba_o_turno(monkeypatch):
@@ -790,11 +806,11 @@ def test_ref_r_sem_lista_registra_ausencia_e_o_modelo_pergunta(monkeypatch, capl
 # ---------- executor: tetos e argumentos ----------
 
 
-def _executor(contexto=None, recentes=(), resultados=(), vistos=None):
+def _executor(contexto=None, recentes=(), resultados=(), vistos=None, mensagem="x"):
     return ExecutorDeFerramentas(
         configuracao=_configuracao(),
         contexto=contexto or _contexto_com_proposta(),
-        mensagem="x",
+        mensagem=mensagem,
         recentes=recentes,
         pesquisar=_pesquisador(list(resultados), vistos),
     )
@@ -896,7 +912,7 @@ def test_detalhes_devolve_horario_guardado_sem_nova_consulta():
 
 
 def test_lugar_ref_so_vale_em_incluir_e_trocar():
-    executor = _executor(recentes=recomendacoes.candidatos_da_pesquisa([_balada("Casa", "g")]))
+    executor = _executor(recentes=recomendacoes.candidatos_da_pesquisa([_balada("Casa", "g")]), mensagem="tira o Mercado")
 
     resposta = _rodar(executor.executar(NOME_PROPOR, _proposta(operacao="remover_atividade", nome_da_parada="Mercado", lugar_ref="r1")))
 
@@ -911,7 +927,9 @@ def test_candidato_de_cidade_fora_da_viagem_e_recusado_mesmo_que_o_modelo_diga_o
         executor.executar(NOME_PROPOR, _proposta(operacao="adicionar_parada", numero_do_dia=1, lugar_ref="r1", cidade="Salvador", pais="Brasil", hora_de_inicio="20:00", hora_de_fim="21:00"))
     )
 
-    assert resposta["preparada"] is False and resposta["codigo"] == "destino_extra"
+    # Tarefa 11 / D4: a recusa agora é a de viabilidade geográfica (antes, `destino_extra` com pergunta genérica).
+    assert resposta["preparada"] is False and resposta["codigo"] == "inviavel_geografico"
+    assert "Manaus" in resposta["pergunta"] and "não faz parte desta viagem" in resposta["pergunta"]
 
 
 # ---------- renderização ----------
@@ -978,7 +996,7 @@ def test_informacao_nova_pode_virar_alteracao_pelo_proprio_modelo(monkeypatch):
         await executar(NOME_PROPOR, _proposta(operacao="remover_atividade", numero_do_dia=1, nome_da_parada="Mercado"))
         return _saida("Como você chega tarde, tirei a atividade da manhã.", "informacao_nova")
 
-    resultado = _falar(_servico(memoria, _Modelo(roteiro)), "Chego às 14h no primeiro dia.")
+    resultado = _falar(_servico(memoria, _Modelo(roteiro)), "Chego às 14h no primeiro dia, então tira o Mercado.")
 
     assert resultado.intencao == "alteracao" and resultado.plano.pode_executar is True
     assert "tirei" not in resultado.mensagem_do_assistente.texto_da_mensagem

@@ -197,7 +197,10 @@ Leitura `200`, criação `201`, alteração parcial `200`, substituição pontua
 | `POST` | `.../trajetos/calculo` | `PedidoDoDia` | `CalculoDoDia` |
 | `GET`, `PATCH`, `DELETE` | `.../trajetos/{trajeto}` | `AtualizacaoDeTrajeto` | `TrajetoSaida` |
 | `GET` | `.../paradas/{parada}/trajeto-de-saida` e `.../trajeto-de-chegada` | — | lista de no máximo um `TrajetoSaida` |
-| `POST` | `.../dias/{dia}/otimizacao` | `PedidoDoDia` | `PropostaDeOrdem`. Não grava |
+| `POST` | `.../dias/{dia}/otimizacao` | `PedidoDoDia` | `PropostaDeOrdem`. Não grava. Otimiza por segmento: chegada/livre/deslocamento são transparentes e ficam fixos; `parcial` e `paradas_fixas` (Tarefa 11) |
+| `GET` | `/viagens/{viagem}/propostas/{proposta}/roteiro-completo` | — | `RoteiroCompleto` (Tarefa 11, B12): viagem resumida, destinos, dias, paradas com `lugar` (endereço, coordenada, `id_google`) e `deslocamento` gravado, numa resposta. Só leitura, sem Google. Para o PDF |
+| `GET` | `.../dias/{dia}/acoes-de-deslocamento` | — | `DisponibilidadeDoDia` (Tarefa 11): só leitura, sem Google. `pode_calcular`, `pode_propor`, `parcial`, `motivo`, `paradas_a_identificar`, `paradas_sem_localizacao` |
+| `GET` | `/viagens/{viagem}/propostas/{proposta}/acoes-de-deslocamento` | — | `DisponibilidadeDaProposta`: um `DisponibilidadeDoDia` por dia |
 | `POST`, `GET` | `/viagens/{viagem}/conversa` | sem corpo | `ConversaSaida` ou `null` |
 | `GET`, `DELETE` | `.../conversa/{conversa}` | — | `ConversaSaida` ou vazio |
 | `GET` | `.../mensagens` | — | lista de `MensagemSaida`. Não há `POST`: a fala é gravada pelo servidor no turno do assistente (AUD-16) |
@@ -716,7 +719,11 @@ Um plano passa a poder ter **várias operações, uma só confirmação e execu�
 
 **Instruções** (o modelo as pede; o servidor as expande em operações simples e mostra cada uma no cartão; nada é apagado fora do cartão):
 
-- `ajustar_chegada` ("meu voo chega às 15h no dia 1"): a atividade de chegada passa para o horário de chegada; hospedagem e deslocamento nunca são retirados (começam depois da chegada mais a folga, padrão 60 min); a atividade em andamento é encurtada (mínimo 30 min); as que não cabem vão para o dia seguinte no mesmo horário se couber, senão são retiradas, **com o motivo no cartão**. Sem nada a mudar, responde que nada precisa mudar.
+- `ajustar_chegada` ("meu voo chega às 15h no dia 1"): a atividade de chegada passa para o horário de chegada; hospedagem e deslocamento nunca são retirados (começam depois da chegada mais a folga, padrão 60 min); a atividade em andamento é encurtada (mínimo 30 min); **Tarefa 11 (D1):** o servidor reorganiza só o dia citado. Se alguma atividade não couber depois da chegada e houver dia seguinte, devolve a pergunta `chegada_atividade_nao_cabe` (opções "Retirar do roteiro", "Passar para o dia N", "Manter e ajustar a chegada"); só depois da escolha (`se_nao_couber` = `retirar` ou `passar_para_dia`) prepara o cartão, com o motivo. Sem dia seguinte, retira com o motivo. Nunca move atividade de dia por conta própria. Sem nada a mudar, responde que nada precisa mudar.
+
+**Resumo estruturado (Tarefa 11, D3):** o `plano` ganha `resumo_estruturado` (`entendi`, `mudancas` ≤ 4, `afetadas`, `motivo`, `mais_mudancas`) e `resumo` passa a ser um texto curto (≤ 480 caracteres) sem lista numerada. O cliente deve usar `resumo_estruturado` e não analisar o texto. Detalhes em `tarefa11-mapa-assistente-pdf-2026-11-20/etapas/contratos.md`. A prosa do assistente sem cartão é limitada a 600 caracteres, 6 linhas e 4 itens; as recomendações trazem no máximo 4 lugares.
+
+**Escopo e viabilidade (Tarefa 11, D2/D4):** o plano não altera dia nem retira/troca atividade que a mensagem não citou (código `escopo_nao_pedido`, vira pergunta). Atividade em cidade fora da viagem é recusada com `inviavel_geografico` (resposta curta com alternativas); cidade da viagem mas fora do dia entra como aviso do cartão (sem tempo de deslocamento inventado).
 - `deslocar_a_partir_de`: empurra a atividade e as seguintes do dia em N minutos (positivo = mais tarde), em cascata e sem sobreposição; passar da meia-noite vira pergunta.
 - `ajustar_ritmo`: **tranquilo** retira as atividades principais acima do limite por dia (padrão 3; refeições, chegada, hospedagem e deslocamento não contam e não saem), pelas indicadas pela pessoa e, no resto, pelo critério "sem lugar confirmado, depois a mais curta, depois a mais tardia", dito no cartão. **Movimentado** inclui lugares **verificados no mapa** (candidatos pesquisados) em horários livres (09:00–22:00, folga de 30 min, duração padrão 90 min); sem lugares pesquisados, o assistente oferece pesquisar.
 - `adaptar_preferencias` deixou de existir como operação: o caminho legado a trata como pergunta ("mais tranquilo ou mais movimentado?"), sem cartão e sem fala de que algo foi feito.

@@ -22,7 +22,16 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from app.configuracao import Configuracao
 from app.esquemas.alteracao import PlanoDeAlteracao
-from app.ia.composto import OPERACOES_DO_PEDIDO, ItemDeOperacao, guarda_de_troca, planejar_operacoes
+from app.ia.composto import (
+    OPERACOES_DO_PEDIDO,
+    ItemDeOperacao,
+    guarda_de_escopo,
+    guarda_de_troca,
+    normalizar_escolha_da_chegada,
+    planejar_operacoes,
+)
+from app.ia.resumo import separar_impactos
+from app.ia.viabilidade import checar_viabilidade
 from app.ia.consulta import pedido_de_pesquisa
 from app.ia.contexto import ContextoDaViagem
 from app.ia.prompts.saida import ConsultaGeografica
@@ -88,6 +97,11 @@ def _esquema_do_item() -> dict[str, Any]:
         "nomes_a_remover": {"type": _nulavel("array"), "items": {"type": "string"}},
         "lugares_refs": {"type": _nulavel("array"), "items": {"type": "string"}},
         "duracao_minutos": {"type": inteiro, "description": "Em ajustar_ritmo movimentado: duração de cada lugar incluído."},
+        "se_nao_couber": {
+            "type": texto,
+            "enum": ["retirar", "passar_para_dia", "manter", None],
+            "description": "Em ajustar_chegada: o que fazer com o que não cabe depois da chegada. Só preencha depois de a pessoa escolher (a ferramenta pergunta). passar_para_dia usa numero_do_dia_destino; manter = a pessoa quer manter as atividades e mudar a chegada.",
+        },
     }
     return {"type": "object", "additionalProperties": False, "required": list(tipos), "properties": tipos}
 
@@ -199,6 +213,8 @@ class ExecutorDeFerramentas:
         self._contexto = contexto
         self.contexto = contexto
         self._mensagem = mensagem
+        # B10: nomes que a verificação de texto aceita além dos da viagem (cidade da dica do servidor e destinos).
+        self.nomes_extras: tuple[str, ...] = ()
         self.mensagem = mensagem  # a mensagem atual da pessoa (os nomes que ela escreveu podem ser repetidos)
         self._recentes = recentes
         # Falas imediatamente anteriores (pergunta do assistente e resposta da pessoa): a guarda de troca as usa
@@ -323,7 +339,10 @@ class ExecutorDeFerramentas:
         if args.categoria is None and texto is None:
             return _erro("Informe a categoria ou um texto de busca.")
         if args.cidade and not cidade_da_viagem(self._contexto, args.cidade):
-            return _erro("A cidade não pertence à viagem. Use uma cidade do roteiro ou omita.")
+            return _erro(
+                "A cidade não pertence à viagem. Não pesquise nem proponha nada nela. Responda em uma ou duas frases: "
+                "diga que ela não faz parte desta viagem e ofereça alternativas nas cidades do roteiro."
+            )
         consulta = ConsultaGeografica(
             operacao="pesquisar_lugares",
             texto=texto,
@@ -453,11 +472,29 @@ class ExecutorDeFerramentas:
             return _erro("Já há uma alteração preparada neste turno. Prepare uma por vez; responda à pessoa.")
         if not self.rodada_forcada:
             self.houve_proposta = True  # novo pedido de alteração (mesmo recusado) cancela a pendente anterior
-        resultado = guarda_de_troca(self._contexto, args.operacoes, self._mensagem, self._anteriores)
-        recusada_pela_guarda = resultado is not None
+        # R-1: a escolha de `se_nao_couber` é da pessoa; a do modelo sem apoio na mensagem é descartada.
+        args = args.model_copy(update={"operacoes": normalizar_escolha_da_chegada(args.operacoes, self._mensagem)})
+        # Viabilidade geográfica (D4), guarda de troca e guarda de escopo (D2) rodam antes de validar o plano.
+        resultado, avisos_de_viabilidade = checar_viabilidade(self._contexto, args.operacoes, self.resolver)
+        inviavel = resultado is not None
+        if resultado is None:
+            resultado = guarda_de_troca(self._contexto, args.operacoes, self._mensagem, self._anteriores)
+        recusada_pela_guarda = resultado is not None and not inviavel
+        if resultado is None:
+            resultado = guarda_de_escopo(self._contexto, args.operacoes, self._mensagem, self._anteriores)
+            recusada_pela_guarda = resultado is not None
+            escopo = recusada_pela_guarda
+        else:
+            escopo = False
         if resultado is None:
             resultado = planejar_operacoes(self._contexto, args.operacoes, self._mensagem, self.resolver)
+            if avisos_de_viabilidade and resultado.plano.situacao == "validada":
+                resultado.plano = resultado.plano.model_copy(
+                    update={"avisos": [*resultado.plano.avisos, *avisos_de_viabilidade]}
+                )
         plano = resultado.plano
+        if plano.situacao == "validada":
+            plano = separar_impactos(plano)
         if (
             plano.situacao == "validada"
             and self._contexto.proposta is not None
@@ -466,6 +503,9 @@ class ExecutorDeFerramentas:
             self.plano = plano
             self.houve_proposta = True  # plano novo de fato validado: substitui a pendente (gravar_plano a cancela)
             self.plano_recusado = None
+            # F-B6: o cartão preparado neste turno prevalece sobre a pergunta de uma chamada anterior do mesmo turno
+            # ("erra, corrige e chama de novo"): a pergunta velha não pode ficar guardada junto com o cartão.
+            self.pedido_recusado = None
             self.candidatos_do_plano = resultado.candidatos
             return _json(
                 {
@@ -481,7 +521,24 @@ class ExecutorDeFerramentas:
             )
         self.plano_recusado = plano
         dica = None
-        if recusada_pela_guarda:
+        if inviavel:
+            dica = (
+                "O pedido não é viável com esta viagem. Responda em uma ou duas frases: explique o limite e ofereça "
+                "alternativas dentro da viagem. Não chame propor_alteracao de novo para esse pedido."
+            )
+        elif escopo:
+            dica = (
+                "A pessoa não citou esse dia ou essa atividade. Não altere nada fora do que ela pediu: remova essa "
+                "operação do plano e chame de novo só com o escopo pedido, ou responda com a pergunta devolvida."
+            )
+        elif plano.codigo == "chegada_atividade_nao_cabe":
+            dica = (
+                "Alguma atividade não cabe depois da chegada. Responda com a pergunta devolvida. Quando a pessoa "
+                "escolher, chame ajustar_chegada de novo com se_nao_couber (retirar; passar_para_dia, com "
+                "numero_do_dia_destino; ou manter, se ela quer manter as atividades e mudar a chegada). Não passe "
+                "atividade para outro dia por conta própria."
+            )
+        elif recusada_pela_guarda:
             dica = (
                 "A pessoa pediu para INCLUIR; ela não citou a parada que sua operação retirava ou trocava. Incluir é "
                 "adicionar_parada, nunca substituir_lugar. Chame propor_alteracao de novo com adicionar_parada no "

@@ -86,6 +86,31 @@ class OperacaoPlanejada(EsquemaSaida):
     codigo: str | None = None
 
 
+AcaoNaAtividade = Literal["horario", "removida", "movida", "adicionada", "trocada", "reordenada"]
+
+
+class AtividadeAfetada(EsquemaSaida):
+    """Uma atividade que o plano muda, em linguagem do roteiro (dia e nome), sem identificador interno."""
+
+    numero_do_dia: int | None = None
+    nome: str
+    acao: AcaoNaAtividade
+
+
+class ResumoEstruturado(EsquemaSaida):
+    """Resumo curto do plano para o cartão (Tarefa 11, D3). Substitui o parsing do texto numerado.
+
+    `mudancas` tem no máximo 4 itens (operações parecidas são agrupadas); `mais_mudancas` diz quantas não
+    couberam. `motivo` só existe quando há retirada ou reorganização.
+    """
+
+    entendi: str = Field(max_length=160)
+    mudancas: list[str] = Field(default_factory=list, max_length=4)
+    afetadas: list[AtividadeAfetada] = Field(default_factory=list, max_length=12)
+    motivo: str | None = Field(default=None, max_length=200)
+    mais_mudancas: int = 0
+
+
 class PlanoDeAlteracao(EsquemaSaida):
     """Leitura do turno. A lista pode reunir operações relacionadas.
 
@@ -119,6 +144,20 @@ class PlanoDeAlteracao(EsquemaSaida):
         description=(
             "Só em plano de várias operações (aditivo): `ajustar_chegada`, `deslocar_a_partir_de`, "
             "`ajustar_ritmo` ou `plano_composto`. Cada item de `operacoes` traz o seu `explicacao` legível."
+        ),
+    )
+    detalhes: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Notas técnicas do plano (por exemplo, que nada foi gravado ainda ou que as mudanças são aplicadas juntas). "
+            "Só para um 'ver detalhes': não fazem parte do que o cartão mostra. Aditivo (Tarefa 11)."
+        ),
+    )
+    resumo_estruturado: ResumoEstruturado | None = Field(
+        default=None,
+        description=(
+            "Resumo curto do plano (entendi, mudancas, afetadas, motivo). Só vem com cartão (plano validado). "
+            "Aditivo: `resumo` continua preenchido (agora curto) para clientes antigos."
         ),
     )
     pergunta: str | None = Field(

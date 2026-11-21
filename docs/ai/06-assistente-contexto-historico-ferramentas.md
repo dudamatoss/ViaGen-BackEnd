@@ -117,3 +117,28 @@ A classificação prévia em duas chamadas foi substituída por um turno único 
 - **Persistência:** coluna JSONB `confirmacoes.operacoes` (uma linha por plano; migration `2026-11-18-confirmacoes-plano-composto.sql`). A execução aplica as operações em ordem sobre cópias (`aplicar_varias`), confere o dia final (cronologia e sobreposição) e faz **uma** sincronização e **um** commit. Hash de estado, `FOR UPDATE`, validade e `409` não mudaram. A parada incluída tem o id fixado no plano (`id_da_nova_parada`).
 - `adaptar_preferencias` foi substituída por `ajustar_ritmo`.
 - **Limites conhecidos:** a política de `ajustar_chegada` e a prioridade de retirada do ritmo tranquilo são regras determinísticas e simples (documentadas no cartão), não preferência aprendida; não há remarcação inteligente entre dias além de "mesmo horário no dia seguinte"; o formato das chamadas de ferramenta com a API real segue sem validação (bateria B).
+
+
+## Situação em 20 de novembro de 2026 (Tarefa 11, etapa B1)
+
+- **D1:** `ajustar_chegada` reorganiza só o dia citado; atividade que não cabe gera a pergunta `chegada_atividade_nao_cabe` (retirar / passar para o dia N / manter e ajustar). O item ganha `se_nao_couber` (`retirar` ou `passar_para_dia`, com `numero_do_dia_destino`). `transferir_entre_dias` automático foi removido da expansão.
+- **D2:** `guarda_de_escopo` (`app/ia/composto.py`) pergunta quando o plano altera dia que a mensagem não citou ou retira/troca atividade não citada (`escopo_nao_pedido`); `guarda_de_troca` deixou de ser desligada por pedido de chegada/ritmo. Escopo amplo ("tudo", "do zero") libera.
+- **D3:** `app/ia/resumo.py` monta o resumo estruturado; `plano.resumo` e a fala com cartão ficam curtos (≤ 480 / ≤ 600 caracteres, sem lista numerada). A prosa sem cartão passa por `limitar_fala` (600 caracteres, 6 linhas, 4 itens); máximo de 4 lugares recomendados.
+- **D4:** `app/ia/viabilidade.py` recusa com `inviavel_geografico` a atividade em cidade fora da viagem e do dia; cidade da viagem mas fora do dia vira aviso. Sem medida de tempo entre cidades: nada é inventado. Nenhuma chamada paga.
+- **Prompt:** `INSTRUCOES_DO_TURNO` ganhou as regras de escopo, de realidade da viagem e de formato do texto.
+- **Limites:** a detecção de dia citado é por padrões de texto (dia N, ordinal + dia, último dia); sem aprendizado. Validação com o modelo real não foi feita (sem chamadas pagas).
+
+### Correções da revisão (Tarefa 11, etapa B3)
+
+- Resposta à pergunta da guarda de escopo autoriza o escopo oferecido; origem de atividade nomeada não precisa ser citada; ritmo sem dia com dia citado pergunta; verbo genérico ("muda o") não licencia remoção; datas ("dia 15/12") e números fora da viagem não viram dia; ordinais coordenados ("primeiro e segundo dia") valem.
+- `ajustar_chegada`: `se_nao_couber` aceita `manter` (diz até que horas chegar e pergunta o novo horário); destino inválido vira pergunta `dia_inexistente`.
+- Cartão: notas técnicas em `plano.detalhes`; retirada só em `afetadas`; `motivo` sem nomes.
+- D12: lugar verificado até 100 km das paradas da viagem é aceito com aviso (plano e execução usam `ia/validacao.py:lugar_proximo_da_viagem`); acima disso e fora dos destinos, `inviavel_geografico`.
+- `limitar_fala` nunca corta a pergunta final. `ia/verificacao.py`: pergunta que começa com palavra de ligação ("Diferente em quê…?") não é tratada como nome próprio.
+- Disponibilidade: erro de serviço do Google não vira "identificação falhou" (`IdentificacaoDeParada.nao_consultadas`); falhas da geração também contam; memória com limite de 5000 e premissa de um único processo (D13).
+
+### Ajustes B12 (Tarefa 11)
+
+- Verificação de nomes: "Em Roma, …"/"Para Roma, …" com a dica do servidor passa (abertura comum + cidade da dica); "Cantina Roma" segue barrado. Sinal fraco de refeição barra "Aprazível no centro para jantar?" sem reabrir "Diferente em quê…?", "Ideias para jantar?", "Sábado para jantar?".
+- Guarda de escopo: retirada negada com nome citado ("não tira o mosteiro, tira a torre", com ou sem separador) só licencia a outra atividade.
+- "sim" digitado com pergunta pendente responde à pergunta (a pergunta pendente é sempre mais recente que qualquer cartão).

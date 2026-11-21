@@ -30,15 +30,18 @@ from app.erros import ExecucaoRecusada
 from app.esquemas.alteracao import OperacaoPlanejada, PlanoDeAlteracao
 from app.ia.alteracao import (
     _IMPACTO,
+    ordem_pedida,
     _achar_parada,
     _esclarecer,
     _plano,
     planejar_alteracao,
 )
 from app.ia.contexto import ContextoDaViagem, DiaDoContexto, ParadaDoContexto
+from app.ia.esclarecimento import _opcoes_de_atividades
 from app.ia.prompts.saida import ParametrosDeAlteracao, SaidaDeAlteracao
 from app.ia.recomendacoes import Candidato
-from app.servicos.aplicar_alteracao import DiaAlvo, ParadaAlvo, _exigir_dia_coerente, aplicar
+from app.ia.resumo import montar_resumo_estruturado, resumo_curto
+from app.servicos.aplicar_alteracao import DiaAlvo, ParadaAlvo, _exigir_dia_coerente, aplicar, ordem_cronologica
 from app.servicos.confirmacao_de_alteracao import MAXIMO_DE_OPERACOES, operacao_executavel
 
 OPERACOES_SIMPLES = (
@@ -51,6 +54,7 @@ OPERACOES_DO_PEDIDO = (*OPERACOES_SIMPLES, *INSTRUCOES)
 _TIPOS_FIXOS = frozenset({"hospedagem", "deslocamento"})  # nunca saem do dia por causa de chegada/ritmo
 _TIPOS_FORA_DA_CONTA = frozenset({"chegada", "hospedagem", "deslocamento", "restaurante", "livre"})
 _MARGEM_PADRAO = 60
+_MAXIMO_DE_RETIRADAS_AO_ADAPTAR = 2
 _MENOR_ATIVIDADE = 30
 _JANELA_DO_DIA = (9 * 60, 22 * 60)
 _FIM_DO_DIA = 23 * 60 + 59
@@ -85,6 +89,9 @@ class ItemDeOperacao(BaseModel):
     nomes_a_remover: list[str] | None = None
     lugares_refs: list[str] | None = None
     duracao_minutos: int | None = None
+    # D1 (Tarefa 11): o que fazer com a atividade que não cabe depois da chegada. Sem escolha e com dia seguinte,
+    # o servidor pergunta; nunca move para outro dia por conta própria.
+    se_nao_couber: Literal["retirar", "passar_para_dia", "manter", "adaptar"] | None = None
 
 
 @dataclass
@@ -106,6 +113,9 @@ class Expansao:
     cabecalho: str
     tipo: str
     avisos: list[str] = field(default_factory=list)
+    # Resumo estruturado (D3): a frase do que a pessoa pediu e o motivo curto da retirada/reorganização.
+    entendi: str | None = None
+    motivo: str | None = None
 
 
 @dataclass
@@ -250,6 +260,12 @@ def _pergunta(codigo: str, pergunta: str, opcoes: list[str] | None = None) -> Pl
     )
 
 
+def plano_de_pergunta(codigo: str, pergunta: str, opcoes: list[str] | None = None) -> PlanoDeAlteracao:
+    """Plano de esclarecimento/recusa com pergunta e opções (sem operação). Para quem está fora do planejador."""
+
+    return _pergunta(codigo, pergunta, opcoes)
+
+
 def _dia_ou_pergunta(estado: ContextoDaViagem, numero: int | None) -> DiaDoContexto | PlanoDeAlteracao:
     proposta = estado.proposta
     saida = SaidaDeAlteracao(texto="x", operacao="alterar_horarios", parametros=ParametrosDeAlteracao(numero_do_dia=numero))
@@ -348,6 +364,7 @@ def _expandir_deslocar(estado: ContextoDaViagem, item: ItemDeOperacao) -> Expans
         primitivas,
         f"Empurrar {abs(item.minutos)} minutos {sentido} “{parada.nome_da_parada}” e as {len(alvos) - 1} atividades seguintes do dia {dia.numero_do_dia}.",
         "deslocar_a_partir_de",
+        entendi=f"Você quer empurrar {abs(item.minutos)} minutos {sentido} “{parada.nome_da_parada}” e o que vem depois no dia {dia.numero_do_dia}.",
     )
 
 
@@ -402,53 +419,89 @@ def _expandir_chegada(estado: ContextoDaViagem, item: ItemDeOperacao) -> Expansa
         (d for d in (estado.proposta.dias if estado.proposta else []) if d.numero_do_dia > dia.numero_do_dia),
         key=lambda d: d.numero_do_dia,
     )
-    primitivas: list[Primitiva] = []
     motivo_de_sair = f"não cabe depois da chegada às {_texto_hora(chegada)}"
+    passar = item.se_nao_couber == "passar_para_dia"
+    destino_dia: DiaDoContexto | None = None
+    if sair and item.se_nao_couber == "manter":
+        # A3: "Manter e ajustar a chegada" tem caminho real: o servidor diz até que horas a pessoa precisa chegar
+        # para nada mudar e pergunta o novo horário (não repete a pergunta das opções, não prepara plano).
+        primeiro = min(_minutos(a.hora_de_inicio) or 0 for a in sair)
+        limite = max(primeiro - margem, 0)
+        return _pergunta(
+            "chegada_novo_horario",
+            f"Para manter tudo como está, a chegada no dia {dia.numero_do_dia} teria de ser até as {_texto_hora(limite)} "
+            f"(com {margem} minutos de folga). A que horas você consegue chegar?",
+        )
+    adaptar = item.se_nao_couber == "adaptar"
+    if adaptar and len(sair) <= _MAXIMO_DE_RETIRADAS_AO_ADAPTAR:
+        item = item.model_copy(update={"se_nao_couber": "retirar"})
+    elif adaptar:
+        item = item.model_copy(update={"se_nao_couber": None})
+    if sair and item.se_nao_couber is None and seguintes:
+        # D1: mudar de dia só com consentimento. Retirar também é perguntado, porque a pessoa pode preferir
+        # passar a atividade para o dia seguinte ou mudar a chegada. Sem dia seguinte só resta retirar.
+        nomes = ", ".join(f"“{a.nome_da_parada}”" for a in sair[:3]) + (f" e mais {len(sair) - 3}" if len(sair) > 3 else "")
+        verbo = "não cabe" if len(sair) == 1 else "não cabem"
+        return _pergunta(
+            "chegada_atividade_nao_cabe",
+            f"Com a chegada às {_texto_hora(chegada)}, {nomes} {verbo} no dia {dia.numero_do_dia}. O que você prefere?",
+            ["Retirar do roteiro", f"Passar para o dia {seguintes[0].numero_do_dia}", "Manter e mudar o horário de chegada"],
+        )
+    if sair and passar:
+        if not seguintes:
+            return _pergunta("dia_inexistente", f"Não há dia depois do dia {dia.numero_do_dia} para receber a atividade. Quer retirá-la do roteiro?", ["Retirar do roteiro"])
+        possiveis = ", ".join(str(d.numero_do_dia) for d in seguintes)
+        destino_dia = next((d for d in seguintes if d.numero_do_dia == item.numero_do_dia_destino), None)
+        if destino_dia is None:
+            # M1: destino ausente ou inválido (inexistente ou anterior ao dia da chegada) nunca cai no dia seguinte.
+            return _pergunta(
+                "dia_inexistente",
+                f"Para qual dia você quer passar? Depois do dia {dia.numero_do_dia}, tenho o(s) dia(s) {possiveis}.",
+                [f"Passar para o dia {d.numero_do_dia}" for d in seguintes],
+            )
+    primitivas: list[Primitiva] = []
     for atividade in sair:
-        tentados = [d.numero_do_dia for d in seguintes]
-        sem_destino = (
-            "não há dia seguinte"
-            if not tentados
-            else f"não coube no mesmo horário nos dias seguintes ({', '.join(map(str, tentados))})"
-        )
-        remover = Primitiva(
-            _saida_remover(dia.numero_do_dia, atividade.ordem_no_dia),
-            motivo=f"{motivo_de_sair} e {sem_destino}; será RETIRADA do roteiro",
-            id_do_alvo=atividade.id,
-        )
-        if seguintes and atividade.tipo_da_parada not in _TIPOS_FIXOS:
-            # Tenta o dia seguinte, depois os outros, sempre no mesmo horário; só então retira (com o motivo).
-            movimentos = [
+        if destino_dia is not None and atividade.tipo_da_parada not in _TIPOS_FIXOS:
+            primitivas.append(
                 Primitiva(
                     SaidaDeAlteracao(
                         texto="x", operacao="transferir_entre_dias",
                         parametros=ParametrosDeAlteracao(
                             numero_do_dia=dia.numero_do_dia, ordem_no_dia=atividade.ordem_no_dia,
-                            numero_do_dia_destino=destino.numero_do_dia,
+                            numero_do_dia_destino=destino_dia.numero_do_dia,
                         ),
                     ),
-                    motivo=f"{motivo_de_sair}; vai para o dia {destino.numero_do_dia} no mesmo horário"
-                    + (
-                        ""
-                        if destino is seguintes[0]
-                        else f" (não coube nos dias {', '.join(str(d.numero_do_dia) for d in seguintes[: seguintes.index(destino)])})"
-                    ),
+                    motivo=f"{motivo_de_sair}; passa para o dia {destino_dia.numero_do_dia} no mesmo horário, a seu pedido",
                     id_do_alvo=atividade.id,
                 )
-                for destino in seguintes
-            ]
-            primeiro, *outros = movimentos
-            primeiro.alternativas = [*outros, remover]
-            primitivas.append(primeiro)
+            )
         else:
-            primitivas.append(remover)
+            porque = (
+                ("você pediu para adaptar o dia" if adaptar else "você escolheu retirar")
+                if item.se_nao_couber == "retirar"
+                else "não há dia seguinte"
+            )
+            primitivas.append(
+                Primitiva(
+                    _saida_remover(dia.numero_do_dia, atividade.ordem_no_dia),
+                    motivo=f"{motivo_de_sair} e {porque}; será RETIRADA do roteiro",
+                    id_do_alvo=atividade.id,
+                )
+            )
     # Horários: do último para o primeiro (todos andam para depois).
     for atividade, inicio, fim, motivo in sorted(horarios, key=lambda h: -h[1]):
         primitivas.append(Primitiva(_saida_horario(dia.numero_do_dia, atividade.ordem_no_dia, inicio, fim), motivo=motivo, id_do_alvo=atividade.id))
+    if sair:
+        # A4: o motivo explica uma vez, sem repetir os nomes (eles aparecem em `afetadas`).
+        motivo_curto = f"Não cabem depois da chegada às {_texto_hora(chegada)}." if len(sair) > 1 else f"Não cabe depois da chegada às {_texto_hora(chegada)}."
+    else:
+        motivo_curto = "O que começaria antes da chegada passa a começar depois dela."
     return Expansao(
         _ordenar_por_ordem_decrescente(primitivas),
         f"Ajustar o dia {dia.numero_do_dia} para a chegada às {_texto_hora(chegada)}, com {margem} minutos de folga.",
         "ajustar_chegada",
+        entendi=f"Você chega no dia {dia.numero_do_dia} às {_texto_hora(chegada)}.",
+        motivo=motivo_curto,
     )
 
 
@@ -518,6 +571,8 @@ def _expandir_tranquilo(estado: ContextoDaViagem, item: ItemDeOperacao) -> Expan
         _ordenar_por_ordem_decrescente_por_dia(primitivas),
         f"Deixar o ritmo mais tranquilo, com até {maximo} atividades principais por dia. Critério de retirada: atividade sem lugar confirmado, depois a mais curta, depois a mais tardia (ou as que você indicou).",
         "ajustar_ritmo",
+        entendi=f"Você quer um roteiro mais tranquilo, com até {maximo} atividades principais por dia.",
+        motivo=f"Tiramos o que passava de {maximo} por dia: primeiro o que não tem local confirmado, depois o mais curto (ou o que você indicou).",
     )
 
 
@@ -576,6 +631,7 @@ def _expandir_movimentado(
         primitivas,
         f"Deixar o dia {dia.numero_do_dia} mais movimentado com {len(primitivas)} lugar(es) verificado(s) no mapa, em horários livres.",
         "ajustar_ritmo",
+        entendi=f"Você quer o dia {dia.numero_do_dia} mais movimentado.",
     )
 
 
@@ -592,6 +648,304 @@ def _primeira_folga(ocupados: list[tuple[int, int]], duracao: int) -> int | None
             return inicio
         inicio += 30
     return None
+
+
+# ---------- B14: D19 (referência ao estado original), D20 (período dito) e D21 (refeição em horário incomum) ----------
+
+_PERIODOS = {"manha": (6 * 60, 12 * 60), "tarde": (12 * 60, 18 * 60), "noite": (18 * 60, 24 * 60)}
+_NOME_DO_PERIODO = {"manha": "de manhã", "tarde": "à tarde", "noite": "à noite"}
+_DIT_MANHA = re.compile(r"\b(?:de|pela|na|a|para\s+a|no\s+comeco\s+da)\s+manha\b|\bcedinho\b")
+_DIT_TARDE = re.compile(r"(?<!mais )\b(?:de|pela|na|a|para\s+a)\s+tarde\b(?!\s+demais)")
+_DIT_NOITE = re.compile(r"\b(?:de|pela|na|a|para\s+a)\s+noite\b")
+_FOLGA_DO_PERIODO = 15
+
+
+def periodo_dito(mensagem: str | None) -> str | None:
+    """"de manhã", "à tarde" ou "à noite" dito pela pessoa; `None` se não disse ou se disse mais de um (ambíguo)."""
+
+    texto = _normal(mensagem)
+    achados = {
+        nome for nome, padrao in (("manha", _DIT_MANHA), ("tarde", _DIT_TARDE), ("noite", _DIT_NOITE)) if padrao.search(texto)
+    }
+    return next(iter(achados)) if len(achados) == 1 else None
+
+
+_ORACAO_DE_CHEGADA = re.compile(r"\b(?:chego|chegamos|chegar|chegada|chegando|pouso|pousamos|pousar|voo)\b")
+
+
+def _periodo_do_item(
+    mensagem: str | None,
+    item: ItemDeOperacao,
+    candidato: Candidato | None,
+    inclusoes: int,
+    itens: list[ItemDeOperacao] | None = None,
+    contexto: ContextoDaViagem | None = None,
+    resolver: Callable[[str | None], Candidato | None] | None = None,
+) -> str | None:
+    """D20/B15/B16/B18: a quem o período dito pertence. Vale para o item cujo nome (lugar escolhido, atividade citada ou nome
+    novo) aparece na mesma oração. Com UM item de inclusão/troca e a oração do período sem nome algum, é dele. Oração que cita
+    a atividade de OUTRO item, ou qualquer outra atividade do roteiro ("…e o jantar fica de noite", "o Castelo continua de
+    manhã"), ou a chegada da pessoa ("chego de manhã") nunca contamina a inclusão/troca."""
+
+    nomes = [n for n in (candidato.nome if candidato is not None else None, item.nome_da_parada, item.nome_novo) if n]
+    def _nomes_do(o: ItemDeOperacao) -> list[str | None]:
+        escolhido = resolver(o.lugar_ref) if resolver is not None and o.lugar_ref else None  # B19: o lugar escolhido do outro item
+        return [o.nome_da_parada, o.nome_novo, escolhido.nome if escolhido is not None else None]
+
+    outros = [n for o in (itens or []) if o is not item for n in _nomes_do(o) if n and n not in nomes]
+    if contexto is not None and contexto.proposta is not None:
+        outros += [p.nome_da_parada for d in contexto.proposta.dias for p in d.paradas if p.nome_da_parada and p.nome_da_parada not in nomes]
+    # B19: divide o texto ACENTUADO: o verbo "é" ("o voo é à noite") não pode virar o conectivo "e" e separar o sujeito do período.
+    oracoes = [(_normal(o), periodo_dito(o)) for o in _CLAUSULAS.split((mensagem or "").casefold())]
+    com_periodo = [(oracao, periodo) for oracao, periodo in oracoes if periodo is not None and not _ORACAO_DE_CHEGADA.search(oracao)]
+    for oracao, periodo in com_periodo:
+        # B20: o nome só conta fora da referência ("Taberna à noite depois do museu": o museu é referência, não o dono do período)
+        if any(_citada(nome, _sem_referencias(oracao)) for nome in nomes):
+            return periodo
+    if inclusoes <= 1 and len(com_periodo) == 1:
+        oracao, periodo = com_periodo[0]
+        # B19: "antes do Castelo", "depois do jantar", "até…", "entre…" citam uma REFERÊNCIA de horário, não outra atividade.
+        return None if any(_citada(nome, _sem_referencias(oracao)) for nome in outros) else periodo
+    if inclusoes > 1:
+        # B19: oração do período sem nome nenhum ("…, de manhã antes do Castelo", "põe ele de manhã") herda o item da
+        # oração anterior que citou algum item da mensagem; vale só se esse for este item.
+        ultimo_era_meu = False
+        for oracao, periodo in oracoes:
+            citados_meus = any(_citada(nome, _sem_referencias(oracao)) for nome in nomes)
+            citados_de_outros = any(_citada(nome, _sem_referencias(oracao)) for nome in outros)
+            if periodo is not None and not _ORACAO_DE_CHEGADA.search(oracao) and not citados_meus and not citados_de_outros:
+                if ultimo_era_meu:
+                    return periodo
+                continue
+            if citados_meus or citados_de_outros:
+                ultimo_era_meu = citados_meus
+    return None  # sem oração clara: nada é aplicado (lado seguro)
+
+
+_REFERENCIA_DE_HORARIO = re.compile(r"\b(?:antes|depois|apos|ate|entre)\b.*$")
+
+
+def _sem_referencias(oracao: str) -> str:
+    """Tira da oração o trecho que começa em "antes de/depois de/após/até/entre": o que vem ali é referência de horário."""
+
+    return _REFERENCIA_DE_HORARIO.sub("", oracao)
+
+
+def _folga_no_periodo(ocupados: list[tuple[int, int]], duracao: int, periodo: str) -> int | None:
+    """Primeiro início (de 30 em 30 min) dentro do período, na janela útil do dia, sem cruzar atividade (folga de 15 min)."""
+
+    inicio_do_periodo, fim_do_periodo = _PERIODOS[periodo]
+    inicio = max(inicio_do_periodo, _JANELA_DO_DIA[0])
+    limite = min(fim_do_periodo, _JANELA_DO_DIA[1])
+    while inicio + duracao <= limite:
+        fim = inicio + duracao
+        if all(fim + _FOLGA_DO_PERIODO <= o_i or inicio >= o_f + _FOLGA_DO_PERIODO for o_i, o_f in ocupados):
+            return inicio
+        inicio += 30
+    return None
+
+
+def _janela_da_operacao(operacao: OperacaoPlanejada, novo_estado: ContextoDaViagem) -> tuple[int, int] | None:
+    """Janela (início, fim) em minutos da atividade que a operação incluiu ou trocou, ou `None`."""
+
+    if operacao.tipo == "adicionar_parada":
+        ini, fim = _minutos(operacao.hora_de_inicio), _minutos(operacao.hora_de_fim)
+        return None if ini is None else (ini, fim if fim is not None else ini + _DURACAO_PADRAO)
+    if operacao.tipo == "substituir_lugar" and novo_estado.proposta is not None:
+        for dia in novo_estado.proposta.dias:
+            for p in dia.paradas:
+                if p.id == operacao.id_da_parada and p.hora_de_inicio is not None:
+                    ini, fim = _minutos(p.hora_de_inicio), _minutos(p.hora_de_fim)
+                    return ini, fim if fim is not None else ini + _DURACAO_PADRAO
+    return None
+
+
+def _ocupados_sem(novo_estado: ContextoDaViagem, numero_do_dia: int | None, ignorar: uuid.UUID | None) -> list[tuple[int, int]]:
+    if novo_estado.proposta is None:
+        return []
+    for dia in novo_estado.proposta.dias:
+        if dia.numero_do_dia == numero_do_dia:
+            return [
+                (_minutos(p.hora_de_inicio), _minutos(p.hora_de_fim) if p.hora_de_fim else _minutos(p.hora_de_inicio) + 60)
+                for p in dia.paradas
+                if p.id != ignorar and p.hora_de_inicio is not None
+            ]
+    return []
+
+
+_REFEICOES = (
+    ("almoço", ("almoco",), (11 * 60, 15 * 60)),
+    ("jantar", ("jantar",), (18 * 60, 23 * 60)),
+    ("café da manhã", ("cafe da manha",), (6 * 60, 10 * 60 + 30)),
+)
+
+
+_NAO_E_REFEICAO = re.compile(r"\b(lanche|brunch|cafeteria|padaria|doceria|sorvet\w*|sobremesa|confeitaria|drinks?|pub|bar)\b|\bcafe\b(?!\s+da\s+manha)")
+_PEDIU_FORA_DO_COMUM = re.compile(r"\b(tardio|tardinho|cedo|cedinho|tarde)\b")
+
+
+def _pediu_horario_incomum(mensagem: str | None, chaves: tuple[str, ...]) -> bool:
+    """"almoço tardio", "jantar cedo", "café tarde": a pessoa pediu a refeição fora do horário comum (na mesma oração)."""
+
+    chaves = (*chaves, "cafe") if "cafe da manha" in chaves else chaves  # "café tarde" = café da manhã tarde
+    for oracao in _CLAUSULAS.split(_normal(mensagem)):
+        if _PEDIU_FORA_DO_COMUM.search(oracao) and (not chaves or any(chave in oracao for chave in chaves)):
+            return True
+    return False
+
+
+def aviso_de_refeicao(
+    nome: str | tuple[str, ...] | list[str],
+    janela: tuple[int, int] | None,
+    *,
+    tipo: str | None = None,
+    mensagem: str | None = None,
+) -> str | None:
+    """D21: almoço fora de 11–15h, jantar fora de 18–23h, café da manhã fora de 6–10:30 gera aviso curto (não bloqueia).
+
+    B15: (a) refeição pedida explicitamente fora do comum ("almoço tardio", "jantar cedo") não gera aviso; (b) a refeição
+    também é reconhecida pelo TIPO restaurante quando o nome não diz (troca do jantar por "Taberna da Rua": vale o nome
+    da atividade trocada, que vem em `nome`; sem nome de refeição, restaurante fora de qualquer janela de refeição
+    avisa); (c) lanche, brunch, café, padaria, bar e afins não são refeição.
+    """
+
+    if janela is None:
+        return None
+    nomes = [nome] if isinstance(nome, str) else list(nome)
+    normais = [_normal(n) for n in nomes if n]
+    for normal in normais:
+        for rotulo, chaves, (cedo, tarde) in _REFEICOES:
+            if any(chave in normal for chave in chaves):
+                if cedo <= janela[0] <= tarde or _pediu_horario_incomum(mensagem, chaves):
+                    return None
+                return (
+                    f"“{nomes[normais.index(normal)]}” ficaria às {_texto_hora(janela[0])}, fora do horário comum de {rotulo} "
+                    f"({_texto_hora(cedo)}–{_texto_hora(tarde)}). Confira antes de confirmar."
+                )
+    if tipo == "restaurante" and normais and not any(_NAO_E_REFEICAO.search(n) for n in normais):
+        if any(cedo <= janela[0] <= tarde for _r, _c, (cedo, tarde) in _REFEICOES) or _pediu_horario_incomum(mensagem, ()):
+            return None
+        return (
+            f"“{nomes[0]}” ficaria às {_texto_hora(janela[0])}, fora dos horários comuns de refeição "
+            "(café 06:00–10:30, almoço 11:00–15:00, jantar 18:00–23:00). Confira antes de confirmar."
+        )
+    return None
+
+
+def _alvo_unico_no_original(contexto: ContextoDaViagem, item: ItemDeOperacao) -> ParadaDoContexto | None:
+    """D19: a atividade citada pelo nome no dia do item, no estado ORIGINAL, quando só uma bate."""
+
+    if contexto.proposta is None or not item.nome_da_parada:
+        return None
+    alvo = _normal(item.nome_da_parada)
+    dias = [d for d in contexto.proposta.dias if item.numero_do_dia is None or d.numero_do_dia == item.numero_do_dia]
+    achadas = [p for d in dias for p in d.paradas if _normal(p.nome_da_parada) == alvo or alvo in _normal(p.nome_da_parada) or _normal(p.nome_da_parada) in alvo]
+    return achadas[0] if len(achadas) == 1 else None
+
+
+# ---------- R-2: reordenar atividades do dia (troca de faixas de horário) ----------
+
+
+def _expandir_reordenacao(estado: ContextoDaViagem, item: ItemDeOperacao) -> Expansao | PlanoDeAlteracao | None:
+    """"Coloca o almoço antes do museu": a nova ordem vira troca de faixas de horário, sem pedir dado à pessoa.
+
+    Se a ordem pedida já é a cronológica, devolve `None` (o planejador de `reorganizar_sequencia` só renumera). Senão,
+    cada atividade mantém a SUA duração e ocupa as faixas de início do dia na nova ordem, sem sobreposição. As
+    operações saem numa sequência que nunca cruza horários no meio do plano (com uma parada provisória no fim do dia
+    quando duas atividades trocam de lugar). Atividade sem horário impede o cálculo: volta ao planejador de sempre.
+    """
+
+    saida = SaidaDeAlteracao(
+        texto="x", operacao="reorganizar_sequencia",
+        parametros=ParametrosDeAlteracao(
+            numero_do_dia=item.numero_do_dia, nome_da_parada=item.nome_da_parada,
+            ordem_no_dia=item.ordem_no_dia, nova_ordem=item.nova_ordem,
+        ),
+    )
+    try:
+        dia, completa, recusa = ordem_pedida(estado, saida)
+    except ValidationError:
+        return None
+    if recusa is not None or dia is None or completa is None:
+        return None  # a recusa/pergunta é a do planejador de sempre
+    por_ordem = {p.ordem_no_dia: p for p in dia.paradas}
+    paradas = [por_ordem[n] for n in sorted(por_ordem)]
+    if any(p.hora_de_inicio is None for p in paradas):
+        return None
+    if ordem_cronologica([por_ordem[n].hora_de_inicio for n in completa]):
+        return None
+    atuais = {p.id: (_minutos(p.hora_de_inicio), _minutos(p.hora_de_fim)) for p in paradas}
+    duracao = {p.id: ((fim - ini) if fim is not None and fim > ini else 60) for p, (ini, fim) in zip(paradas, [atuais[p.id] for p in paradas])}
+    faixas = sorted(ini for ini, _ in atuais.values())
+    alvo: dict[uuid.UUID, tuple[int, int]] = {}
+    fim_anterior = 0
+    for posicao, numero in enumerate(completa):
+        parada = por_ordem[numero]
+        inicio = max(faixas[posicao], fim_anterior)
+        # D21: a refeição não vai para antes do seu horário comum quando dá para esperar (a outra atividade cede o lugar).
+        for _rotulo, chaves, (cedo, _tarde) in _REFEICOES:
+            if any(chave in _normal(parada.nome_da_parada) for chave in chaves):
+                inicio = max(inicio, cedo)
+        fim = inicio + duracao[parada.id]
+        if fim > _FIM_DO_DIA:
+            return _pergunta(
+                "atividade_cruza_meia_noite",
+                f"Na nova ordem, “{parada.nome_da_parada}” passaria da meia-noite. Quer tirar alguma atividade do dia {dia.numero_do_dia}?",
+            )
+        alvo[parada.id] = (inicio, fim)
+        fim_anterior = fim + (_FOLGA_ENTRE_ATIVIDADES if False else 0)
+    # Ordem de aplicação sem cruzar horários no meio: aplica quem cabe na faixa livre; no impasse, estaciona uma.
+    atual = {pid: (ini, fim if fim is not None else ini + duracao[pid]) for pid, (ini, fim) in atuais.items()}
+    nomes = {p.id: p for p in paradas}
+    pendentes = [pid for pid, janela in alvo.items() if janela != atual[pid]]
+    ordem_de_aplicacao: list[tuple[uuid.UUID, tuple[int, int]]] = []
+
+    def livre(pid: uuid.UUID, janela: tuple[int, int]) -> bool:
+        return all(not (janela[0] < f and i < janela[1]) for outro, (i, f) in atual.items() if outro != pid)
+
+    for _ in range(4 * len(paradas) + 2):
+        if not pendentes:
+            break
+        proximo = next((pid for pid in pendentes if livre(pid, alvo[pid])), None)
+        if proximo is not None:
+            atual[proximo] = alvo[proximo]
+            ordem_de_aplicacao.append((proximo, alvo[proximo]))
+            pendentes.remove(proximo)
+            continue
+        # Impasse (troca): estaciona a primeira pendente depois de tudo o que existe no dia.
+        fim_do_dia_atual = max(f for _, f in atual.values()) + 15
+
+        def libera_alguem(candidato: uuid.UUID) -> bool:
+            guardada = atual[candidato]
+            atual[candidato] = (fim_do_dia_atual, fim_do_dia_atual + duracao[candidato])
+            ok = any(q != candidato and livre(q, alvo[q]) for q in pendentes)
+            atual[candidato] = guardada
+            return ok
+
+        pid = next((c for c in pendentes if libera_alguem(c)), pendentes[0])
+        ini = fim_do_dia_atual
+        janela = (ini, ini + duracao[pid])
+        if janela[1] > _FIM_DO_DIA:
+            return _pergunta("atividade_cruza_meia_noite", f"Não consegui reorganizar o dia {dia.numero_do_dia} sem passar da meia-noite. Quer tirar alguma atividade?")
+        atual[pid] = janela
+        ordem_de_aplicacao.append((pid, janela))
+    if pendentes:
+        return None
+    # A última aplicação de cada atividade é a final; operações provisórias ficam, mas o resultado é o alvo.
+    primitivas = [
+        Primitiva(_saida_horario(dia.numero_do_dia, nomes[pid].ordem_no_dia, janela[0], janela[1]), id_do_alvo=pid)
+        for pid, janela in ordem_de_aplicacao
+    ]
+    if len(primitivas) > MAXIMO_DE_OPERACOES:
+        return None
+    quem = [por_ordem[n].nome_da_parada for n in completa]
+    return Expansao(
+        primitivas,
+        f"Reordenar o dia {dia.numero_do_dia}.",
+        "reorganizar_sequencia",
+        entendi=f"Você quer reordenar o dia {dia.numero_do_dia}: {', '.join(quem[:3])}{'…' if len(quem) > 3 else ''}.",
+        motivo="Reordenar muda os horários: cada atividade mantém a duração e ocupa as faixas do dia na nova ordem.",
+    )
 
 
 # ---------- plano ----------
@@ -612,7 +966,83 @@ _MOTIVOS_DE_RECUSA = {
 }
 
 
-def _recusa(plano: PlanoDeAlteracao, posicao: int, total: int) -> PlanoDeAlteracao:
+def _com_a_atividade_citada(
+    plano: PlanoDeAlteracao, contexto: ContextoDaViagem, estado: ContextoDaViagem, item: ItemDeOperacao
+) -> PlanoDeAlteracao:
+    """D19: a pergunta de ambiguidade inclui a atividade que a pessoa citou (do estado original), nunca só as outras."""
+
+    if not item.nome_da_parada or contexto.proposta is None:
+        return plano
+    alvo = _normal(item.nome_da_parada)
+    if any(alvo in _normal(o) for o in plano.opcoes):
+        return plano  # a citada já está entre as opções
+    citadas = [
+        (d, p)
+        for d in contexto.proposta.dias
+        if item.numero_do_dia is None or d.numero_do_dia == item.numero_do_dia
+        for p in d.paradas
+        if alvo in _normal(p.nome_da_parada) or _normal(p.nome_da_parada) in alvo
+    ]
+    if not citadas:
+        return plano
+    dia = citadas[0][0]
+    opcoes = _opcoes_de_atividades(dia, [p for _d, p in citadas]) + [o for o in plano.opcoes if o not in {*_opcoes_de_atividades(dia, [p for _d, p in citadas])}]
+    pergunta = f"Qual atividade você quer dizer? {'; '.join(f'{i}. {o}' for i, o in enumerate(opcoes, start=1))}."
+    return plano.model_copy(update={"pergunta": pergunta, "opcoes": opcoes, "resumo": f"{pergunta} Nenhuma alteração foi executada."})
+
+
+def _rotulo_do_item(item: ItemDeOperacao, resolver: Callable[[str | None], Candidato | None]) -> str:
+    """Descrição curta, em português, do pedido (para a pergunta dizer DO QUE fala, sem "pedido 2 de 2")."""
+
+    candidato = resolver(item.lugar_ref) if item.lugar_ref else None
+    nome = (candidato.nome if candidato is not None else None) or item.nome_da_parada or item.nome_novo
+    if item.operacao == "adicionar_parada":
+        return f"incluir {nome}" if nome else "incluir o lugar"
+    if item.operacao == "remover_atividade":
+        return f"tirar {item.nome_da_parada}" if item.nome_da_parada else "tirar a atividade"
+    if item.operacao == "substituir_lugar":
+        return f"trocar {item.nome_da_parada} por {nome}" if item.nome_da_parada and nome else "trocar o lugar"
+    if item.operacao == "alterar_horarios":
+        return f"mudar o horário de {item.nome_da_parada}" if item.nome_da_parada else "mudar o horário"
+    if item.operacao == "transferir_entre_dias":
+        return f"passar {item.nome_da_parada or 'a atividade'} para o dia {item.numero_do_dia_destino}"
+    if item.operacao == "reorganizar_sequencia":
+        return f"reordenar o dia {item.numero_do_dia}" if item.numero_do_dia else "reordenar o dia"
+    if item.operacao == "ajustar_chegada":
+        return "a chegada"
+    if item.operacao == "deslocar_a_partir_de":
+        return "empurrar os horários"
+    return "o ritmo do roteiro"
+
+
+def _pergunta_de_sobreposicao(
+    estado: ContextoDaViagem, primitiva: Primitiva, resolver: Callable[[str | None], Candidato | None]
+) -> PlanoDeAlteracao | None:
+    """R-5: "o horário cruza outra atividade" vira pergunta que diz o quê, com quem cruza e onde há folga."""
+
+    parametros = primitiva.saida.parametros
+    dia = _dia_ou_pergunta(estado, parametros.numero_do_dia)
+    inicio, fim = _minutos(parametros.hora_de_inicio), _minutos(parametros.hora_de_fim)
+    if isinstance(dia, PlanoDeAlteracao) or inicio is None or fim is None:
+        return None
+    alvo = primitiva.id_do_alvo
+    cruzam = [
+        p for p in dia.paradas
+        if p.id != alvo and p.hora_de_inicio is not None and p.hora_de_fim is not None
+        and inicio < _minutos(p.hora_de_fim) and _minutos(p.hora_de_inicio) < fim
+    ]
+    if not cruzam:
+        return None
+    do_alvo = next((p.nome_da_parada for p in dia.paradas if p.id == alvo), None) if alvo is not None else None
+    nome = (primitiva.candidato.nome if primitiva.candidato is not None else None) or parametros.nome_da_parada or do_alvo or "essa atividade"
+    com = "; ".join(f"“{p.nome_da_parada}” ({_texto_hora(_minutos(p.hora_de_inicio))}–{_texto_hora(_minutos(p.hora_de_fim))})" for p in cruzam[:2])
+    folgas = _folgas_do_dia(dia)
+    pergunta = f"Às {_texto_hora(inicio)}–{_texto_hora(fim)}, “{nome}” cruza {com} no dia {dia.numero_do_dia}."
+    pergunta += f" Há folga em: {'; '.join(folgas)}. Qual horário você prefere?" if folgas else " Qual outro horário você prefere?"
+    return _pergunta("horarios_sobrepostos", pergunta, folgas)
+
+
+def _recusa(plano: PlanoDeAlteracao, posicao: int, total: int, rotulo: str | None = None) -> PlanoDeAlteracao:
     """Recusa de uma operação: o plano todo fica sem cartão e a pessoa recebe uma pergunta.
 
     Plano recusado sem pergunta (por exemplo, "interpretada" por horário que cruza outra atividade) ganha
@@ -625,7 +1055,10 @@ def _recusa(plano: PlanoDeAlteracao, posicao: int, total: int) -> PlanoDeAlterac
         pergunta = f"{motivo} Como você prefere ajustar o pedido?"
         plano = plano.model_copy(update={"pergunta": pergunta})
     if total > 1:
-        pergunta = f"No pedido {posicao} de {total}: {pergunta}"
+        # R-5: "No pedido 2 de 2 (incluir o Museu): …": o cliente vê DO QUE se fala, não só um número.
+        pergunta = (
+            f"No pedido {posicao} de {total} ({rotulo}): {pergunta}" if rotulo else f"No pedido {posicao} de {total}: {pergunta}"
+        )
         plano = plano.model_copy(
             update={"pergunta": pergunta, "resumo": f"{pergunta} Nenhuma alteração foi executada."}
         )
@@ -654,15 +1087,25 @@ def planejar_operacoes(
     avisos: list[str] = []
     impactos: list[str] = []
     cabecalhos: list[str] = []
+    entendimentos: list[str] = []
+    motivos: list[str] = []
     tipos: list[str] = []
     so_um_simples = len(itens) == 1 and itens[0].operacao in OPERACOES_SIMPLES
     unico_plano: PlanoDeAlteracao | None = None
+    reordenou = False
+    ampliou = False  # D20 acrescentou uma operação de horário: deixa de ser "uma operação simples"
+    consumidas: set[uuid.UUID] = set()  # D19: atividades que uma operação anterior do plano já retirou/trocou
+    inclusoes = sum(1 for i in itens if i.operacao in ("adicionar_parada", "substituir_lugar"))
+    avisos_de_periodo: list[str] = []  # B16: o aviso de período também fica visível no resumo/fala do cartão
 
     for posicao, item in enumerate(itens, start=1):
-        if item.operacao in OPERACOES_SIMPLES:
+        if item.operacao == "reorganizar_sequencia" and (reordenacao := _expandir_reordenacao(estado, item)) is not None:
+            expansao = reordenacao
+            reordenou = True
+        elif item.operacao in OPERACOES_SIMPLES:
             primitiva = _primitiva_do_item(item, resolver)
             if isinstance(primitiva, PlanoDeAlteracao):
-                return ResultadoDoPlano(_recusa(primitiva, posicao, len(itens)), posicao=posicao, total=len(itens))
+                return ResultadoDoPlano(_recusa(primitiva, posicao, len(itens), _rotulo_do_item(item, resolver)), posicao=posicao, total=len(itens))
             expansao = Expansao([primitiva], "", item.operacao)
         elif item.operacao == "deslocar_a_partir_de":
             expansao = _expandir_deslocar(estado, item)
@@ -671,24 +1114,99 @@ def planejar_operacoes(
         else:
             expansao = _expandir_ritmo(estado, item, resolver)
         if isinstance(expansao, PlanoDeAlteracao):
-            return ResultadoDoPlano(_recusa(expansao, posicao, len(itens)), posicao=posicao, total=len(itens))
+            return ResultadoDoPlano(_recusa(expansao, posicao, len(itens), _rotulo_do_item(item, resolver)), posicao=posicao, total=len(itens))
         if expansao.cabecalho:
             cabecalhos.append(expansao.cabecalho)
+        if expansao.entendi:
+            entendimentos.append(expansao.entendi)
+        if expansao.motivo:
+            motivos.append(expansao.motivo)
         tipos.append(expansao.tipo)
         for primitiva in expansao.primitivas:
+            if item.operacao in ("remover_atividade", "substituir_lugar", "alterar_horarios", "transferir_entre_dias") and primitiva.id_do_alvo is None:
+                alvo_original = _alvo_unico_no_original(contexto, item)
+                if alvo_original is not None:
+                    if item.operacao == "remover_atividade" and alvo_original.id in consumidas:
+                        # D19: "troca o Passeio pelo Museu e tira o Passeio": a troca já retirou o Passeio. Não é erro nem
+                        # ambiguidade: o pedido está atendido, e remover agora tiraria o Museu que acabou de entrar.
+                        continue
+                    primitiva.id_do_alvo = alvo_original.id
             sem_horario = _inclusao_sem_horario(estado, primitiva)
             if sem_horario is not None:
-                return ResultadoDoPlano(_recusa(sem_horario, posicao, len(itens)), posicao=posicao, total=len(itens))
+                return ResultadoDoPlano(_recusa(sem_horario, posicao, len(itens), _rotulo_do_item(item, resolver)), posicao=posicao, total=len(itens))
             resultado = _planejar_primitiva(estado, primitiva, mensagem if so_um_simples else None)
             if isinstance(resultado, PlanoDeAlteracao):
-                return ResultadoDoPlano(_recusa(resultado, posicao, len(itens)), posicao=posicao, total=len(itens))
+                if resultado.codigo in ("parada_inexistente", "referencia_ambigua"):
+                    resultado = _com_a_atividade_citada(resultado, contexto, estado, item)
+                if resultado.codigo == "horarios_sobrepostos" and not resultado.pergunta:
+                    detalhada = _pergunta_de_sobreposicao(estado, primitiva, resolver)
+                    resultado = detalhada or resultado
+                if item.operacao == "ajustar_chegada" and item.se_nao_couber == "passar_para_dia" and not resultado.pergunta:
+                    resultado = _pergunta(
+                        "chegada_destino_ocupado",
+                        f"Não consegui passar para o dia {item.numero_do_dia_destino or 'seguinte'}: o horário cruza outra atividade de lá. "
+                        "Prefere retirar do roteiro ou escolher outro dia?",
+                        ["Retirar do roteiro", "Escolher outro dia"],
+                    )
+                return ResultadoDoPlano(_recusa(resultado, posicao, len(itens), _rotulo_do_item(item, resolver)), posicao=posicao, total=len(itens))
             operacao, usada, plano_da_operacao, novo_estado = resultado
+            if operacao.tipo in ("remover_atividade", "substituir_lugar") and operacao.id_da_parada is not None:
+                consumidas.add(operacao.id_da_parada)
             unico_plano = plano_da_operacao
             operacoes.append(_com_motivo(operacao, usada.motivo))
             candidatos.append(usada.candidato)
             avisos.extend(aviso for aviso in plano_da_operacao.avisos if aviso not in avisos)
             impactos.extend(i for i in plano_da_operacao.impactos if i != _IMPACTO and i not in impactos)
+            estado_antes = estado
             estado = novo_estado
+            # D20: período dito ("de manhã") é respeitado na inclusão/troca: ajusta para faixa livre do período ou avisa.
+            # B15: o período vale só para o item da mesma oração (ou para o único item de inclusão/troca da mensagem).
+            periodo = _periodo_do_item(mensagem, item, usada.candidato, inclusoes, itens, contexto, resolver) if item.operacao in ("adicionar_parada", "substituir_lugar") else None
+            if periodo is not None:
+                janela = _janela_da_operacao(operacao, estado)
+                faixa = _PERIODOS[periodo]
+                if janela is not None and not faixa[0] <= janela[0] < faixa[1]:
+                    ocupados = _ocupados_sem(estado, operacao.numero_do_dia, operacao.id_da_nova_parada or operacao.id_da_parada)
+                    novo_inicio = _folga_no_periodo(ocupados, janela[1] - janela[0], periodo)
+                    nome_da_atividade = (usada.candidato.nome if usada.candidato is not None else None) or operacao.nome_novo or operacao.nome_da_parada or "A atividade"
+                    if novo_inicio is None:
+                        avisos.append(
+                            f"{_NOME_DO_PERIODO[periodo].capitalize()} não há espaço livre para “{nome_da_atividade}”; "
+                            f"ficou às {_texto_hora(janela[0])}."
+                        )
+                        avisos_de_periodo.append(avisos[-1])
+                    elif operacao.tipo == "substituir_lugar" and operacao.id_da_parada is not None:
+                        ajuste = Primitiva(
+                            _saida_horario(operacao.numero_do_dia or 1, operacao.ordem_no_dia or 1, novo_inicio, novo_inicio + (janela[1] - janela[0])),
+                            id_do_alvo=operacao.id_da_parada,
+                            motivo=f"você pediu {_NOME_DO_PERIODO[periodo]}",
+                        )
+                        extra = _planejar_primitiva(estado, ajuste, None)
+                        if isinstance(extra, PlanoDeAlteracao):
+                            avisos.append(f"{_NOME_DO_PERIODO[periodo].capitalize()} não coube para “{nome_da_atividade}”; ficou às {_texto_hora(janela[0])}.")
+                            avisos_de_periodo.append(avisos[-1])
+                        else:
+                            op_extra, usada_extra, _plano_extra, estado = extra
+                            operacoes.append(_com_motivo(op_extra, usada_extra.motivo))
+                            candidatos.append(None)
+                            ampliou = True
+                    elif operacao.tipo == "adicionar_parada":
+                        # a inclusão é refeita no horário livre do período (o modelo tinha escolhido outro)
+                        parametros_novos = primitiva.saida.parametros.model_copy(
+                            update={"hora_de_inicio": _hora(novo_inicio), "hora_de_fim": _hora(novo_inicio + (janela[1] - janela[0]))}
+                        )
+                        nova = Primitiva(
+                            primitiva.saida.model_copy(update={"parametros": parametros_novos}), primitiva.candidato,
+                            f"você pediu {_NOME_DO_PERIODO[periodo]}", [], primitiva.id_do_alvo,
+                        )
+                        refeito = _planejar_primitiva(estado_antes, nova, None)
+                        if isinstance(refeito, PlanoDeAlteracao):
+                            avisos.append(f"{_NOME_DO_PERIODO[periodo].capitalize()} não coube para “{nome_da_atividade}”; ficou às {_texto_hora(janela[0])}.")
+                            avisos_de_periodo.append(avisos[-1])
+                        else:
+                            operacoes[-1] = _com_motivo(refeito[0], refeito[1].motivo)
+                            unico_plano = refeito[2]
+                            estado = refeito[3]
             if len(operacoes) > MAXIMO_DE_OPERACOES:
                 return ResultadoDoPlano(
                     _pergunta(
@@ -699,6 +1217,25 @@ def planejar_operacoes(
                     total=len(itens),
                 )
 
+    if reordenou or ampliou:
+        so_um_simples = False  # a reordenação (ou o ajuste de período) virou várias operações: é plano composto
+    # D21: refeição em horário incomum gera aviso curto no cartão (não bloqueia).
+    if estado.proposta is not None:
+        por_id = {p.id: p for d in estado.proposta.dias for p in d.paradas}
+        for indice, operacao in enumerate(operacoes):
+            alvo_id = operacao.id_da_nova_parada or operacao.id_da_parada
+            parada = por_id.get(alvo_id) if alvo_id is not None else None
+            if parada is None or operacao.tipo not in ("alterar_horarios", "adicionar_parada", "substituir_lugar"):
+                continue
+            candidato = candidatos[indice] if indice < len(candidatos) else None
+            tipo = parada.tipo_da_parada or (candidato.categoria if candidato is not None and (candidato.categoria or "").casefold() == "restaurante" else None)
+            # B15: na troca, vale a identidade da atividade trocada (o jantar trocado por "Taberna" segue sendo o jantar)
+            nomes = tuple(n for n in (operacao.nome_da_parada, operacao.nome_novo, parada.nome_da_parada) if n)
+            aviso = aviso_de_refeicao(
+                nomes, (_minutos(parada.hora_de_inicio), 0) if parada.hora_de_inicio else None, tipo=tipo, mensagem=mensagem
+            )
+            if aviso and aviso not in avisos:
+                avisos.append(aviso)
     vai_para_operacoes = not so_um_simples or any(item is not None for item in candidatos)
     if vai_para_operacoes:
         # Este plano será gravado em `operacoes` e executado por `aplicar_varias`, que exige os dias afetados
@@ -708,26 +1245,56 @@ def planejar_operacoes(
         if incoerente is not None:
             return ResultadoDoPlano(incoerente, posicao=len(itens), total=len(itens))
     if so_um_simples and not vai_para_operacoes:
-        # Uma operação simples sem lugar de candidato: o plano é exatamente o de sempre (mesmo resumo, impactos e cartão).
-        return ResultadoDoPlano(unico_plano, candidatos)
+        # Uma operação simples sem lugar de candidato: o plano é o de sempre (mesmo resumo, impactos e cartão);
+        # só ganha o resumo estruturado (aditivo).
+        estruturado = montar_resumo_estruturado(operacoes)
+        return ResultadoDoPlano(
+            _destacar_periodo(
+                unico_plano.model_copy(
+                    update={"resumo_estruturado": estruturado, "avisos": [*unico_plano.avisos, *[a for a in avisos if a not in unico_plano.avisos]]}
+                ),
+                avisos_de_periodo,
+            ),
+            candidatos,
+        )
 
     tipo = tipos[0] if len(itens) == 1 and tipos[0] in INSTRUCOES else "plano_composto"
     if so_um_simples:
         # Uma operação simples com lugar de candidato: o texto é o do plano simples; só a forma de gravação muda.
-        return ResultadoDoPlano(unico_plano.model_copy(update={"tipo_do_plano": "plano_composto"}), candidatos)
-    cabecalho = " ".join(cabecalhos) if cabecalhos else f"{len(operacoes)} mudanças no roteiro."
+        estruturado = montar_resumo_estruturado(operacoes)
+        return ResultadoDoPlano(
+            _destacar_periodo(
+                unico_plano.model_copy(
+                    update={
+                        "tipo_do_plano": "plano_composto",
+                        "resumo_estruturado": estruturado,
+                        "avisos": [*unico_plano.avisos, *[a for a in avisos if a not in unico_plano.avisos]],
+                    }
+                ),
+                avisos_de_periodo,
+            ),
+            candidatos,
+        )
     retiradas = [o.nome_da_parada for o in operacoes if o.tipo == "remover_atividade"]
-    if retiradas:
-        cabecalho += f" Saem do roteiro: {', '.join(retiradas)} (o motivo de cada uma está abaixo)."
-        impactos.append(f"{len(retiradas)} atividade(s) serão retiradas do roteiro: {', '.join(retiradas)}.")
-    corpo = " ".join(f"{indice}. {operacao.explicacao}" for indice, operacao in enumerate(operacoes, start=1))
-    resumo = f"{cabecalho} {corpo}"
+    # A4: a retirada aparece em `afetadas` (acao "removida") e o `motivo` a explica uma vez; não vai também para `impactos`.
+    # D3: o texto do plano é curto e vem do resumo estruturado; a explicação técnica de cada operação continua
+    # em `operacoes[].explicacao` (para "ver detalhes"), sem a lista numerada no resumo.
+    precisa_de_motivo = bool(retiradas) or any(o.tipo in ("transferir_entre_dias", "reorganizar_sequencia") for o in operacoes) or any(
+        t_ in ("ajustar_chegada", "ajustar_ritmo", "reorganizar_sequencia") for t_ in tipos
+    )
+    estruturado = montar_resumo_estruturado(
+        operacoes,
+        entendi=" ".join(entendimentos) or None,
+        motivo=" ".join(motivos) if motivos and precisa_de_motivo else None,
+    )
+    resumo = resumo_curto(estruturado)
     plano = _plano(
         classificacao="alteracao",
         situacao="validada",
         exige_confirmacao=True,
         referencia_de_confirmacao=f"{tipo}:{len(operacoes)}",
         resumo=resumo,
+        resumo_estruturado=estruturado,
         operacoes=operacoes,
         avisos=avisos,
         impactos=[
@@ -737,7 +1304,41 @@ def planejar_operacoes(
         ],
         tipo_do_plano=tipo,
     )
-    return ResultadoDoPlano(plano, candidatos)
+    return ResultadoDoPlano(_destacar_periodo(plano, avisos_de_periodo), candidatos)
+
+
+def _destacar_periodo(plano: PlanoDeAlteracao, avisos_de_periodo: list[str]) -> PlanoDeAlteracao:
+    """B16: quando o período pedido não coube, o aviso sai também no `motivo` do resumo e no texto do cartão (a fala
+    publicada é o resumo), não só em `avisos`: a pessoa lê que o pedido de período não foi atendido."""
+
+    if not avisos_de_periodo:
+        return plano
+    aviso = " ".join(avisos_de_periodo)
+    estruturado = plano.resumo_estruturado
+    if estruturado is not None:
+        # B18: um motivo que já existe fica como está (o aviso já vai em `avisos` e no resumo): nada de texto duplicado no cartão.
+        if not estruturado.motivo:
+            estruturado = estruturado.model_copy(update={"motivo": aviso if len(aviso) <= 200 else aviso[:199].rstrip() + "…"})
+    return plano.model_copy(update={"resumo_estruturado": estruturado, "resumo": f"{plano.resumo} {aviso}"})
+
+
+def _folgas_do_dia(dia: DiaDoContexto) -> list[str]:
+    """Folgas reais do dia (manhã, tarde, noite), no formato "HH:MM–HH:MM", para oferecer como opções."""
+
+    ocupados = sorted(
+        (_minutos(p.hora_de_inicio), (_minutos(p.hora_de_fim) if p.hora_de_fim else _minutos(p.hora_de_inicio) + 60))
+        for p in dia.paradas
+        if p.hora_de_inicio is not None
+    )
+    opcoes: list[str] = []
+    for ancora in (_JANELA_DO_DIA[0], 14 * 60, 19 * 60):
+        livres = [(i, f) for i, f in [(a, a + _DURACAO_PADRAO) for a in range(ancora, _JANELA_DO_DIA[1], 30)]
+                  if f <= _JANELA_DO_DIA[1] and all(f + _FOLGA_ENTRE_ATIVIDADES <= o_i or i >= o_f + _FOLGA_ENTRE_ATIVIDADES for o_i, o_f in ocupados)]
+        if livres:
+            texto = f"{_texto_hora(livres[0][0])}–{_texto_hora(livres[0][1])}"
+            if texto not in opcoes:
+                opcoes.append(texto)
+    return opcoes
 
 
 def _inclusao_sem_horario(estado: ContextoDaViagem, primitiva: Primitiva) -> PlanoDeAlteracao | None:
@@ -753,19 +1354,7 @@ def _inclusao_sem_horario(estado: ContextoDaViagem, primitiva: Primitiva) -> Pla
     dia = _dia_ou_pergunta(estado, saida.parametros.numero_do_dia)
     if isinstance(dia, PlanoDeAlteracao):
         return dia
-    ocupados = sorted(
-        (_minutos(p.hora_de_inicio), (_minutos(p.hora_de_fim) if p.hora_de_fim else _minutos(p.hora_de_inicio) + 60))
-        for p in dia.paradas
-        if p.hora_de_inicio is not None
-    )
-    opcoes: list[str] = []
-    for ancora in (_JANELA_DO_DIA[0], 14 * 60, 19 * 60):
-        livres = [(i, f) for i, f in [(a, a + _DURACAO_PADRAO) for a in range(ancora, _JANELA_DO_DIA[1], 30)]
-                  if f <= _JANELA_DO_DIA[1] and all(f + _FOLGA_ENTRE_ATIVIDADES <= o_i or i >= o_f + _FOLGA_ENTRE_ATIVIDADES for o_i, o_f in ocupados)]
-        if livres:
-            texto = f"{_texto_hora(livres[0][0])}–{_texto_hora(livres[0][1])}"
-            if texto not in opcoes:
-                opcoes.append(texto)
+    opcoes = _folgas_do_dia(dia)
     nome = saida.parametros.nome_da_parada or "o lugar"
     pergunta = f"Que horário você quer para “{nome}” no dia {dia.numero_do_dia}?"
     if opcoes:
@@ -822,9 +1411,12 @@ def _com_ordem_atual(estado: ContextoDaViagem, primitiva: Primitiva, id_do_alvo:
     for dia in estado.proposta.dias:
         for atividade in dia.paradas:
             if atividade.id == id_do_alvo:
-                parametros = primitiva.saida.parametros.model_copy(
-                    update={"numero_do_dia": dia.numero_do_dia, "ordem_no_dia": atividade.ordem_no_dia}
-                )
+                atualizacao = {"numero_do_dia": dia.numero_do_dia, "ordem_no_dia": atividade.ordem_no_dia}
+                if primitiva.saida.parametros.nome_da_parada:
+                    # D19: o alvo é a MESMA atividade (mesmo id) mesmo que uma operação anterior do plano a tenha
+                    # renomeado (troca de lugar): o nome passa a ser o vigente, senão `_achar_parada` acusaria ambiguidade.
+                    atualizacao["nome_da_parada"] = atividade.nome_da_parada
+                parametros = primitiva.saida.parametros.model_copy(update=atualizacao)
                 saida = primitiva.saida.model_copy(update={"parametros": parametros})
                 return Primitiva(saida, primitiva.candidato, primitiva.motivo, primitiva.alternativas, id_do_alvo)
     return None
@@ -931,6 +1523,53 @@ def _parada_do_item(contexto: ContextoDaViagem, item: ItemDeOperacao) -> ParadaD
     return None
 
 
+# ---------- R-1: a escolha do que fazer com o que não cabe é da PESSOA, não do modelo ----------
+
+_ESCOLHA_RETIRAR = re.compile(r"\b(retir\w*|tir[ae]\w*|remov\w*|exclu\w*|cancel\w*)\b")
+_ESCOLHA_PASSAR = re.compile(r"\b(pass[ae]\w*|mov\w*|transfer\w*|pro\s+dia|para\s+o\s+dia)\b")
+_ESCOLHA_MANTER = re.compile(r"\b(mant\w*|mudar\s+o\s+horario\s+de\s+chegada|muda\w*\s+a\s+chegada)\b")
+_PEDE_ADAPTAR = re.compile(r"\b(adapt\w*|ajust\w*|reorganiz\w*|encaix\w*|arrum\w*)\b")
+
+
+def _apoio(texto: str, padrao: re.Pattern[str]) -> bool:
+    """O padrão aparece em alguma oração SEM negação antes ("não precisa adaptar", "não tira nada", "sem retirar" não valem)."""
+
+    for oracao in _CLAUSULAS.split(texto):
+        for achado in padrao.finditer(oracao):
+            if not re.search(r"\b(nao|nem|sem|nunca|jamais)\b(?:\s+\w+){0,2}\s*$", oracao[: achado.start()]):
+                return True
+    return False
+
+
+def normalizar_escolha_da_chegada(itens: list[ItemDeOperacao], mensagem: str | None) -> list[ItemDeOperacao]:
+    """`se_nao_couber` só vale quando a PESSOA escolheu (dito ou opção clicada); o modelo não escolhe por ela.
+
+    Rodada real: "Chego às 12h, adapta o primeiro dia" levou o modelo a mandar `se_nao_couber="manter"` sozinho, e o
+    servidor perguntou "A que horas você consegue chegar?" (o horário já tinha sido dito). Regras:
+    - escolha do modelo sem apoio na mensagem é descartada;
+    - "adapta/ajusta/reorganiza o dia" sem escolha explícita é a delegação de reorganizar o DIA CITADO: o que não cabe
+      sai dele, com o motivo no cartão. Nunca muda de dia sozinho (D1) e nunca pergunta o que a pessoa já disse.
+    """
+
+    texto = _normal(mensagem)
+    saida: list[ItemDeOperacao] = []
+    for item in itens:
+        if item.operacao != "ajustar_chegada":
+            saida.append(item)
+            continue
+        escolha = item.se_nao_couber
+        apoio = {"retirar": _ESCOLHA_RETIRAR, "passar_para_dia": _ESCOLHA_PASSAR, "manter": _ESCOLHA_MANTER}
+        if escolha is not None and escolha in apoio and not _apoio(texto, apoio[escolha]):
+            escolha = None
+        if escolha is None and _apoio(texto, _PEDE_ADAPTAR):
+            # "adapta o primeiro dia" delega a reorganização do DIA CITADO. Valor interno (a ferramenta não o oferece):
+            # `_expandir_chegada` retira o que não cabe quando são poucas atividades (≤ 2; o cartão mostra e exige
+            # confirmação) e pergunta quando seria a maior parte do dia. Nunca muda de dia, nunca pede o horário.
+            escolha = "adaptar"
+        saida.append(item.model_copy(update={"se_nao_couber": escolha}))
+    return saida
+
+
 def guarda_de_troca(
     contexto: ContextoDaViagem,
     itens: list[ItemDeOperacao],
@@ -941,17 +1580,17 @@ def guarda_de_troca(
 
     Cita a parada: o nome (palavra com peso), um ordinal ("a segunda", "parada 2"), ou a conversa imediatamente
     anterior (pergunta ou pedido em que a parada já foi nomeada) com um verbo de troca/remoção na mensagem atual.
-    Não bloqueia: pedido de ritmo/chegada (`ajustar_*` fazem as retiradas por regra declarada), escopo amplo
-    ("tira tudo do dia 2"), mensagem sem verbo de incluir, nem remoção que o número de verbos de tirar/trocar da
+    Não bloqueia: escopo amplo ("tira tudo do dia 2"), mensagem sem verbo de incluir, nem remoção que o número de verbos de tirar/trocar da
     mensagem comporta ("inclui X e tira o almoço" licencia uma retirada pelo tipo, sem o nome).
     """
 
     texto = _normal(mensagem)
     if not texto or not _VERBO_DE_INCLUIR.search(texto):
         return None
-    if any(item.operacao in INSTRUCOES for item in itens):
-        return None
-    if _ESCOPO_AMPLO.search(texto) or _RITMO_OU_CHEGADA.search(texto):
+    # D2 (Tarefa 11): pedido de chegada/ritmo e instruções `ajustar_*` não desligam mais a guarda. Ela só olha
+    # os itens `remover_atividade`/`substituir_lugar`; as retiradas das instruções são feitas pelo servidor, com
+    # motivo, e não passam por aqui.
+    if _ESCOPO_AMPLO.search(texto):
         return None
     verbos = len(_VERBO_DE_TIRAR_OU_TROCAR.findall(texto))
     contexto_anterior = _normal(" ".join(anteriores))
@@ -985,3 +1624,296 @@ def guarda_de_troca(
         [f"Trocar {nome}", f"Encaixar {novo_texto} antes de {nome}", f"Encaixar {novo_texto} depois de {nome}"],
     )
     return ResultadoDoPlano(_recusa(plano, posicao, len(itens)), posicao=posicao, total=len(itens))
+
+
+# ---------- guarda de escopo (D2) ----------
+#
+# O pedido tem um escopo: o dia que a pessoa citou e as atividades que ela nomeou. O plano não pode alterar dia nem
+# retirar/trocar atividade fora dele "por conta própria". Consequência em outro dia vira PERGUNTA antes do cartão.
+# A resposta da pessoa à própria pergunta da guarda autoriza o escopo que a pergunta ofereceu (A1).
+
+_ORDINAIS_DE_DIA = {
+    "primeir": 1, "segund": 2, "terceir": 3, "quart": 4, "quint": 5, "sext": 6, "setim": 7, "oitav": 8, "non": 9, "decim": 10,
+}
+_ORD = r"(?:primeir|segund|terceir|quart|quint|sext|setim|oitav|non|decim)"
+# "dia 2", "dias 1 e 3", "dias 1 a 3". Não casa data ("dia 15/12", "dia 15 de dezembro").
+_DIA_NUMERO = re.compile(r"\bdias?\s+(\d{1,2}(?:\s*(?:,|e|a|ate|ao)\s*\d{1,2})*)\b(?!\s*/\s*\d)(?!\s+de\s+\w)")
+_NUMERO_ORDINAL_DIA = re.compile(r"\b(\d{1,2})\s*[ºo°]\s*dia\b")
+# "segundo dia", "primeiro e segundo dia", "primeiro, segundo e terceiro dias"
+_ORDINAL_DIA = re.compile(rf"\b({_ORD}\w*(?:\s*(?:,|e|ou)\s*{_ORD}\w*)*)\s+dias?\b")
+_ULTIMO_DIA = re.compile(r"\bultimo\s+dia\b")
+_SO_ESTE_ESCOPO = re.compile(r"\b(so|somente|apenas)\b")
+# Perguntas que a própria guarda escreve: a próxima resposta da pessoa as responde.
+_PERGUNTA_DE_ESCOPO = re.compile(r"mexeria no dia|valeria para todos os dias|nao pediu para (?:retirar|trocar)")
+_PERGUNTA_DE_ATIVIDADE = re.compile(r"nao pediu para (?:retirar|trocar)")
+# R2-A3: só o consentimento AFIRMATIVO autoriza; resposta negativa ou neutra volta ao escopo da mensagem.
+_NEGATIVO = re.compile(r"\b(nao|nem|nunca|deixa|deixe|mantem|manter|mantenha|sem|cancela|esquece)\b")
+_AFIRMATIVO = re.compile(
+    r"\b(sim|pode|podes|ok|okay|isso|claro|certo|beleza|bora|aceito|quero|tambem|inclu\w*|alter\w*|mexe|mexer|faz|fazer|"
+    r"vai|vamos|tira\w*|retir\w*|troc\w*)\b"
+)
+
+
+# Recusa mesmo depois de abertura afirmativa ("pode deixar" é a forma usual de dizer que não precisa).
+_NEGA_EM_QUALQUER_POSICAO = re.compile(r"\b(deix\w*|mant[eé]m|manter|mantenha|mantem|cancela|esquece|fica|ficam|ficar)\b")
+# D-F2: dizer que a atividade FICA não é pedir para retirá-la, mesmo citando o nome dela.
+_DIZ_QUE_FICA = re.compile(r"\b(fica|ficam|ficar|deix\w*|mant\w*|nem\s+pensar)\b")
+_ABERTURA_AFIRMATIVA = frozenset(
+    "sim pode podes ok okay claro certo beleza bora aceito isso quero tambem inclui incluir inclua faz fazer vai vamos tira retira troca".split()
+)
+
+
+def _resposta(mensagem: str | None) -> str:
+    """"sim", "nao" ou "neutro" à pergunta da guarda.
+
+    Abertura afirmativa ("sim, sem problema", "pode incluir, não tem problema") consente mesmo com "sem/não" depois,
+    exceto quando a negação vem colada à abertura ("sim, não") ou depois de "mas". Sem abertura afirmativa, qualquer
+    negação nega. R3-B1.
+    """
+
+    texto = _normal(mensagem)
+    if not texto:
+        return "neutro"
+    if _NEGA_EM_QUALQUER_POSICAO.search(texto):
+        return "nao"  # F-1: "pode deixar", "ok, mantém o Castelo", "ok, deixa o dia 2 como está" são recusas
+    palavras = re.findall(r"\w+", texto)
+    if palavras and palavras[0] in _ABERTURA_AFIRMATIVA:
+        colada = len(palavras) > 1 and palavras[1] in ("nao", "nem")
+        depois_de_mas = re.search(r"\bmas\b.*\b(nao|nem)\b", texto) is not None
+        return "nao" if (colada or depois_de_mas) else "sim"
+    if _NEGATIVO.search(texto):
+        return "nao"
+    return "sim" if _AFIRMATIVO.search(texto) else "neutro"
+
+
+def _consente(mensagem: str | None) -> bool:
+    return _resposta(mensagem) == "sim"
+_VERBO_DE_REMOVER = re.compile(
+    r"\b(tir[aeo]\w*|remov\w*|retir\w*|exclu\w*|cancel\w*|apag\w*|elimin\w*|some\b|sumir|deix\w*\s+de\s+fora|fora\s+do\s+roteiro)"
+)
+_VERBO_DE_TROCAR = re.compile(r"\b(troc\w*|substitu\w*|no\s+lugar|em\s+vez|ao\s+inves)")
+
+
+def dias_citados(contexto: ContextoDaViagem, mensagem: str | None) -> set[int]:
+    """Números de dia que a mensagem cita ("dia 2", "primeiro e segundo dia", "dias 1 a 3", "último dia").
+
+    Número que não existe na viagem (maior que a quantidade de dias) não vale: "dia 15" de uma data não é o dia 15.
+    """
+
+    texto = _normal(mensagem)
+    dias: set[int] = set()
+    for achado in _DIA_NUMERO.finditer(texto):
+        numeros = [int(n) for n in re.findall(r"\d+", achado.group(1))]
+        if re.search(r"\b(?:a|ate|ao)\b", achado.group(1)) and len(numeros) == 2 and numeros[0] <= numeros[1]:
+            dias.update(range(numeros[0], numeros[1] + 1))
+        else:
+            dias.update(numeros)
+    dias.update(int(n) for n in _NUMERO_ORDINAL_DIA.findall(texto))
+    for grupo in _ORDINAL_DIA.findall(texto):
+        dias.update(_ORDINAIS_DE_DIA[o] for o in re.findall(_ORD, grupo))
+    existentes = {d.numero_do_dia for d in contexto.proposta.dias} if contexto.proposta is not None else set()
+    if _ULTIMO_DIA.search(texto) and existentes:
+        dias.add(max(existentes))
+    return {d for d in dias if not existentes or d in existentes}
+
+
+def _dias_do_escopo(contexto: ContextoDaViagem, mensagem: str | None, anteriores: tuple[str, ...]) -> set[int]:
+    """Dias da mensagem + os que a pessoa autorizou ao responder a pergunta de escopo da guarda (A1).
+
+    Se a última fala do assistente foi a pergunta da guarda, a resposta ("Incluir o dia 2", "pode", "sim") vale para
+    os dias que a pergunta oferecia e para os que a pessoa já tinha citado. "Só o dia 1" volta ao escopo da mensagem.
+    """
+
+    citados = dias_citados(contexto, mensagem)
+    if not anteriores or not _PERGUNTA_DE_ESCOPO.search(_normal(anteriores[-1])):
+        return citados
+    if _SO_ESTE_ESCOPO.search(_normal(mensagem)) and citados:
+        return citados
+    original = dias_citados(contexto, anteriores[-2]) if len(anteriores) >= 2 else set()
+    if _resposta(mensagem) == "nao":
+        # "não", "não quero mexer no dia 2", "deixa o dia 2": o dia citado numa negativa NÃO é autorizado; vale o
+        # escopo que a pessoa tinha pedido antes.
+        return original
+    if not _consente(mensagem):
+        return citados | original  # "hum", "talvez": neutro, não autoriza o dia da pergunta
+    return citados | original | dias_citados(contexto, anteriores[-1])
+
+
+_CLAUSULAS = re.compile(r"\s*(?:[,;.!?]|\be\b|\bmas\b|\bpor[eé]m\b)\s*")
+
+
+def _diz_que_fica(texto: str, nome: str) -> bool:
+    """A mensagem diz, na oração que cita ESTA atividade, que ela fica (e sem verbo de retirar na mesma oração).
+
+    D-F2 por atividade: em "tira a torre e deixa o mosteiro" só o Mosteiro fica; a Torre segue licenciada.
+    """
+
+    for oracao in _CLAUSULAS.split(texto):
+        if oracao and _citada(nome, oracao) and _DIZ_QUE_FICA.search(oracao) and not _VERBO_DE_REMOVER.search(oracao):
+            return True
+    return False
+
+
+def _verbos_sem_atividade(contexto: ContextoDaViagem, texto: str, verbo: re.Pattern[str]) -> int:
+    """Quantos verbos do padrão aparecem em orações que não citam nenhuma atividade da viagem."""
+
+    nomes = [p.nome_da_parada for d in (contexto.proposta.dias if contexto.proposta else []) for p in d.paradas]
+    total = 0
+    for oracao in _CLAUSULAS.split(texto):
+        if oracao and not any(_citada(nome, oracao) for nome in nomes):
+            total += len(verbo.findall(oracao))
+    return total
+
+
+def _retirada_negada(texto: str, nome: str) -> bool:
+    """O nome aparece como objeto de um verbo de retirar NEGADO e de nenhum verbo de retirar afirmado.
+
+    "não tira o mosteiro, tira a torre" e "não tira o mosteiro tira a torre" (sem separador): cada verbo cobre o trecho
+    até o próximo verbo; só a Torre é pedida. B12.
+    """
+
+    negada = afirmada = False
+    for oracao in _CLAUSULAS.split(texto):
+        verbos = list(_VERBO_DE_REMOVER.finditer(oracao))
+        if not verbos:
+            # Negação elíptica (B13): "tira a torre e não o mosteiro", "tira a torre, o mosteiro não": a oração cita o nome,
+            # não tem verbo (herda o da anterior) e traz a negação.
+            if _citada(nome, oracao) and re.search(r"\b(nao|nem|sem|nunca|jamais)\b", oracao):
+                negada = True
+            continue
+        for indice, achado in enumerate(verbos):
+            fim = verbos[indice + 1].start() if indice + 1 < len(verbos) else len(oracao)
+            if not _citada(nome, oracao[achado.end() : fim]):
+                continue
+            if re.search(r"\b(nao|nem|sem|nunca|jamais)\b(?:\s+\w+){0,2}\s*$", oracao[: achado.start()]):
+                negada = True
+            else:
+                afirmada = True
+    return negada and not afirmada
+
+
+def _nome_unico_na_viagem(contexto: ContextoDaViagem, nome: str) -> bool:
+    """Só uma parada da viagem tem esse nome. "Jantar", "Almoço", "Hotel" se repetem: não identificam o dia."""
+
+    if contexto.proposta is None:
+        return False
+    alvo = _normal(nome)
+    return sum(1 for d in contexto.proposta.dias for p in d.paradas if _normal(p.nome_da_parada) == alvo) == 1
+
+
+def _esta_nomeada(
+    contexto: ContextoDaViagem, item: ItemDeOperacao, texto: str, citados: set[int] | None = None
+) -> bool:
+    """A atividade do item foi nomeada na mensagem de um jeito que dispensa citar o dia dela.
+
+    R2-A2: nome que se repete em outros dias ("Jantar") não libera o dia: o dia citado restringe a atividade.
+    """
+
+    parada = _parada_do_item(contexto, item) if (item.nome_da_parada or item.ordem_no_dia is not None) else None
+    if parada is None:
+        return False
+    if _diz_que_fica(texto, parada.nome_da_parada) or _retirada_negada(texto, parada.nome_da_parada):
+        return False  # "mantém/não tira o Castelo": citar a atividade para dizer que ela fica não libera o dia dela
+    if _ORDINAL.search(texto) is not None and item.ordem_no_dia is not None:
+        return True
+    if not (_citada(parada.nome_da_parada, texto) and _nome_unico_na_viagem(contexto, parada.nome_da_parada)):
+        return False
+    # R3-M1: "Jantar na Lapa" (nome único) não libera o dia dela quando a palavra citada ("jantar") também casa com
+    # uma atividade de um dia citado: o dia citado restringe a atividade.
+    for dia in contexto.proposta.dias if contexto.proposta is not None else []:
+        if dia.numero_do_dia in (citados or set()) and any(_citada(p.nome_da_parada, texto) for p in dia.paradas):
+            return False
+    return True
+
+
+def guarda_de_escopo(
+    contexto: ContextoDaViagem,
+    itens: list[ItemDeOperacao],
+    mensagem: str | None,
+    anteriores: tuple[str, ...] = (),
+) -> ResultadoDoPlano | None:
+    """Pergunta quando o plano mexe em dia ou atividade que a pessoa não citou. None = segue.
+
+    - Dia: se a mensagem cita dia(s) e o plano altera outro dia (ou leva atividade para outro), pergunta antes.
+      O dia de origem de uma atividade NOMEADA não precisa ser citado ("passa a Torre para o dia 2"). Mensagem sem
+      dia (resposta curta a uma pergunta, "tira o almoço") não restringe. `ajustar_ritmo` sem dia, com dia citado,
+      valeria para todos os dias: pergunta.
+    - Atividade: `remover_atividade`/`substituir_lugar` de parada que a mensagem não nomeia só passa se houver
+      verbo de tirar (para remover) ou de trocar (para substituir) sobrando para ela; "muda o horário" não libera.
+    - Escopo amplo ("tudo", "do zero") libera as duas. A resposta à pergunta da guarda autoriza o escopo oferecido.
+    """
+
+    texto = _normal(mensagem)
+    if not texto or _ESCOPO_AMPLO.search(texto) or contexto.proposta is None:
+        return None
+    citados = _dias_do_escopo(contexto, mensagem, anteriores)
+    if citados:
+        citado = sorted(citados)[0]
+        for posicao, item in enumerate(itens, start=1):
+            if item.se_nao_couber is not None:
+                continue  # a pessoa já escolheu o que fazer ("passar para o dia 2"): o consentimento está dado
+            if item.operacao == "ajustar_ritmo" and item.numero_do_dia is None:
+                plano = _pergunta(
+                    "escopo_nao_pedido",
+                    f"Você falou do dia {citado}, mas esse ajuste de ritmo valeria para todos os dias. Quer só o dia {citado} ou o roteiro inteiro?",
+                    [f"Só o dia {citado}", "Todos os dias"],
+                )
+                return ResultadoDoPlano(_recusa(plano, posicao, len(itens)), posicao=posicao, total=len(itens))
+            fora = {d for d in (item.numero_do_dia, item.numero_do_dia_destino) if d is not None and d not in citados}
+            if item.numero_do_dia in fora and item.operacao != "ajustar_chegada":
+                origem_livre = _esta_nomeada(contexto, item, texto, citados) or (
+                    item.operacao == "transferir_entre_dias" and item.numero_do_dia_destino in citados
+                )
+                if origem_livre:
+                    fora.discard(item.numero_do_dia)
+            if fora:
+                dia = sorted(fora)[0]
+                plano = _pergunta(
+                    "escopo_nao_pedido",
+                    f"Você falou do dia {citado}, mas isso também mexeria no dia {dia}. Quer que eu inclua o dia {dia} ou altero só o dia {citado}?",
+                    [f"Só o dia {citado}", f"Incluir o dia {dia}"],
+                )
+                return ResultadoDoPlano(_recusa(plano, posicao, len(itens)), posicao=posicao, total=len(itens))
+    anterior = _normal(" ".join(anteriores))
+    # R2-M1: "pode", "isso mesmo" à pergunta "Você não pediu para retirar X…" é o consentimento para X (não repete a pergunta).
+    consentida = (
+        _normal(anteriores[-1])
+        if anteriores and _PERGUNTA_DE_ATIVIDADE.search(_normal(anteriores[-1])) and _consente(mensagem)
+        else ""
+    )
+    ordinal = _ORDINAL.search(texto) is not None
+    # Verbo "de tirar/trocar" que está numa oração que cita uma atividade da viagem pertence a ELA ("tira a torre e
+    # deixa o mosteiro": o "tira" é da Torre); só o verbo sem atividade citada licencia uma retirada pelo tipo.
+    sobra = {
+        "remover_atividade": _verbos_sem_atividade(contexto, texto, _VERBO_DE_REMOVER),
+        "substituir_lugar": _verbos_sem_atividade(contexto, texto, _VERBO_DE_TROCAR),
+    }
+    pendentes: list[tuple[int, ItemDeOperacao, ParadaDoContexto]] = []
+    for posicao, item in enumerate(itens, start=1):
+        if item.operacao not in sobra:
+            continue
+        parada = _parada_do_item(contexto, item)
+        if parada is None:
+            continue
+        # D-F2: "nem pensar, o castelo fica" cita o Castelo para dizer que ele fica: a citação não licencia a retirada.
+        diz_que_fica = _diz_que_fica(texto, parada.nome_da_parada) or _retirada_negada(texto, parada.nome_da_parada)
+        if (_citada(parada.nome_da_parada, texto) or (ordinal and item.ordem_no_dia is not None)) and not diz_que_fica:
+            continue
+        if consentida and _citada(parada.nome_da_parada, consentida):
+            continue
+        if anterior and _citada(parada.nome_da_parada, anterior) and sobra[item.operacao]:
+            sobra[item.operacao] -= 1
+            continue
+        pendentes.append((posicao, item, parada))
+    for posicao, item, parada in pendentes:
+        if sobra[item.operacao] > 0:
+            sobra[item.operacao] -= 1  # um verbo licencia uma retirada pelo tipo ("tira o almoço")
+            continue
+        acao = "retirar" if item.operacao == "remover_atividade" else "trocar"
+        plano = _pergunta(
+            "escopo_nao_pedido",
+            f"Você não pediu para {acao} {parada.nome_da_parada}. Quer que eu faça isso mesmo assim?",
+            [f"Sim, {acao} {parada.nome_da_parada}", "Não, manter como está"],
+        )
+        return ResultadoDoPlano(_recusa(plano, posicao, len(itens)), posicao=posicao, total=len(itens))
+    return None

@@ -157,7 +157,7 @@ def test_resposta_a_pergunta_de_um_plano_composto_nao_perde_os_outros_pedidos(mo
 
     r1 = _falar(_servico(memoria, _Modelo(primeiro)), "Tira o museu, passa a praça pra tarde e o farol pro fim do dia.")
 
-    assert r1.plano.pode_executar is False and r1.plano.pergunta.startswith("No pedido 2 de 3:")
+    assert r1.plano.pode_executar is False and r1.plano.pergunta.startswith("No pedido 2 de 3 (tirar Museu):")  # B8/R-5
     pendente = recomendacoes.pedido_pendente(_VIAGEM, _CONTA)
     assert pendente is not None and (pendente.posicao, pendente.total) == (2, 3)
     assert [item["operacao"] for item in pendente.itens] == ["alterar_horarios", "remover_atividade", "alterar_horarios"]
@@ -176,7 +176,7 @@ def test_resposta_a_pergunta_de_um_plano_composto_nao_perde_os_outros_pedidos(mo
     contexto_enviado = modelo.chamadas[0]["entrada"][0]["content"]
     estado = json.loads(contexto_enviado.split("\n", 1)[1])["estado_da_conversa"]["pedido_aguardando_resposta"]
     assert estado["pedido_que_travou"] == 2 and estado["total_de_pedidos"] == 3 and len(estado["pedidos"]) == 3
-    assert estado["pergunta"].startswith("No pedido 2 de 3:")
+    assert estado["pergunta"].startswith("No pedido 2 de 3 (tirar Museu):")
     assert r2.plano.pode_executar is True and len(r2.plano.operacoes) == 3
     assert [o.tipo for o in r2.plano.operacoes] == ["alterar_horarios", "remover_atividade", "alterar_horarios"]
     assert recomendacoes.pedido_pendente(_VIAGEM, _CONTA) is None  # plano preparado: o pedido pendente sai
@@ -219,7 +219,10 @@ def test_chegada_tardia_so_retira_com_o_motivo_no_cartao_e_o_cabecalho_diz_quais
 
     assert [o.tipo for o in plano.operacoes] == ["remover_atividade"]
     assert "será RETIRADA do roteiro" in plano.operacoes[0].explicacao and "não há dia seguinte" in plano.operacoes[0].explicacao
-    assert "Saem do roteiro: Museu" in plano.resumo and any("serão retiradas" in i for i in plano.impactos)
+    assert plano.resumo_estruturado.mudancas == ["Uma atividade sai do roteiro (dia 1)."]
+    assert [(a.nome, a.acao) for a in plano.resumo_estruturado.afetadas] == [("Museu", "removida")]
+    assert plano.resumo_estruturado.motivo == "Não cabe depois da chegada às 14:00."  # B3/A4: sem repetir o nome
+    assert not any("serão retiradas" in i for i in plano.impactos)
     assert plano.pode_executar is False  # só o botão do cartão aplica
 
 

@@ -175,6 +175,42 @@ _ELOGIOS = frozenset(
 )
 
 
+_PALAVRAS_DE_LIGACAO = frozenset({"em", "de", "do", "da", "para", "por", "com", "sem", "que", "e", "ou", "no", "na", "quê"})
+# R2-A1: a exceção do D-C2 vale só para palavras COMUNS da língua que abrem pergunta ("Diferente em quê…?"). Qualquer outra
+# palavra inicial desconhecida ("Fasano com vista…?", "Aprazível ou outro restaurante?") segue sendo possível nome.
+_ABERTURAS_COMUNS_DE_PERGUNTA = frozenset(
+    """diferente diferentes algo alguma algum outro outra outros outras melhor pior mais menos qual quais quanto quantos
+    como onde quando tranquilo tranquila calmo calma barato barata caro cara perto longe cedo tarde especial leve
+    movimentado movimentada simples tipico típico romantico romântico""".split()
+)
+
+
+# B12 (resíduo D-C2): "Aprazível no centro para jantar?" não tem categoria de lugar. Refeição/noitada é SINAL FRACO: só vale
+# com palavra inicial desconhecida (fora das comuns, dias da semana e meses) seguida de "no/na/em/tem/serve/abre/fica…"
+# ou de "para" quando a palavra não é plural. "Ideias para jantar?", "Sábado para jantar?" e "Diferente em quê…?" passam.
+_REFEICOES = frozenset("jantar jantares almoco almocar almocos brunch drinks drink petiscar petiscos".split())
+_COMUNS_DE_PROSA = frozenset(
+    """ideia ideias dica dicas programa programas roteiro roteiros passeio passeios lugar lugares opcao opcoes sugestao
+    sugestoes pergunta resposta duvida plano planos dia dias noite noites tarde manha cedo
+    segunda terca quarta quinta sexta sabado domingo janeiro fevereiro marco abril maio junho julho agosto setembro
+    outubro novembro dezembro jantar almoco cafe lanche hmm ah uh oh oi ola nossa puxa bem entao""".split()
+)
+_SEGUIDORES_DE_NOME = frozenset({"no", "na", "em", "tem", "serve", "abre", "fica", "funciona", "recebe"})
+
+
+def _sinal_fraco_de_refeicao(normais: list[str], frase: str) -> bool:
+    primeiro_cru = frase.split()[0] if frase.split() else ""
+    if primeiro_cru[-1:] in ",;:—–-":  # "Hmm, tem dois almoços…": a pontuação separa a interjeição do resto
+        return False
+    if len(normais) < 3 or not any(item in _REFEICOES for item in normais[1:]):
+        return False
+    primeira = normais[0]
+    if primeira in _COMUNS_DE_PROSA or primeira in _INICIOS_COMUNS or primeira in _ABERTURAS_COMUNS_DE_PERGUNTA or primeira in _COMUNS:
+        return False
+    segunda = normais[1]
+    return segunda in _SEGUIDORES_DE_NOME or (segunda == "para" and not primeira.endswith("s"))
+
+
 def _tem_sinal_de_estabelecimento(texto: str, palavras: list, inicio: int, fim: int) -> bool:
     """A frase que começa com um nome desconhecido fala de um estabelecimento (categoria ou "é ótimo")?"""
 
@@ -183,7 +219,15 @@ def _tem_sinal_de_estabelecimento(texto: str, palavras: list, inicio: int, fim: 
     corte = re.search(r"[.!?]", restante)
     frase = restante[: corte.start()] if corte else restante
     normais = _tokens_normais(frase)
-    if any(item in _CATEGORIAS_DE_LUGAR for item in normais):
+    # D-C2: "Diferente em quê: os passeios, os restaurantes ou o ritmo?" é uma pergunta cuja primeira palavra é
+    # seguida de uma palavra de ligação; a categoria na frase não faz dela um nome de estabelecimento. A frase
+    # "Skye é a melhor balada?" (nome + verbo) continua barrada pelas regras abaixo.
+    pergunta = corte is not None and restante[corte.start()] == "?"
+    ligacao = len(normais) > 1 and normais[1] in _PALAVRAS_DE_LIGACAO
+    abertura_comum = bool(normais) and normais[0] in _ABERTURAS_COMUNS_DE_PERGUNTA
+    if any(item in _CATEGORIAS_DE_LUGAR for item in normais) and not (pergunta and ligacao and abertura_comum):
+        return True
+    if _sinal_fraco_de_refeicao(normais, frase.strip()):
         return True
     # "Skye abre às 22h": o nome colado a um verbo que só um estabelecimento faz.
     if fim + 1 < len(palavras) and _so_espaco(texto, palavras[fim], palavras[fim + 1]):
@@ -317,6 +361,7 @@ def nomes_proprios_nao_verificados(
     contexto: ContextoDaViagem,
     candidatos: tuple[Candidato, ...] = (),
     mensagem_da_pessoa: str = "",
+    nomes_extras: tuple[str, ...] = (),
 ) -> list[str]:
     """Sequências de nome próprio do texto que o servidor não conhece. Vazio = nada a barrar.
 
@@ -326,6 +371,10 @@ def nomes_proprios_nao_verificados(
     """
 
     base = frases_conhecidas(contexto, candidatos)
+    # B10: a cidade da dica do servidor ("Roma não está entre os destinos") pode ser dita pelo modelo ao explicar a
+    # limitação. É só o nome da cidade, inteiro: "Cantina Roma" (um nome maior que a cidade) continua barrado.
+    base_sem_extras = base
+    base = base | {tuple(_tokens_normais(nome)) for nome in nomes_extras if _tokens_normais(nome)}
     citados = nomes_citados_pela_pessoa(mensagem_da_pessoa)
     palavras = list(_PALAVRA.finditer(texto))
     desconhecidos: list[str] = []
@@ -340,6 +389,9 @@ def nomes_proprios_nao_verificados(
             and _frase_de_busca(_sentenca_em(texto, palavras[i].start()))
         )
         conhecidas = base | citados if busca else base
+        # O atalho do começo de frase ("Cantina Roma…": 1ª palavra maiúscula por gramática, resto conhecido) NÃO vale
+        # para os nomes extras da dica: senão "Cantina Roma é a melhor pizzaria." passaria só porque Roma é a cidade.
+        conhecidas_do_resto = base_sem_extras | citados if busca else base_sem_extras
         normal = tuple(_tokens_normais(" ".join(corrida)))
         if normal and not _permitida(normal, conhecidas):
             ignorar = False
@@ -357,7 +409,12 @@ def nomes_proprios_nao_verificados(
                     )
                 else:
                     resto = tuple(_tokens_normais(" ".join(corrida[1:])))
-                    ignorar = bool(resto) and _permitida(resto, conhecidas)
+                    # B12: "Em Roma, não dá para…": abertura COMUM da língua ("Em", "Para", "No") + cidade da dica. Os nomes
+                    # extras só valem aqui quando a 1ª palavra é comum; "Cantina Roma" segue barrado.
+                    if corrida[0].casefold() in _INICIOS_COMUNS:
+                        ignorar = bool(resto) and _permitida(resto, conhecidas)
+                    else:
+                        ignorar = bool(resto) and _permitida(resto, conhecidas_do_resto)
             if not ignorar:
                 desconhecidos.append(" ".join(corrida))
     return desconhecidos

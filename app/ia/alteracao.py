@@ -27,6 +27,7 @@ from app.ia.validacao import (
     CandidatoRejeitado,
     _compativel,
     cidade_da_viagem,
+    lugar_verificado_aceito,
     _normalizar,
     lugar_da_parada,
     validar_candidato,
@@ -170,6 +171,8 @@ _CAMPOS_INTERNOS = (
     "numero_do_dia", "numero_do_dia_destino", "ordem_no_dia", "ordem_no_dia_destino",
     "nome_da_parada", "nome_novo", "hora_de_inicio", "hora_de_fim", "nova_ordem",
     "informacoes_ausentes", "operacao", "parametros",
+    # B10: chaves da dica do servidor (D18) e o próprio bloco: nunca aparecem no texto para a pessoa
+    "dica_do_servidor", "cidade_citada_fora_da_viagem", "destinos_da_viagem",
 )
 # Nome de operação, de consulta ou de campo do contrato: interno, nunca exibido à pessoa.
 NOMES_INTERNOS = re.compile(
@@ -511,6 +514,28 @@ def _dia_citado(contexto: ContextoDaViagem, saida: SaidaDeAlteracao) -> DiaDoCon
     return next((dia for dia in contexto.proposta.dias if dia.numero_do_dia == numero), None)
 
 
+DURACAO_PADRAO_EM_MINUTOS = 90  # a mesma que o planejador composto usa para atividade nova (ia/composto.py)
+_ULTIMO_MINUTO_DO_DIA = 23 * 60 + 59
+
+
+def _fim_pela_duracao_padrao(inicio: time) -> time | None:
+    """B17/D-H1: fim de uma atividade que veio só com início = início + duração padrão (1h30), nunca depois de 23:59.
+    `None` quando não sobra tempo no dia (a pergunta de horário inválido cobre)."""
+
+    minutos = min(inicio.hour * 60 + inicio.minute + DURACAO_PADRAO_EM_MINUTOS, _ULTIMO_MINUTO_DO_DIA)
+    if minutos <= inicio.hour * 60 + inicio.minute:
+        return None
+    return time(minutos // 60, minutos % 60)
+
+
+def _aviso_de_fim_assumido(inicio: time, fim: time) -> str:
+    """B17-B2: o aviso diz a verdade quando o teto de 23:59 encurtou a duração padrão."""
+
+    if (fim.hour * 60 + fim.minute) - (inicio.hour * 60 + inicio.minute) < DURACAO_PADRAO_EM_MINUTOS:
+        return f"Você não disse até que horas: terminei às {_hora(fim)}, o limite do dia ({_hora(inicio)}–{_hora(fim)})."
+    return f"Você não disse até que horas: usei a duração padrão de 1h30 ({_hora(inicio)}–{_hora(fim)})."
+
+
 def _codigo_do_horario_invalido(inicio: time | None, fim: time | None) -> str:
     """Fim antes do início é atividade que passa da meia-noite; fim igual ao início é janela vazia."""
 
@@ -565,7 +590,7 @@ def _adicionar(
     nome, cidade, pais, candidato = _identidade_do_lugar(
         contexto, parametros.nome_da_parada or "", parametros.cidade or "", parametros.pais or "", candidatos
     )
-    if not _cidade_permitida(contexto, cidade):
+    if not _cidade_permitida(contexto, cidade, candidato):
         return _interpretada(contexto, saida, dia, None, "destino_extra", "A cidade não pertence à viagem.")
     if (
         parametros.hora_de_inicio is not None
@@ -578,6 +603,17 @@ def _adicionar(
             contexto,
             dia,
         )
+    if parametros.hora_de_inicio is None:
+        # B18/B17-B3: nunca grava atividade sem início (nem só com fim): pergunta o horário.
+        return _esclarecer("inclusao_sem_horario", saida, contexto, dia)
+    fim_assumido = False
+    if parametros.hora_de_inicio is not None and parametros.hora_de_fim is None:
+        # B17/D-H1: só início ⇒ o fim sai da duração padrão; nunca persiste atividade com fim NULL.
+        fim_padrao = _fim_pela_duracao_padrao(parametros.hora_de_inicio)
+        if fim_padrao is None:
+            return _esclarecer("horario_invalido", saida, contexto, dia)
+        parametros = parametros.model_copy(update={"hora_de_fim": fim_padrao})
+        fim_assumido = True
     ordenadas = sorted(dia.paradas, key=lambda item: item.ordem_no_dia)
     ordem = parametros.ordem_no_dia
     if parametros.hora_de_inicio is not None or ordem is None:
@@ -590,13 +626,18 @@ def _adicionar(
             dia,
             None,
             "horarios_sobrepostos",
-            "O horário pedido cruza outra atividade do dia.",
+            "O horário pedido cruza outra atividade do dia."
+            if not fim_assumido
+            else f"O horário pedido cruza outra atividade do dia: sem horário de término, assumi 1h30 "
+            f"({_hora(parametros.hora_de_inicio)}–{_hora(parametros.hora_de_fim)}).",
             ordem_no_dia=ordem,
         )
     lugar = _lugar(contexto, nome, cidade, pais, parametros)
     if lugar == "ambiguo":
         return _esclarecer("lugar_ambiguo", saida, contexto, dia)
     avisos = _avisos_do_lugar(lugar, candidato, "O lugar")
+    if fim_assumido:
+        avisos = [*avisos, _aviso_de_fim_assumido(parametros.hora_de_inicio, parametros.hora_de_fim)]
     return _validada(
         contexto,
         saida,
@@ -707,7 +748,7 @@ def _substituir(
     nome, cidade, pais, candidato = _identidade_do_lugar(
         contexto, parametros.nome_novo or "", parametros.cidade or "", parametros.pais or "", candidatos
     )
-    if not _cidade_permitida(contexto, cidade):
+    if not _cidade_permitida(contexto, cidade, candidato):
         return _interpretada(contexto, saida, dia, parada, "destino_extra", "A cidade nova não pertence à viagem.")
     lugar = _lugar(contexto, nome, cidade, pais, parametros)
     if lugar == "ambiguo":
@@ -747,11 +788,16 @@ def _horarios(
     parametros = saida.parametros
     inicio = parametros.hora_de_inicio if parametros.hora_de_inicio is not None else parada.hora_de_inicio
     fim = parametros.hora_de_fim if parametros.hora_de_fim is not None else parada.hora_de_fim
+    fim_assumido = False
     if parametros.hora_de_inicio is not None and parametros.hora_de_fim is None:
         # Novo início sem fim informado desloca a atividade e mantém a duração.
         deslocado = _deslocado(parada, parametros.hora_de_inicio)
         if deslocado is not None:
             fim = deslocado
+        elif (padrao := _fim_pela_duracao_padrao(parametros.hora_de_inicio)) is not None:
+            # B17/D-H1: parada antiga sem fim (ou sem duração): completa pela duração padrão, nunca deixa fim NULL.
+            fim = padrao
+            fim_assumido = True
     explicacao = (
         f"Mudar o horário de {parada.nome_da_parada} no dia {dia.numero_do_dia}. "
         f"Horário atual: {_hora(parada.hora_de_inicio)}–{_hora(parada.hora_de_fim)}. "
@@ -762,7 +808,9 @@ def _horarios(
     if _conflito(dia, inicio, fim, parada.id):
         return _interpretada(contexto, saida, dia, parada, "horarios_sobrepostos", explicacao)
     avisos = []
-    if inicio is None or fim is None:
+    if fim_assumido:
+        avisos.append(_aviso_de_fim_assumido(inicio, fim))
+    elif inicio is None or fim is None:
         avisos.append("Só um dos horários foi informado.")
     nova_ordem = (
         ordem_apos_horario(
@@ -849,28 +897,32 @@ def _transferir(
     )
 
 
-def _reorganizar(contexto: ContextoDaViagem, saida: SaidaDeAlteracao) -> PlanoDeAlteracao:
+def ordem_pedida(
+    contexto: ContextoDaViagem, saida: SaidaDeAlteracao
+) -> tuple[DiaDoContexto | None, list[int] | None, PlanoDeAlteracao | None]:
+    """Dia e ordem COMPLETA pedida (números de ordem das atividades), ou o plano de recusa/pergunta."""
+
     dia, erro = _dia_pedido(contexto, saida.parametros.numero_do_dia)
     if erro is not None or dia is None:
-        return _esclarecer(erro or "dia_inexistente", saida, contexto, dia)
+        return dia, None, _esclarecer(erro or "dia_inexistente", saida, contexto, dia)
     atuais = [parada.ordem_no_dia for parada in sorted(dia.paradas, key=lambda item: item.ordem_no_dia)]
     pedidas = list(saida.parametros.nova_ordem or [])
     completa = _completar_ordem(atuais, pedidas)
     if completa is None and len(pedidas) == 1:
         parada, falha = _achar_parada(dia, saida)
         if falha == "referencia_ambigua":
-            return _esclarecer(falha, saida, contexto, dia)
+            return dia, None, _esclarecer(falha, saida, contexto, dia)
         if parada is not None:
             completa = _mover_atividade(atuais, parada.ordem_no_dia, pedidas[0])
     if completa is None:
         if not pedidas:
-            return _esclarecer("informacao_insuficiente", saida, contexto, dia)
+            return dia, None, _esclarecer("informacao_insuficiente", saida, contexto, dia)
         logging.getLogger("viagen.ia").warning(
             "ordem incompativel atuais=%s pedidas=%s",
             atuais,
             pedidas,
         )
-        return _interpretada(
+        return dia, None, _interpretada(
             contexto,
             saida,
             dia,
@@ -879,7 +931,7 @@ def _reorganizar(contexto: ContextoDaViagem, saida: SaidaDeAlteracao) -> PlanoDe
             "A nova ordem não corresponde às atividades deste dia.",
         )
     if completa == atuais:
-        return _interpretada(
+        return dia, None, _interpretada(
             contexto,
             saida,
             dia,
@@ -887,6 +939,13 @@ def _reorganizar(contexto: ContextoDaViagem, saida: SaidaDeAlteracao) -> PlanoDe
             "ordem_incompativel",
             f"A ordem pedida já é a ordem deste dia. {_texto_da_ordem_atual(dia, atuais)}",
         )
+    return dia, completa, None
+
+
+def _reorganizar(contexto: ContextoDaViagem, saida: SaidaDeAlteracao) -> PlanoDeAlteracao:
+    dia, completa, recusa = ordem_pedida(contexto, saida)
+    if recusa is not None or dia is None or completa is None:
+        return recusa  # type: ignore[return-value]
     por_ordem = {parada.ordem_no_dia: parada for parada in dia.paradas}
     if not ordem_cronologica([por_ordem[numero].hora_de_inicio for numero in completa]):
         return _esclarecer("horarios_conflitam_com_a_ordem", saida, contexto, dia)
@@ -1027,10 +1086,18 @@ def _achar_parada(
     return None, "referencia_ambigua"
 
 
-def _cidade_permitida(contexto: ContextoDaViagem, cidade: str) -> bool:
-    """Mesma regra da execução (`ia.validacao.cidade_da_viagem`): plano e confirmação não divergem."""
+def _cidade_permitida(contexto: ContextoDaViagem, cidade: str, candidato: Candidato | None = None) -> bool:
+    """Mesma regra da execução (`ia.validacao.cidade_da_viagem`): plano e confirmação não divergem.
 
-    return cidade_da_viagem(contexto, cidade)
+    D12: lugar verificado (com coordenada) a até 100 km das paradas da viagem é aceito mesmo em município vizinho.
+    """
+
+    if candidato is None:
+        return cidade_da_viagem(contexto, cidade)
+    # D14/R3-M2: com candidato verificado vale a cidade do Google (nunca a que o modelo declarou), a coordenada e o país.
+    return lugar_verificado_aceito(
+        contexto, candidato.cidade, candidato.pais, candidato.latitude, candidato.longitude, candidato.sigla_do_pais
+    )
 
 
 def _lugar(contexto, nome: str, cidade: str, pais: str, parametros):

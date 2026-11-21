@@ -46,3 +46,51 @@ class CalculoDoDia(EsquemaSaida):
     """
 
     trechos: list[TrechoCalculado]
+
+
+class ParadaSemLocalizacao(EsquemaSaida):
+    """Parada que exige estabelecimento e não tem local gravado (a identificação já falhou)."""
+
+    id: Identificador
+    nome: str
+    ordem_no_dia: int
+    motivo: str = "sem_local_confirmado"
+
+
+class ParadaAIdentificar(EsquemaSaida):
+    """Parada que exige estabelecimento, ainda sem local, cuja identificação ainda não falhou.
+
+    O cálculo tenta identificá-la no clique (identificação no Google, já existente no produto).
+    """
+
+    id: Identificador
+    nome: str
+    ordem_no_dia: int
+
+
+class DisponibilidadeDoDia(EsquemaSaida):
+    """O que as ações de deslocamento podem fazer no dia, calculado só com o que o banco já tem.
+
+    `parcial` é verdadeiro quando a ação possível não cobre todas as paradas. `motivo` é a frase legível
+    para o cliente exibir de forma discreta. Paradas sem estabelecimento (chegada, livre, deslocamento)
+    nunca bloqueiam.
+    """
+
+    id_do_dia: Identificador
+    numero_do_dia: int
+    pode_calcular: bool
+    pode_propor: bool
+    parcial: bool = False
+    codigo_calcular: str | None = None
+    codigo_propor: str | None = None
+    motivo: str | None = None
+    trechos_possiveis: int = 0
+    segmentos_otimizaveis: int = 0
+    paradas_a_identificar: list[ParadaAIdentificar] = Field(default_factory=list)
+    paradas_sem_localizacao: list[ParadaSemLocalizacao] = Field(default_factory=list)
+
+
+class DisponibilidadeDaProposta(EsquemaSaida):
+    """Disponibilidade de todos os dias da proposta, na ordem do dia."""
+
+    dias: list[DisponibilidadeDoDia]

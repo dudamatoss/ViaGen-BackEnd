@@ -22,11 +22,14 @@ from app.esquemas.proposta import AtualizacaoDeProposta, CadastroDeProposta, Pro
 from app.esquemas.tipos import Identificador
 from app.esquemas.deslocamento import (
     CalculoDoDia,
+    DisponibilidadeDaProposta,
+    DisponibilidadeDoDia,
     PedidoDeTrecho,
     PedidoDoDia,
     TrechoCalculado,
 )
 from app.esquemas.otimizacao import PropostaDeOrdem
+from app.esquemas.roteiro_completo import RoteiroCompleto
 from app.esquemas.trajeto import AtualizacaoDeTrajeto, CadastroDeTrajeto, TrajetoSaida
 from app.esquemas.usuario import UsuarioSaida
 from app.esquemas.viagem import AtualizacaoDeViagem, CadastroDeViagem, ViagemSaida
@@ -36,6 +39,7 @@ from app.servicos.destino import DestinoServico
 from app.servicos.dia_roteiro import DiaRoteiroServico
 from app.servicos.parada import ParadaServico
 from app.servicos.proposta import PropostaServico
+from app.servicos.roteiro_completo import RoteiroCompletoServico
 from app.servicos.deslocamento import DeslocamentoServico
 from app.servicos.otimizacao import OtimizacaoServico
 from app.servicos.trajeto import TrajetoServico
@@ -49,6 +53,7 @@ obter_servico_de_dia = dependencia_do_servico(DiaRoteiroServico)
 obter_servico_de_parada = dependencia_do_servico(ParadaServico)
 obter_servico_de_trajeto = dependencia_do_servico(TrajetoServico)
 obter_servico_de_deslocamento = dependencia_do_servico(DeslocamentoServico)
+obter_servico_de_roteiro_completo = dependencia_do_servico(RoteiroCompletoServico)
 obter_servico_de_otimizacao = dependencia_do_servico(OtimizacaoServico)
 
 _EXEMPLO_AUSENTE = {"codigo": "nao_encontrado", "mensagem": MENSAGEM_NAO_ENCONTRADO}
@@ -660,6 +665,58 @@ async def cadastrar_trajeto(
     """Liga duas paradas seguidas do dia da viagem do token."""
 
     return await servico.cadastrar(usuario.id, id_da_viagem, id_da_proposta, id_do_dia, dados)
+
+
+@roteador.get(
+    "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/roteiro-completo",
+    response_model=RoteiroCompleto,
+    summary="Ler a proposta completa (dias, paradas, lugares e trajetos) numa resposta",
+    responses=_RESPOSTAS_DE_AUSENCIA,
+)
+async def consultar_roteiro_completo(
+    id_da_viagem: Identificador,
+    id_da_proposta: Identificador,
+    usuario: UsuarioSaida = Depends(obter_usuario_atual),
+    servico: RoteiroCompletoServico = Depends(obter_servico_de_roteiro_completo),
+) -> RoteiroCompleto:
+    """Leitura agregada para o PDF. Só lê o banco: sem Google e sem cota. Posse como nas demais rotas (404 se alheio)."""
+
+    return await servico.buscar(usuario.id, id_da_viagem, id_da_proposta)
+
+
+@roteador.get(
+    "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/acoes-de-deslocamento",
+    response_model=DisponibilidadeDaProposta,
+    summary="Disponibilidade das ações de deslocamento de todos os dias",
+    responses=_RESPOSTAS_DE_AUSENCIA,
+)
+async def disponibilidade_da_proposta(
+    id_da_viagem: Identificador,
+    id_da_proposta: Identificador,
+    usuario: UsuarioSaida = Depends(obter_usuario_atual),
+    servico: DeslocamentoServico = Depends(obter_servico_de_deslocamento),
+) -> DisponibilidadeDaProposta:
+    """Diz, por dia, se "Calcular deslocamentos" e "Propor ordem do dia" são possíveis. Sem chamada ao Google."""
+
+    return await servico.disponibilidade_da_proposta(usuario.id, id_da_viagem, id_da_proposta)
+
+
+@roteador.get(
+    "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/acoes-de-deslocamento",
+    response_model=DisponibilidadeDoDia,
+    summary="Disponibilidade das ações de deslocamento do dia",
+    responses=_RESPOSTAS_DE_AUSENCIA,
+)
+async def disponibilidade_do_dia(
+    id_da_viagem: Identificador,
+    id_da_proposta: Identificador,
+    id_do_dia: Identificador,
+    usuario: UsuarioSaida = Depends(obter_usuario_atual),
+    servico: DeslocamentoServico = Depends(obter_servico_de_deslocamento),
+) -> DisponibilidadeDoDia:
+    """Só lê o que já está gravado (parada e lugar). A mesma regra valida os POSTs de cálculo e de ordem."""
+
+    return await servico.disponibilidade_do_dia(usuario.id, id_da_viagem, id_da_proposta, id_do_dia)
 
 
 @roteador.post(

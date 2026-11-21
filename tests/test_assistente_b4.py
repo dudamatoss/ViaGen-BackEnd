@@ -451,13 +451,13 @@ def test_inclusao_com_horario_concreto_segue_e_nunca_sai_parada_de_horario_nulo(
 
 
 def test_inclusao_sem_horario_em_plano_composto_diz_qual_pedido():
-    executor = ExecutorDeFerramentas(configuracao=_configuracao(), contexto=_contexto_com_proposta(), mensagem="x", recentes=(), pesquisar=None)
+    executor = ExecutorDeFerramentas(configuracao=_configuracao(), contexto=_contexto_com_proposta(), mensagem="tira o Mercado e inclui o Bar X no dia 1", recentes=(), pesquisar=None)
 
     resposta = json.loads(asyncio.run(executor.executar(NOME_PROPOR, _plano_de(
         _item(operacao="remover_atividade", numero_do_dia=1, nome_da_parada="Mercado"),
         _item(operacao="adicionar_parada", numero_do_dia=1, nome_da_parada="Bar X", cidade="Salvador", pais="Brasil")))))
 
-    assert resposta["pergunta"].startswith("No pedido 2 de 2: Que horário você quer")
+    assert resposta["pergunta"].startswith("No pedido 2 de 2 (incluir Bar X): Que horário você quer")  # B8/R-5
 
 
 def test_prompt_manda_traduzir_periodo_em_horario():

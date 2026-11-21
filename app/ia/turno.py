@@ -28,7 +28,7 @@ from app.ia.verificacao import (
 )
 
 _registro = logging.getLogger("viagen.ia")
-MAXIMO_DE_LUGARES = 5
+MAXIMO_DE_LUGARES = 4  # D3: no máximo 4 itens por resposta
 LIMITE_DO_MOTIVO = 200
 RESPOSTA_SEM_ALTERACAO = (
     "Ainda não alterei o seu roteiro. Posso preparar a alteração se você me disser o que mudar "
@@ -54,6 +54,70 @@ _OFERTA_DE_OUTRO_MEIO = re.compile(
     rf"|\ba\s+p[eé]\s*/\s*transporte\s+p[uú]blico|\btransporte\s+p[uú]blico\s*/\s*a\s+p[eé]",
     re.IGNORECASE,
 )
+
+
+# D3 (Tarefa 11): a prosa do assistente (fora do bloco de lugares, que o cliente lê) cabe em 600 caracteres, 6 linhas
+# e 4 itens de lista.
+LIMITE_DE_CARACTERES_DA_FALA = 600
+LIMITE_DE_LINHAS_DA_FALA = 6
+LIMITE_DE_ITENS_DA_FALA = 4
+_ITEM_DE_LISTA = re.compile(r"^\s*(?:\d+[.)]|[-•*])\s+")
+
+
+def _separar_pergunta_final(texto: str) -> tuple[str, str]:
+    """(corpo, pergunta): a última frase interrogativa do texto, se ele termina em "?"."""
+
+    limpo = texto.rstrip()
+    if not limpo.endswith("?"):
+        return texto, ""
+    ultima_linha = limpo.splitlines()[-1]
+    # Última frase da última linha: depois do último ponto/exclamação/interrogação anterior ao "?" final.
+    anteriores = [ultima_linha.rfind(c, 0, len(ultima_linha) - 1) for c in ".!?"]
+    corte = max(anteriores)
+    pergunta = ultima_linha[corte + 1 :].strip() if corte >= 0 else ultima_linha.strip()
+    corpo = limpo[: len(limpo) - len(ultima_linha)] + (ultima_linha[: corte + 1] if corte >= 0 else "")
+    return corpo.rstrip(), pergunta
+
+
+def limitar_fala(texto: str) -> str:
+    """Corta a prosa que passa dos limites: itens de lista além do 4º, linhas além da 6ª, caracteres além de 600.
+
+    A pergunta final ("Quer que eu pesquise?") nunca é cortada (M7): o corte atinge o corpo, que cede espaço a ela. O
+    corte de caracteres cai no fim da última frase que cabe. Não acrescenta conteúdo.
+    """
+
+    todas = [linha for linha in texto.splitlines() if linha.strip()]
+    if (
+        len(texto) <= LIMITE_DE_CARACTERES_DA_FALA
+        and len(todas) <= LIMITE_DE_LINHAS_DA_FALA
+        and sum(1 for linha in todas if _ITEM_DE_LISTA.match(linha)) <= LIMITE_DE_ITENS_DA_FALA
+    ):
+        return "\n".join(linha.rstrip() for linha in todas)  # já cabe: só normaliza linhas em branco
+    corpo, pergunta = _separar_pergunta_final(texto)
+    linhas = [linha.rstrip() for linha in corpo.splitlines() if linha.strip()]
+    itens = 0
+    mantidas: list[str] = []
+    for linha in linhas:
+        if _ITEM_DE_LISTA.match(linha):
+            itens += 1
+            if itens > LIMITE_DE_ITENS_DA_FALA:
+                continue
+        mantidas.append(linha)
+    reserva = 1 if pergunta else 0
+    corpo = "\n".join(mantidas[: LIMITE_DE_LINHAS_DA_FALA - reserva])
+    espaco = LIMITE_DE_CARACTERES_DA_FALA - (len(pergunta) + 1 if pergunta else 0)
+    if len(corpo) > max(espaco, 0):
+        corte = corpo[: max(espaco, 0)]
+        fim = max(corte.rfind("."), corte.rfind("!"), corte.rfind("?"))
+        if fim >= 0 and fim >= espaco // 3:
+            corpo = corte[: fim + 1]
+        else:
+            corpo = (corte.rstrip(" ,;:") + "…") if corte.strip() else ""
+    if not pergunta:
+        return corpo
+    if len(pergunta) > LIMITE_DE_CARACTERES_DA_FALA:
+        pergunta = pergunta[: LIMITE_DE_CARACTERES_DA_FALA - 1].rstrip() + "…"
+    return f"{corpo}\n{pergunta}".strip() if corpo else pergunta
 
 
 def sem_outro_meio(texto: str) -> tuple[str, bool]:
@@ -96,7 +160,25 @@ _OBJETO_DO_ROTEIRO = (
     r"plano|roteiro|dia|atividade\w*|parada\w*|hor[aá]rio\w*|agendad[oa]s?|removid[oa]s?|retirad[oa]s?|"
     r"incluid[oa]s?|inclu[ií]d[oa]s?|prontos?|prontas?"
 )
-_NEGACAO = re.compile(r"\b(?:n[aã]o|nunca|nem|ainda\s+n[aã]o)\s+(?:\w+\s+){0,1}$")
+# B10/B11: a negação só neutraliza o verbo quando entre os dois há apenas palavras de capacidade/possibilidade de uma
+# lista FECHADA ("não dá para incluí-la", "não consigo preparar", "ainda não alterei", "não foi possível incluir").
+# "Não tem problema eu removi o museu", "Não esquenta já incluí o almoço" e "Não demorou nada e incluí o bar" AFIRMAM
+# a execução: ali a negação é de outra coisa.
+_NEGACAO_SOLTA = re.compile(r"\b(?:n[aã]o|nunca|nem)\b", re.IGNORECASE)
+_PALAVRAS_DA_NEGACAO = frozenset(
+    "da dá para pra consigo consegui conseguimos posso pude podemos podia foi deu vou vai vamos é era ser possivel possível "
+    "ainda mais me lhe te o a os as de devo quero estou esta está".split()
+)
+
+
+def _negado(antes: str) -> bool:
+    """O trecho antes do verbo termina em negação + só palavras da lista fechada (ou a negação colada ao verbo)?"""
+
+    negacoes = list(_NEGACAO_SOLTA.finditer(antes))
+    if not negacoes:
+        return False
+    entre = re.findall(r"[\wáàâãéêíóôõúç]+|[^\s\w]", antes[negacoes[-1].end() :])
+    return all(palavra in _PALAVRAS_DA_NEGACAO for palavra in entre)
 _ESTRITA = re.compile(
     rf"\b(?:{_VERBOS_DE_ACAO})\b"
     rf"|\b(?:{_VERBOS_COM_OBJETO})\b(?=(?:\s+\S+){{0,8}}?\s+(?:{_OBJETO_DO_ROTEIRO})\b)"
@@ -124,8 +206,8 @@ def _casa_afirmando(padrao: re.Pattern[str], sentenca: str) -> bool:
         return False  # pergunta ("a parada foi removida?") não afirma nada
     for achado in padrao.finditer(sentenca.casefold()):
         antes = sentenca.casefold()[: achado.start()]
-        if _NEGACAO.search(antes):
-            continue  # "ainda não alterei", "não removi"
+        if _negado(antes):
+            continue  # "ainda não alterei", "não removi", "não dá para incluí-la"
         return True
     return False
 
@@ -210,6 +292,13 @@ def texto_dos_lugares(lugares: list[LugarExibido]) -> str:
     return "\n".join(linhas)
 
 
+_PEDIU_HORARIO = re.compile(r"\b(hor[aá]rios?|abre|abrem|fecha|fecham|aberto|abertos|funciona\w*|que horas|at[eé] que horas)\b", re.IGNORECASE)
+
+
+def _pediu_horario(mensagem: str) -> bool:
+    return _PEDIU_HORARIO.search(mensagem or "") is not None
+
+
 def _lugares_exibidos(
     saida: SaidaDoTurno,
     executor: ExecutorDeFerramentas,
@@ -227,7 +316,7 @@ def _lugares_exibidos(
             continue
         vistos.add(candidato.id_google)
         motivo = limpar_texto(escolhido.motivo, LIMITE_DO_MOTIVO) or None
-        if motivo and nomes_proprios_nao_verificados(motivo, contexto, conhecidos, executor.mensagem):
+        if motivo and nomes_proprios_nao_verificados(motivo, contexto, conhecidos, executor.mensagem, executor.nomes_extras):
             motivo = None  # o motivo nomeou algo que o servidor não conhece
         da_lista_vigente = escolhido.ref.strip().casefold()[:1] == "r"
         exibidos.append(
@@ -235,7 +324,8 @@ def _lugares_exibidos(
                 numero=candidato.numero if da_lista_vigente else len(exibidos) + 1,
                 candidato=candidato,
                 motivo=motivo,
-                horarios=candidato.horarios if escolhido.mostrar_horarios else (),
+                # R-6: horário de funcionamento só aparece se a pessoa perguntou (o modelo marcava sem ser pedido)
+                horarios=candidato.horarios if escolhido.mostrar_horarios and _pediu_horario(executor.mensagem) else (),
             )
         )
     return exibidos
@@ -277,12 +367,12 @@ def montar_resposta(
     complementos = [
         item
         for item in [*saida.avisos, *saida.informacoes_ausentes]
-        if _aviso_publicavel(item) and _complemento_seguro(item, contexto, conhecidos, executor.mensagem)
+        if _aviso_publicavel(item) and _complemento_seguro(item, contexto, conhecidos, executor.mensagem, executor.nomes_extras)
     ]
     descartados = len(saida.avisos) + len(saida.informacoes_ausentes) - len(complementos)
     if descartados:
         _registro.info("avisos do modelo descartados quantidade=%s", descartados)
-    if nomes_proprios_nao_verificados(texto, contexto, conhecidos, executor.mensagem):
+    if nomes_proprios_nao_verificados(texto, contexto, conhecidos, executor.mensagem, executor.nomes_extras):
         texto = RESPOSTA_SEM_NOMES
         avisos.append(AVISO_NOMES_NAO_VERIFICADOS)
     elif afirma_preparo(texto) or (saida.intencao in INTENCOES_DE_ALTERACAO and afirma_execucao(texto)):
@@ -299,6 +389,8 @@ def montar_resposta(
         if "não encontr" not in texto.casefold():
             texto = f"{texto + ' ' if texto != RESPOSTA_SEM_NOMES else ''}{RESPOSTA_SEM_RESULTADO}".strip()
         avisos.append(AVISO_SEM_RESULTADO)
+    if texto != RESPOSTA_SEM_NOMES:
+        texto = limitar_fala(texto) or texto
     if lugares:
         texto = f"{texto}\n\n{texto_dos_lugares(lugares)}" if texto != RESPOSTA_SEM_NOMES else texto_dos_lugares(lugares)
 
@@ -326,11 +418,15 @@ def montar_resposta(
 
 
 def _complemento_seguro(
-    texto: str, contexto: ContextoDaViagem, conhecidos: tuple[Candidato, ...], mensagem: str = ""
+    texto: str,
+    contexto: ContextoDaViagem,
+    conhecidos: tuple[Candidato, ...],
+    mensagem: str = "",
+    nomes_extras: tuple[str, ...] = (),
 ) -> bool:
     """Aviso ou lacuna do modelo passa pela mesma checagem do texto: nome próprio desconhecido ou "feito" saem."""
 
-    return not nomes_proprios_nao_verificados(texto, contexto, conhecidos, mensagem) and not afirma_execucao(texto)
+    return not nomes_proprios_nao_verificados(texto, contexto, conhecidos, mensagem, nomes_extras) and not afirma_execucao(texto)
 
 
 def limpar_texto_do_modelo(texto: str) -> str:

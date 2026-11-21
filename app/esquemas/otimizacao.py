@@ -1,5 +1,7 @@
 """Proposta de ordem de um dia. A resposta não grava parada nem trajeto."""
 
+from pydantic import Field
+
 from app.esquemas.base import EsquemaSaida
 from app.esquemas.tipos import Identificador
 
@@ -29,3 +31,6 @@ class PropostaDeOrdem(EsquemaSaida):
     diferenca_distancia_em_metros: int | None = None
     diferenca_tempo_em_segundos: int | None = None
     justificativa: str
+    # Aditivos: a ordem só reorganiza blocos de paradas localizáveis; as demais ficam fixas na posição.
+    parcial: bool = False
+    paradas_fixas: list[ParadaNaOrdem] = Field(default_factory=list)

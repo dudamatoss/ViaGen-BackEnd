@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ia.resumo import montar_resumo_estruturado
 from app.esquemas.alteracao import LugarVerificado, OperacaoPlanejada, PlanoDeAlteracao
 from app.ia.contexto import ContextoDaViagem
 from app.ia.recomendacoes import Candidato
@@ -319,6 +320,8 @@ def plano_da_linha(
         id_da_confirmacao=linha.id,
         resumo=linha.explicacao if composto else operacoes[0].explicacao,
         operacoes=operacoes,
+        # Reconstruído das operações gravadas (o resumo estruturado não é persistido): `entendi` fica genérico.
+        resumo_estruturado=montar_resumo_estruturado(operacoes) if operacoes else None,
         tipo_do_plano=linha.tipo if composto else None,
         expira_em=(
             linha.data_criacao + validade

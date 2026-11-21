@@ -45,6 +45,10 @@ from app.modelos.destino import Destino
 from app.modelos.lugar import Lugar
 from app.modelos.parada import Parada
 from app.modelos.ponto_destino import PontoDestino
+from app.servicos.disponibilidade_de_deslocamento import (
+    limpar_falha_de_identificacao,
+    registrar_falha_de_identificacao,
+)
 from app.repositorios.destino import DestinoRepository
 from app.repositorios.lugar import LugarRepository
 from app.repositorios.parada import ParadaRepository
@@ -111,6 +115,9 @@ class IdentificacaoDeParada:
         self._falhas_do_google = 0
         self._ate: float | None = None
         self._tempo_esgotado = False
+        # A5/D13: paradas que NÃO tiveram resposta válida (cota, timeout, 5xx, prazo): não entram no registro de
+        # "identificação que falhou". Só a falha definitiva (resposta válida sem resultado único) é registrada.
+        self.nao_consultadas: set[uuid.UUID] = set()
 
     async def pontos(self, id_da_viagem: uuid.UUID, paradas: list[Parada]) -> list[Ponto]:
         prontos = await self._prontos(id_da_viagem, paradas)
@@ -159,6 +166,11 @@ class IdentificacaoDeParada:
                 resultado.confirmadas.append(parada.id)
             elif exige_lugar(parada.tipo_da_parada, parada.nome_da_parada):
                 resultado.nao_confirmadas.append(parada)
+        # D13: a falha definitiva na geração também alimenta a disponibilidade (erro de serviço não, A5).
+        registrar_falha_de_identificacao(
+            [p.id for p in resultado.nao_confirmadas if p.id not in self.nao_consultadas]
+        )
+        limpar_falha_de_identificacao(resultado.confirmadas)
         return resultado
 
     async def _prontos(
@@ -212,9 +224,11 @@ class IdentificacaoDeParada:
     ) -> Lugar | None:
         if self._cota_esgotada:
             # Sem mais consultas depois da cota: cada uma falharia do mesmo jeito.
+            self.nao_consultadas.add(parada.id)
             return None
         if self._ate is not None and time.monotonic() >= self._ate:
             self._tempo_esgotado = True
+            self.nao_consultadas.add(parada.id)
             return None
         try:
             return await self._resolver_lugar(parada, ligado, destinos, por_id, selecionados)
@@ -222,6 +236,7 @@ class IdentificacaoDeParada:
             if isinstance(erro, (ChaveDoGoogleMapsAusente, CredenciaisDoGoogleMapsRecusadas)):
                 raise
             if isinstance(erro, ErroDoGoogleMaps):
+                self.nao_consultadas.add(parada.id)
                 self._falhas_do_google += 1
                 self._cota_esgotada = self._cota_esgotada or isinstance(erro, CotaDoGoogleExcedida)
                 _registro.warning("identificacao de parada falhou no google tipo=%s", type(erro).__name__)

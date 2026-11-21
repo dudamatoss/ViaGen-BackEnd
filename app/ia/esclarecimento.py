@@ -152,6 +152,10 @@ def pergunta_de_esclarecimento(
             [],
         )
 
+    if codigo == "inclusao_sem_horario":
+        nome = saida.parametros.nome_da_parada or "esse lugar"
+        return f"Que horário você quer para “{nome}”? Diga a hora de início (e, se quiser, a de fim).", []
+
     if codigo in {"horario_invalido", "atividade_cruza_meia_noite"}:
         return (
             "O horário final precisa ser depois do inicial, no mesmo dia. "

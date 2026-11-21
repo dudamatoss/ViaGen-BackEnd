@@ -377,8 +377,15 @@ def test_A15_ajustar_chegada_cada_mudanca_tem_motivo_e_nada_some_sem_aparecer_no
     async def cenario():
         async with a.cena() as c:
             antes = c.snap()
-            s = await c.falar("só chego às 19h do primeiro dia, adapta aí",
-                              propor(item(operacao="ajustar_chegada", numero_do_dia=1, hora_de_chegada="19:00")),
+            # T11/D1 (atualizado, D11d): ajustar a chegada NÃO move nem retira sozinho o que não cabe; primeiro pergunta
+            # (Retirar / Passar para o dia N / Manter). A escolha "Retirar do roteiro" chega como `se_nao_couber="retirar"`.
+            s0 = await c.falar("só chego às 19h do primeiro dia, adapta aí",
+                               propor(item(operacao="ajustar_chegada", numero_do_dia=1, hora_de_chegada="19:00")),
+                               final("alteracao", "Vou adaptar o dia 1."))
+            assert s0.plano.pode_executar is False and s0.plano.codigo == "chegada_atividade_nao_cabe" and c.pendentes() == []
+            v0(c, antes)
+            s = await c.falar("retirar do roteiro",
+                              propor(item(operacao="ajustar_chegada", numero_do_dia=1, hora_de_chegada="19:00", se_nao_couber="retirar")),
                               final("alteracao", "Adaptei o dia 1."))
             p = cartao(s)
             assert len(p.operacoes) >= 2 and all((o.explicacao or "").strip() for o in p.operacoes)

@@ -131,8 +131,11 @@ def test_pendencia_anterior_que_nomeou_o_castelo_com_verbo_de_troca_passa():
         "meu voo atrasou, inclui o museu depois",
     ],
 )
-def test_pedido_de_ritmo_ou_chegada_nao_bloqueia(mensagem):
-    assert _guarda(mensagem, TROCA_CASTELO_B27C) is None
+def test_pedido_de_ritmo_ou_chegada_nao_desliga_mais_a_guarda(mensagem):
+    # Tarefa 11 / D2: antes, falar de chegada/ritmo desligava a guarda e o modelo podia trocar o Castelo sem a pessoa
+    # citá-lo. Agora a guarda segue ativa nos itens de remover/trocar (as retiradas das instruções `ajustar_*` não
+    # passam por ela: são do servidor, com motivo).
+    assert _guarda(mensagem, TROCA_CASTELO_B27C) is not None
 
 
 @pytest.mark.parametrize("operacao", [dict(operacao="ajustar_ritmo", nivel="tranquilo", maximo_por_dia=2, nomes_a_remover=["Castelo de São Jorge"]), dict(operacao="ajustar_chegada", hora_de_chegada="14:00", numero_do_dia=2)])
