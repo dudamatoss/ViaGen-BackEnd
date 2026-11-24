@@ -129,6 +129,9 @@ class _Sessao:
     async def flush(self):
         return None
 
+    async def execute(self, *_args, **_kwargs):
+        return None
+
     async def commit(self):
         self.mundo.commits += 1
 

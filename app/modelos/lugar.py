@@ -67,6 +67,7 @@ class Lugar(Base):
     )
     viagens: Mapped[list["Viagem"]] = relationship(
         "Viagem",
+        foreign_keys="Viagem.id_lugar_partida",
         back_populates="lugar_partida",
         passive_deletes="all",
     )

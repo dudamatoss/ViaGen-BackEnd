@@ -254,3 +254,7 @@ class ParadaSaida(EsquemaSaida):
     descricao: str | None = None
     destaques: list[str] | None = None
     dicas: list[str] | None = None
+    origem_da_hospedagem: str | None = Field(
+        default=None,
+        description="Só em parada de hospedagem: sugerida ou informada (nulo no banco vale sugerida). Não é aceito na escrita.",
+    )

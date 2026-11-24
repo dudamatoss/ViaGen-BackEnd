@@ -143,6 +143,7 @@ def test_saida_serializa_dia_lugar_e_horarios():
         "descricao",
         "destaques",
         "dicas",
+        "origem_da_hospedagem",
     }
 
     saida = ParadaSaida(
@@ -176,6 +177,7 @@ def test_saida_serializa_dia_lugar_e_horarios():
         "descricao": None,
         "destaques": None,
         "dicas": None,
+        "origem_da_hospedagem": None,
     }
 
     with pytest.raises(ValidationError) as aninhado:

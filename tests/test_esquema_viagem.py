@@ -202,6 +202,8 @@ def test_saida_serializa_o_pedido_e_o_dono():
         "resumo_do_roteiro",
         "data_criacao",
         "data_atualizacao",
+        "aeroporto_de_chegada",
+        "aeroporto_de_saida",
     }
 
     saida = ViagemSaida(
@@ -240,6 +242,8 @@ def test_saida_serializa_o_pedido_e_o_dono():
         "resumo_do_roteiro": None,
         "data_criacao": "2026-11-03T19:00:00Z",
         "data_atualizacao": "2026-11-03T19:00:00Z",
+        "aeroporto_de_chegada": None,
+        "aeroporto_de_saida": None,
     }
 
     with pytest.raises(ValidationError) as extra:

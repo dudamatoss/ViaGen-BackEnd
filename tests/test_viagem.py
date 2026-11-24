@@ -61,6 +61,11 @@ def test_tabela_e_colunas_seguem_o_esquema():
         "orcamento_por_pessoa",
         "meio_de_locomocao",
         "evitar_pedagios",
+        "id_lugar_aeroporto_chegada",
+        "hora_de_chegada",
+        "id_lugar_aeroporto_saida",
+        "hora_de_saida",
+        "antecedencia_da_saida_em_minutos",
     ]
 
 
@@ -85,6 +90,8 @@ def test_chaves_estrangeiras_do_dono_e_do_lugar():
     assert set(restricoes) == {
         "viagens_id_do_usuario_fkey",
         "viagens_id_lugar_partida_fkey",
+        "viagens_id_lugar_aeroporto_chegada_fkey",
+        "viagens_id_lugar_aeroporto_saida_fkey",
     }
     dono = restricoes["viagens_id_do_usuario_fkey"]
     assert dono.ondelete == "CASCADE"
@@ -162,6 +169,8 @@ def test_checks_e_indices():
     assert set(indices) == {
         "indice_viagens_do_usuario_por_data",
         "indice_lugar_de_partida",
+        "indice_aeroporto_de_chegada",
+        "indice_aeroporto_de_saida",
     }
     assert indices["indice_viagens_do_usuario_por_data"].unique is False
     assert indices["indice_lugar_de_partida"].unique is False

@@ -15,6 +15,7 @@ from pydantic import AfterValidator, BeforeValidator, Field, field_validator, mo
 from pydantic_core import PydanticCustomError
 
 from app.esquemas.base import EsquemaAtualizacao, EsquemaCadastro, EsquemaSaida
+from app.esquemas.hospedagem import AeroportoDaViagem
 from app.esquemas.tipos import (
     Dia,
     Identificador,
@@ -389,3 +390,5 @@ class ViagemSaida(EsquemaSaida):
     resumo_do_roteiro: str | None
     data_criacao: Instante
     data_atualizacao: Instante
+    aeroporto_de_chegada: AeroportoDaViagem | None = None
+    aeroporto_de_saida: AeroportoDaViagem | None = None

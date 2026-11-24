@@ -75,6 +75,9 @@ class Candidato:
     quantidade_de_avaliacoes: int | None = None
     faixa_de_preco: str | None = None
     horarios: tuple[str, ...] = ()
+    # Tarefa 12: tipos do Google, só para conferir que o lugar escolhido é mesmo hospedagem ou aeroporto.
+    tipos: tuple[str, ...] = ()
+    tipo_principal: str | None = None
 
     def com_numero(self, numero: int) -> "Candidato":
         return Candidato(**{**self.__dict__, "numero": numero})
@@ -115,6 +118,8 @@ def candidatos_da_pesquisa(
                 quantidade_de_avaliacoes=resultado.quantidade_de_avaliacoes,
                 faixa_de_preco=resultado.faixa_de_preco,
                 horarios=horarios,
+                tipos=tuple(getattr(resultado, "_tipos", None) or ()),
+                tipo_principal=resultado.tipo_principal,
             )
         )
     return tuple(candidatos[:limite])

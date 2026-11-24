@@ -144,7 +144,7 @@ ITEM_VAZIO = {
     "operacao": "remover_atividade", "numero_do_dia": 1, "numero_do_dia_destino": None,
     "ordem_no_dia": None, "nome_da_parada": None, "nome_novo": None, "cidade": None, "pais": None,
     "hora_de_inicio": None, "hora_de_fim": None, "nova_ordem": None, "lugar_ref": None,
-    "hora_de_chegada": None, "margem_minutos": None, "minutos": None, "nivel": None,
+    "hora_de_chegada": None, "hora_de_saida": None, "margem_minutos": None, "minutos": None, "nivel": None,
     "maximo_por_dia": None, "nomes_a_remover": None, "lugares_refs": None, "duracao_minutos": None,
     "se_nao_couber": None,
 }

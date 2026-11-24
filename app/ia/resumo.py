@@ -26,6 +26,7 @@ _ACAO = {
     "substituir_lugar": "trocada",
     "transferir_entre_dias": "movida",
     "reorganizar_sequencia": "reordenada",
+    "definir_hospedagem": "hospedagem_definida",
 }
 # `motivo` só é preenchido por quem monta o plano quando há retirada ou reorganização (ver `ia/composto.py`).
 
@@ -73,6 +74,16 @@ def _linha_unica(operacao: OperacaoPlanejada) -> str:
         return f"{nome} vai do dia {dia} para o dia {operacao.numero_do_dia_destino}."
     if operacao.tipo == "reorganizar_sequencia":
         return f"A ordem das atividades do dia {dia} muda." if dia is not None else "A ordem das atividades muda."
+    if operacao.tipo == "definir_hospedagem":
+        novo = operacao.nome_novo or "o novo hotel"
+        antigo = operacao.nome_do_lugar_atual
+        return f"Hospedagem: {antigo} → {novo}." if antigo else f"Hospedagem: {novo}."
+    if operacao.tipo in ("definir_aeroporto_chegada", "definir_aeroporto_saida"):
+        rotulo = "Chegada" if operacao.tipo == "definir_aeroporto_chegada" else "Saída"
+        hora = _hora(operacao.hora_do_voo)
+        if operacao.nome_novo is None:
+            return f"Voo de {rotulo.lower()} às {hora}." if hora else f"Voo de {rotulo.lower()}."
+        return f"{rotulo}: {operacao.nome_novo}" + (f" às {hora}." if hora else ".")
     return "Uma mudança no roteiro."
 
 
@@ -111,6 +122,9 @@ def entendi_das_operacoes(operacoes: list[OperacaoPlanejada]) -> str:
             "substituir_lugar": f"Você quer trocar {nome} por {operacao.nome_novo or 'outro lugar'}.",
             "transferir_entre_dias": f"Você quer passar {nome} para o dia {operacao.numero_do_dia_destino}.",
             "reorganizar_sequencia": f"Você quer reordenar as atividades do dia {operacao.numero_do_dia}.",
+            "definir_hospedagem": f"Você quer trocar a hospedagem para {operacao.nome_novo or 'outro hotel'}.",
+            "definir_aeroporto_chegada": f"Você chega pelo {operacao.nome_novo or 'aeroporto'}.",
+            "definir_aeroporto_saida": f"Você sai pelo {operacao.nome_novo or 'aeroporto'}.",
         }.get(operacao.tipo)
         if frase:
             return _corte(frase, LIMITE_DO_ENTENDI)
@@ -148,7 +162,7 @@ def montar_resumo_estruturado(
     vistas: set[tuple] = set()
     for operacao in operacoes:
         acao = _ACAO.get(operacao.tipo)
-        nome = operacao.nome_da_parada
+        nome = operacao.nome_novo if operacao.tipo == "definir_hospedagem" else operacao.nome_da_parada
         if acao is None or acao == "reordenada" or not nome:
             continue
         chave = (operacao.numero_do_dia, nome, acao)

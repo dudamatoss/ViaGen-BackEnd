@@ -9,6 +9,12 @@ import uuid
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.erros import RecursoNaoEncontrado
+from app.esquemas.hospedagem import (
+    DestinoDaHospedagem,
+    HospedagemDoRoteiro,
+    LugarDoRoteiro as _Lugar,
+    ParadaDaHospedagem,
+)
 from app.esquemas.roteiro_completo import (
     DeslocamentoDoRoteiro,
     DestinoDoRoteiro,
@@ -24,8 +30,20 @@ from app.repositorios.lugar import LugarRepository
 from app.repositorios.parada import ParadaRepository
 from app.repositorios.proposta import PropostaRepository
 from app.repositorios.trajeto import TrajetoRepository
+from app.repositorios.trecho_da_hospedagem import TrechoDaHospedagemRepository
 from app.repositorios.viagem import ViagemRepository
+from app.mapas.identificacao import AMBIGUO, destino_da_parada
 from app.servicos.base import Servico
+from app.servicos.hospedagem_do_dia import (
+    DiaDoPlano,
+    aeroporto_para_esquema,
+    hospedagem_para_esquema,
+    hospedagens_localizadas,
+    origem_efetiva,
+    construir_contexto,
+    ponto_para_esquema,
+    trecho_para_esquema,
+)
 
 
 class RoteiroCompletoServico(Servico):
@@ -38,6 +56,7 @@ class RoteiroCompletoServico(Servico):
         self._lugares = self.na_sessao(LugarRepository)
         self._destinos = self.na_sessao(DestinoRepository)
         self._trajetos = self.na_sessao(TrajetoRepository)
+        self._trechos = self.na_sessao(TrechoDaHospedagemRepository)
 
     async def buscar(
         self,
@@ -55,11 +74,23 @@ class RoteiroCompletoServico(Servico):
         dias = await self._todos(self._dias.listar, id_da_proposta, DiaRoteiroRepository.LIMITE_MAXIMO)
         paradas_por_dia = {dia.id: await self._todos(self._paradas.listar, dia.id, ParadaRepository.LIMITE_MAXIMO) for dia in dias}
         todas = [parada for lista in paradas_por_dia.values() for parada in lista]
-        lugares = {
-            lugar.id: lugar
-            for lugar in await self._lugares.buscar_por_ids([p.id_lugar for p in todas if p.id_lugar is not None])
-        }
+        ids_de_lugar = [p.id_lugar for p in todas if p.id_lugar is not None]
+        ids_de_lugar += [i for i in (viagem.id_lugar_aeroporto_chegada, viagem.id_lugar_aeroporto_saida) if i is not None]
+        lugares = {lugar.id: lugar for lugar in await self._lugares.buscar_por_ids(ids_de_lugar)}
         trajetos = {t.id_saida: t for t in await self._trajetos.listar_por_saidas([p.id for p in todas])} if todas else {}
+        chegada = lugares.get(viagem.id_lugar_aeroporto_chegada) if viagem.id_lugar_aeroporto_chegada else None
+        saida = lugares.get(viagem.id_lugar_aeroporto_saida) if viagem.id_lugar_aeroporto_saida else None
+        dias_do_plano = [DiaDoPlano(d.numero_do_dia, paradas_por_dia[d.id]) for d in dias]
+        contexto = construir_contexto(dias_do_plano, lugares, viagem)
+        planos = contexto.planos
+        gravados = {
+            (t.id_do_dia, t.papel): t for t in await self._trechos.listar_dos_dias([d.id for d in dias])
+        }
+        aeroporto_chegada = aeroporto_para_esquema(viagem, chegada, saida=False)
+        aeroporto_saida = aeroporto_para_esquema(viagem, saida, saida=True)
+        viagem_saida = ViagemDoRoteiro.model_validate(viagem, from_attributes=True).model_copy(
+            update={"aeroporto_de_chegada": aeroporto_chegada, "aeroporto_de_saida": aeroporto_saida}
+        )
         return RoteiroCompleto(
             id_da_viagem=viagem.id,
             id_da_proposta=proposta.id,
@@ -68,21 +99,13 @@ class RoteiroCompletoServico(Servico):
             atual=proposta.atual,
             data_inicio=proposta.data_inicio,
             quantidade_de_dias=proposta.quantidade_de_dias,
-            viagem=ViagemDoRoteiro.model_validate(viagem, from_attributes=True),
+            viagem=viagem_saida,
             destinos=[DestinoDoRoteiro.model_validate(d, from_attributes=True) for d in destinos],
             dias=[
-                DiaDoRoteiro(
-                    id=dia.id,
-                    numero_do_dia=dia.numero_do_dia,
-                    data_dia=dia.data_dia,
-                    titulo_do_dia=dia.titulo_do_dia,
-                    paradas=[
-                        _parada(p, lugares.get(p.id_lugar) if p.id_lugar else None, trajetos.get(p.id))
-                        for p in sorted(paradas_por_dia[dia.id], key=lambda item: (item.ordem_no_dia, str(item.id)))
-                    ],
-                )
+                _dia(dia, paradas_por_dia[dia.id], lugares, trajetos, planos[dia.numero_do_dia], gravados, contexto)
                 for dia in sorted(dias, key=lambda item: (item.numero_do_dia, str(item.id)))
             ],
+            hospedagens=_hospedagens(dias_do_plano, lugares, destinos),
         )
 
     @staticmethod
@@ -113,6 +136,7 @@ def _parada(parada, lugar, trajeto) -> ParadaDoRoteiro:
         descricao=parada.descricao,
         destaques=parada.destaques,
         dicas=parada.dicas,
+        origem_da_hospedagem=origem_efetiva(parada) if parada.tipo_da_parada == "hospedagem" else None,
         lugar=None if lugar is None else LugarDoRoteiro.model_validate(lugar, from_attributes=True),
         deslocamento=(
             None
@@ -125,3 +149,76 @@ def _parada(parada, lugar, trajeto) -> ParadaDoRoteiro:
             )
         ),
     )
+
+
+def _dia(dia, paradas, lugares, trajetos, plano, gravados, contexto) -> DiaDoRoteiro:
+    ida = gravados.get((dia.id, "ida"))
+    retorno = gravados.get((dia.id, "retorno"))
+    return DiaDoRoteiro(
+        id=dia.id,
+        numero_do_dia=dia.numero_do_dia,
+        data_dia=dia.data_dia,
+        titulo_do_dia=dia.titulo_do_dia,
+        paradas=[
+            _parada(p, lugares.get(p.id_lugar) if p.id_lugar else None, trajetos.get(p.id))
+            for p in sorted(paradas, key=lambda item: (item.ordem_no_dia, str(item.id)))
+        ],
+        hospedagem_do_dia=hospedagem_para_esquema(plano.hospedagem),
+        origem_do_dia=ponto_para_esquema(plano.origem),
+        destino_do_dia=ponto_para_esquema(plano.destino),
+        inicio_do_dia_motivo=plano.inicio_motivo,
+        fim_do_dia_motivo=plano.fim_motivo,
+        trecho_de_ida=_trecho_gravado("ida", ida, plano),
+        trecho_de_retorno=_trecho_gravado("retorno", retorno, plano),
+        avisos=contexto.avisos_do_dia(plano),
+    )
+
+
+def _trecho_gravado(papel: str, linha, plano):
+    """Só vale o trecho gravado que ainda corresponde ao plano (mesma parada e mesmo ponto); senão é antigo e some."""
+
+    if linha is None:
+        return None
+    ponto = plano.ida if papel == "ida" else plano.retorno
+    parada = plano.primeira if papel == "ida" else plano.ultima
+    if ponto is None or parada is None or linha.id_parada != parada.id or linha.id_lugar != ponto.id_lugar:
+        return None
+    return trecho_para_esquema(
+        papel,
+        plano,
+        transporte=linha.transporte,
+        distancia_em_metros=linha.distancia_em_metros,
+        tempo_em_segundos=linha.tempo_em_segundos,
+        calculado_em=linha.data_calculo,
+    )
+
+
+def _hospedagens(dias, lugares, destinos) -> list[HospedagemDoRoteiro]:
+    """Toda parada de hospedagem do roteiro, inclusive a sem local confirmado (lugar nulo)."""
+
+    resultado: list[HospedagemDoRoteiro] = []
+    for dia in sorted(dias, key=lambda item: item.numero_do_dia):
+        for parada in sorted(dia.paradas, key=lambda item: (item.ordem_no_dia, str(item.id))):
+            if parada.tipo_da_parada != "hospedagem":
+                continue
+            lugar = lugares.get(parada.id_lugar) if parada.id_lugar else None
+            alvo = destino_da_parada(parada, list(destinos)) if destinos else None
+            origem = origem_efetiva(parada)
+            resultado.append(
+                HospedagemDoRoteiro(
+                    destino=(
+                        None
+                        if alvo is None or alvo is AMBIGUO
+                        else DestinoDaHospedagem(
+                            ordem_do_destino=alvo.ordem_do_destino, nome_destino=alvo.nome_destino, cidade=alvo.cidade
+                        )
+                    ),
+                    parada=ParadaDaHospedagem(
+                        id=parada.id, numero_do_dia=dia.numero_do_dia, ordem_no_dia=parada.ordem_no_dia, nome=parada.nome_da_parada
+                    ),
+                    lugar=None if lugar is None else _Lugar.model_validate(lugar, from_attributes=True),
+                    origem=origem,
+                    e_sugestao=origem != "informada",
+                )
+            )
+    return resultado

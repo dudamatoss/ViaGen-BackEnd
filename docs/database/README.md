@@ -54,10 +54,14 @@ Nesta máquina não havia `mmdc`, `pdftotext` nem outro renderizador Mermaid já
 
 ## Esquema físico
 
-O arquivo [`db/esquema.sql`](../../db/esquema.sql) cria as 18 tabelas no banco `viagen`. A décima oitava, `confirmacoes`, foi autorizada em DB-16, em 15 de novembro de 2026. Como subir o servidor local está em [`db/README.md`](../../db/README.md).
+O arquivo [`db/esquema.sql`](../../db/esquema.sql) cria as 19 tabelas no banco `viagen`. A décima oitava, `confirmacoes`, foi autorizada em DB-16, em 15 de novembro de 2026. A décima nona, `trechos_da_hospedagem`, é da Tarefa 12 (migration de 23 de novembro de 2026, aplicada em `viagen_auditoria`, `viagen_validacao` e `viagen` (desenvolvimento, com autorização da responsável)). Como subir o servidor local está em [`db/README.md`](../../db/README.md).
 
 ## O que este modelo não faz
 
 - Não escolhe a ferramenta de migração. O driver está em E2 e a infraestrutura do ORM em E3, ambas em `docs/ai/10-decisoes-arquiteturais.md`.
 - Não altera o frontend.
 - Não marca como confirmada uma função que só aparece em texto de marketing ou no backend .NET antigo.
+
+## Reverter a migration da Tarefa 12
+
+`db/migracoes/2026-11-23-hospedagem-aeroportos-trechos-reverter.sql` desfaz a migration, mas **fica bloqueado depois do primeiro registro real** de hora de voo ou aeroporto (e todo `ajustar_chegada` no dia 1 já grava `viagens.hora_de_chegada`), de hospedagem `informada` ou de confirmação pendente com operação nova. É uma trava de proteção da escolha da pessoa, não um defeito. Os trechos da hospedagem (cache recalculável) não bloqueiam e caem com a tabela. As confirmações já encerradas ficam com `definir_hospedagem`/`definir_aeroporto_*` dentro do JSONB `operacoes` (o tipo `ajustar_saida` vira `plano_composto`): o código anterior à Tarefa 12 só lê as pendentes e não as vê, mas qualquer leitura do histórico por ele falharia na validação do tipo da operação. Exporte esse histórico antes de reverter em um banco com uso real. O script não foi executado em nenhum banco.

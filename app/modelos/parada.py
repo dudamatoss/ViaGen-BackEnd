@@ -60,6 +60,10 @@ class Parada(Base):
             name="paradas_tipo",
         ),
         CheckConstraint(
+            "origem_da_hospedagem IS NULL OR origem_da_hospedagem IN ('sugerida', 'informada')",
+            name="paradas_origem_da_hospedagem",
+        ),
+        CheckConstraint(
             "destaques IS NULL OR (jsonb_typeof(destaques) = 'array' "
             "AND jsonb_array_length(destaques) <= 8)",
             name="paradas_destaques",
@@ -99,6 +103,9 @@ class Parada(Base):
     descricao: Mapped[str | None] = mapped_column(Text)
     destaques: Mapped[list[str] | None] = mapped_column(JSONB(none_as_null=True))
     dicas: Mapped[list[str] | None] = mapped_column(JSONB(none_as_null=True))
+    # Tarefa 12 (migration 2026-11-23). Só em parada de hospedagem: 'sugerida' (ViaGen) ou 'informada' (a pessoa
+    # pediu o hotel). Nulo = sugerida. O backend limpa o campo quando o tipo deixa de ser hospedagem.
+    origem_da_hospedagem: Mapped[str | None] = mapped_column(Text)
     dia: Mapped["DiaRoteiro"] = relationship(back_populates="paradas")
     lugar: Mapped["Lugar | None"] = relationship(back_populates="paradas")
     trajeto_saida: Mapped["Trajeto | None"] = relationship(

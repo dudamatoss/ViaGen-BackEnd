@@ -41,6 +41,10 @@ from app.ia.esclarecimento import _opcoes_de_atividades
 from app.ia.prompts.saida import ParametrosDeAlteracao, SaidaDeAlteracao
 from app.ia.recomendacoes import Candidato
 from app.ia.resumo import montar_resumo_estruturado, resumo_curto
+from app.ia.validacao import _compativel as _cidade_compativel
+from app.ia.validacao import _normalizar as _normalizar_cidade
+from app.ia.validacao import LIMITE_DE_VIZINHANCA_EM_KM, graus_em_km, lugar_verificado_aceito, pontos_localizados
+from app.mapas.identificacao import tipo_do_google_compativel
 from app.servicos.aplicar_alteracao import DiaAlvo, ParadaAlvo, _exigir_dia_coerente, aplicar, ordem_cronologica
 from app.servicos.confirmacao_de_alteracao import MAXIMO_DE_OPERACOES, operacao_executavel
 
@@ -48,8 +52,11 @@ OPERACOES_SIMPLES = (
     "adicionar_parada", "remover_atividade", "substituir_lugar",
     "alterar_horarios", "reorganizar_sequencia", "transferir_entre_dias",
 )
-INSTRUCOES = ("ajustar_chegada", "deslocar_a_partir_de", "ajustar_ritmo")
-OPERACOES_DO_PEDIDO = (*OPERACOES_SIMPLES, *INSTRUCOES)
+# Tarefa 12: hospedagem e aeroportos. São operações da viagem (não do dia) e o servidor as valida como as simples.
+OPERACOES_NOVAS = ("definir_hospedagem", "definir_aeroporto_chegada", "definir_aeroporto_saida")
+INSTRUCOES = ("ajustar_chegada", "ajustar_saida", "deslocar_a_partir_de", "ajustar_ritmo")
+OPERACOES_DO_PEDIDO = (*OPERACOES_SIMPLES, *OPERACOES_NOVAS, *INSTRUCOES)
+ANTECEDENCIA_PADRAO_DA_SAIDA = 180
 
 _TIPOS_FIXOS = frozenset({"hospedagem", "deslocamento"})  # nunca saem do dia por causa de chegada/ritmo
 _TIPOS_FORA_DA_CONTA = frozenset({"chegada", "hospedagem", "deslocamento", "restaurante", "livre"})
@@ -82,6 +89,7 @@ class ItemDeOperacao(BaseModel):
     lugar_ref: str | None = None
     # instruções
     hora_de_chegada: str | None = None
+    hora_de_saida: str | None = None
     margem_minutos: int | None = None
     minutos: int | None = None
     nivel: Literal["tranquilo", "movimentado"] | None = None
@@ -105,6 +113,8 @@ class Primitiva:
     # Atividade alvo (do contexto). A numeração do dia muda a cada retirada: o `ordem_no_dia` é refeito
     # sobre o estado vigente na hora de planejar.
     id_do_alvo: uuid.UUID | None = None
+    # Tarefa 12: pedido de hospedagem/aeroporto (planejado por `_planejar_nova`, não por `planejar_alteracao`).
+    item_novo: "ItemDeOperacao | None" = None
 
 
 @dataclass
@@ -1010,6 +1020,13 @@ def _rotulo_do_item(item: ItemDeOperacao, resolver: Callable[[str | None], Candi
         return f"reordenar o dia {item.numero_do_dia}" if item.numero_do_dia else "reordenar o dia"
     if item.operacao == "ajustar_chegada":
         return "a chegada"
+    if item.operacao == "ajustar_saida":
+        return "a saída"
+    if item.operacao == "definir_hospedagem":
+        return f"trocar a hospedagem para {nome}" if nome else "trocar a hospedagem"
+    if item.operacao in ("definir_aeroporto_chegada", "definir_aeroporto_saida"):
+        quando = "de chegada" if item.operacao == "definir_aeroporto_chegada" else "de saída"
+        return f"definir o aeroporto {quando}"
     if item.operacao == "deslocar_a_partir_de":
         return "empurrar os horários"
     return "o ritmo do roteiro"
@@ -1097,6 +1114,7 @@ def planejar_operacoes(
     consumidas: set[uuid.UUID] = set()  # D19: atividades que uma operação anterior do plano já retirou/trocou
     inclusoes = sum(1 for i in itens if i.operacao in ("adicionar_parada", "substituir_lugar"))
     avisos_de_periodo: list[str] = []  # B16: o aviso de período também fica visível no resumo/fala do cartão
+    ausentes: list[str] = []  # Tarefa 12: dado que a pessoa ainda não deu (ex.: hora do voo); o cartão sai mesmo assim
 
     for posicao, item in enumerate(itens, start=1):
         if item.operacao == "reorganizar_sequencia" and (reordenacao := _expandir_reordenacao(estado, item)) is not None:
@@ -1110,13 +1128,18 @@ def planejar_operacoes(
         elif item.operacao == "deslocar_a_partir_de":
             expansao = _expandir_deslocar(estado, item)
         elif item.operacao == "ajustar_chegada":
-            expansao = _expandir_chegada(estado, item)
+            expansao = _com_hora_da_chegada(estado, item, _expandir_chegada(estado, item))
+        elif item.operacao == "ajustar_saida":
+            expansao = _expandir_saida(estado, item, resolver)
+        elif item.operacao in OPERACOES_NOVAS:
+            expansao = _expandir_nova(estado, item, resolver)
         else:
             expansao = _expandir_ritmo(estado, item, resolver)
         if isinstance(expansao, PlanoDeAlteracao):
             return ResultadoDoPlano(_recusa(expansao, posicao, len(itens), _rotulo_do_item(item, resolver)), posicao=posicao, total=len(itens))
         if expansao.cabecalho:
             cabecalhos.append(expansao.cabecalho)
+        avisos.extend(aviso for aviso in expansao.avisos if aviso not in avisos)
         if expansao.entendi:
             entendimentos.append(expansao.entendi)
         if expansao.motivo:
@@ -1153,6 +1176,7 @@ def planejar_operacoes(
             if operacao.tipo in ("remover_atividade", "substituir_lugar") and operacao.id_da_parada is not None:
                 consumidas.add(operacao.id_da_parada)
             unico_plano = plano_da_operacao
+            ausentes.extend(a for a in plano_da_operacao.informacoes_ausentes if a not in ausentes)
             operacoes.append(_com_motivo(operacao, usada.motivo))
             candidatos.append(usada.candidato)
             avisos.extend(aviso for aviso in plano_da_operacao.avisos if aviso not in avisos)
@@ -1207,7 +1231,7 @@ def planejar_operacoes(
                             operacoes[-1] = _com_motivo(refeito[0], refeito[1].motivo)
                             unico_plano = refeito[2]
                             estado = refeito[3]
-            if len(operacoes) > MAXIMO_DE_OPERACOES:
+            if sum(1 for o in operacoes if not _eh_registro(o)) > MAXIMO_DE_OPERACOES:
                 return ResultadoDoPlano(
                     _pergunta(
                         "muitas_operacoes",
@@ -1217,6 +1241,29 @@ def planejar_operacoes(
                     total=len(itens),
                 )
 
+    # N4: o registro da hora do voo não conta no teto de 8: se passar, a hora vai junto de outra operação do plano.
+    while len(operacoes) > MAXIMO_DE_OPERACOES and any(_eh_registro(o) for o in operacoes):
+        indice = next(i for i, o in enumerate(operacoes) if _eh_registro(o))
+        registro = operacoes.pop(indice)
+        guardado = candidatos.pop(indice) if indice < len(candidatos) else None
+        destino = next((j for j, o in enumerate(operacoes) if not o.tipo.startswith("definir_") and o.registra_voo is None), None)
+        if destino is None:
+            operacoes.insert(indice, registro)
+            candidatos.insert(indice, guardado)
+            break
+        operacoes[destino] = operacoes[destino].model_copy(
+            update={
+                "hora_do_voo": registro.hora_do_voo,
+                "antecedencia_em_minutos": registro.antecedencia_em_minutos,
+                "registra_voo": "chegada" if registro.tipo.endswith("chegada") else "saida",
+            }
+        )
+    if len(operacoes) > MAXIMO_DE_OPERACOES:
+        return ResultadoDoPlano(
+            _pergunta("muitas_operacoes", f"O pedido resultaria em mais de {MAXIMO_DE_OPERACOES} mudanças. Pode dividir em pedidos menores ou limitar a um dia?"),
+            posicao=len(itens),
+            total=len(itens),
+        )
     if reordenou or ampliou:
         so_um_simples = False  # a reordenação (ou o ajuste de período) virou várias operações: é plano composto
     # D21: refeição em horário incomum gera aviso curto no cartão (não bloqueia).
@@ -1258,7 +1305,7 @@ def planejar_operacoes(
             candidatos,
         )
 
-    tipo = tipos[0] if len(itens) == 1 and tipos[0] in INSTRUCOES else "plano_composto"
+    tipo = itens[0].operacao if len(itens) == 1 and itens[0].operacao in INSTRUCOES else "plano_composto"
     if so_um_simples:
         # Uma operação simples com lugar de candidato: o texto é o do plano simples; só a forma de gravação muda.
         estruturado = montar_resumo_estruturado(operacoes)
@@ -1280,7 +1327,7 @@ def planejar_operacoes(
     # D3: o texto do plano é curto e vem do resumo estruturado; a explicação técnica de cada operação continua
     # em `operacoes[].explicacao` (para "ver detalhes"), sem a lista numerada no resumo.
     precisa_de_motivo = bool(retiradas) or any(o.tipo in ("transferir_entre_dias", "reorganizar_sequencia") for o in operacoes) or any(
-        t_ in ("ajustar_chegada", "ajustar_ritmo", "reorganizar_sequencia") for t_ in tipos
+        t_ in ("ajustar_chegada", "ajustar_saida", "ajustar_ritmo", "reorganizar_sequencia") for t_ in tipos
     )
     estruturado = montar_resumo_estruturado(
         operacoes,
@@ -1297,6 +1344,7 @@ def planejar_operacoes(
         resumo_estruturado=estruturado,
         operacoes=operacoes,
         avisos=avisos,
+        informacoes_ausentes=ausentes,
         impactos=[
             _IMPACTO,
             f"São {len(operacoes)} mudanças aplicadas juntas: se alguma não puder ser feita na confirmação, nenhuma é aplicada.",
@@ -1432,6 +1480,8 @@ def _planejar_primitiva(
     Devolve `(operacao, primitiva_usada, plano, novo_estado)` ou o plano de recusa.
     """
 
+    if primitiva.item_novo is not None:
+        return _planejar_nova(estado, primitiva)
     ultima: PlanoDeAlteracao | None = None
     for candidata in [primitiva, *primitiva.alternativas]:
         candidata = _com_ordem_atual(estado, candidata, primitiva.id_do_alvo)
@@ -1554,7 +1604,7 @@ def normalizar_escolha_da_chegada(itens: list[ItemDeOperacao], mensagem: str | N
     texto = _normal(mensagem)
     saida: list[ItemDeOperacao] = []
     for item in itens:
-        if item.operacao != "ajustar_chegada":
+        if item.operacao not in ("ajustar_chegada", "ajustar_saida", "definir_aeroporto_chegada", "definir_aeroporto_saida"):
             saida.append(item)
             continue
         escolha = item.se_nao_couber
@@ -1566,6 +1616,8 @@ def normalizar_escolha_da_chegada(itens: list[ItemDeOperacao], mensagem: str | N
             # `_expandir_chegada` retira o que não cabe quando são poucas atividades (≤ 2; o cartão mostra e exige
             # confirmação) e pergunta quando seria a maior parte do dia. Nunca muda de dia, nunca pede o horário.
             escolha = "adaptar"
+        if item.operacao in ("ajustar_saida", "definir_aeroporto_saida") and escolha == "passar_para_dia":
+            escolha = None  # o último dia não tem dia seguinte para receber a atividade
         saida.append(item.model_copy(update={"se_nao_couber": escolha}))
     return saida
 
@@ -1917,3 +1969,490 @@ def guarda_de_escopo(
         )
         return ResultadoDoPlano(_recusa(plano, posicao, len(itens)), posicao=posicao, total=len(itens))
     return None
+
+
+# ---------- Tarefa 12: hospedagem e aeroportos ----------
+
+_TIPOS_DE_AEROPORTO = frozenset({"airport", "international_airport"})
+_AVISO_SEM_RESERVA = "Isto é um registro do seu planejamento, não uma reserva."
+
+
+def _saida_neutra() -> SaidaDeAlteracao:
+    return SaidaDeAlteracao(texto="x", operacao="alterar_horarios", parametros=ParametrosDeAlteracao())
+
+
+def _eh_aeroporto(candidato: Candidato) -> bool:
+    tipos = set(candidato.tipos)
+    return bool(tipos & _TIPOS_DE_AEROPORTO) or any(t.endswith("_airport") for t in tipos)
+
+
+def _dias_ordenados(estado: ContextoDaViagem) -> list[DiaDoContexto]:
+    return sorted(estado.proposta.dias, key=lambda dia: dia.numero_do_dia) if estado.proposta else []
+
+
+def _destinos_do_estado(estado: ContextoDaViagem) -> list[str]:
+    nomes: list[str] = []
+    for destino in estado.destinos:
+        nome = destino.cidade or destino.nome_destino
+        if nome and nome not in nomes:
+            nomes.append(nome)
+    return nomes
+
+
+def _da_viagem(estado: ContextoDaViagem, candidato: Candidato) -> bool:
+    """Mesma regra do plano e da execução: cidade da viagem (sem homônimo distante) ou a até 100 km das paradas."""
+
+    return lugar_verificado_aceito(
+        estado, candidato.cidade, candidato.pais, candidato.latitude, candidato.longitude, candidato.sigla_do_pais
+    )
+
+
+def _fora_da_viagem(estado: ContextoDaViagem, candidato: Candidato, o_que: str) -> PlanoDeAlteracao:
+    """Recusa objetiva (S4.3): o lugar não é da viagem. Explica e oferece uma alternativa dentro dela."""
+
+    destinos = _destinos_do_estado(estado)
+    onde = ", ".join(parte for parte in (candidato.cidade, candidato.pais) if parte) or "outro lugar"
+    da_viagem = f" (destinos: {', '.join(destinos)})" if destinos else ""
+    pergunta = (
+        f"Não consigo definir {candidato.nome} como {o_que}: fica em {onde}, que não faz parte desta viagem{da_viagem}. "
+        "Posso procurar uma opção perto dos destinos ou manter como está. O que prefere?"
+    )
+    primeira = destinos[0] if destinos else "a viagem"
+    return _pergunta("inviavel_geografico", pergunta, [f"Procurar em {primeira}", "Manter como está"])
+
+
+def _expandir_nova(
+    estado: ContextoDaViagem,
+    item: ItemDeOperacao,
+    resolver: Callable[[str | None], Candidato | None],
+) -> Expansao | PlanoDeAlteracao:
+    if estado.proposta is None or not estado.proposta.dias:
+        return _pergunta("proposta_ausente", "Não há roteiro vigente para alterar.")
+    candidato: Candidato | None = None
+    if item.lugar_ref:
+        candidato = resolver(item.lugar_ref)
+        if candidato is None:
+            return _pergunta(
+                "lugar_desconhecido",
+                "Esse lugar ainda não foi pesquisado no mapa, então ele ainda não pode entrar no roteiro como lugar verificado. "
+                "Quer que eu pesquise na cidade da viagem?",
+            )
+    if item.operacao == "definir_hospedagem":
+        if candidato is None:
+            return _pergunta("hospedagem_sem_lugar", "Qual é o hotel? Diga o nome para eu conferir no mapa.")
+        if not tipo_do_google_compativel("hospedagem", list(candidato.tipos)):
+            return _pergunta(
+                "hospedagem_invalida",
+                f"{candidato.nome} não aparece no mapa como hospedagem. Quer que eu procure outro hotel?",
+                ["Procurar outro hotel", "Manter a hospedagem atual"],
+            )
+        if not _da_viagem(estado, candidato):
+            return _fora_da_viagem(estado, candidato, "hospedagem")
+        return Expansao([Primitiva(_saida_neutra(), candidato, item_novo=item)], "", item.operacao)
+    chegada = item.operacao == "definir_aeroporto_chegada"
+    texto_da_hora = item.hora_de_chegada if chegada else item.hora_de_saida
+    hora = _ler_hora(texto_da_hora)
+    if texto_da_hora and hora is None:
+        return _pergunta("parametros_invalidos", "Não entendi o horário do voo. Pode repetir (horário no formato 14:30)?")
+    if candidato is None and hora is None:
+        rotulo = "chegada" if chegada else "saída"
+        return _pergunta("aeroporto_sem_dados", f"Qual é o aeroporto de {rotulo}? Diga o nome para eu conferir no mapa.")
+    if candidato is not None and not _eh_aeroporto(candidato):
+        return _pergunta(
+            "aeroporto_invalido",
+            f"{candidato.nome} não aparece no mapa como aeroporto. Quer que eu procure o aeroporto certo?",
+            ["Procurar o aeroporto", "Cancelar"],
+        )
+    if candidato is not None and not _da_viagem(estado, candidato):
+        return _fora_da_viagem(estado, candidato, "aeroporto")
+    primitivas = [Primitiva(_saida_neutra(), candidato, item_novo=item)]
+    avisos: list[str] = []
+    entendi = None
+    dias = _dias_ordenados(estado)
+    if hora is None:
+        quando = "chegada" if chegada else "saída"
+        avisos.append(
+            f"Ainda não sei o horário do voo de {quando}; o dia {dias[0].numero_do_dia if chegada else dias[-1].numero_do_dia} "
+            f"não foi reorganizado. Se quiser, me diga a que horas é o voo."
+        )
+        return Expansao(primitivas, "", item.operacao, avisos=avisos)
+    if chegada:
+        ajuste = _expandir_chegada(
+            estado,
+            ItemDeOperacao(
+                operacao="ajustar_chegada",
+                numero_do_dia=dias[0].numero_do_dia,
+                hora_de_chegada=item.hora_de_chegada,
+                margem_minutos=item.margem_minutos,
+                se_nao_couber=item.se_nao_couber,
+            ),
+        )
+        if isinstance(ajuste, PlanoDeAlteracao):
+            if ajuste.codigo != "nada_a_ajustar":
+                return ajuste
+            return Expansao(primitivas, "", item.operacao, avisos=avisos)
+        return Expansao(
+            [*primitivas, *ajuste.primitivas], ajuste.cabecalho, item.operacao,
+            avisos=avisos, entendi=ajuste.entendi, motivo=ajuste.motivo,
+        )
+    ajuste = _ajustes_da_saida(
+        estado, dias[-1], _minutos(hora), item.margem_minutos, item.se_nao_couber,
+    )
+    if isinstance(ajuste, PlanoDeAlteracao):
+        return ajuste
+    return Expansao(
+        [*primitivas, *ajuste.primitivas], ajuste.cabecalho, item.operacao,
+        avisos=ajuste.avisos, entendi=ajuste.entendi, motivo=ajuste.motivo,
+    )
+
+
+def _com_hora_da_chegada(estado: ContextoDaViagem, item: ItemDeOperacao, expansao):
+    """D10: `ajustar_chegada` no dia 1 também guarda a hora do voo (`viagens.hora_de_chegada`). Em outro dia, não."""
+
+    dias = _dias_ordenados(estado)
+    if not isinstance(expansao, Expansao) or not dias:
+        return expansao
+    numero = item.numero_do_dia if item.numero_do_dia is not None else (dias[0].numero_do_dia if len(dias) == 1 else None)
+    if numero != dias[0].numero_do_dia:
+        return expansao
+    registro = Primitiva(
+        _saida_neutra(),
+        item_novo=ItemDeOperacao(operacao="definir_aeroporto_chegada", hora_de_chegada=item.hora_de_chegada),
+    )
+    return Expansao(
+        [registro, *expansao.primitivas], expansao.cabecalho, expansao.tipo,
+        avisos=expansao.avisos, entendi=expansao.entendi, motivo=expansao.motivo,
+    )
+
+
+def _expandir_saida(
+    estado: ContextoDaViagem,
+    item: ItemDeOperacao,
+    resolver: Callable[[str | None], Candidato | None],
+) -> Expansao | PlanoDeAlteracao:
+    """`ajustar_saida`: o último dia (ou o dia citado) termina `antecedência` antes do voo. Grava só a hora do voo."""
+
+    del resolver
+    ordenados = _dias_ordenados(estado)
+    if not ordenados:
+        return _pergunta("proposta_ausente", "Não há roteiro vigente para alterar.")
+    ultimo = ordenados[-1].numero_do_dia
+    if item.numero_do_dia is not None and item.numero_do_dia != ultimo:
+        # D10: o voo de saída vale para o último dia (é nele que `viagens.hora_de_saida` se aplica).
+        return _pergunta(
+            "saida_dia_invalido",
+            f"O voo de saída vale para o último dia da viagem (dia {ultimo}). Quer ajustar o dia {ultimo} ao voo?",
+            [f"Ajustar o dia {ultimo}", "Cancelar"],
+        )
+    dia = _dia_ou_pergunta(estado, ultimo)
+    if isinstance(dia, PlanoDeAlteracao):
+        return dia
+    hora = _ler_hora(item.hora_de_saida)
+    if hora is None:
+        return _pergunta("saida_sem_horario", f"A que horas é o seu voo de saída no dia {dia.numero_do_dia}? (por exemplo, 20:00)")
+    ajuste = _ajustes_da_saida(estado, dia, _minutos(hora), item.margem_minutos, item.se_nao_couber)
+    if isinstance(ajuste, PlanoDeAlteracao):
+        return ajuste
+    registro = Primitiva(
+        _saida_neutra(),
+        item_novo=ItemDeOperacao(operacao="definir_aeroporto_saida", hora_de_saida=item.hora_de_saida, margem_minutos=item.margem_minutos),
+    )
+    return Expansao([registro, *ajuste.primitivas], ajuste.cabecalho, "ajustar_saida", avisos=ajuste.avisos, entendi=ajuste.entendi, motivo=ajuste.motivo)
+
+
+def _ajustes_da_saida(
+    estado: ContextoDaViagem,
+    dia: DiaDoContexto,
+    voo: int | None,
+    margem: int | None,
+    escolha: str | None,
+) -> Expansao | PlanoDeAlteracao:
+    """Encurta ou retira o que passaria do limite (voo − antecedência). Sem hora do voo ninguém chama esta função."""
+
+    if voo is None:
+        return _pergunta("saida_sem_horario", f"A que horas é o seu voo de saída no dia {dia.numero_do_dia}? (por exemplo, 20:00)")
+    antecedencia = _antecedencia_da_saida(estado, margem)
+    if not 0 <= antecedencia <= 1440:
+        return _pergunta("margem_invalida", "A antecedência antes do voo deve ficar entre 0 e 24 horas. Qual você prefere?")
+    limite = voo - antecedencia
+    horas_de_antecedencia = f"{antecedencia // 60} h" + (f" {antecedencia % 60:02d} min" if antecedencia % 60 else "")
+    avisos = [
+        f"Considerei {horas_de_antecedencia} de antecedência antes do voo; se preferir outra, é só dizer.",
+        "O tempo até o aeroporto será conferido ao calcular o dia.",
+    ]
+    cabecalho = f"Ajustar o dia {dia.numero_do_dia} ao voo às {_texto_hora(voo)}, com {horas_de_antecedencia} de antecedência."
+    entendi = f"Você sai no dia {dia.numero_do_dia}, voo às {_texto_hora(voo)}."
+    if limite <= 0:
+        return _pergunta("margem_invalida", "Com essa antecedência o dia não teria horário útil antes do voo. Qual antecedência você prefere?")
+    sair: list[ParadaDoContexto] = []
+    encurtar: list[tuple[ParadaDoContexto, int, int, str]] = []
+    for atividade in sorted(dia.paradas, key=lambda p: p.ordem_no_dia):
+        inicio, fim = _minutos(atividade.hora_de_inicio), _minutos(atividade.hora_de_fim)
+        if inicio is None or atividade.tipo_da_parada in _TIPOS_FIXOS or atividade.tipo_da_parada in ("chegada", "livre"):
+            continue
+        termino = fim if fim is not None else inicio
+        if termino <= limite:
+            continue
+        if limite - inicio >= _MENOR_ATIVIDADE:
+            encurtar.append((atividade, inicio, limite, f"precisa terminar às {_texto_hora(limite)}, antes do voo"))
+        else:
+            sair.append(atividade)
+    if not sair and not encurtar:
+        return Expansao([], cabecalho, "ajustar_saida", avisos=avisos, entendi=entendi, motivo=None)
+    if sair and escolha == "manter":
+        primeiro = min(_minutos(a.hora_de_inicio) or 0 for a in sair)
+        novo_voo = primeiro + _MENOR_ATIVIDADE + antecedencia
+        return _pergunta(
+            "saida_novo_horario",
+            f"Para manter tudo como está, o voo de saída no dia {dia.numero_do_dia} teria de ser depois das {_texto_hora(novo_voo)} "
+            f"(com {horas_de_antecedencia} de antecedência). A que horas é o seu voo?",
+        )
+    adaptar = escolha == "adaptar"
+    if adaptar and len(sair) <= _MAXIMO_DE_RETIRADAS_AO_ADAPTAR:
+        escolha = "retirar"
+    elif adaptar:
+        escolha = None
+    if sair and escolha is None:
+        nomes = ", ".join(f"“{a.nome_da_parada}”" for a in sair[:3]) + (f" e mais {len(sair) - 3}" if len(sair) > 3 else "")
+        verbo = "não cabe" if len(sair) == 1 else "não cabem"
+        return _pergunta(
+            "saida_atividade_nao_cabe",
+            f"Com o voo às {_texto_hora(voo)}, {nomes} {verbo} no dia {dia.numero_do_dia}. O que você prefere?",
+            ["Retirar do roteiro", "Manter e mudar o horário do voo"],
+        )
+    primitivas: list[Primitiva] = []
+    for atividade in sair:
+        primitivas.append(
+            Primitiva(
+                _saida_remover(dia.numero_do_dia, atividade.ordem_no_dia),
+                motivo=f"não cabe antes do voo às {_texto_hora(voo)} e você escolheu retirar; será RETIRADA do roteiro",
+                id_do_alvo=atividade.id,
+            )
+        )
+    for atividade, inicio, fim, motivo in encurtar:
+        primitivas.append(Primitiva(_saida_horario(dia.numero_do_dia, atividade.ordem_no_dia, inicio, fim), motivo=motivo, id_do_alvo=atividade.id))
+    motivo_curto = (
+        f"Não cabe antes do voo às {_texto_hora(voo)}." if len(sair) == 1
+        else f"Não cabem antes do voo às {_texto_hora(voo)}." if sair
+        else "O que passaria do limite antes do voo termina mais cedo."
+    )
+    return Expansao(_ordenar_por_ordem_decrescente(primitivas), cabecalho, "ajustar_saida", avisos=avisos, entendi=entendi, motivo=motivo_curto)
+
+
+def _antecedencia_da_saida(estado: ContextoDaViagem, margem: int | None) -> int:
+    if margem is not None:
+        return margem
+    guardada = estado.viagem.antecedencia_da_saida_em_minutos
+    return ANTECEDENCIA_PADRAO_DA_SAIDA if guardada is None else guardada
+
+
+def _eh_registro(operacao: OperacaoPlanejada) -> bool:
+    """Registro só da hora do voo (aeroporto sem lugar), que o plano acrescenta a `ajustar_chegada/saida` (D10)."""
+
+    return operacao.tipo in ("definir_aeroporto_chegada", "definir_aeroporto_saida") and operacao.nome_novo is None and operacao.registra_voo is None
+
+
+def _planejar_nova(estado: ContextoDaViagem, primitiva: Primitiva):
+    """Planeja hospedagem/aeroporto sobre o estado. Devolve `(operacao, primitiva, plano, novo_estado)` ou a recusa."""
+
+    item = primitiva.item_novo
+    candidato = primitiva.candidato
+    if item is None or estado.proposta is None or not estado.proposta.dias:
+        return _pergunta("proposta_ausente", "Não há roteiro vigente para alterar.")
+    if candidato is not None and not _da_viagem(estado, candidato):
+        return _fora_da_viagem(estado, candidato, "hospedagem" if item.operacao == "definir_hospedagem" else "aeroporto")
+    if item.operacao == "definir_hospedagem":
+        planejada = _planejar_hospedagem(estado, item, candidato)
+    else:
+        planejada = _planejar_aeroporto(estado, item, candidato)
+    if isinstance(planejada, PlanoDeAlteracao):
+        return planejada
+    operacao, avisos, ausentes = planejada
+    try:
+        novo = aplicar_ao_contexto(estado, operacao)
+    except ExecucaoRecusada as erro:
+        return _pergunta("operacao_recusada", f"{erro} Pode ajustar o pedido?")
+    plano = _plano(
+        classificacao="alteracao",
+        situacao="validada",
+        exige_confirmacao=True,
+        referencia_de_confirmacao=operacao.referencia,
+        resumo=operacao.explicacao,
+        operacoes=[operacao],
+        avisos=avisos,
+        informacoes_ausentes=ausentes,
+        impactos=[_IMPACTO, *avisos],
+    )
+    return operacao, primitiva, plano, novo
+
+
+def _hospedagens_do_estado(estado: ContextoDaViagem) -> list[tuple[DiaDoContexto, ParadaDoContexto]]:
+    return [
+        (dia, parada)
+        for dia in _dias_ordenados(estado)
+        for parada in sorted(dia.paradas, key=lambda p: p.ordem_no_dia)
+        if parada.tipo_da_parada == "hospedagem"
+    ]
+
+
+def _cidades_do_dia(dia: DiaDoContexto) -> list[str]:
+    return [p.cidade for p in dia.paradas if p.cidade and p.tipo_da_parada not in ("chegada", "livre", "deslocamento")]
+
+
+def _mesma_cidade(esquerda: str | None, direita: str | None) -> bool:
+    return bool(esquerda) and bool(direita) and _cidade_compativel(_normalizar_cidade(esquerda), _normalizar_cidade(direita))
+
+
+def _perto(dia: DiaDoContexto, candidato: Candidato) -> bool:
+    """Alguma parada localizada do dia a até o limite de vizinhança do candidato (linha reta, cálculo local)."""
+
+    if candidato.latitude is None or candidato.longitude is None:
+        return False
+    return any(
+        graus_em_km(float(candidato.latitude), float(candidato.longitude), lat, lon) <= LIMITE_DE_VIZINHANCA_EM_KM
+        for lat, lon in pontos_localizados(dia)
+    )
+
+
+def _planejar_hospedagem(estado: ContextoDaViagem, item: ItemDeOperacao, candidato: Candidato | None):
+    if candidato is None:
+        return _pergunta("hospedagem_sem_lugar", "Qual é o hotel? Diga o nome para eu conferir no mapa.")
+    dias = _dias_ordenados(estado)
+    hospedagens = _hospedagens_do_estado(estado)
+    dia: DiaDoContexto | None = None
+    alvo: ParadaDoContexto | None = None
+
+    def cobre(numero: int, dia_alvo: DiaDoContexto) -> tuple[DiaDoContexto, ParadaDoContexto] | None:
+        """Hotel que vale no dia (D9: o último com dia ≤ ao dia), se for da cidade pedida ou da cidade do dia."""
+
+        vigentes = [(d, p) for d, p in hospedagens if d.numero_do_dia <= numero]
+        if not vigentes:
+            return None
+        d, p = vigentes[-1]
+        da_cidade = _mesma_cidade(p.cidade, candidato.cidade) or any(_mesma_cidade(p.cidade, c) for c in _cidades_do_dia(dia_alvo))
+        return (d, p) if da_cidade else None
+
+    if item.numero_do_dia is not None:
+        achado = _dia_ou_pergunta(estado, item.numero_do_dia)
+        if isinstance(achado, PlanoDeAlteracao):
+            return achado
+        no_dia = [p for d, p in hospedagens if d.id == achado.id]
+        if no_dia:
+            dia, alvo = achado, no_dia[0]
+        else:
+            coberto = cobre(achado.numero_do_dia, achado)
+            dia, alvo = coberto if coberto is not None else (achado, None)
+    else:
+        dias_da_cidade = [d for d in dias if any(_mesma_cidade(candidato.cidade, c) for c in _cidades_do_dia(d))]
+        if dias_da_cidade:
+            primeiro = dias_da_cidade[0]
+            coberto = cobre(primeiro.numero_do_dia, primeiro)
+            # Sem hotel que valha na cidade pedida, o novo entra no 1º dia dela (nunca troca o hotel de outra cidade).
+            dia, alvo = coberto if coberto is not None else (primeiro, None)
+        else:
+            # N2/D11: o nome da cidade não casou com nenhum dia (município vizinho). A faixa vem da PROXIMIDADE: os dias cujas
+            # paradas localizadas estão a até o limite de vizinhança do hotel pedido, a mesma regra que o validou.
+            proximos = [d for d in dias if _perto(d, candidato)]
+            if not proximos:
+                if not hospedagens:
+                    dia = dias[0]
+                else:
+                    opcoes = [f"Dia {d.numero_do_dia}: {p.nome_da_parada}" for d, p in hospedagens[:8]]
+                    # R2: com `numero_do_dia=1` a chamada seguinte TROCA o hotel que o dia 1 já tem; o texto diz o que acontece.
+                    dia1_tem_hotel = any(d.numero_do_dia == dias[0].numero_do_dia for d, _p in hospedagens)
+                    ultima = (
+                        f"Trocar a hospedagem do dia {dias[0].numero_do_dia}"
+                        if dia1_tem_hotel
+                        else f"Incluir como nova hospedagem no dia {dias[0].numero_do_dia}"
+                    )
+                    return _pergunta(
+                        "hospedagem_ambigua",
+                        f"Não sei a qual parte da viagem pertence {candidato.nome}. Qual hospedagem quer trocar?",
+                        [*opcoes, ultima],
+                    )
+            else:
+                escolhas = [cobre(x.numero_do_dia, x) or (x, None) for x in proximos]
+                distintas = {(d.id, p.id if p is not None else None) for d, p in escolhas}
+                if len(distintas) > 1 and any(p is not None for _d, p in escolhas):
+                    opcoes = [f"Dia {d.numero_do_dia}: {p.nome_da_parada}" for d, p in hospedagens[:8]]
+                    return _pergunta("hospedagem_ambigua", "Esse hotel fica perto de mais de uma parte da viagem. Qual hospedagem quer trocar?", opcoes)
+                # Faixa coberta por um hotel: troca esse. Sem hotel que valha ali (outra cidade): hotel novo no 1º dia próximo.
+                dia, alvo = escolhas[0]
+    assert dia is not None
+    cidade = candidato.cidade or (alvo.cidade if alvo else None) or next(iter(_cidades_do_dia(dia)), None)
+    pais = candidato.pais or (alvo.pais if alvo else None) or next((p.pais for p in dia.paradas if p.pais), None)
+    if not cidade or not pais:
+        return _pergunta(
+            "cidade_nao_confirmada",
+            f"Não consegui confirmar pelo mapa em que cidade fica {candidato.nome}, então não posso defini-lo como hospedagem. Quer que eu procure outro hotel?",
+            ["Procurar outro hotel", "Cancelar"],
+        )
+    nova = None if alvo is not None else uuid.uuid4()
+    atual = alvo.nome_da_parada if alvo is not None else None
+    explicacao = (
+        f"Trocar a hospedagem {atual} por {candidato.nome} (dia {dia.numero_do_dia})."
+        if atual
+        else f"Definir {candidato.nome} como hospedagem (dia {dia.numero_do_dia})."
+    )
+    operacao = OperacaoPlanejada(
+        referencia=f"definir_hospedagem:{dia.numero_do_dia}:{alvo.ordem_no_dia if alvo else 0}",
+        tipo="definir_hospedagem",
+        entidade="dia",
+        id_do_dia=dia.id,
+        id_da_parada=alvo.id if alvo else None,
+        numero_do_dia=dia.numero_do_dia,
+        ordem_no_dia=alvo.ordem_no_dia if alvo else None,
+        nome_da_parada=atual,
+        nome_novo=candidato.nome,
+        cidade=cidade,
+        pais=pais,
+        nome_do_lugar_atual=atual,
+        id_da_nova_parada=nova,
+        explicacao=explicacao,
+        justificativa="",
+        valida=True,
+        codigo=None,
+    )
+    avisos = [_AVISO_SEM_RESERVA]
+    if alvo is not None:
+        avisos.append(f"A nova hospedagem passa a valer para os dias seguintes em {cidade}.")
+    else:
+        avisos.append("Não havia hospedagem no roteiro: ela entra no fim do dia sem horário definido.")
+    return operacao, avisos, []
+
+
+def _planejar_aeroporto(estado: ContextoDaViagem, item: ItemDeOperacao, candidato: Candidato | None):
+    chegada = item.operacao == "definir_aeroporto_chegada"
+    dias = _dias_ordenados(estado)
+    dia = dias[0] if chegada else dias[-1]
+    texto_da_hora = item.hora_de_chegada if chegada else item.hora_de_saida
+    hora = _ler_hora(texto_da_hora)
+    antecedencia = None if chegada else item.margem_minutos
+    if antecedencia is not None and not 0 <= antecedencia <= 1440:
+        return _pergunta("margem_invalida", "A antecedência antes do voo deve ficar entre 0 e 24 horas. Qual você prefere?")
+    rotulo = "chegada" if chegada else "saída"
+    nome = candidato.nome if candidato is not None else None
+    partes = [f"{'Chegar' if chegada else 'Sair'} pelo {nome}" if nome else f"Registrar o voo de {rotulo}"]
+    partes.append(f"no dia {dia.numero_do_dia}")
+    if hora is not None:
+        partes.append(f"às {_texto_hora(_minutos(hora))}")
+    explicacao = " ".join(partes) + "."
+    atual = estado.viagem.aeroporto_de_chegada if chegada else estado.viagem.aeroporto_de_saida
+    operacao = OperacaoPlanejada(
+        referencia=f"{item.operacao}:{dia.numero_do_dia}:0",
+        tipo=item.operacao,
+        entidade="roteiro",
+        id_do_dia=dia.id,
+        numero_do_dia=dia.numero_do_dia,
+        nome_novo=nome,
+        cidade=candidato.cidade if candidato else None,
+        pais=candidato.pais if candidato else None,
+        hora_do_voo=hora,
+        antecedencia_em_minutos=antecedencia,
+        nome_do_lugar_atual=atual.nome_do_lugar if atual is not None else None,
+        explicacao=explicacao,
+        justificativa="",
+        valida=True,
+        codigo=None,
+    )
+    return operacao, [], (["hora_do_voo"] if hora is None else [])

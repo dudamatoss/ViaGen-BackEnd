@@ -10,7 +10,14 @@ from decimal import Decimal
 from pydantic import Field
 
 from app.esquemas.base import EsquemaSaida
-from app.esquemas.lugar import Latitude, Longitude
+from app.esquemas.hospedagem import (
+    AeroportoDaViagem,
+    HospedagemDoDia,
+    HospedagemDoRoteiro,
+    LugarDoRoteiro,
+    PontoDoDia,
+    TrechoExtra,
+)
 from app.esquemas.parada import TipoDaParada
 from app.esquemas.tipos import Dia, Horario, Identificador
 
@@ -25,6 +32,8 @@ class ViagemDoRoteiro(EsquemaSaida):
     atracoes: str | None = None
     observacoes: str | None = None
     resumo_do_roteiro: str | None = None
+    aeroporto_de_chegada: AeroportoDaViagem | None = None
+    aeroporto_de_saida: AeroportoDaViagem | None = None
 
 
 class DestinoDoRoteiro(EsquemaSaida):
@@ -34,17 +43,6 @@ class DestinoDoRoteiro(EsquemaSaida):
     pais: str | None = None
     sigla_do_pais: str | None = None
     quantidade_de_dias: int | None = None
-
-
-class LugarDoRoteiro(EsquemaSaida):
-    id: Identificador
-    id_google: str = Field(description="Place ID do Google. Não é o identificador interno.")
-    nome_do_lugar: str
-    endereco_completo: str | None = None
-    latitude: Latitude | None = None
-    longitude: Longitude | None = None
-    cidade: str | None = None
-    pais: str | None = None
 
 
 class DeslocamentoDoRoteiro(EsquemaSaida):
@@ -71,6 +69,10 @@ class ParadaDoRoteiro(EsquemaSaida):
     dicas: list[str] | None = None
     lugar: LugarDoRoteiro | None = None
     deslocamento: DeslocamentoDoRoteiro | None = None
+    origem_da_hospedagem: str | None = Field(
+        default=None,
+        description="Só em parada de hospedagem: sugerida ou informada (nulo no banco vale sugerida).",
+    )
 
 
 class DiaDoRoteiro(EsquemaSaida):
@@ -79,6 +81,14 @@ class DiaDoRoteiro(EsquemaSaida):
     data_dia: Dia
     titulo_do_dia: str | None = None
     paradas: list[ParadaDoRoteiro]
+    hospedagem_do_dia: HospedagemDoDia | None = None
+    origem_do_dia: PontoDoDia | None = None
+    destino_do_dia: PontoDoDia | None = None
+    inicio_do_dia_motivo: str | None = None
+    fim_do_dia_motivo: str | None = None
+    trecho_de_ida: TrechoExtra | None = None
+    trecho_de_retorno: TrechoExtra | None = None
+    avisos: list[str] = Field(default_factory=list, description="O que não pôde ser usado no dia (hotel/aeroporto sem local ou fora da cidade).")
 
 
 class RoteiroCompleto(EsquemaSaida):
@@ -92,3 +102,4 @@ class RoteiroCompleto(EsquemaSaida):
     viagem: ViagemDoRoteiro
     destinos: list[DestinoDoRoteiro]
     dias: list[DiaDoRoteiro]
+    hospedagens: list[HospedagemDoRoteiro] = Field(default_factory=list)

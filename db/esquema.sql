@@ -4,10 +4,13 @@
 -- Confirmado em 21 de outubro de 2026.
 -- Em 13 de novembro de 2026, destinos ganhou país, cidade e permanência.
 --
--- Este arquivo cria as 18 tabelas. Não inclui dados de exemplo,
+-- Este arquivo cria as 19 tabelas. Não inclui dados de exemplo,
 -- senha, prompt nem corpo de roteiro.
 -- Em 15 de novembro de 2026, DB-16 acrescentou confirmacoes.
 -- Em 17 de novembro de 2026 (proposta do Lote E), usuarios ganhou versao_do_token e versao_dos_termos.
+-- Em 23 de novembro de 2026 (Tarefa 12, proposta; migration 2026-11-23-hospedagem-aeroportos-trechos.sql),
+-- viagens ganhou aeroportos e horas de voo, paradas ganhou origem_da_hospedagem, nasceu trechos_da_hospedagem
+-- e confirmacoes aceita o tipo ajustar_saida.
 
 BEGIN;
 
@@ -125,6 +128,17 @@ CREATE TABLE viagens (
     orcamento_por_pessoa numeric(12, 2),
     meio_de_locomocao text,
     evitar_pedagios boolean NOT NULL DEFAULT false,
+    id_lugar_aeroporto_chegada uuid
+        REFERENCES lugares (id) ON UPDATE NO ACTION ON DELETE RESTRICT,
+    hora_de_chegada time,
+    id_lugar_aeroporto_saida uuid
+        REFERENCES lugares (id) ON UPDATE NO ACTION ON DELETE RESTRICT,
+    hora_de_saida time,
+    antecedencia_da_saida_em_minutos integer,
+    CONSTRAINT viagens_antecedencia_da_saida CHECK (
+        antecedencia_da_saida_em_minutos IS NULL
+        OR (antecedencia_da_saida_em_minutos >= 0 AND antecedencia_da_saida_em_minutos <= 1440)
+    ),
     CONSTRAINT viagens_dias CHECK (quantidade_de_dias > 0),
     CONSTRAINT viagens_viajantes CHECK (quantidade_de_viajantes > 0),
     CONSTRAINT viagens_faixa CHECK (
@@ -172,6 +186,12 @@ CREATE INDEX indice_viagens_do_usuario_por_data
 
 CREATE INDEX indice_lugar_de_partida
     ON viagens (id_lugar_partida);
+
+CREATE INDEX indice_aeroporto_de_chegada
+    ON viagens (id_lugar_aeroporto_chegada);
+
+CREATE INDEX indice_aeroporto_de_saida
+    ON viagens (id_lugar_aeroporto_saida);
 
 CREATE TABLE destinos (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -274,6 +294,10 @@ CREATE TABLE paradas (
     descricao text,
     destaques jsonb,
     dicas jsonb,
+    origem_da_hospedagem text,
+    CONSTRAINT paradas_origem_da_hospedagem CHECK (
+        origem_da_hospedagem IS NULL OR origem_da_hospedagem IN ('sugerida', 'informada')
+    ),
     CONSTRAINT paradas_ordem CHECK (ordem_no_dia > 0),
     CONSTRAINT paradas_horario CHECK (
         horario_visita IN (
@@ -328,6 +352,40 @@ CREATE TABLE trajetos (
     CONSTRAINT indice_unico_saida_do_trajeto UNIQUE (id_saida),
     CONSTRAINT indice_unico_chegada_do_trajeto UNIQUE (id_chegada)
 );
+
+CREATE TABLE trechos_da_hospedagem (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    id_do_dia uuid NOT NULL
+        REFERENCES dias_roteiro (id) ON UPDATE NO ACTION ON DELETE CASCADE,
+    papel text NOT NULL,
+    id_parada uuid NOT NULL
+        REFERENCES paradas (id) ON UPDATE NO ACTION ON DELETE CASCADE,
+    id_lugar uuid NOT NULL
+        REFERENCES lugares (id) ON UPDATE NO ACTION ON DELETE RESTRICT,
+    tipo_do_ponto text NOT NULL,
+    transporte text,
+    distancia_em_metros integer,
+    tempo_em_segundos integer,
+    servico text NOT NULL DEFAULT 'rotas_do_google',
+    data_calculo timestamptz,
+    CONSTRAINT trechos_da_hospedagem_papel CHECK (papel IN ('ida', 'retorno')),
+    CONSTRAINT trechos_da_hospedagem_ponto CHECK (
+        tipo_do_ponto IN ('hospedagem', 'aeroporto_de_chegada', 'aeroporto_de_saida')
+    ),
+    CONSTRAINT trechos_da_hospedagem_distancia CHECK (
+        distancia_em_metros IS NULL OR distancia_em_metros >= 0
+    ),
+    CONSTRAINT trechos_da_hospedagem_tempo CHECK (
+        tempo_em_segundos IS NULL OR tempo_em_segundos >= 0
+    ),
+    CONSTRAINT indice_unico_trecho_do_dia UNIQUE (id_do_dia, papel)
+);
+
+CREATE INDEX indice_trecho_da_hospedagem_parada
+    ON trechos_da_hospedagem (id_parada);
+
+CREATE INDEX indice_trecho_da_hospedagem_lugar
+    ON trechos_da_hospedagem (id_lugar);
 
 CREATE TABLE conversas (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -510,6 +568,7 @@ CREATE TABLE confirmacoes (
             'transferir_entre_dias',
             'plano_composto',
             'ajustar_chegada',
+            'ajustar_saida',
             'deslocar_a_partir_de',
             'ajustar_ritmo'
         )
@@ -530,7 +589,13 @@ CREATE TABLE confirmacoes (
             operacoes IS NOT NULL
             AND jsonb_typeof(operacoes) = 'array'
             AND jsonb_array_length(operacoes) BETWEEN 1 AND 8
-            AND tipo IN ('plano_composto', 'ajustar_chegada', 'deslocar_a_partir_de', 'ajustar_ritmo')
+            AND tipo IN (
+                'plano_composto',
+                'ajustar_chegada',
+                'ajustar_saida',
+                'deslocar_a_partir_de',
+                'ajustar_ritmo'
+            )
         )
     ),
     CONSTRAINT confirmacoes_entidade CHECK (entidade IN ('parada', 'dia')),

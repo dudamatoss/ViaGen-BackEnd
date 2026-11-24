@@ -5,6 +5,7 @@ from typing import Any
 from pydantic import Field
 
 from app.esquemas.base import EsquemaCadastro, EsquemaSaida
+from app.esquemas.hospedagem import PontoDoDia, TrechoExtra
 from app.esquemas.tipos import Identificador, Instante
 from app.esquemas.trajeto import TrajetoSaida
 
@@ -46,6 +47,14 @@ class CalculoDoDia(EsquemaSaida):
     """
 
     trechos: list[TrechoCalculado]
+    # Tarefa 12 (aditivo): início e fim do dia pela regra R2 e os trechos extras (com polilinha, que não é gravada).
+    origem_do_dia: PontoDoDia | None = None
+    destino_do_dia: PontoDoDia | None = None
+    inicio_do_dia_motivo: str | None = None
+    fim_do_dia_motivo: str | None = None
+    trecho_de_ida: TrechoExtra | None = None
+    trecho_de_retorno: TrechoExtra | None = None
+    avisos: list[str] = Field(default_factory=list)
 
 
 class ParadaSemLocalizacao(EsquemaSaida):
@@ -88,6 +97,10 @@ class DisponibilidadeDoDia(EsquemaSaida):
     segmentos_otimizaveis: int = 0
     paradas_a_identificar: list[ParadaAIdentificar] = Field(default_factory=list)
     paradas_sem_localizacao: list[ParadaSemLocalizacao] = Field(default_factory=list)
+    trechos_extras_previstos: list[str] = Field(
+        default_factory=list,
+        description="`ida` e/ou `retorno` que o cálculo vai medir a mais (hospedagem ou aeroporto). Vazio quando não se aplica.",
+    )
 
 
 class DisponibilidadeDaProposta(EsquemaSaida):

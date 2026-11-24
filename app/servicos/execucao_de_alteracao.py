@@ -48,6 +48,7 @@ from app.servicos.aplicar_alteracao import (
     aplicar,
     aplicar_varias,
 )
+from app.repositorios.trecho_da_hospedagem import TrechoDaHospedagemRepository
 from app.servicos.confirmacao_de_alteracao import operacoes_da_linha, plano_da_linha
 from app.servicos.deslocamento import DeslocamentoServico
 from app.servicos.estado_do_roteiro import estado_do_roteiro
@@ -60,6 +61,22 @@ _MOTIVO_BANCO = " Não foi possível salvar a confirmação do local."
 _CALCULO_INDISPONIVEL = (
     "Os deslocamentos afetados foram retirados. O cálculo pode ser tentado de novo."
 )
+
+
+# Operações que trazem um lugar a validar contra a viagem (a hospedagem e os aeroportos entram como as demais).
+_COM_CIDADE = frozenset(
+    {"adicionar_parada", "substituir_lugar", "definir_hospedagem", "definir_aeroporto_chegada", "definir_aeroporto_saida"}
+)
+
+
+def _valida_cidade(item) -> bool:
+    """Só há cidade a conferir quando a operação traz um lugar. Aeroporto só com hora (ajustar_saida) não traz."""
+
+    if item.tipo not in _COM_CIDADE:
+        return False
+    if item.tipo in ("definir_aeroporto_chegada", "definir_aeroporto_saida"):
+        return item.lugar_verificado is not None or item.id_do_lugar is not None
+    return True
 
 
 def _cidade_aceita(contexto, item) -> bool:
@@ -198,12 +215,12 @@ class ExecucaoDeAlteracao:
             if estado_do_roteiro(proposta.id, alvos) != linha.estado:
                 raise ExecucaoRecusada(MENSAGEM_ROTEIRO_MUDOU, "roteiro_mudou")
             operacoes = operacoes_da_linha(linha)
-            if any(item.tipo in {"adicionar_parada", "substituir_lugar"} for item in operacoes):
+            if any(_valida_cidade(item) for item in operacoes):
                 # A mesma regra do plano (ia.validacao.cidade_da_viagem, sobre o mesmo contexto): antes a
                 # execução usava um conjunto menor de cidades e recusava com 409 um plano já validado (A9).
                 contexto = await ContextoServico(sessao).montar_para_conversa(id_do_usuario, id_da_viagem)
                 for item in operacoes:
-                    if item.tipo in {"adicionar_parada", "substituir_lugar"} and not _cidade_aceita(contexto, item):
+                    if _valida_cidade(item) and not _cidade_aceita(contexto, item):
                         raise ExecucaoRecusada(MENSAGEM_CIDADE, "cidade")
             # Lugar de candidato verificado: criado ou reaproveitado AQUI, na transação da execução. Preparar o
             # cartão não grava nada no catálogo.
@@ -224,12 +241,20 @@ class ExecucaoDeAlteracao:
                 if efeito.retirar_trajetos:
                     await self._retirar_trajetos(sessao, paradas_orm, efeito.afetados)
                 await self._sincronizar(sessao, paradas_orm, efeito)
+                await self._aplicar_na_viagem(sessao, id_da_viagem, operacoes)
+                # G3/D12: o trecho de ida/retorno só deixa de valer quando muda o ponto do lado da atividade (a parada trocou de
+                # lugar). Trocar o hotel ou o aeroporto, mexer em horário ou reordenar não apaga linha nenhuma: a leitura
+                # (`roteiro_completo._trecho_gravado`) só devolve o trecho cujo ponto inicial/final ainda bate com o plano do
+                # dia, e o próximo cálculo do dia substitui o resto. Excluir a parada apaga o trecho em cascata no banco.
+                await TrechoDaHospedagemRepository(sessao).excluir_das_paradas(
+                    [item.id_da_parada for item in operacoes if item.tipo in ("substituir_lugar", "definir_hospedagem") and item.id_da_parada is not None]
+                )
             except IntegrityError:
                 raise ExecucaoRecusada(MENSAGEM_ORDEM, "ordem") from None
             agora = datetime.now(timezone.utc)
             linha.situacao = "executada"
             linha.data_execucao = agora
-            mensagem = f"{linha.explicacao} A alteração foi aplicada ao roteiro."
+            mensagem = _mensagem_de_sucesso(linha, operacoes)
             fala = await self._registrar_fala(sessao, id_da_viagem, mensagem, agora)
             id_da_fala = None if fala is None else fala.id
             mensagem_inicial = mensagem
@@ -281,6 +306,35 @@ class ExecucaoDeAlteracao:
             await self._completar_fala(id_da_fala, mensagem)
         return ResultadoDaExecucao(plano=plano, deslocamentos=deslocamentos, mensagem=mensagem)
 
+    async def _aplicar_na_viagem(self, sessao, id_da_viagem, operacoes) -> None:
+        """Aeroporto, hora do voo e antecedência vão para `viagens`. Hora só entra se a pessoa a disse (nunca presumida)."""
+
+        itens = [item for item in operacoes if item.tipo in ("definir_aeroporto_chegada", "definir_aeroporto_saida")]
+        # Hora do voo que viajou junto de outra operação (plano no teto de operações): só a hora, nunca o aeroporto.
+        itens += [item for item in operacoes if item.registra_voo is not None and item not in itens]
+        if not itens:
+            return
+        repositorio = ViagemRepository(sessao)
+        viagem = await repositorio.buscar_por_id(id_da_viagem)
+        if viagem is None:
+            raise ExecucaoRecusada(MENSAGEM_INVALIDA, "invalida")
+        for item in itens:
+            chegada = item.tipo == "definir_aeroporto_chegada" if item.registra_voo is None else item.registra_voo == "chegada"
+            if item.id_do_lugar is not None and item.registra_voo is None:
+                if chegada:
+                    viagem.id_lugar_aeroporto_chegada = item.id_do_lugar
+                else:
+                    viagem.id_lugar_aeroporto_saida = item.id_do_lugar
+            if item.hora_do_voo is not None:
+                if chegada:
+                    viagem.hora_de_chegada = item.hora_do_voo
+                else:
+                    viagem.hora_de_saida = item.hora_do_voo
+            if not chegada and item.antecedencia_em_minutos is not None:
+                viagem.antecedencia_da_saida_em_minutos = item.antecedencia_em_minutos
+        viagem.data_atualizacao = datetime.now(timezone.utc)
+        await repositorio.atualizar(viagem)
+
     async def _com_lugar_do_candidato(self, sessao, operacao):
         """Operação com `id_do_lugar` do candidato verificado (criando ou reaproveitando o `Lugar`).
 
@@ -290,7 +344,7 @@ class ExecucaoDeAlteracao:
         """
 
         dados = operacao.lugar_verificado
-        if dados is None or operacao.tipo not in {"adicionar_parada", "substituir_lugar"}:
+        if dados is None or operacao.tipo not in _COM_CIDADE:
             return operacao
         repositorio = LugarRepository(sessao)
         lugar = await repositorio.buscar_por_id_google(dados.id_google)
@@ -502,6 +556,9 @@ class ExecucaoDeAlteracao:
             parada.descricao = alvo.descricao
             parada.destaques = alvo.destaques
             parada.dicas = alvo.dicas
+            parada.origem_da_hospedagem = (
+                alvo.origem_da_hospedagem if alvo.tipo_da_parada == "hospedagem" else None
+            )
         await sessao.flush()
         existentes = {parada.id for parada in restantes}
         for alvo in desejadas.values():
@@ -525,6 +582,7 @@ class ExecucaoDeAlteracao:
                     descricao=alvo.descricao,
                     destaques=alvo.destaques,
                     dicas=alvo.dicas,
+                    origem_da_hospedagem=alvo.origem_da_hospedagem if alvo.tipo_da_parada == "hospedagem" else None,
                 )
             )
 
@@ -575,6 +633,43 @@ class ExecucaoDeAlteracao:
             )
 
 
+# Hotel ou aeroporto novos mudam a origem/destino de vários dias: os trechos de ida/retorno gravados deixam de valer.
+_MUDA_O_PONTO_DO_DIA = frozenset({"definir_hospedagem", "definir_aeroporto_chegada", "definir_aeroporto_saida"})
+_COM_OUTRO_EFEITO = frozenset({"adicionar_parada", "substituir_lugar", "reorganizar_sequencia", "transferir_entre_dias"})
+
+
+def _mensagem_de_sucesso(linha, operacoes) -> str:
+    """Frase natural do resultado. As operações novas (hospedagem, aeroportos) têm a sua; o resto segue como antes."""
+
+    tipos = {item.tipo for item in operacoes}
+    # Aeroporto sem lugar (só a hora do voo): o que mudou foi o horário, não o aeroporto.
+    so_hora = [
+        item for item in operacoes
+        if item.tipo in ("definir_aeroporto_chegada", "definir_aeroporto_saida") and item.nome_novo is None
+    ]
+    if so_hora and linha.tipo not in ("ajustar_chegada", "ajustar_saida") and not tipos & (_COM_OUTRO_EFEITO | {"definir_hospedagem"}):
+        com_lugar = [item for item in operacoes if item.tipo.startswith("definir_aeroporto") and item.nome_novo is not None]
+        if not com_lugar:
+            return "Pronto! O horário do voo foi registrado no seu planejamento."
+    if linha.tipo in ("ajustar_chegada", "ajustar_saida") and not any(
+        item.tipo.startswith("definir_aeroporto") and item.nome_novo is not None for item in operacoes
+    ):
+        if linha.tipo == "ajustar_saida":
+            return "Pronto! O último dia foi ajustado ao seu voo."
+        return f"{linha.explicacao} A alteração foi aplicada ao roteiro."
+    if tipos & _MUDA_O_PONTO_DO_DIA and not tipos & _COM_OUTRO_EFEITO:
+        if linha.tipo == "ajustar_saida" or ("definir_aeroporto_saida" in tipos and "alterar_horarios" in tipos):
+            return "Pronto! O último dia foi ajustado ao seu voo."
+        if "definir_hospedagem" in tipos:
+            return "Pronto! A hospedagem foi atualizada no seu planejamento."
+        if "definir_aeroporto_chegada" in tipos:
+            return "Pronto! O aeroporto de chegada foi registrado no seu planejamento."
+        return "Pronto! O aeroporto de saída foi registrado no seu planejamento."
+    if linha.tipo == "ajustar_saida":
+        return "Pronto! O último dia foi ajustado ao seu voo."
+    return f"{linha.explicacao} A alteração foi aplicada ao roteiro."
+
+
 def _com_motivo(erro: ExecucaoRecusada) -> ExecucaoRecusada:
     if erro.motivo is None:
         erro.motivo = MOTIVOS_DE_RECUSA.get(str(erro), "invalida")
@@ -602,6 +697,7 @@ def _alvos(dias_orm, paradas_orm) -> list[DiaAlvo]:
                 descricao=parada.descricao,
                 destaques=parada.destaques,
                 dicas=parada.dicas,
+                origem_da_hospedagem=getattr(parada, "origem_da_hospedagem", None),
             )
         )
     return [

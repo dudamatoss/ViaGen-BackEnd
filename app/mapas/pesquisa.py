@@ -138,6 +138,8 @@ _FAMILIAS: dict[str, tuple[frozenset[str], tuple[str, ...]]] = {
         ),
         (),
     ),
+    # Tarefa 12: aeroporto de chegada/saída. Tipos da Tabela A/B do Places (airport e international_airport).
+    "aeroporto": (frozenset({"airport", "international_airport"}), ("_airport",)),
 }
 _HOSPEDAGEM = _FAMILIAS["hospedagem"][0]
 # Tipos que o sufixo da família aceitaria sem ser da categoria (lanchonete não é bar, lan house não é cafeteria,
@@ -157,13 +159,14 @@ _PALAVRAS_DA_CATEGORIA = {
     "parque": {"parque", "parques", "jardim", "jardins"},
     "compras": {"compras", "shopping", "shoppings", "loja", "lojas"},
     "hospedagem": {"hospedagem", "hotel", "hoteis", "hostel", "hostels", "pousada", "pousadas"},
+    "aeroporto": {"aeroporto", "aeroportos"},
     "ponto_turistico": {"turismo", "turistico", "turisticos"},
     "atracao": {"atracao", "atracoes"},
     "atividade": {"atividade", "atividades", "passeio", "passeios"},
 }
 _PLURAIS_DE_CATEGORIA = frozenset(
     {"museus", "bares", "pubs", "botecos", "baladas", "boates", "clubes", "restaurantes", "cafeterias", "cafes",
-     "parques", "jardins", "shoppings", "lojas", "hoteis", "hostels", "pousadas", "atracoes", "atividades", "passeios"}
+     "parques", "jardins", "shoppings", "lojas", "hoteis", "hostels", "pousadas", "aeroportos", "atracoes", "atividades", "passeios"}
 )
 
 
@@ -179,6 +182,7 @@ _ROTULOS = {
     "parque": "parque",
     "compras": "compras",
     "hospedagem": "hospedagem",
+    "aeroporto": "aeroporto",
     "ponto_turistico": "ponto turístico",
     "atracao": "atração",
     "atividade": "atividade",

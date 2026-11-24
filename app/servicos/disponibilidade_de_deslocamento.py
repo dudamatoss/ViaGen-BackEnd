@@ -186,6 +186,7 @@ def avaliar_dia(
     numero_do_dia: int,
     paradas: Sequence[Parada],
     lugares: dict[uuid.UUID, Lugar],
+    trechos_extras: int = 0,
 ) -> ResultadoDaDisponibilidade:
     paradas = sorted(paradas, key=lambda parada: (parada.ordem_no_dia, str(parada.id)))
     estados = [estado_da_parada(parada, lugares) for parada in paradas]
@@ -195,12 +196,14 @@ def avaliar_dia(
     blocos = segmentos(estados)
     pares = sum(len(bloco) - 1 for bloco in blocos)
 
+    # D10: com hospedagem/aeroporto fechando o dia, uma atividade localizável já tem o que medir (ida e retorno).
+    so_extras = trechos_extras > 0 and any(_potencial(estado) for estado in estados)
     codigo_calcular: str | None = None
-    if len(paradas) < 2:
+    if len(paradas) < 2 and not so_extras:
         codigo_calcular = "dia_com_menos_de_duas_paradas"
     elif len(paradas) > PARADAS_NO_MAXIMO_DO_CALCULO:
         codigo_calcular = "mais_paradas_que_o_limite"
-    elif pares == 0:
+    elif pares == 0 and not so_extras:
         codigo_calcular = "sem_trecho_localizavel"
 
     codigo_propor: str | None = None
@@ -217,7 +220,9 @@ def avaliar_dia(
     parcial = bool(a_identificar or sem_local)
     nomes_sem_local = [p.nome_da_parada for p in sem_local]
     nomes_a_identificar = [p.nome_da_parada for p in a_identificar]
-    motivo = _motivo(codigo_calcular, codigo_propor, nomes_sem_local, nomes_a_identificar)
+    # G1: dia que só tem ida/retorno a medir pode calcular: a frase de "duas paradas" (da otimização) não se aplica.
+    propor_para_o_motivo = None if (so_extras and codigo_calcular is None and codigo_propor == "dia_com_menos_de_duas_paradas") else codigo_propor
+    motivo = _motivo(codigo_calcular, propor_para_o_motivo, nomes_sem_local, nomes_a_identificar)
     pode_calcular = codigo_calcular is None
     pode_propor = codigo_propor is None
     disponibilidade = DisponibilidadeDoDia(

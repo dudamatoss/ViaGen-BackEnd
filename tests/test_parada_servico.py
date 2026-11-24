@@ -105,6 +105,7 @@ def test_contrato_exige_texto_e_aceita_o_horario_padrao():
         "descricao",
         "destaques",
         "dicas",
+        "origem_da_hospedagem",
     }
     with pytest.raises(ValidationError):
         _cadastro(ordem_no_dia=0)

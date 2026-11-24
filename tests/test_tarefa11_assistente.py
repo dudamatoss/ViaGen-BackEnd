@@ -53,7 +53,7 @@ def test_chegada_sem_atividade_que_nao_cabe_so_reajusta_horarios_do_dia_citado()
     plano = _plano(contexto, dict(operacao="ajustar_chegada", numero_do_dia=1, hora_de_chegada="12:00")).plano
 
     assert plano.situacao == "validada" and {o.numero_do_dia for o in plano.operacoes} == {1}
-    assert all(o.tipo == "alterar_horarios" for o in plano.operacoes)
+    assert all(o.tipo in ("alterar_horarios", "definir_aeroporto_chegada") for o in plano.operacoes)  # + hora do voo (D10)
     assert plano.resumo_estruturado.entendi == "Você chega no dia 1 às 12:00."
     assert plano.resumo_estruturado.motivo  # reorganização: o motivo vem junto
     assert not any(a.numero_do_dia == 2 for a in plano.resumo_estruturado.afetadas)
@@ -79,7 +79,7 @@ def test_retirar_sem_dia_seguinte_nao_pergunta_e_diz_o_motivo():
 
     plano = _plano(contexto, dict(operacao="ajustar_chegada", numero_do_dia=1, hora_de_chegada="14:00")).plano
 
-    assert [o.tipo for o in plano.operacoes] == ["remover_atividade"]
+    assert [o.tipo for o in plano.operacoes] == ["definir_aeroporto_chegada", "remover_atividade"]  # + hora do voo (D10)
     assert plano.resumo_estruturado.motivo == "Não cabe depois da chegada às 14:00."
     assert [(a.nome, a.acao) for a in plano.resumo_estruturado.afetadas] == [("Museu", "removida")]
 

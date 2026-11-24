@@ -51,6 +51,7 @@ def test_tabela_e_colunas_seguem_o_esquema():
         "descricao",
         "destaques",
         "dicas",
+        "origem_da_hospedagem",
     ]
 
 

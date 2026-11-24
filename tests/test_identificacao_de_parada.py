@@ -547,7 +547,7 @@ def _deslocamento(meio: str) -> tuple[DeslocamentoServico, AsyncMock]:
     servico._pontos_destino = AsyncMock()
     servico._trajetos = AsyncMock()
     servico._viagens.pertence_ao_usuario.return_value = True
-    servico._viagens.buscar_do_usuario.return_value = type("Viagem", (), {"meio_de_locomocao": meio, "evitar_pedagios": False})()
+    servico._viagens.buscar_do_usuario.return_value = type("Viagem", (), {"meio_de_locomocao": meio, "evitar_pedagios": False, "id_lugar_aeroporto_chegada": None, "id_lugar_aeroporto_saida": None, "hora_de_chegada": None, "hora_de_saida": None, "antecedencia_da_saida_em_minutos": None})()
     servico._propostas.pertence_a_viagem.return_value = True
 
     class Dia:

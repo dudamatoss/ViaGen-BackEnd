@@ -217,9 +217,9 @@ def test_chegada_tardia_so_retira_com_o_motivo_no_cartao_e_o_cabecalho_diz_quais
 
     plano = _plano(contexto, dict(operacao="ajustar_chegada", numero_do_dia=1, hora_de_chegada="14:00")).plano
 
-    assert [o.tipo for o in plano.operacoes] == ["remover_atividade"]
-    assert "será RETIRADA do roteiro" in plano.operacoes[0].explicacao and "não há dia seguinte" in plano.operacoes[0].explicacao
-    assert plano.resumo_estruturado.mudancas == ["Uma atividade sai do roteiro (dia 1)."]
+    assert [o.tipo for o in plano.operacoes] == ["definir_aeroporto_chegada", "remover_atividade"]  # D10: a hora do voo é guardada
+    assert "será RETIRADA do roteiro" in plano.operacoes[1].explicacao and "não há dia seguinte" in plano.operacoes[1].explicacao
+    assert plano.resumo_estruturado.mudancas == ["Uma atividade sai do roteiro (dia 1).", "Voo de chegada às 14:00."]
     assert [(a.nome, a.acao) for a in plano.resumo_estruturado.afetadas] == [("Museu", "removida")]
     assert plano.resumo_estruturado.motivo == "Não cabe depois da chegada às 14:00."  # B3/A4: sem repetir o nome
     assert not any("serão retiradas" in i for i in plano.impactos)

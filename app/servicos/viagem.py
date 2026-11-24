@@ -13,6 +13,7 @@ from app.ia import recomendacoes
 from app.repositorios.usuario import UsuarioRepository
 from app.repositorios.viagem import ViagemRepository
 from app.servicos.base import Servico
+from app.servicos.hospedagem_do_dia import aeroporto_para_esquema
 
 
 class ViagemServico(Servico):
@@ -41,7 +42,7 @@ class ViagemServico(Servico):
         viagem = _nova(id_do_usuario, dados)
         await self._viagens.adicionar(viagem)
         await self.concluir()
-        return _saida(viagem)
+        return await self._saida(viagem)
 
     async def buscar(
         self,
@@ -51,7 +52,7 @@ class ViagemServico(Servico):
         viagem = await self._viagens.buscar_do_usuario(id_da_viagem, id_do_solicitante)
         if viagem is None:
             raise RecursoNaoEncontrado()
-        return _saida(viagem)
+        return await self._saida(viagem)
 
     async def listar(
         self,
@@ -67,7 +68,8 @@ class ViagemServico(Servico):
             limite=limite,
             deslocamento=deslocamento,
         )
-        return [_saida(viagem) for viagem in viagens]
+        lugares = await self._aeroportos(viagens)
+        return [_saida(viagem, lugares) for viagem in viagens]
 
     async def atualizar(
         self,
@@ -82,7 +84,7 @@ class ViagemServico(Servico):
             await self._exigir_lugar(dados.id_lugar_partida)
         alteracoes = dados.campos_informados()
         if not alteracoes:
-            return _saida(viagem)
+            return await self._saida(viagem)
         for campo, valor in alteracoes.items():
             setattr(viagem, campo, valor)
         if (
@@ -94,7 +96,7 @@ class ViagemServico(Servico):
         viagem.data_atualizacao = datetime.now(timezone.utc)
         await self._viagens.atualizar(viagem)
         await self.concluir()
-        return _saida(viagem)
+        return await self._saida(viagem)
 
     async def excluir(
         self,
@@ -129,6 +131,20 @@ class ViagemServico(Servico):
         if not await self._usuarios.existe(id_do_usuario):
             raise RecursoNaoEncontrado()
 
+    async def _aeroportos(self, viagens) -> dict:
+        ids = [
+            i
+            for viagem in viagens
+            for i in (viagem.id_lugar_aeroporto_chegada, viagem.id_lugar_aeroporto_saida)
+            if i is not None
+        ]
+        if not ids:
+            return {}
+        return {lugar.id: lugar for lugar in await self._lugares.buscar_por_ids(ids)}
+
+    async def _saida(self, viagem: Viagem) -> ViagemSaida:
+        return _saida(viagem, await self._aeroportos([viagem]))
+
     async def _exigir_lugar(self, id_lugar: uuid.UUID | None) -> None:
         if id_lugar is None:
             return
@@ -157,7 +173,8 @@ def _aplicar(viagem: Viagem, dados: CadastroDeViagem | AtualizacaoDeViagem) -> N
     viagem.resumo_do_roteiro = dados.resumo_do_roteiro
 
 
-def _saida(viagem: Viagem) -> ViagemSaida:
+def _saida(viagem: Viagem, lugares: dict | None = None) -> ViagemSaida:
+    lugares = lugares or {}
     return ViagemSaida(
         id=viagem.id,
         id_do_usuario=viagem.id_do_usuario,
@@ -175,4 +192,10 @@ def _saida(viagem: Viagem) -> ViagemSaida:
         resumo_do_roteiro=viagem.resumo_do_roteiro,
         data_criacao=viagem.data_criacao,
         data_atualizacao=viagem.data_atualizacao,
+        aeroporto_de_chegada=aeroporto_para_esquema(
+            viagem, lugares.get(viagem.id_lugar_aeroporto_chegada), saida=False
+        ),
+        aeroporto_de_saida=aeroporto_para_esquema(
+            viagem, lugares.get(viagem.id_lugar_aeroporto_saida), saida=True
+        ),
     )

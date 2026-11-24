@@ -46,6 +46,7 @@ def registrar_modelos() -> None:
     from app.modelos import preferencia as _preferencia
     from app.modelos import proposta as _proposta
     from app.modelos import trajeto as _trajeto
+    from app.modelos import trecho_da_hospedagem as _trecho_da_hospedagem
     from app.modelos import usuario as _usuario
     from app.modelos import viagem as _viagem
 
@@ -73,6 +74,8 @@ def registrar_modelos() -> None:
         raise RuntimeError("o modelo Lugar deixou de apontar para lugares")
     if _trajeto.Trajeto.__tablename__ != "trajetos":
         raise RuntimeError("o modelo Trajeto deixou de apontar para trajetos")
+    if _trecho_da_hospedagem.TrechoDaHospedagem.__tablename__ != "trechos_da_hospedagem":
+        raise RuntimeError("o modelo TrechoDaHospedagem deixou de apontar para trechos_da_hospedagem")
     if _conversa.Conversa.__tablename__ != "conversas":
         raise RuntimeError("o modelo Conversa deixou de apontar para conversas")
     if _mensagem.Mensagem.__tablename__ != "mensagens":

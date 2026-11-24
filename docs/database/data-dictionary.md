@@ -110,8 +110,13 @@ O pedido feito no formulário de planejamento: de onde sai, quantos dias, quanta
 | `orcamento_por_pessoa` | `numeric(12, 2)` | — | não | — | valor em reais por pessoa. Obrigatório só quando `faixa_de_orcamento` é `personalizado`. Nas outras faixas fica nulo. Não é o total da viagem. A coluna foi acrescentada no fim da tabela para não reordenar as linhas já gravadas |
 | `meio_de_locomocao` | `text` | — | não | — | **OBSOLETA desde 18/11/2026 (Tarefa 9). Sem uso, mantida no banco.** O backend não a lê, não a grava e não a devolve: o deslocamento é sempre de carro. Valores antigos (`CHECK viagens_meio`: nulo ou um de `carro`, `a_pe`, `bicicleta`, `transporte_publico`, `aplicativo_ou_taxi`, `moto`, `indeciso`) permanecem intactos. Novas viagens ficam nulas |
 | `evitar_pedagios` | `boolean` | — | sim | `false` | **OBSOLETA desde 18/11/2026 (Tarefa 9). Sem uso, mantida no banco.** O banco ainda preenche `false` por padrão. Não é lida nem gravada pelo backend |
+| `id_lugar_aeroporto_chegada` | `uuid` | FK `lugares.id` | não | — | `ON DELETE RESTRICT`. Aeroporto de chegada, identificado pelo Google Places (place_id e coordenada em `lugares`). Só o assistente grava (Tarefa 12). Nulo em viagem antiga |
+| `hora_de_chegada` | `time` | — | não | — | hora do voo de chegada, relógio sem fuso. Nunca presumida: só entra quando a pessoa informa. Vale para o dia 1 |
+| `id_lugar_aeroporto_saida` | `uuid` | FK `lugares.id` | não | — | `ON DELETE RESTRICT`. Aeroporto de saída. Vale para o último dia |
+| `hora_de_saida` | `time` | — | não | — | hora do voo de saída, relógio sem fuso. Só entra quando a pessoa informa |
+| `antecedencia_da_saida_em_minutos` | `integer` | — | não | — | `CHECK` entre 0 e 1440. Antecedência que a pessoa pediu antes do voo de saída. Nulo = padrão do sistema (180 minutos), mostrado no cartão do assistente |
 
-Índice `indice_viagens_do_usuario_por_data` em `(id_do_usuario, data_criacao DESC)` para a lista. Índice `indice_lugar_de_partida` em `id_lugar_partida`.
+Índice `indice_viagens_do_usuario_por_data` em `(id_do_usuario, data_criacao DESC)` para a lista. Índice `indice_lugar_de_partida` em `id_lugar_partida`. Índices `indice_aeroporto_de_chegada` e `indice_aeroporto_de_saida` nas chaves dos aeroportos. O banco não guarda data de voo: o dia 1 é `data_de_inicio` e o último dia é o último de `dias_roteiro`. Migration `2026-11-23-hospedagem-aeroportos-trechos.sql`.
 
 `date` foi escolhido porque o formulário pede um dia, não um instante. `char(3)` fixa a moeda. `BRL` é o código ISO, não um nome de coluna. `numeric(12, 2)` guarda o valor personalizado com duas casas decimais, sem converter a faixa predefinida num número. O `CHECK` `viagens_orcamento` exige o valor quando a faixa é `personalizado` e exige nulo nas demais. Registro antigo, com uma das seis faixas originais e valor nulo, continua válido.
 
@@ -209,6 +214,7 @@ Uma parada dentro de um dia: o que fazer, em qual cidade e em qual horário.
 | `descricao` | `text` | — | não | — | explicação específica do local. Limite no esquema da API |
 | `destaques` | `jsonb` | — | não | — | lista de textos. `CHECK paradas_destaques`: nulo ou array com no máximo 8 itens. O tipo dos itens (texto) é validado pela API |
 | `dicas` | `jsonb` | — | não | — | lista de textos. `CHECK paradas_dicas`: nulo ou array com no máximo 6 itens |
+| `origem_da_hospedagem` | `text` | — | não | — | `CHECK paradas_origem_da_hospedagem`: nulo, `sugerida` (escolha do ViaGen) ou `informada` (a pessoa pediu o hotel pelo assistente). Só tem sentido em parada de tipo `hospedagem`; o backend limpa o campo quando o tipo muda. Nulo em parada de hospedagem = `sugerida` (dados anteriores à Tarefa 12). Migration `2026-11-23-hospedagem-aeroportos-trechos.sql` |
 
 As cinco colunas novas entraram em 18 de novembro de 2026 (`db/migracoes/2026-11-18-paradas-tipo-e-conteudo.sql`), todas nulas. Não guardam preço, horário de funcionamento, nota nem telefone: o texto gerado é conferido no backend antes de gravar.
 
@@ -256,6 +262,26 @@ O caminho entre duas paradas seguidas do mesmo dia: distância, tempo e meio de 
 `CHECK (id_saida <> id_chegada)`.
 
 Cada parada tem no máximo um trajeto de saída e um de chegada, porque as duas chaves são únicas. Não há coluna com o desenho da linha no mapa.
+
+## `trechos_da_hospedagem`
+
+Os dois trechos que fecham o dia em torno da hospedagem ou do aeroporto: `ida` (do início do dia, saindo da hospedagem ou do aeroporto de chegada, até a primeira parada) e `retorno` (da última parada até a hospedagem ou o aeroporto de saída). Não cabe em `trajetos`, que liga duas paradas e tem chaves únicas por parada. Tabela da Tarefa 12, migration `2026-11-23-hospedagem-aeroportos-trechos.sql`.
+
+| Coluna | Tipo | Chave | Obrigatório | Padrão | Restrição |
+| --- | --- | --- | --- | --- | --- |
+| `id` | `uuid` | PK | sim | `gen_random_uuid()` | — |
+| `id_do_dia` | `uuid` | FK `dias_roteiro.id` | sim | — | `ON DELETE CASCADE`. Dia a que o trecho pertence |
+| `papel` | `text` | — | sim | — | `CHECK`: `ida` ou `retorno`. Com `id_do_dia`, forma a chave única `indice_unico_trecho_do_dia`: um trecho de cada papel por dia |
+| `id_parada` | `uuid` | FK `paradas.id` | sim | — | `ON DELETE CASCADE`. Em `ida`, a primeira parada do dia (destino do trecho). Em `retorno`, a última (origem do trecho) |
+| `id_lugar` | `uuid` | FK `lugares.id` | sim | — | `ON DELETE RESTRICT`. O outro ponto do trecho: a hospedagem ou o aeroporto, com coordenada de `lugares`. Em `ida` é a origem; em `retorno`, o destino |
+| `tipo_do_ponto` | `text` | — | sim | — | `CHECK`: `hospedagem`, `aeroporto_de_chegada` ou `aeroporto_de_saida`. Diz o que `id_lugar` representa neste dia |
+| `transporte` | `text` | — | não | — | `carro` nos trechos novos |
+| `distancia_em_metros` | `integer` | — | não | — | `CHECK (>= 0)` quando não nulo |
+| `tempo_em_segundos` | `integer` | — | não | — | `CHECK (>= 0)` quando não nulo |
+| `servico` | `text` | — | sim | `rotas_do_google` | quem mediu |
+| `data_calculo` | `timestamptz` | — | não | — | quando foi calculado |
+
+Índices em `id_parada` e em `id_lugar`. Como em `trajetos`, não há coluna com o desenho da linha: a polilinha volta só na resposta do cálculo do dia. O backend apaga e recalcula o trecho quando a ordem, o horário ou o hotel do dia mudam; excluir o dia ou a parada apaga o trecho em cascata.
 
 ## `conversas`
 
@@ -363,7 +389,7 @@ Uma alteração do assistente que já foi validada e ainda pode ser confirmada u
 | `id_proposta` | `uuid` | FK `propostas.id` | sim | — | proposta vigente no momento do plano. `ON DELETE CASCADE` |
 | `id_geracao` | `uuid` | FK `geracoes.id` | não | — | turno que apresentou o plano. `ON DELETE SET NULL` |
 | `situacao` | `text` | — | sim | `pendente` | `pendente`, `executada` ou `cancelada` |
-| `tipo` | `text` | — | sim | — | as seis operações executáveis do plano (confirmação de uma operação) ou, no plano composto, `plano_composto`, `ajustar_chegada`, `deslocar_a_partir_de` ou `ajustar_ritmo` |
+| `tipo` | `text` | — | sim | — | as seis operações executáveis do plano (confirmação de uma operação) ou, no plano composto, `plano_composto`, `ajustar_chegada`, `ajustar_saida` (Tarefa 12), `deslocar_a_partir_de` ou `ajustar_ritmo`. As operações `definir_hospedagem`, `definir_aeroporto_chegada` e `definir_aeroporto_saida` não são tipos de coluna: viajam dentro de `operacoes` de um `plano_composto` |
 | `entidade` | `text` | — | sim | — | `parada` ou `dia` |
 | `referencia` | `text` | — | sim | — | texto curto da operação, como `adicionar_parada:2:2` |
 | `id_do_dia` | `uuid` | — | não | — | dia resolvido pelo backend. Não é chave estrangeira |
@@ -387,6 +413,6 @@ Uma alteração do assistente que já foi validada e ainda pode ser confirmada u
 | `data_criacao` | `timestamptz` | — | sim | `now()` | quando o plano foi apresentado |
 | `data_execucao` | `timestamptz` | — | não | — | preenchida só quando `situacao` é `executada` |
 | `data_cancelamento` | `timestamptz` | — | não | — | preenchida só quando `situacao` é `cancelada` |
-| `operacoes` | `jsonb` | — | não | — | plano composto (B3): array de 1 a 8 operações já resolvidas, executadas em ordem e numa só transação. Nulo na confirmação de uma operação (nas colunas acima). `CHECK` `confirmacoes_operacoes`: nulo só com os seis tipos antigos; preenchido exige array de 1 a 8 e um dos quatro tipos novos. Migration `2026-11-18-confirmacoes-plano-composto.sql` |
+| `operacoes` | `jsonb` | — | não | — | plano composto (B3): array de 1 a 8 operações já resolvidas, executadas em ordem e numa só transação. Nulo na confirmação de uma operação (nas colunas acima). `CHECK` `confirmacoes_operacoes`: nulo só com os seis tipos antigos; preenchido exige array de 1 a 8 e um dos cinco tipos de plano (`ajustar_saida` entra pela migration `2026-11-23-hospedagem-aeroportos-trechos.sql`). Migration `2026-11-18-confirmacoes-plano-composto.sql` |
 
 Índice parcial em `(id_da_viagem, data_criacao)` para `pendente`. A situação e as datas são conferidas juntas: pendente não tem data de execução nem de cancelamento.

@@ -187,6 +187,12 @@ class ViagemDoContexto(EsquemaSaida):
     atracoes: str | None
     observacoes: str | None
     resumo_do_roteiro: str | None
+    # Tarefa 12: aeroportos e horas dos voos (nulos até a pessoa informar). A hora nunca é presumida.
+    aeroporto_de_chegada: LugarDoContexto | None = None
+    hora_de_chegada: time | None = None
+    aeroporto_de_saida: LugarDoContexto | None = None
+    hora_de_saida: time | None = None
+    antecedencia_da_saida_em_minutos: int | None = None
 
 
 class ContextoDaViagem(EsquemaSaida):
@@ -304,6 +310,11 @@ def organizar_contexto(
             atracoes=viagem.atracoes,
             observacoes=viagem.observacoes,
             resumo_do_roteiro=viagem.resumo_do_roteiro,
+            aeroporto_de_chegada=lugares.get(getattr(viagem, "id_lugar_aeroporto_chegada", None)),
+            hora_de_chegada=getattr(viagem, "hora_de_chegada", None),
+            aeroporto_de_saida=lugares.get(getattr(viagem, "id_lugar_aeroporto_saida", None)),
+            hora_de_saida=getattr(viagem, "hora_de_saida", None),
+            antecedencia_da_saida_em_minutos=getattr(viagem, "antecedencia_da_saida_em_minutos", None),
         ),
         destinos=destinos,
         proposta=proposta,
@@ -743,6 +754,9 @@ def _ids_de_lugar(viagem: Viagem, destinos: list[Destino], paradas: list[Parada]
     ids = []
     if viagem.id_lugar_partida is not None:
         ids.append(viagem.id_lugar_partida)
+    for atributo in ("id_lugar_aeroporto_chegada", "id_lugar_aeroporto_saida"):
+        if getattr(viagem, atributo, None) is not None:
+            ids.append(getattr(viagem, atributo))
     ids.extend(destino.id_lugar for destino in destinos if destino.id_lugar is not None)
     ids.extend(parada.id_lugar for parada in paradas if parada.id_lugar is not None)
     return ids

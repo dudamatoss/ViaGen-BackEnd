@@ -15,11 +15,12 @@ from app.esquemas.deslocamento import (
     PedidoDoDia,
     TrechoCalculado,
 )
-from app.mapas.deslocamento import Ponto, TrechoMedido, calcular_no_google
+from app.mapas.deslocamento import Ponto, TrechoMedido, calcular_no_google, ponto_de
 from app.esquemas.parada import TIPOS_SEM_LUGAR
 from app.mapas.identificacao import dispensa_lugar, mensagem_de_paradas_sem_lugar
 from app.modelos.parada import Parada
 from app.modelos.trajeto import Trajeto
+from app.modelos.trecho_da_hospedagem import TrechoDaHospedagem
 from app.repositorios.destino import DestinoRepository
 from app.repositorios.dia_roteiro import DiaRoteiroRepository
 from app.repositorios.lugar import LugarRepository
@@ -27,6 +28,7 @@ from app.repositorios.parada import ParadaRepository
 from app.repositorios.ponto_destino import PontoDestinoRepository
 from app.repositorios.proposta import PropostaRepository
 from app.repositorios.trajeto import TrajetoRepository
+from app.repositorios.trecho_da_hospedagem import TrechoDaHospedagemRepository
 from app.repositorios.viagem import ViagemRepository
 from app.servicos.base import Servico
 from app.servicos.disponibilidade_de_deslocamento import (
@@ -37,9 +39,19 @@ from app.servicos.disponibilidade_de_deslocamento import (
 )
 from app.servicos.identificacao_de_parada import IdentificacaoDeParada
 from app.servicos.locomocao_da_viagem import TRANSPORTE_PADRAO
+from app.servicos.hospedagem_do_dia import (
+    DiaDoPlano,
+    PlanoDoDia,
+    PontoDoPlano,
+    ContextoDoPlano,
+    construir_contexto,
+    ponto_para_esquema,
+    trecho_para_esquema,
+)
 from app.servicos.trajeto import _saida
 
 _PARADAS_NO_MAXIMO = 27
+_INTERMEDIARIOS_NO_MAXIMO = 25  # limite da Routes API por chamada (waypoints intermediários)
 
 
 class DeslocamentoServico(Servico):
@@ -59,6 +71,7 @@ class DeslocamentoServico(Servico):
         self._destinos = self.na_sessao(DestinoRepository)
         self._pontos_destino = self.na_sessao(PontoDestinoRepository)
         self._trajetos = self.na_sessao(TrajetoRepository)
+        self._trechos_da_hospedagem = self.na_sessao(TrechoDaHospedagemRepository)
         self._nao_consultadas: set[uuid.UUID] = set()
 
     async def calcular_trecho(
@@ -100,13 +113,26 @@ class DeslocamentoServico(Servico):
         # Função única de disponibilidade (sem rede): recusa com 422 `acao_indisponivel` ANTES de qualquer
         # chamada ao Google. Parada a identificar (D9) conta como localizável e é identificada abaixo.
         lugares = {lugar.id: lugar for lugar in await self._lugares.buscar_por_ids(_ids_de_lugar(paradas))}
-        avaliacao = avaliar_dia(id_do_dia, getattr(dia, "numero_do_dia", 0), paradas, lugares)
+        previa = await self._contexto_do_plano(id_do_solicitante, id_da_viagem, id_da_proposta)
+        plano_previo = previa.planos.get(getattr(dia, "numero_do_dia", 0))
+        avaliacao = avaliar_dia(
+            id_do_dia, getattr(dia, "numero_do_dia", 0), paradas, lugares,
+            trechos_extras=len(plano_previo.trechos_extras) if plano_previo else 0,
+        )
         if avaliacao.disponibilidade.codigo_calcular is not None:
             raise _recusa(avaliacao, "calcular")
         transporte = TRANSPORTE_PADRAO
         locais = await self._locais(id_da_viagem, paradas, configuracao)
         _registrar_identificacoes(paradas, locais, self._nao_consultadas)
-        cadeias = _cadeias(paradas, locais)
+        # Hospedagem do dia e aeroportos entram como origem/destino/waypoints da MESMA chamada de cada cadeia
+        # (zero requisições a mais). A identificação acima já pode ter ligado lugares: o plano é montado depois dela.
+        contexto = await self._contexto_do_plano(id_do_solicitante, id_da_viagem, id_da_proposta)
+        plano = contexto.planos.get(getattr(dia, "numero_do_dia", 0))
+        # D10: uma atividade só também mede ida e retorno (a hospedagem ou o aeroporto fecham o trecho).
+        cadeias = [
+            cadeia for cadeia in _cadeias(paradas, locais, minimo=1)
+            if len(cadeia) >= 2 or _extra_da_cadeia(plano, "ida", cadeia[0][0]) or _extra_da_cadeia(plano, "retorno", cadeia[-1][0])
+        ]
         if not cadeias:
             faltantes = [
                 parada.nome_da_parada
@@ -122,28 +148,56 @@ class DeslocamentoServico(Servico):
                     if ponto is None and not dispensa_lugar(parada.tipo_da_parada, parada.nome_da_parada)
                 ],
             )
+        avisos: list[str] = list(contexto.avisos_do_dia(plano))
         pares: list[tuple[Parada, Parada, TrechoMedido]] = []
-        for cadeia in cadeias:
+        extras: list[tuple[str, PontoDoPlano, Parada, TrechoMedido]] = []
+        for indice, cadeia in enumerate(cadeias):
             pontos = [ponto for _parada, ponto in cadeia]
+            ida = _extra_da_cadeia(plano, "ida", cadeia[0][0])
+            retorno = _extra_da_cadeia(plano, "retorno", cadeia[-1][0])
+            if (ida or retorno) and len(pontos) + bool(ida) + bool(retorno) - 2 > _INTERMEDIARIOS_NO_MAXIMO:
+                # D8: com hospedagem/aeroporto o teto é de 25 atividades por cadeia. Acima disso o dia é medido como
+                # antes (sem os trechos extras) e a pessoa é avisada; nunca recusa o que já era possível.
+                avisos.append("O dia tem muitas atividades; o trecho da hospedagem ou do aeroporto não foi medido.")
+                ida = retorno = None
+            sequencia = [*([ida[1]] if ida else []), *pontos, *([retorno[1]] if retorno else [])]
             medidas = await calcular_no_google(
                 configuracao,
-                pontos[0],
-                pontos[-1],
-                pontos[1:-1],
+                sequencia[0],
+                sequencia[-1],
+                sequencia[1:-1],
                 transporte,
                 incluir_linha=True,
             )
-            if len(medidas) != len(cadeia) - 1:
+            if len(medidas) != len(sequencia) - 1:
                 raise CalculoDeRotaRecusado("O Google não devolveu um trecho para cada parada seguida.")
-            for indice, medida in enumerate(medidas):
-                pares.append((cadeia[indice][0], cadeia[indice + 1][0], medida))
+            posicao = 0
+            if ida:
+                extras.append(("ida", ida[0], cadeia[0][0], medidas[0]))
+                posicao = 1
+            for passo in range(len(cadeia) - 1):
+                pares.append((cadeia[passo][0], cadeia[passo + 1][0], medidas[posicao + passo]))
+            if retorno:
+                extras.append(("retorno", retorno[0], cadeia[-1][0], medidas[-1]))
+        if plano is not None and plano.ida is not None and not any(papel == "ida" for papel, *_ in extras) and not any("muitas atividades" in a for a in avisos):
+            avisos.append("A primeira atividade do dia não tem local confirmado; o trecho de saída da hospedagem não foi medido.")
+        if plano is not None and plano.retorno is not None and not any(papel == "retorno" for papel, *_ in extras) and not any("muitas atividades" in a for a in avisos):
+            avisos.append("A última atividade do dia não tem local confirmado; o trecho de retorno não foi medido.")
         gravados = await self._substituir_dia(paradas, pares, transporte)
+        trechos_extras = await self._gravar_extras(id_do_dia, extras, transporte)
         await self.concluir()
         return CalculoDoDia(
             trechos=[
                 _resposta(transporte, medida, trajeto)
                 for (_saida, _chegada, medida), trajeto in zip(pares, gravados, strict=True)
-            ]
+            ],
+            origem_do_dia=ponto_para_esquema(plano.origem) if plano else None,
+            destino_do_dia=ponto_para_esquema(plano.destino) if plano else None,
+            inicio_do_dia_motivo=plano.inicio_motivo if plano else None,
+            fim_do_dia_motivo=plano.fim_motivo if plano else None,
+            trecho_de_ida=_extra_para_resposta("ida", plano, extras, trechos_extras),
+            trecho_de_retorno=_extra_para_resposta("retorno", plano, extras, trechos_extras),
+            avisos=list(dict.fromkeys(avisos)),
         )
 
     async def disponibilidade_do_dia(
@@ -156,7 +210,8 @@ class DeslocamentoServico(Servico):
         """O que as ações de deslocamento podem fazer no dia. Só leitura do banco: nenhuma chamada ao Google."""
 
         dia = await self._dia_da_conta(id_do_solicitante, id_da_viagem, id_da_proposta, id_do_dia)
-        return await self._disponibilidade(id_do_dia, dia)
+        contexto = await self._contexto_do_plano(id_do_solicitante, id_da_viagem, id_da_proposta)
+        return await self._disponibilidade(id_do_dia, dia, contexto)
 
     async def disponibilidade_da_proposta(
         self,
@@ -177,14 +232,23 @@ class DeslocamentoServico(Servico):
             if len(pagina) < limite:
                 break
             deslocamento += limite
+        contexto = await self._contexto_do_plano(id_do_solicitante, id_da_viagem, id_da_proposta)
         return DisponibilidadeDaProposta(
-            dias=[await self._disponibilidade(dia.id, dia) for dia in dias]
+            dias=[await self._disponibilidade(dia.id, dia, contexto) for dia in dias]
         )
 
-    async def _disponibilidade(self, id_do_dia: uuid.UUID, dia) -> DisponibilidadeDoDia:
+    async def _disponibilidade(
+        self, id_do_dia: uuid.UUID, dia, contexto: ContextoDoPlano | None = None
+    ) -> DisponibilidadeDoDia:
         paradas = await self._paradas_do_dia(id_do_dia)
         lugares = {lugar.id: lugar for lugar in await self._lugares.buscar_por_ids(_ids_de_lugar(paradas))}
-        return avaliar_dia(id_do_dia, dia.numero_do_dia, paradas, lugares).disponibilidade
+        plano = contexto.planos.get(dia.numero_do_dia) if contexto is not None else None
+        disponibilidade = avaliar_dia(
+            id_do_dia, dia.numero_do_dia, paradas, lugares, trechos_extras=len(plano.trechos_extras) if plano else 0
+        ).disponibilidade
+        if plano is not None and disponibilidade.pode_calcular:
+            disponibilidade = disponibilidade.model_copy(update={"trechos_extras_previstos": plano.trechos_extras})
+        return disponibilidade
 
     async def _gravar_trecho(
         self,
@@ -226,6 +290,59 @@ class DeslocamentoServico(Servico):
             await self._trajetos.adicionar(linha)
             gravados.append(linha)
         return gravados
+
+    async def _contexto_do_plano(
+        self,
+        id_do_solicitante: uuid.UUID,
+        id_da_viagem: uuid.UUID,
+        id_da_proposta: uuid.UUID,
+    ) -> ContextoDoPlano:
+        """Planos de todos os dias (R2). Só leitura do banco: nenhuma chamada ao Google."""
+
+        viagem = await self._viagens.buscar_do_usuario(id_da_viagem, id_do_solicitante)
+        if viagem is None:
+            raise RecursoNaoEncontrado()
+        dias: list = []
+        deslocamento = 0
+        limite = DiaRoteiroRepository.LIMITE_MAXIMO
+        while True:
+            pagina = await self._dias.listar(id_da_proposta, limite=limite, deslocamento=deslocamento)
+            dias.extend(pagina)
+            if len(pagina) < limite:
+                break
+            deslocamento += limite
+        paradas_por_dia = [DiaDoPlano(dia.numero_do_dia, await self._paradas_do_dia(dia.id)) for dia in dias]
+        ids = [p.id_lugar for dia in paradas_por_dia for p in dia.paradas if p.id_lugar is not None]
+        ids += [i for i in (viagem.id_lugar_aeroporto_chegada, viagem.id_lugar_aeroporto_saida) if i is not None]
+        lugares = {lugar.id: lugar for lugar in await self._lugares.buscar_por_ids(ids)}
+        return construir_contexto(paradas_por_dia, lugares, viagem)
+
+    async def _gravar_extras(
+        self,
+        id_do_dia: uuid.UUID,
+        extras: list[tuple[str, PontoDoPlano, Parada, TrechoMedido]],
+        transporte: str,
+    ) -> dict[str, TrechoDaHospedagem]:
+        """Substitui os trechos extras do dia (apaga o que ficou antigo, mesmo sem trecho novo)."""
+
+        agora = datetime.now(timezone.utc)
+        novos = [
+            TrechoDaHospedagem(
+                id_do_dia=id_do_dia,
+                papel=papel,
+                id_parada=parada.id,
+                id_lugar=ponto.id_lugar,
+                tipo_do_ponto=ponto.tipo,
+                transporte=transporte,
+                distancia_em_metros=medida.distancia_em_metros,
+                tempo_em_segundos=medida.tempo_em_segundos,
+                servico="rotas_do_google",
+                data_calculo=agora,
+            )
+            for papel, ponto, parada, medida in extras
+        ]
+        await self._trechos_da_hospedagem.substituir_do_dia(id_do_dia, novos)
+        return {trecho.papel: trecho for trecho in novos}
 
     async def _dia_da_conta(
         self,
@@ -293,6 +410,40 @@ class DeslocamentoServico(Servico):
         return locais
 
 
+def _extra_da_cadeia(plano: PlanoDoDia | None, papel: str, parada: Parada) -> tuple[PontoDoPlano, Ponto] | None:
+    """Ponto de fora (hospedagem ou aeroporto) do trecho extra, se ele liga a ponta certa da cadeia."""
+
+    if plano is None:
+        return None
+    if papel == "ida":
+        ponto, alvo = plano.ida, plano.primeira
+    else:
+        ponto, alvo = plano.retorno, plano.ultima
+    if ponto is None or alvo is None or alvo.id != parada.id:
+        return None
+    try:
+        return ponto, ponto_de(ponto.latitude, ponto.longitude)
+    except CoordenadasAusentes:
+        return None
+
+
+def _extra_para_resposta(papel, plano, extras, gravados):
+    medido = next((item for item in extras if item[0] == papel), None)
+    if medido is None or plano is None:
+        return None
+    _papel, _ponto, _parada, medida = medido
+    linha = gravados.get(papel)
+    return trecho_para_esquema(
+        papel,
+        plano,
+        transporte=linha.transporte if linha else None,
+        distancia_em_metros=medida.distancia_em_metros,
+        tempo_em_segundos=medida.tempo_em_segundos,
+        calculado_em=linha.data_calculo if linha else None,
+        polilinha=medida.polilinha,
+    )
+
+
 def _ids_de_lugar(paradas: list[Parada]) -> list[uuid.UUID]:
     return [parada.id_lugar for parada in paradas if parada.id_lugar is not None]
 
@@ -331,6 +482,7 @@ def _registrar_identificacoes(
 def _cadeias(
     paradas: list[Parada],
     pontos: list[Ponto | None],
+    minimo: int = 2,
 ) -> list[list[tuple[Parada, Ponto]]]:
     """Sequências em que as duas pontas de cada trecho têm coordenada. Chegada, livre e deslocamento são transparentes."""
 
@@ -340,12 +492,12 @@ def _cadeias(
         if ponto is None and parada.tipo_da_parada in TIPOS_SEM_LUGAR:
             continue  # chegada, livre, deslocamento: transparente, não quebra o trecho (M06)
         if ponto is None:
-            if len(atual) >= 2:
+            if len(atual) >= minimo:
                 grupos.append(atual)
             atual = []
             continue
         atual.append((parada, ponto))
-    if len(atual) >= 2:
+    if len(atual) >= minimo:
         grupos.append(atual)
     return grupos
 

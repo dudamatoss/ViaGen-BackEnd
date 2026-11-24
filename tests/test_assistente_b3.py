@@ -373,8 +373,9 @@ def test_ajustar_chegada_no_ultimo_dia_retira_com_motivo():
 
     plano = _plano(contexto, dict(operacao="ajustar_chegada", numero_do_dia=1, hora_de_chegada="14:00")).plano
 
-    assert [(o.tipo, o.nome_da_parada) for o in plano.operacoes] == [("remover_atividade", "Museu")]
-    assert "não cabe depois da chegada às 14:00 e não há dia seguinte; será RETIRADA do roteiro" in plano.operacoes[0].explicacao
+    assert [(o.tipo, o.nome_da_parada) for o in plano.operacoes if o.tipo != "definir_aeroporto_chegada"] == [("remover_atividade", "Museu")]
+    assert plano.operacoes[0].tipo == "definir_aeroporto_chegada" and plano.operacoes[0].hora_do_voo == time(14, 0)  # D10: guarda a hora do voo
+    assert "não cabe depois da chegada às 14:00 e não há dia seguinte; será RETIRADA do roteiro" in plano.operacoes[1].explicacao
 
 
 def test_ajustar_chegada_encurta_a_atividade_que_ja_estava_em_andamento():
@@ -382,8 +383,8 @@ def test_ajustar_chegada_encurta_a_atividade_que_ja_estava_em_andamento():
 
     plano = _plano(contexto, dict(operacao="ajustar_chegada", numero_do_dia=1, hora_de_chegada="14:00", margem_minutos=30)).plano
 
-    assert [(o.tipo, o.hora_de_inicio, o.hora_de_fim) for o in plano.operacoes] == [("alterar_horarios", time(14, 30), time(17, 0))]
-    assert "começaria antes da chegada" in plano.operacoes[0].explicacao
+    assert [(o.tipo, o.hora_de_inicio, o.hora_de_fim) for o in plano.operacoes if o.tipo != "definir_aeroporto_chegada"] == [("alterar_horarios", time(14, 30), time(17, 0))]
+    assert "começaria antes da chegada" in plano.operacoes[1].explicacao
 
 
 def test_ajustar_chegada_sem_nada_a_mudar_diz_isso_e_nao_cria_cartao():
@@ -761,12 +762,12 @@ def test_cenario_meu_voo_chega_as_15h_no_dia_1(monkeypatch):
 
     plano = resultado.plano
     assert resultado.intencao == "alteracao" and plano.pode_executar is True and plano.executada is False
-    assert plano.tipo_do_plano == "ajustar_chegada" and len(plano.operacoes) == 5
+    assert plano.tipo_do_plano == "ajustar_chegada" and len(plano.operacoes) == 6  # + o registro da hora do voo (D10)
     assert all(o.explicacao for o in plano.operacoes)
     fala = resultado.mensagem_do_assistente.texto_da_mensagem
     assert fala.startswith("Preparei esta alteração para o seu roteiro. Você chega no dia 1 às 15:00.") and len(fala) <= 600 and fala.endswith("Nada foi aplicado ainda.")
     assert "Pronto" not in fala and "removi" not in fala
-    assert len(capturadas) == 1 and capturadas[0].tipo == "ajustar_chegada" and len(capturadas[0].operacoes) == 5
+    assert len(capturadas) == 1 and capturadas[0].tipo == "ajustar_chegada" and len(capturadas[0].operacoes) == 6
     assert capturadas[0].situacao == "pendente"
 
 

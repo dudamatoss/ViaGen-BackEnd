@@ -79,6 +79,7 @@ TIPOS = {
     "descricao": "text",
     "destaques": "jsonb",
     "dicas": "jsonb",
+    "origem_da_hospedagem": "text",
 }
 
 TIPOS_DA_PARADA = ("atracao", "restaurante", "hospedagem", "deslocamento", "chegada", "livre")
@@ -141,6 +142,7 @@ def test_mapeamento_confere_com_a_tabela_paradas():
             "paradas_tipo",
             "paradas_destaques",
             "paradas_dicas",
+            "paradas_origem_da_hospedagem",
             "indice_unico_ordem_no_dia",
         }
         assert por_nome["paradas_pkey"] == "PRIMARY KEY (id)"

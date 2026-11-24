@@ -1,0 +1,1476 @@
+"""Tarefa 12, etapa 1: hospedagem como origem/retorno do dia e aeroportos de chegada e saída.
+
+Tudo com Google e OpenAI MOCKADOS e sem banco: a regra do dia (função pura), o cálculo com a hospedagem na mesma
+chamada de rota, a leitura aditiva do roteiro e as operações do assistente. Nenhuma chamada paga.
+"""
+
+import asyncio
+import uuid
+from datetime import date, datetime, time, timezone
+from decimal import Decimal
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+
+from app.erros import ExecucaoRecusada
+from app.esquemas.alteracao import OperacaoPlanejada
+from app.esquemas.deslocamento import PedidoDoDia
+from app.ia.composto import ItemDeOperacao, aplicar_ao_contexto, planejar_operacoes
+from app.ia.contexto import DestinoDoContexto
+from app.ia.recomendacoes import Candidato, candidatos_da_pesquisa
+from app.esquemas.pesquisa_lugar import PedidoDePesquisa, ResultadoDePesquisa
+from app.mapas.deslocamento import Ponto, TrechoMedido
+from app.mapas.pesquisa import filtrar_por_categoria
+from app.modelos.lugar import Lugar
+from app.modelos.parada import Parada
+from app.modelos.viagem import Viagem
+from app.persistencia import registrar_modelos
+from app.servicos.aplicar_alteracao import DiaAlvo, ParadaAlvo, aplicar_varias
+from app.servicos.confirmacao_de_alteracao import operacoes_executaveis
+from app.servicos.execucao_de_alteracao import ExecucaoDeAlteracao, _mensagem_de_sucesso
+from app.servicos.hospedagem_do_dia import (
+    ANTECEDENCIA_PADRAO_EM_MINUTOS,
+    DiaDoPlano,
+    antecedencia_efetiva,
+    construir_contexto,
+    origem_efetiva,
+    planejar_dias,
+)
+from app.servicos.roteiro_completo import RoteiroCompletoServico
+from app.servicos.viagem import _saida as saida_da_viagem
+from tests.test_assistente_b2 import _item
+from tests.test_assistente_b3 import _ctx, _p, _t
+from tests.test_deslocamento import _DIA, _PROPOSTA, _VIAGEM, _CONTA, _configuracao, _servico as _servico_de_deslocamento
+
+registrar_modelos()
+
+_INSTANTE = datetime(2026, 11, 23, 12, 0, tzinfo=timezone.utc)
+
+
+# ---------- apoio: planejador puro ----------
+
+
+def _lugar(nome, latitude="-22.9", longitude="-43.2", cidade="Rio de Janeiro"):
+    return SimpleNamespace(
+        id=uuid.uuid4(), id_google=f"g-{nome}", nome_do_lugar=nome, endereco_completo=f"Rua {nome}",
+        latitude=None if latitude is None else Decimal(latitude),
+        longitude=None if longitude is None else Decimal(longitude), cidade=cidade, pais="Brasil",
+    )
+
+
+def _parada(ordem, nome, tipo="atracao", lugar=None, cidade="Rio de Janeiro", origem=None):
+    return SimpleNamespace(
+        id=uuid.uuid4(), ordem_no_dia=ordem, nome_da_parada=nome, tipo_da_parada=tipo, cidade=cidade,
+        id_lugar=None if lugar is None else lugar.id, origem_da_hospedagem=origem,
+    )
+
+
+def _mapa(*lugares):
+    return {lugar.id: lugar for lugar in lugares if lugar is not None}
+
+
+def _tres_dias_no_rio():
+    hotel = _lugar("Hotel Copacabana", "-22.97", "-43.18")
+    a, b, c, d = (_lugar(n, f"-22.9{i}", f"-43.2{i}") for i, n in enumerate("ABCD"))
+    dias = [
+        DiaDoPlano(1, [_parada(1, "Hotel", "hospedagem", hotel, origem="sugerida"), _parada(2, "A", lugar=a), _parada(3, "B", lugar=b)]),
+        DiaDoPlano(2, [_parada(1, "C", lugar=c), _parada(2, "D", lugar=d)]),
+        DiaDoPlano(3, [_parada(1, "A2", lugar=a), _parada(2, "B2", lugar=b)]),
+    ]
+    return dias, _mapa(hotel, a, b, c, d), hotel
+
+
+# ---------- hospedagem do dia e origem/destino (R2) ----------
+
+
+def test_dia1_comeca_no_hotel_se_ele_e_a_primeira_parada_e_o_dia_retorna_a_ele():
+    dias, lugares, hotel = _tres_dias_no_rio()
+    plano = planejar_dias(dias, lugares)[1]
+
+    assert plano.hospedagem.parada.nome_da_parada == "Hotel" and plano.hospedagem.origem == "sugerida"
+    assert plano.inicio_motivo == "comeca_na_hospedagem" and plano.ida is None  # já começa nele: não há trecho de ida
+    assert plano.fim_motivo == "retorna_a_hospedagem" and plano.retorno.id_lugar == hotel.id and plano.destino.tipo == "hospedagem"
+
+
+def test_dia_do_check_in_no_meio_do_dia_nao_tem_ida_mas_tem_retorno():
+    hotel = _lugar("Hotel", "-22.97", "-43.18")
+    a, b, c = _lugar("A"), _lugar("B", "-22.91"), _lugar("C", "-22.92")
+    dias = [DiaDoPlano(1, [_parada(1, "A", lugar=a), _parada(2, "Hotel", "hospedagem", hotel), _parada(3, "B", lugar=b), _parada(4, "C", lugar=c)]),
+            DiaDoPlano(2, [_parada(1, "A", lugar=a), _parada(2, "B", lugar=b)])]
+    plano = planejar_dias(dias, _mapa(hotel, a, b, c))[1]
+
+    assert plano.inicio_motivo == "comeca_na_primeira_atividade" and plano.ida is None and plano.origem.tipo == "atividade"
+    assert plano.fim_motivo == "retorna_a_hospedagem" and plano.trechos_extras == ["retorno"]
+
+
+def test_dias_seguintes_saem_do_hotel_do_dia1_e_voltam_a_ele():
+    dias, lugares, hotel = _tres_dias_no_rio()
+    planos = planejar_dias(dias, lugares)
+
+    dia2 = planos[2]
+    assert dia2.hospedagem.numero_do_dia == 1 and dia2.inicio_motivo == "sai_da_hospedagem"
+    assert dia2.origem.tipo == "hospedagem" and dia2.origem.nome == "Hotel" and dia2.origem.latitude == Decimal("-22.97")
+    assert dia2.ida.id_lugar == hotel.id and dia2.retorno.id_lugar == hotel.id
+    assert dia2.trechos_extras == ["ida", "retorno"]
+    assert dia2.ponto_da_primeira.nome == "C" and dia2.ponto_da_ultima.nome == "D"
+
+
+def test_ultimo_dia_sem_aeroporto_termina_na_ultima_atividade():
+    dias, lugares, _hotel = _tres_dias_no_rio()
+    ultimo = planejar_dias(dias, lugares)[3]
+
+    assert ultimo.inicio_motivo == "sai_da_hospedagem" and ultimo.ida is not None
+    assert ultimo.fim_motivo == "termina_na_ultima_atividade_ultimo_dia" and ultimo.retorno is None
+    assert ultimo.destino.tipo == "atividade" and ultimo.destino.nome == "B2"
+
+
+def test_aeroporto_de_chegada_no_dia1_e_de_saida_no_ultimo_dia():
+    dias, lugares, hotel = _tres_dias_no_rio()
+    galeao = _lugar("Aeroporto Internacional do Galeão", "-22.81", "-43.25")
+    planos = planejar_dias(dias, lugares, galeao, galeao)
+
+    primeiro, meio, ultimo = planos[1], planos[2], planos[3]
+    assert primeiro.origem.tipo == "aeroporto_de_chegada" and primeiro.inicio_motivo == "sai_do_aeroporto"
+    assert primeiro.ida.id_lugar == galeao.id and primeiro.ida.id_google == "g-Aeroporto Internacional do Galeão"
+    assert meio.origem.tipo == "hospedagem" and meio.destino.tipo == "hospedagem"  # os demais dias não mudam
+    assert ultimo.destino.tipo == "aeroporto_de_saida" and ultimo.fim_motivo == "termina_no_aeroporto"
+    assert ultimo.retorno.id_lugar == galeao.id and ultimo.ida.id_lugar == hotel.id
+
+
+def test_aeroporto_sem_coordenada_nunca_vira_ponto():
+    dias, lugares, _hotel = _tres_dias_no_rio()
+    sem_coordenada = _lugar("Aeroporto sem local", None, None)
+    planos = planejar_dias(dias, lugares, sem_coordenada, sem_coordenada)
+
+    assert planos[1].origem.tipo == "hospedagem" and planos[1].ida is None
+    assert planos[3].destino.tipo == "atividade" and planos[3].retorno is None
+    viagem = SimpleNamespace(id_lugar_aeroporto_chegada=sem_coordenada.id, id_lugar_aeroporto_saida=sem_coordenada.id)
+    contexto = construir_contexto(dias, {**lugares, sem_coordenada.id: sem_coordenada}, viagem)
+    assert contexto.chegada_sem_local and contexto.saida_sem_local
+    assert "aeroporto de chegada" in contexto.avisos_do_dia(contexto.planos[1])[0]
+    assert "aeroporto de saída" in contexto.avisos_do_dia(contexto.planos[3])[0]
+
+
+def test_troca_de_cidade_termina_na_ultima_atividade_e_o_novo_hotel_vale_na_nova_cidade():
+    hotel_a, hotel_b = _lugar("Hotel Rio", "-22.97", "-43.18"), _lugar("Hotel Sampa", "-23.55", "-46.63", "São Paulo")
+    ra, rb = _lugar("Pão de Açúcar"), _lugar("Cristo", "-22.95")
+    sa, sb = _lugar("Ibirapuera", "-23.58", "-46.65", "São Paulo"), _lugar("MASP", "-23.56", "-46.65", "São Paulo")
+    dias = [
+        DiaDoPlano(1, [_parada(1, "Hotel Rio", "hospedagem", hotel_a), _parada(2, "Pão", lugar=ra)]),
+        DiaDoPlano(2, [_parada(1, "Cristo", lugar=rb), _parada(2, "Pão", lugar=ra)]),
+        DiaDoPlano(3, [
+            _parada(1, "Ibirapuera", lugar=sa, cidade="São Paulo"),
+            _parada(2, "Hotel Sampa", "hospedagem", hotel_b, "São Paulo"),
+            _parada(3, "MASP", lugar=sb, cidade="São Paulo"),
+        ]),
+        DiaDoPlano(4, [_parada(1, "MASP", lugar=sb, cidade="São Paulo"), _parada(2, "Ibirapuera", lugar=sa, cidade="São Paulo")]),
+    ]
+    planos = planejar_dias(dias, _mapa(hotel_a, hotel_b, ra, rb, sa, sb))
+
+    assert planos[2].fim_motivo == "termina_na_ultima_atividade_troca_de_cidade" and planos[2].retorno is None
+    assert planos[2].hospedagem.parada.nome_da_parada == "Hotel Rio"  # o dia 2 ainda é do hotel do Rio
+    assert planos[3].hospedagem.parada.nome_da_parada == "Hotel Sampa"  # o hotel de São Paulo vale em São Paulo
+    assert planos[3].inicio_motivo == "comeca_na_primeira_atividade" and planos[3].ida is None  # dia do check-in
+    assert planos[4].origem.nome == "Hotel Sampa" and planos[4].origem.tipo == "hospedagem"
+
+
+def test_sem_hospedagem_ou_sem_coordenada_o_dia_segue_o_comportamento_antigo():
+    a, b = _lugar("A"), _lugar("B", "-22.91")
+    sem_hotel = [DiaDoPlano(1, [_parada(1, "A", lugar=a), _parada(2, "B", lugar=b)]), DiaDoPlano(2, [_parada(1, "A", lugar=a), _parada(2, "B", lugar=b)])]
+    planos = planejar_dias(sem_hotel, _mapa(a, b))
+    assert planos[1].hospedagem is None and planos[1].ida is None and planos[1].retorno is None
+    assert planos[1].inicio_motivo == "comeca_na_primeira_atividade"
+    assert planos[1].fim_motivo == "termina_na_ultima_atividade_sem_hospedagem"
+
+    hotel_sem_local = _parada(1, "Hotel", "hospedagem")  # id_lugar nulo: sem coordenada
+    dias = [DiaDoPlano(1, [hotel_sem_local, _parada(2, "A", lugar=a)]), DiaDoPlano(2, [_parada(1, "A", lugar=a), _parada(2, "B", lugar=b)])]
+    viagem = SimpleNamespace(id_lugar_aeroporto_chegada=None, id_lugar_aeroporto_saida=None)
+    contexto = construir_contexto(dias, _mapa(a, b), viagem)
+    assert contexto.planos[2].hospedagem is None and contexto.planos[2].ida is None
+    assert "não tem local confirmado" in contexto.avisos_do_dia(contexto.planos[2])[0]
+
+
+def test_origem_nula_vale_sugerida_e_antecedencia_padrao_e_180():
+    assert origem_efetiva(SimpleNamespace(origem_da_hospedagem=None)) == "sugerida"
+    assert origem_efetiva(SimpleNamespace(origem_da_hospedagem="informada")) == "informada"
+    assert antecedencia_efetiva(SimpleNamespace(antecedencia_da_saida_em_minutos=None)) == (ANTECEDENCIA_PADRAO_EM_MINUTOS, True)
+    assert antecedencia_efetiva(SimpleNamespace(antecedencia_da_saida_em_minutos=120)) == (120, False)
+    assert ANTECEDENCIA_PADRAO_EM_MINUTOS == 180
+
+
+# ---------- cálculo do dia: hospedagem na MESMA chamada de rota ----------
+
+
+def _lugar_orm(identificador, latitude, longitude, nome="Lugar"):
+    return Lugar(id=identificador, id_google=f"google-{identificador.hex[:8]}", nome_do_lugar=nome, tipo_busca="busca_de_texto_no_google",
+                 latitude=Decimal(latitude), longitude=Decimal(longitude), data_consulta=_INSTANTE)
+
+
+def _parada_orm(dia, ordem, lugar, nome=None, tipo=None, cidade="Rio de Janeiro", origem=None):
+    return Parada(id=uuid.uuid4(), id_do_dia=dia, ordem_no_dia=ordem, id_lugar=lugar, nome_da_parada=nome or f"Parada {ordem}",
+                  cidade=cidade, pais="Brasil", tipo_da_parada=tipo, origem_da_hospedagem=origem, horario_visita="ainda_nao_verificado")
+
+
+def _cenario_do_calculo(*, aeroporto_de_saida=None, dia_calculado=2):
+    """Roteiro de 3 dias: hotel no dia 1; os dias 2 e 3 têm duas atividades. Devolve (servico, ids, paradas do dia calculado)."""
+
+    servico, _sessao = _servico_de_deslocamento()
+    dia1, dia3 = SimpleNamespace(id=uuid.uuid4(), numero_do_dia=1), SimpleNamespace(id=uuid.uuid4(), numero_do_dia=3)
+    dia2 = SimpleNamespace(id=_DIA, numero_do_dia=2)
+    ids = {nome: uuid.uuid4() for nome in ("hotel", "a1", "c", "d", "e", "f", "galeao")}
+    lugares = [_lugar_orm(ids["hotel"], "-22.97", "-43.18", "Hotel Copacabana"), _lugar_orm(ids["a1"], "-22.91", "-43.21"),
+               _lugar_orm(ids["c"], "-22.95", "-43.21"), _lugar_orm(ids["d"], "-22.90", "-43.17"),
+               _lugar_orm(ids["e"], "-22.93", "-43.20"), _lugar_orm(ids["f"], "-22.92", "-43.19"), _lugar_orm(ids["galeao"], "-22.81", "-43.25", "Galeão")]
+    hotel = _parada_orm(dia1.id, 1, ids["hotel"], "Hotel Copacabana", "hospedagem", origem="informada")
+    a1 = _parada_orm(dia1.id, 2, ids["a1"], "Atividade 1", "atracao")
+    c = _parada_orm(dia2.id, 1, ids["c"], "C", "atracao")
+    d = _parada_orm(dia2.id, 2, ids["d"], "D", "atracao")
+    e = _parada_orm(dia3.id, 1, ids["e"], "E", "atracao")
+    f = _parada_orm(dia3.id, 2, ids["f"], "F", "atracao")
+    por_dia = {dia1.id: [hotel, a1], dia2.id: [c, d], dia3.id: [e, f]}
+    alvo = dia2 if dia_calculado == 2 else dia3
+    servico._dias.listar.return_value = [dia1, dia2, dia3]
+    servico._dias.buscar_da_proposta.return_value = SimpleNamespace(id=alvo.id, numero_do_dia=alvo.numero_do_dia, data_dia=date(2026, 12, 2))
+    servico._paradas.listar.side_effect = lambda dia, **_k: por_dia[dia]
+    servico._lugares.buscar_por_ids.return_value = lugares
+    servico._viagens.buscar_do_usuario.return_value = SimpleNamespace(
+        meio_de_locomocao=None, evitar_pedagios=False, id_lugar_aeroporto_chegada=None,
+        id_lugar_aeroporto_saida=ids["galeao"] if aeroporto_de_saida else None,
+        hora_de_chegada=None, hora_de_saida=None, antecedencia_da_saida_em_minutos=None,
+    )
+    servico._trechos_da_hospedagem = AsyncMock()
+    return servico, ids, ((hotel, a1, c, d) if dia_calculado == 2 else (hotel, a1, e, f)), alvo.id
+
+
+def _medir_com(monkeypatch, legs):
+    chamadas = []
+
+    async def medir(*args, **kwargs):
+        chamadas.append((args, kwargs))
+        return legs
+
+    monkeypatch.setattr("app.servicos.deslocamento.calcular_no_google", medir)
+    return chamadas
+
+
+def test_calculo_do_dia2_usa_o_hotel_como_origem_e_retorno_na_mesma_chamada(monkeypatch):
+    servico, ids, (_hotel, _a1, c, d), id_do_dia = _cenario_do_calculo()
+    chamadas = _medir_com(monkeypatch, [TrechoMedido(6400, 1080, "ida"), TrechoMedido(2000, 600, "meio"), TrechoMedido(7100, 1200, "volta")])
+
+    resultado = asyncio.run(servico.calcular_dia(_CONTA, _VIAGEM, _PROPOSTA, id_do_dia, PedidoDoDia(), _configuracao()))
+
+    assert len(chamadas) == 1  # +0 requisições: a hospedagem entra na chamada que já existia
+    args = chamadas[0][0]
+    origem, destino, intermediarios = args[1], args[2], args[3]
+    assert (origem.latitude, origem.longitude) == (Decimal("-22.97"), Decimal("-43.18"))
+    assert (destino.latitude, destino.longitude) == (Decimal("-22.97"), Decimal("-43.18"))
+    assert [(p.latitude, p.longitude) for p in intermediarios] == [(Decimal("-22.95"), Decimal("-43.21")), (Decimal("-22.90"), Decimal("-43.17"))]
+    assert [t.distancia_em_metros for t in resultado.trechos] == [2000]  # entre as paradas do dia: como sempre
+    assert resultado.trecho_de_ida.distancia_em_metros == 6400 and resultado.trecho_de_ida.polilinha == "ida"
+    assert resultado.trecho_de_ida.origem.tipo == "hospedagem" and resultado.trecho_de_ida.destino.nome == "C"
+    assert resultado.trecho_de_retorno.tempo_em_segundos == 1200 and resultado.trecho_de_retorno.origem.nome == "D"
+    assert resultado.origem_do_dia.tipo == "hospedagem" and resultado.inicio_do_dia_motivo == "sai_da_hospedagem"
+    assert resultado.destino_do_dia.tipo == "hospedagem" and resultado.fim_do_dia_motivo == "retorna_a_hospedagem"
+    # grava os dois trechos extras (não relaxa trajetos)
+    dia, novos = servico._trechos_da_hospedagem.substituir_do_dia.await_args.args
+    assert dia == id_do_dia and {t.papel: (t.id_parada, t.id_lugar, t.tipo_do_ponto, t.distancia_em_metros) for t in novos} == {
+        "ida": (c.id, ids["hotel"], "hospedagem", 6400),
+        "retorno": (d.id, ids["hotel"], "hospedagem", 7100),
+    }
+    assert servico._trajetos.adicionar.await_count == 1
+
+
+def test_ultimo_dia_com_aeroporto_de_saida_termina_nele_na_mesma_chamada(monkeypatch):
+    servico, ids, (_hotel, _a1, e, f), id_do_dia = _cenario_do_calculo(aeroporto_de_saida=True, dia_calculado=3)
+    chamadas = _medir_com(monkeypatch, [TrechoMedido(6400, 1080, None), TrechoMedido(2000, 600, None), TrechoMedido(21000, 2400, None)])
+
+    resultado = asyncio.run(servico.calcular_dia(_CONTA, _VIAGEM, _PROPOSTA, id_do_dia, PedidoDoDia(), _configuracao()))
+
+    assert len(chamadas) == 1
+    assert chamadas[0][0][2].latitude == Decimal("-22.81")  # destino = Galeão
+    assert resultado.destino_do_dia.tipo == "aeroporto_de_saida" and resultado.fim_do_dia_motivo == "termina_no_aeroporto"
+    assert resultado.trecho_de_retorno.destino.nome == "Galeão" and resultado.trecho_de_retorno.distancia_em_metros == 21000
+    _dia, novos = servico._trechos_da_hospedagem.substituir_do_dia.await_args.args
+    assert {t.papel: t.tipo_do_ponto for t in novos} == {"ida": "hospedagem", "retorno": "aeroporto_de_saida"}
+    assert {t.papel: t.id_parada for t in novos} == {"ida": e.id, "retorno": f.id}
+
+
+def test_calculo_sem_hospedagem_localizada_mantem_a_chamada_de_antes_e_avisa(monkeypatch):
+    servico, ids, (hotel, _a1, _c, _d), id_do_dia = _cenario_do_calculo()
+    hotel.id_lugar = None  # hotel sem local confirmado
+    chamadas = _medir_com(monkeypatch, [TrechoMedido(2000, 600, None)])
+
+    resultado = asyncio.run(servico.calcular_dia(_CONTA, _VIAGEM, _PROPOSTA, id_do_dia, PedidoDoDia(), _configuracao()))
+
+    assert len(chamadas) == 1 and chamadas[0][0][3] == []  # origem e destino são as duas atividades, sem intermediário
+    assert resultado.trecho_de_ida is None and resultado.trecho_de_retorno is None
+    assert resultado.origem_do_dia.tipo == "atividade" and resultado.inicio_do_dia_motivo == "comeca_na_primeira_atividade"
+    assert any("hospedagem do dia não tem local confirmado" in aviso for aviso in resultado.avisos)
+    _dia, novos = servico._trechos_da_hospedagem.substituir_do_dia.await_args.args
+    assert novos == []  # e o que ficou antigo é apagado
+
+
+def test_disponibilidade_informa_os_trechos_extras_previstos():
+    servico, _ids, _p, id_do_dia = _cenario_do_calculo()
+    disponibilidade = asyncio.run(servico.disponibilidade_do_dia(_CONTA, _VIAGEM, _PROPOSTA, id_do_dia))
+    assert disponibilidade.pode_calcular and disponibilidade.trechos_extras_previstos == ["ida", "retorno"]
+
+
+# ---------- leitura aditiva: roteiro completo e viagem ----------
+
+
+def _servico_do_roteiro(viagem_extra=None, lugares_extra=(), gravados=()):
+    servico = RoteiroCompletoServico(AsyncMock())
+    for nome in ("_viagens", "_propostas", "_dias", "_paradas", "_lugares", "_destinos", "_trajetos", "_trechos"):
+        setattr(servico, nome, AsyncMock())
+    dia1, dia2 = SimpleNamespace(id=uuid.uuid4(), numero_do_dia=1, data_dia=date(2026, 12, 1), titulo_do_dia=None), SimpleNamespace(
+        id=uuid.uuid4(), numero_do_dia=2, data_dia=date(2026, 12, 2), titulo_do_dia=None)
+    ids = {n: uuid.uuid4() for n in ("hotel", "a", "b")}
+    lugares = [_lugar_orm(ids["hotel"], "-22.97", "-43.18", "Hotel"), _lugar_orm(ids["a"], "-22.91", "-43.21"), _lugar_orm(ids["b"], "-22.90", "-43.17"), *lugares_extra]
+    hotel = _parada_orm(dia1.id, 1, ids["hotel"], "Hotel", "hospedagem")  # origem nula no banco = sugerida
+    a = _parada_orm(dia2.id, 1, ids["a"], "A", "atracao")
+    b = _parada_orm(dia2.id, 2, ids["b"], "B", "atracao")
+    por_dia = {dia1.id: [hotel], dia2.id: [a, b]}
+    viagem = SimpleNamespace(
+        id=_VIAGEM, id_do_usuario=_CONTA, local_de_partida="SP", quantidade_de_viajantes=1, data_de_inicio=date(2026, 12, 1),
+        faixa_de_orcamento="moderado", orcamento_por_pessoa=None, moeda="BRL", atracoes=None, observacoes=None, resumo_do_roteiro=None,
+        id_lugar_aeroporto_chegada=None, id_lugar_aeroporto_saida=None, hora_de_chegada=None, hora_de_saida=None,
+        antecedencia_da_saida_em_minutos=None,
+    )
+    for chave, valor in (viagem_extra or {}).items():
+        setattr(viagem, chave, valor)
+    servico._viagens.buscar_do_usuario.return_value = viagem
+    servico._propostas.buscar_da_viagem.return_value = SimpleNamespace(id=_PROPOSTA, numero_da_proposta=1, status_exibicao="exibida", atual=True,
+                                                                        data_inicio=date(2026, 12, 1), quantidade_de_dias=2)
+    servico._destinos.listar.return_value = [SimpleNamespace(ordem_do_destino=1, nome_destino="Rio", cidade="Rio de Janeiro", pais="Brasil", sigla_do_pais="BR", quantidade_de_dias=2, id_lugar=None, id_google_cidade=None)]
+    servico._dias.listar.return_value = [dia1, dia2]
+    servico._paradas.listar.side_effect = lambda dia, **_k: por_dia[dia]
+    servico._lugares.buscar_por_ids.return_value = lugares
+    servico._trajetos.listar_por_saidas.return_value = []
+    servico._trechos.listar_dos_dias.return_value = [g(dia2, a, b, ids) for g in gravados]
+    return servico, (dia1, dia2), ids, (hotel, a, b)
+
+
+def test_roteiro_completo_traz_hospedagem_do_dia_origem_destino_e_hospedagens_com_origem_sugerida():
+    servico, (_d1, _d2), ids, (hotel, a, b) = _servico_do_roteiro()
+    roteiro = asyncio.run(servico.buscar(_CONTA, _VIAGEM, _PROPOSTA))
+
+    dia2 = roteiro.dias[1]
+    assert dia2.hospedagem_do_dia.nome == "Hotel" and dia2.hospedagem_do_dia.origem == "sugerida" and dia2.hospedagem_do_dia.e_sugestao is True
+    assert dia2.hospedagem_do_dia.numero_do_dia_da_parada == 1 and dia2.hospedagem_do_dia.id_google.startswith("google-")
+    assert dia2.origem_do_dia.tipo == "hospedagem" and dia2.inicio_do_dia_motivo == "sai_da_hospedagem"
+    # o dia 2 é o último e a viagem não tem aeroporto de saída: termina na última atividade (R2)
+    assert dia2.destino_do_dia.tipo == "atividade" and dia2.destino_do_dia.nome == "B"
+    assert dia2.fim_do_dia_motivo == "termina_na_ultima_atividade_ultimo_dia"
+    assert dia2.trecho_de_ida is None and dia2.trecho_de_retorno is None  # ainda não calculado
+    assert roteiro.dias[0].paradas[0].origem_da_hospedagem == "sugerida" and dia2.paradas[0].origem_da_hospedagem is None
+    assert len(roteiro.hospedagens) == 1 and roteiro.hospedagens[0].e_sugestao and roteiro.hospedagens[0].destino.nome_destino == "Rio"
+    assert roteiro.viagem.aeroporto_de_chegada is None and roteiro.viagem.aeroporto_de_saida is None
+    corpo = roteiro.para_json()
+    assert "id_google" in corpo["hospedagens"][0]["lugar"] and corpo["dias"][1]["hospedagem_do_dia"]["e_sugestao"] is True
+
+
+def test_roteiro_completo_devolve_o_trecho_gravado_e_ignora_o_antigo():
+    def gravado(papel, parada_de, lugar_de):
+        def montar(dia2, a, b, ids):
+            alvo = a if parada_de == "a" else b
+            return SimpleNamespace(id_do_dia=dia2.id, papel=papel, id_parada=alvo.id, id_lugar=ids[lugar_de], tipo_do_ponto="hospedagem",
+                                   transporte="carro", distancia_em_metros=6400, tempo_em_segundos=1080, data_calculo=_INSTANTE)
+        return montar
+
+    servico, *_ = _servico_do_roteiro(gravados=[gravado("ida", "a", "hotel"), gravado("retorno", "a", "hotel")])
+    roteiro = asyncio.run(servico.buscar(_CONTA, _VIAGEM, _PROPOSTA))
+    dia2 = roteiro.dias[1]
+    assert dia2.trecho_de_ida.distancia_em_metros == 6400 and dia2.trecho_de_ida.polilinha is None  # polilinha nunca é gravada
+    assert dia2.trecho_de_ida.origem.nome == "Hotel" and dia2.trecho_de_ida.destino.nome == "A"
+    # o retorno foi gravado para a parada "a", mas a última do dia é "b": trecho antigo, não vale
+    assert dia2.trecho_de_retorno is None
+
+
+def test_roteiro_completo_com_aeroportos_e_hora_nunca_presumida():
+    galeao = _lugar_orm(uuid.uuid4(), "-22.81", "-43.25", "Aeroporto Internacional do Galeão")
+    servico, *_ = _servico_do_roteiro(
+        viagem_extra={"id_lugar_aeroporto_chegada": galeao.id, "id_lugar_aeroporto_saida": galeao.id, "hora_de_chegada": time(15, 30)},
+        lugares_extra=[galeao],
+    )
+    roteiro = asyncio.run(servico.buscar(_CONTA, _VIAGEM, _PROPOSTA))
+
+    chegada, saida = roteiro.viagem.aeroporto_de_chegada, roteiro.viagem.aeroporto_de_saida
+    assert chegada.lugar.nome_do_lugar.endswith("Galeão") and chegada.hora == time(15, 30) and chegada.antecedencia_em_minutos is None
+    assert saida.hora is None  # a pessoa não disse: nunca inventada
+    assert saida.antecedencia_em_minutos == 180 and saida.antecedencia_e_padrao is True
+    assert roteiro.dias[0].origem_do_dia.tipo == "aeroporto_de_chegada" and roteiro.dias[1].destino_do_dia.tipo == "aeroporto_de_saida"
+    assert roteiro.dias[1].fim_do_dia_motivo == "termina_no_aeroporto"
+
+
+def test_viagem_antiga_sem_nada_de_tarefa12_responde_como_antes():
+    viagem = Viagem(
+        id=_VIAGEM, id_do_usuario=_CONTA, local_de_partida="SP", quantidade_de_dias=2, quantidade_de_viajantes=1, data_de_inicio=date(2026, 12, 1),
+        faixa_de_orcamento="nao_definido", moeda="BRL", data_criacao=_INSTANTE, data_atualizacao=_INSTANTE,
+    )
+    saida = saida_da_viagem(viagem)
+    assert saida.aeroporto_de_chegada is None and saida.aeroporto_de_saida is None
+    galeao = _lugar_orm(uuid.uuid4(), "-22.81", "-43.25", "Galeão")
+    viagem.id_lugar_aeroporto_saida, viagem.hora_de_saida = galeao.id, time(20, 0)
+    com_voo = saida_da_viagem(viagem, {galeao.id: galeao})
+    assert com_voo.aeroporto_de_saida.hora == time(20, 0) and com_voo.aeroporto_de_saida.lugar.nome_do_lugar == "Galeão"
+    assert com_voo.aeroporto_de_chegada is None
+
+
+# ---------- assistente: definir_hospedagem ----------
+
+
+def _candidato(nome, cidade, pais, latitude, longitude, tipos, numero=1):
+    return Candidato(numero=numero, id_google=f"g-{nome}", nome=nome, endereco=f"Rua {nome}", cidade=cidade, pais=pais, categoria=None,
+                     latitude=Decimal(latitude), longitude=Decimal(longitude), sigla_do_pais="BR", tipos=tuple(tipos))
+
+
+def _itens(*dicts):
+    return [ItemDeOperacao.model_validate(_item(**d)) for d in dicts]
+
+
+def _planejar(contexto, candidato, *itens, mensagem=None):
+    return planejar_operacoes(contexto, _itens(*itens), mensagem, lambda ref: candidato if ref else None)
+
+
+def _contexto_com_hotel():
+    return _ctx(
+        [_p("Hotel Mar", 1, _t("08:00"), _t("09:00"), "hospedagem", confirmado=True), _p("Museu", 2, _t("10:00"), _t("12:00"), confirmado=True)],
+        [_p("Parque", 1, _t("10:00"), _t("12:00"), confirmado=True)],
+    )
+
+
+def test_definir_hospedagem_na_mesma_cidade_troca_o_hotel_sem_perguntar():
+    hotel = _candidato("Hotel Novo", "Salvador", "Brasil", "-12.96", "-38.50", ["lodging", "hotel"])
+    resultado = _planejar(_contexto_com_hotel(), hotel, dict(operacao="definir_hospedagem", lugar_ref="b1"))
+    plano = resultado.plano
+
+    assert plano.situacao == "validada" and plano.tipo_do_plano == "plano_composto"
+    operacao = plano.operacoes[0]
+    assert operacao.tipo == "definir_hospedagem" and operacao.nome_novo == "Hotel Novo" and operacao.nome_do_lugar_atual == "Hotel Mar"
+    assert operacao.id_da_parada is not None and operacao.numero_do_dia == 1
+    assert any("não uma reserva" in aviso for aviso in plano.avisos)
+    assert plano.resumo_estruturado.mudancas == ["Hospedagem: Hotel Mar → Hotel Novo."]
+    assert [(a.nome, a.acao) for a in plano.resumo_estruturado.afetadas] == [("Hotel Novo", "hospedagem_definida")]
+    assert operacoes_executaveis(plano) is not None  # é gravável como confirmação (plano composto)
+    assert resultado.candidatos == [hotel]  # o lugar vai no plano e só entra no catálogo na confirmação
+
+
+def test_definir_hospedagem_de_outro_pais_e_recusada_com_alternativa():
+    roma = _candidato("Hotel Roma Plaza", "Roma", "Itália", "41.90", "12.49", ["lodging", "hotel"])
+    plano = _planejar(_contexto_com_hotel(), roma, dict(operacao="definir_hospedagem", lugar_ref="b1")).plano
+
+    assert plano.situacao != "validada" and plano.codigo == "inviavel_geografico"
+    assert "Roma" in plano.pergunta and "não faz parte desta viagem" in plano.pergunta and "Salvador" in plano.pergunta
+    assert plano.opcoes == ["Procurar em Salvador", "Manter como está"] and plano.operacoes == []
+
+
+def test_definir_hospedagem_recusa_lugar_que_nao_e_hospedagem():
+    museu = _candidato("Museu X", "Salvador", "Brasil", "-12.97", "-38.5", ["museum", "tourist_attraction"])
+    plano = _planejar(_contexto_com_hotel(), museu, dict(operacao="definir_hospedagem", lugar_ref="b1")).plano
+    assert plano.codigo == "hospedagem_invalida" and "não aparece no mapa como hospedagem" in plano.pergunta
+
+
+def test_definir_hospedagem_sem_lugar_pesquisado_nao_inventa_hotel():
+    plano = _planejar(_contexto_com_hotel(), None, dict(operacao="definir_hospedagem", nome_novo="Hotel Fantasma")).plano
+    assert plano.codigo == "hospedagem_sem_lugar" and plano.operacoes == []
+    sem_ref = _planejar(_contexto_com_hotel(), None, dict(operacao="definir_hospedagem", lugar_ref="b9")).plano
+    assert sem_ref.codigo == "lugar_desconhecido"
+
+
+def test_definir_hospedagem_sem_hotel_no_roteiro_cria_no_1o_dia_sem_hora_inventada():
+    contexto = _ctx([_p("Museu", 1, _t("10:00"), _t("12:00"), confirmado=True)], [_p("Parque", 1, _t("10:00"), _t("12:00"), confirmado=True)])
+    hotel = _candidato("Hotel Novo", "Salvador", "Brasil", "-12.96", "-38.50", ["lodging"])
+    plano = _planejar(contexto, hotel, dict(operacao="definir_hospedagem", lugar_ref="b1")).plano
+
+    operacao = plano.operacoes[0]
+    assert operacao.id_da_parada is None and operacao.id_da_nova_parada is not None and operacao.numero_do_dia == 1
+    final = aplicar_ao_contexto(contexto, operacao)
+    novo = final.proposta.dias[0].paradas[-1]
+    assert novo.tipo_da_parada == "hospedagem" and novo.nome_da_parada == "Hotel Novo"
+    assert novo.hora_de_inicio is None and novo.hora_de_fim is None  # horário de check-in não é inventado
+
+
+def test_aplicar_definir_hospedagem_marca_informada_e_limpa_o_conteudo_do_hotel_antigo():
+    dia = DiaAlvo(id=uuid.uuid4(), numero_do_dia=1, data_dia=date(2026, 12, 1), paradas=[])
+    hotel = ParadaAlvo(id=uuid.uuid4(), id_do_dia=dia.id, ordem_no_dia=1, nome_da_parada="Hotel Mar", cidade="Salvador", pais="Brasil",
+                       id_lugar=uuid.uuid4(), hora_de_inicio=time(8), hora_de_fim=time(9), tipo_da_parada="hospedagem",
+                       descricao="Descrição do antigo", dicas=["x"], origem_da_hospedagem="sugerida")
+    dia.paradas.append(hotel)
+    novo_lugar = uuid.uuid4()
+    operacao = OperacaoPlanejada(referencia="x", tipo="definir_hospedagem", entidade="dia", id_do_dia=dia.id, id_da_parada=hotel.id,
+                                 numero_do_dia=1, nome_novo="Hotel Novo", cidade="Salvador", pais="Brasil", id_do_lugar=novo_lugar,
+                                 explicacao="e", valida=True)
+
+    efeito = aplicar_varias([operacao], [dia])
+    atual = efeito.dias[0].paradas[0]
+    assert atual.nome_da_parada == "Hotel Novo" and atual.id_lugar == novo_lugar and atual.tipo_da_parada == "hospedagem"
+    assert atual.origem_da_hospedagem == "informada" and atual.descricao is None and atual.dicas is None
+    assert (atual.hora_de_inicio, atual.hora_de_fim) == (time(8), time(9))  # o horário do hotel não muda
+    assert hotel.origem_da_hospedagem == "sugerida"  # a lista recebida não é alterada
+
+
+def test_a_troca_de_hotel_zera_a_origem_se_a_parada_deixa_de_ser_hospedagem():
+    parada = Parada(id=uuid.uuid4(), id_do_dia=uuid.uuid4(), ordem_no_dia=1, nome_da_parada="X", cidade="Rio", pais="Brasil", tipo_da_parada="hospedagem",
+                    origem_da_hospedagem="informada")
+    from app.servicos.parada import _aplicar
+
+    dados = SimpleNamespace(**{c: getattr(parada, c) for c in ("ordem_no_dia", "id_lugar", "nome_da_parada", "cidade", "pais", "hora_de_inicio", "hora_de_fim")},
+                            horario_visita="ainda_nao_verificado", comentario=None, tipo_da_parada="atracao", atividade_principal=None,
+                            descricao=None, destaques=None, dicas=None)
+    _aplicar(parada, dados)
+    assert parada.origem_da_hospedagem is None
+
+
+# ---------- assistente: aeroportos ----------
+
+
+def _contexto_do_rio(dias=2):
+    """Roteiro no Rio de Janeiro (sem lugares confirmados: a cidade do dia basta para aceitar o aeroporto)."""
+
+    dia1 = [_p("Chegada", 1, _t("08:00"), _t("09:00"), "chegada", cidade="Rio de Janeiro"),
+            _p("Cristo", 2, _t("10:00"), _t("12:00"), cidade="Rio de Janeiro"),
+            _p("Almoço", 3, _t("12:30"), _t("14:00"), "restaurante", cidade="Rio de Janeiro"),
+            _p("Pão de Açúcar", 4, _t("16:00"), _t("18:00"), cidade="Rio de Janeiro")]
+    dia2 = [_p("Lapa", 1, _t("10:00"), _t("12:00"), cidade="Rio de Janeiro"), _p("Jantar", 2, _t("17:30"), _t("19:00"), "restaurante", cidade="Rio de Janeiro")]
+    contexto = _ctx(dia1, dia2, dias=dias)
+    destino = DestinoDoContexto(id=uuid.uuid4(), ordem_do_destino=1, nome_destino="Rio de Janeiro", cidade="Rio de Janeiro")
+    return contexto.model_copy(update={"destinos": [destino]})
+
+
+def _galeao():
+    return _candidato("Aeroporto Internacional do Galeão", "Rio de Janeiro", "Brasil", "-22.81", "-43.25", ["international_airport", "airport"])
+
+
+def test_galeao_como_chegada_sem_hora_grava_o_aeroporto_e_pergunta_o_horario_sem_reorganizar_o_dia():
+    contexto = _contexto_do_rio()
+    resultado = _planejar(contexto, _galeao(), dict(operacao="definir_aeroporto_chegada", lugar_ref="b1"))
+    plano = resultado.plano
+
+    assert plano.situacao == "validada" and [o.tipo for o in plano.operacoes] == ["definir_aeroporto_chegada"]  # só o aeroporto: nenhum horário mudou
+    operacao = plano.operacoes[0]
+    assert operacao.hora_do_voo is None and operacao.nome_novo == "Aeroporto Internacional do Galeão" and operacao.numero_do_dia == 1
+    assert plano.informacoes_ausentes == ["hora_do_voo"]
+    assert any("Ainda não sei o horário do voo de chegada" in aviso and "dia 1 não foi reorganizado" in aviso for aviso in plano.avisos)
+    assert operacoes_executaveis(plano) is not None
+
+
+def test_galeao_como_chegada_com_hora_reorganiza_so_o_dia_1():
+    contexto = _contexto_do_rio()
+    plano = _planejar(contexto, _galeao(), dict(operacao="definir_aeroporto_chegada", lugar_ref="b1", hora_de_chegada="09:30")).plano
+
+    assert plano.situacao == "validada" and plano.operacoes[0].tipo == "definir_aeroporto_chegada" and plano.operacoes[0].hora_do_voo == time(9, 30)
+    assert plano.informacoes_ausentes == []
+    assert any(o.tipo == "alterar_horarios" for o in plano.operacoes[1:])
+    assert {o.numero_do_dia for o in plano.operacoes} == {1}  # os demais dias não mudam
+    assert plano.resumo_estruturado.mudancas[0] == "Chegada: Aeroporto Internacional do Galeão às 09:30."
+
+
+def test_galeao_como_saida_com_hora_encurta_o_ultimo_dia_e_informa_a_antecedencia():
+    contexto = _contexto_do_rio()
+    plano = _planejar(contexto, _galeao(), dict(operacao="definir_aeroporto_saida", lugar_ref="b1", hora_de_saida="21:00")).plano
+
+    assert plano.situacao == "validada" and plano.operacoes[0].tipo == "definir_aeroporto_saida" and plano.operacoes[0].numero_do_dia == 2
+    assert plano.operacoes[0].antecedencia_em_minutos is None  # a pessoa não pediu outra: vale o padrão do sistema
+    assert any("3 h de antecedência" in aviso for aviso in plano.avisos)
+    jantar = next(o for o in plano.operacoes if o.nome_da_parada == "Jantar")
+    assert jantar.tipo == "alterar_horarios" and jantar.hora_de_fim == time(18, 0)  # 21:00 − 3 h
+
+
+def test_ajustar_saida_pergunta_hora_quando_falta_e_nunca_inventa_voo():
+    contexto = _contexto_do_rio()
+    plano = _planejar(contexto, None, dict(operacao="ajustar_saida", numero_do_dia=None)).plano
+    assert plano.codigo == "saida_sem_horario" and plano.operacoes == []
+    assert "A que horas é o seu voo de saída" in plano.pergunta
+
+
+def test_ajustar_saida_pergunta_o_que_fazer_com_o_que_nao_cabe_e_respeita_a_escolha():
+    contexto = _contexto_do_rio()
+    pergunta = _planejar(contexto, None, dict(operacao="ajustar_saida", numero_do_dia=None, hora_de_saida="18:00")).plano  # limite 15:00; Lapa/Jantar passam
+    assert pergunta.codigo == "saida_atividade_nao_cabe" and pergunta.opcoes == ["Retirar do roteiro", "Manter e mudar o horário do voo"]
+    assert "Jantar" in pergunta.pergunta
+
+    retirar = _planejar(contexto, None, dict(operacao="ajustar_saida", numero_do_dia=None, hora_de_saida="18:00", se_nao_couber="retirar")).plano
+    assert retirar.situacao == "validada" and retirar.tipo_do_plano == "ajustar_saida"
+    assert retirar.operacoes[0].tipo == "definir_aeroporto_saida"
+    assert {o.tipo for o in retirar.operacoes} == {"definir_aeroporto_saida", "remover_atividade"}
+    assert retirar.operacoes[0].hora_do_voo == time(18, 0)
+
+    manter = _planejar(contexto, None, dict(operacao="ajustar_saida", numero_do_dia=None, hora_de_saida="18:00", se_nao_couber="manter")).plano
+    assert manter.codigo == "saida_novo_horario" and "A que horas é o seu voo" in manter.pergunta
+
+
+def test_ajustar_saida_com_antecedencia_dita_pela_pessoa_vale_a_dela():
+    contexto = _contexto_do_rio()
+    plano = _planejar(contexto, None, dict(operacao="ajustar_saida", numero_do_dia=None, hora_de_saida="20:00", margem_minutos=120)).plano
+
+    assert plano.situacao == "validada" and plano.operacoes[0].antecedencia_em_minutos == 120
+    assert any("2 h de antecedência" in aviso for aviso in plano.avisos)
+    jantar = next(o for o in plano.operacoes if o.nome_da_parada == "Jantar")
+    assert jantar.hora_de_fim == time(18, 0)  # 20:00 − 2 h
+
+
+def test_aeroporto_de_outra_cidade_e_recusado_e_lugar_que_nao_e_aeroporto_tambem():
+    contexto = _contexto_do_rio()
+    fora = _candidato("Aeroporto de Fiumicino", "Fiumicino", "Itália", "41.80", "12.25", ["international_airport"])
+    plano = _planejar(contexto, fora, dict(operacao="definir_aeroporto_saida", lugar_ref="b1", hora_de_saida="20:00")).plano
+    assert plano.codigo == "inviavel_geografico" and "Fiumicino" in plano.pergunta and plano.operacoes == []
+
+    hotel = _candidato("Hotel Rio", "Rio de Janeiro", "Brasil", "-22.9", "-43.2", ["lodging"])
+    invalido = _planejar(contexto, hotel, dict(operacao="definir_aeroporto_chegada", lugar_ref="b1")).plano
+    assert invalido.codigo == "aeroporto_invalido"
+
+
+def test_aeroporto_sem_nada_pede_o_aeroporto_em_vez_de_adivinhar():
+    plano = _planejar(_contexto_do_rio(), None, dict(operacao="definir_aeroporto_chegada")).plano
+    assert plano.codigo == "aeroporto_sem_dados"
+
+
+def test_aplicar_aeroporto_nao_mexe_em_paradas_e_marca_o_dia_para_recalcular():
+    contexto = _contexto_do_rio()
+    plano = _planejar(contexto, _galeao(), dict(operacao="definir_aeroporto_chegada", lugar_ref="b1")).plano
+    operacao = plano.operacoes[0]
+    dias = [
+        DiaAlvo(id=d.id, numero_do_dia=d.numero_do_dia, data_dia=d.data_dia,
+                paradas=[ParadaAlvo(id=p.id, id_do_dia=d.id, ordem_no_dia=p.ordem_no_dia, nome_da_parada=p.nome_da_parada, cidade=p.cidade,
+                                    pais=p.pais, id_lugar=None, hora_de_inicio=p.hora_de_inicio, hora_de_fim=p.hora_de_fim) for p in d.paradas])
+        for d in contexto.proposta.dias
+    ]
+    efeito = aplicar_varias([operacao], dias)
+    assert [[(p.nome_da_parada, p.hora_de_inicio) for p in d.paradas] for d in efeito.dias] == [[(p.nome_da_parada, p.hora_de_inicio) for p in d.paradas] for d in dias]
+    assert efeito.afetados == [dias[0].id] and efeito.retirar_trajetos is True
+
+
+def test_aeroporto_de_voo_invalido_ou_sem_o_dado_necessario_pergunta():
+    contexto = _contexto_do_rio()
+    ruim = _planejar(contexto, _galeao(), dict(operacao="definir_aeroporto_saida", lugar_ref="b1", hora_de_saida="vinte horas")).plano
+    assert ruim.codigo == "parametros_invalidos"
+    margem = _planejar(contexto, _galeao(), dict(operacao="definir_aeroporto_saida", lugar_ref="b1", hora_de_saida="20:00", margem_minutos=2000)).plano
+    assert margem.codigo == "margem_invalida"
+
+
+# ---------- execução: viagem, mensagens e categoria Places ----------
+
+
+class _RepositorioDeViagem:
+    def __init__(self, viagem):
+        self.viagem = viagem
+
+    async def buscar_por_id(self, _id):
+        return self.viagem
+
+    async def atualizar(self, viagem):
+        self.viagem = viagem
+
+
+def _operacao_de_aeroporto(tipo, **campos):
+    return OperacaoPlanejada(referencia=tipo, tipo=tipo, entidade="roteiro", id_do_dia=uuid.uuid4(), numero_do_dia=1, explicacao="e", valida=True, **campos)
+
+
+def test_execucao_grava_aeroporto_e_hora_so_quando_informados(monkeypatch):
+    viagem = SimpleNamespace(id_lugar_aeroporto_chegada=None, hora_de_chegada=time(9, 0), id_lugar_aeroporto_saida=None, hora_de_saida=None,
+                             antecedencia_da_saida_em_minutos=None, data_atualizacao=None)
+    repositorio = _RepositorioDeViagem(viagem)
+    monkeypatch.setattr("app.servicos.execucao_de_alteracao.ViagemRepository", lambda _sessao: repositorio)
+    execucao = ExecucaoDeAlteracao(None, None)
+    galeao, galeao_saida = uuid.uuid4(), uuid.uuid4()
+
+    asyncio.run(execucao._aplicar_na_viagem(None, uuid.uuid4(), [
+        _operacao_de_aeroporto("definir_aeroporto_chegada", id_do_lugar=galeao),  # sem hora: a hora que já existia não some
+        _operacao_de_aeroporto("definir_aeroporto_saida", id_do_lugar=galeao_saida, hora_do_voo=time(20, 0), antecedencia_em_minutos=120),
+    ]))
+
+    assert viagem.id_lugar_aeroporto_chegada == galeao and viagem.hora_de_chegada == time(9, 0)
+    assert viagem.id_lugar_aeroporto_saida == galeao_saida and viagem.hora_de_saida == time(20, 0) and viagem.antecedencia_da_saida_em_minutos == 120
+    assert viagem.data_atualizacao is not None
+
+    asyncio.run(execucao._aplicar_na_viagem(None, uuid.uuid4(), [_operacao_de_aeroporto("definir_aeroporto_saida", hora_do_voo=time(21, 0))]))
+    assert viagem.id_lugar_aeroporto_saida == galeao_saida and viagem.hora_de_saida == time(21, 0)  # só a hora (ajustar_saida)
+
+
+def test_mensagens_naturais_de_sucesso():
+    def linha(tipo="plano_composto", explicacao="Explicação."):
+        return SimpleNamespace(tipo=tipo, explicacao=explicacao)
+
+    hotel = _operacao_de_aeroporto("definir_hospedagem")
+    chegada = _operacao_de_aeroporto("definir_aeroporto_chegada")
+    saida = _operacao_de_aeroporto("definir_aeroporto_saida")
+    horario = _operacao_de_aeroporto("alterar_horarios")
+    assert _mensagem_de_sucesso(linha(), [hotel]) == "Pronto! A hospedagem foi atualizada no seu planejamento."
+    com_lugar = _operacao_de_aeroporto("definir_aeroporto_chegada", nome_novo="Galeão")
+    assert _mensagem_de_sucesso(linha(), [com_lugar, horario]) == "Pronto! O aeroporto de chegada foi registrado no seu planejamento."
+    assert _mensagem_de_sucesso(linha(), [chegada, horario]) == "Pronto! O horário do voo foi registrado no seu planejamento."  # só a hora, sem lugar
+    assert _mensagem_de_sucesso(linha(), [_operacao_de_aeroporto("definir_aeroporto_saida", nome_novo="Galeão")]) == "Pronto! O aeroporto de saída foi registrado no seu planejamento."
+    assert _mensagem_de_sucesso(linha("ajustar_chegada", "Ajustar."), [chegada, horario]) == "Ajustar. A alteração foi aplicada ao roteiro."
+    assert _mensagem_de_sucesso(linha("ajustar_saida"), [saida, horario]) == "Pronto! O último dia foi ajustado ao seu voo."
+    adicionar = _operacao_de_aeroporto("adicionar_parada")
+    assert _mensagem_de_sucesso(linha(explicacao="Incluir X."), [hotel, adicionar]) == "Incluir X. A alteração foi aplicada ao roteiro."
+    assert _mensagem_de_sucesso(linha("alterar_horarios", "Mudar."), [horario]) == "Mudar. A alteração foi aplicada ao roteiro."
+
+
+def test_pesquisa_por_categoria_aeroporto_filtra_pela_familia_e_o_candidato_traz_os_tipos():
+    def resultado(nome, tipos, principal):
+        item = ResultadoDePesquisa(id_google=f"g-{nome}", nome_do_lugar=nome, cidade="Rio de Janeiro", pais="Brasil",
+                                   latitude=Decimal("-22.8"), longitude=Decimal("-43.2"))
+        item._tipos, item._tipo_principal = tipos, principal
+        return item
+
+    galeao = resultado("Aeroporto Internacional do Galeão", ["international_airport", "airport", "point_of_interest"], "international_airport")
+    hotel = resultado("Hotel do Aeroporto", ["lodging", "hotel"], "hotel")
+    pedido = PedidoDePesquisa(categoria="aeroporto", texto="Galeão", destino="Rio de Janeiro")
+    achados = filtrar_por_categoria([galeao, hotel], pedido)
+
+    assert [r.nome_do_lugar for r in achados] == ["Aeroporto Internacional do Galeão"]
+    candidato = candidatos_da_pesquisa(achados)[0]
+    assert "international_airport" in candidato.tipos and candidato.tipo_principal == "international_airport"
+
+
+def test_item_do_modelo_aceita_as_operacoes_novas_e_o_esquema_da_ferramenta_as_lista():
+    from app.ia.ferramentas import FERRAMENTAS, NOME_PROPOR
+
+    propor = next(f for f in FERRAMENTAS if f["name"] == NOME_PROPOR)
+    item = propor["parameters"]["properties"]["operacoes"]["items"]
+    assert {"definir_hospedagem", "definir_aeroporto_chegada", "definir_aeroporto_saida", "ajustar_saida"} <= set(item["properties"]["operacao"]["enum"])
+    assert "hora_de_saida" in item["properties"] and set(item["required"]) == set(item["properties"])
+    with pytest.raises(ExecucaoRecusada):
+        aplicar_varias([OperacaoPlanejada(referencia="x", tipo="adaptar_preferencias", entidade="roteiro", explicacao="e", valida=True)], [])
+
+
+# ---------- gravação do plano: o que o cartão mostra é o que a confirmação guarda ----------
+
+
+def test_gravar_plano_com_hotel_e_aeroporto_guarda_o_lugar_do_candidato_e_o_tipo_de_plano(monkeypatch):
+    import json
+
+    from app.repositorios.confirmacao import ConfirmacaoRepository
+    from app.servicos.confirmacao_de_alteracao import gravar_plano, operacoes_da_linha
+
+    contexto = _contexto_do_rio()
+    galeao = _galeao()
+    plano = _planejar(contexto, galeao, dict(operacao="definir_aeroporto_saida", lugar_ref="b1", hora_de_saida="21:00")).plano
+    resultado = _planejar(contexto, galeao, dict(operacao="ajustar_saida", numero_do_dia=None, hora_de_saida="21:00"))
+    gravadas = []
+
+    async def adicionar(_self, linha):
+        linha.id = uuid.uuid4()
+        gravadas.append(linha)
+        return linha
+
+    async def cancelar(_self, *_a):
+        return 0
+
+    monkeypatch.setattr(ConfirmacaoRepository, "adicionar", adicionar)
+    monkeypatch.setattr(ConfirmacaoRepository, "cancelar_pendentes", cancelar)
+
+    composto = asyncio.run(gravar_plano(SimpleNamespace(), _CONTA, _VIAGEM, None, contexto, plano, candidatos_das_operacoes=[galeao] + [None] * (len(plano.operacoes) - 1)))
+    instrucao = asyncio.run(gravar_plano(SimpleNamespace(), _CONTA, _VIAGEM, None, contexto, resultado.plano, candidatos_das_operacoes=resultado.candidatos))
+
+    assert [linha.tipo for linha in gravadas] == ["plano_composto", "ajustar_saida"]
+    assert composto.pode_executar and instrucao.pode_executar and instrucao.tipo_do_plano == "ajustar_saida"
+    primeira = gravadas[0].operacoes[0]
+    assert primeira["tipo"] == "definir_aeroporto_saida" and primeira["hora_do_voo"] == "21:00:00"
+    assert primeira["lugar_verificado"]["id_google"] == galeao.id_google  # o place_id vai dentro da operação, não ao catálogo
+    json.dumps(gravadas[0].operacoes)
+    # ida e volta: o que a execução lê é o que o plano mostrou
+    lidas = operacoes_da_linha(gravadas[0])
+    assert lidas[0].hora_do_voo == time(21, 0) and lidas[0].nome_novo == galeao.nome and lidas[0].lugar_verificado.id_google == galeao.id_google
+    assert [o.tipo for o in operacoes_da_linha(gravadas[1])][0] == "definir_aeroporto_saida"
+
+
+def test_dia_com_muitas_atividades_perde_so_os_trechos_extras_e_avisa(monkeypatch):
+    servico, ids, (_hotel, _a1, _c, _d), id_do_dia = _cenario_do_calculo()
+    # 26 atividades no dia 2: com origem e destino extras passaria de 25 intermediários na mesma chamada
+    muitas = []
+    lugares = list(servico._lugares.buscar_por_ids.return_value)
+    for ordem in range(1, 27):
+        lugar = uuid.uuid4()
+        lugares.append(_lugar_orm(lugar, f"-22.{80 + ordem % 10}", f"-43.{10 + ordem}"))
+        muitas.append(_parada_orm(id_do_dia, ordem, lugar, f"P{ordem}", "atracao"))
+    antigo = servico._paradas.listar.side_effect
+    servico._paradas.listar.side_effect = lambda dia, **k: muitas if dia == id_do_dia else antigo(dia, **k)
+    servico._lugares.buscar_por_ids.return_value = lugares
+    chamadas = _medir_com(monkeypatch, [TrechoMedido(10, 5, None)] * 25)
+
+    resultado = asyncio.run(servico.calcular_dia(_CONTA, _VIAGEM, _PROPOSTA, id_do_dia, PedidoDoDia(), _configuracao()))
+
+    assert len(chamadas) == 1 and len(chamadas[0][0][3]) == 24  # as 26 atividades, origem e destino delas: como antes
+    assert resultado.trecho_de_ida is None and resultado.trecho_de_retorno is None and len(resultado.trechos) == 25
+    assert any("muitas atividades" in aviso for aviso in resultado.avisos)
+
+
+# ---------- correções da revisão (B1, I1–I5, D9, D10) ----------
+
+
+def _linha_composta(mundo, tipo_do_plano, operacoes):
+    from app.modelos.confirmacao import Confirmacao
+    from app.servicos.confirmacao_de_alteracao import operacao_para_json
+    from tests.test_execucao_de_alteracao import _CONFIRMACAO, _CONTA as CONTA_X, _DIA, _PROPOSTA as PROPOSTA_X, _VIAGEM as VIAGEM_X
+
+    from app.servicos.estado_do_roteiro import estado_do_roteiro
+    from app.servicos.execucao_de_alteracao import _alvos
+    mundo.linha = Confirmacao(
+        id=_CONFIRMACAO, id_do_usuario=CONTA_X, id_da_viagem=VIAGEM_X, id_proposta=PROPOSTA_X, situacao="pendente", tipo=tipo_do_plano,
+        entidade="dia", referencia=f"{tipo_do_plano}:{len(operacoes)}:x", numero_do_dia=1, explicacao="Ajustar o voo.", justificativa="",
+        estado=estado_do_roteiro(PROPOSTA_X, _alvos([mundo.dia], [mundo.parada])), operacoes=[operacao_para_json(o) for o in operacoes],
+    )
+    return _DIA
+
+
+def _ligar_viagem_falsa(monkeypatch):
+    """Tudo o que `_confirmar` toca para aeroporto/hotel, sem banco: a viagem, o catálogo de lugares e os trechos."""
+
+    from app.repositorios.lugar import LugarRepository
+    from app.repositorios.trecho_da_hospedagem import TrechoDaHospedagemRepository
+    from app.repositorios.viagem import ViagemRepository
+
+    viagem = SimpleNamespace(id_lugar_aeroporto_chegada=None, hora_de_chegada=None, id_lugar_aeroporto_saida=None, hora_de_saida=None,
+                             antecedencia_da_saida_em_minutos=None, data_atualizacao=None)
+    apagados = []
+
+    async def buscar(_self, _id):
+        return viagem
+
+    async def excluir_das_paradas(_self, ids):
+        apagados.append(list(ids))
+
+    async def sem_lugar(_self, _id):
+        return None
+
+    async def adicionar(_self, lugar):
+        lugar.id = uuid.uuid4()
+        return lugar
+
+    class _Nested:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_a):
+            return False
+
+    monkeypatch.setattr(ViagemRepository, "buscar_por_id", buscar)
+    monkeypatch.setattr(TrechoDaHospedagemRepository, "excluir_das_paradas", excluir_das_paradas)
+    monkeypatch.setattr(LugarRepository, "buscar_por_id_google", sem_lugar)
+    monkeypatch.setattr(LugarRepository, "adicionar", adicionar)
+    import tests.test_execucao_de_alteracao as base
+
+    base._Sessao.begin_nested = lambda self: _Nested()
+    return viagem, apagados
+
+
+def test_B1_confirmar_ajustar_saida_so_com_hora_nao_da_409_de_cidade(monkeypatch):
+    """Fluxo real de confirmação (`_confirmar`): o cartão de "meu voo sai às 20h" tem aeroporto sem lugar e sem cidade."""
+
+    from tests.test_execucao_de_alteracao import _CONFIRMACAO, _CONTA as CONTA_X, _VIAGEM as VIAGEM_X, _Mundo, _ligar, _rodar, _servico as servico_de
+
+    mundo = _Mundo()
+    _ligar(monkeypatch, mundo)
+    viagem, apagados = _ligar_viagem_falsa(monkeypatch)
+    dia = _linha_composta(mundo, "ajustar_saida", [_operacao_de_aeroporto("definir_aeroporto_saida", hora_do_voo=time(20, 0)).model_copy(update={"id_do_dia": __import__("tests.test_execucao_de_alteracao", fromlist=["_DIA"])._DIA})])
+
+    resultado = _rodar(servico_de(mundo, None).confirmar(CONTA_X, VIAGEM_X, _CONFIRMACAO))
+
+    assert resultado.plano.executada is True and mundo.linha.situacao == "executada"
+    assert viagem.hora_de_saida == time(20, 0) and viagem.id_lugar_aeroporto_saida is None
+    assert resultado.mensagem.startswith("Pronto! O último dia foi ajustado ao seu voo.")
+    assert apagados == [[]]  # G3: só hora do voo mudou: nenhum trecho de ida/retorno deixa de valer
+
+
+def test_B1_confirmar_aeroporto_com_lugar_ainda_confere_a_cidade(monkeypatch):
+    from app.erros import ExecucaoRecusada as Recusa
+    from app.esquemas.alteracao import LugarVerificado
+    from tests.test_execucao_de_alteracao import _CONFIRMACAO, _CONTA as CONTA_X, _DIA, _VIAGEM as VIAGEM_X, _Mundo, _ligar, _rodar, _servico as servico_de
+
+    def lugar(nome, cidade, pais, lat, lon):
+        return LugarVerificado(id_google=f"g-{nome}", nome_do_lugar=nome, cidade=cidade, pais=pais, latitude=Decimal(lat), longitude=Decimal(lon), sigla_do_pais="BR")
+
+    mundo = _Mundo()
+    _ligar(monkeypatch, mundo)
+    viagem, apagados = _ligar_viagem_falsa(monkeypatch)
+    galeao = _operacao_de_aeroporto("definir_aeroporto_saida", nome_novo="Galeão", hora_do_voo=time(20, 0)).model_copy(
+        update={"id_do_dia": _DIA, "lugar_verificado": lugar("Galeão", "Rio de Janeiro", "Brasil", "-22.81", "-43.25")})
+    _linha_composta(mundo, "plano_composto", [galeao])
+
+    resultado = _rodar(servico_de(mundo, None).confirmar(CONTA_X, VIAGEM_X, _CONFIRMACAO))
+    assert resultado.mensagem.startswith("Pronto! O aeroporto de saída foi registrado") and viagem.id_lugar_aeroporto_saida is not None
+
+    mundo2 = _Mundo()
+    _ligar(monkeypatch, mundo2)
+    fiumicino = galeao.model_copy(update={"nome_novo": "Fiumicino", "lugar_verificado": LugarVerificado(
+        id_google="g-fiu", nome_do_lugar="Fiumicino", cidade="Fiumicino", pais="Itália", latitude=Decimal("41.8"), longitude=Decimal("12.25"), sigla_do_pais="IT")})
+    _linha_composta(mundo2, "plano_composto", [fiumicino])
+    with pytest.raises(Recusa) as erro:
+        _rodar(servico_de(mundo2, None).confirmar(CONTA_X, VIAGEM_X, _CONFIRMACAO))
+    assert erro.value.motivo == "cidade"
+
+
+def test_B1_o_plano_de_ajustar_saida_gerado_pelo_planejador_e_confirmavel(monkeypatch):
+    """O que o planejador realmente produz (não uma operação montada à mão) passa pelo mesmo laço de validação."""
+
+    from app.servicos.execucao_de_alteracao import _valida_cidade
+
+    plano = _planejar(_contexto_do_rio(), None, dict(operacao="ajustar_saida", numero_do_dia=None, hora_de_saida="21:00")).plano
+    registro = plano.operacoes[0]
+    assert registro.tipo == "definir_aeroporto_saida" and registro.lugar_verificado is None and registro.id_do_lugar is None
+    assert not any(_valida_cidade(o) for o in plano.operacoes if o.tipo.startswith("definir_aeroporto"))
+
+
+def test_I4_confirmar_hotel_apaga_trechos_so_do_dia_afetado(monkeypatch):
+    from app.esquemas.alteracao import LugarVerificado
+    from tests.test_execucao_de_alteracao import _CONFIRMACAO, _CONTA as CONTA_X, _DIA, _PARADA, _VIAGEM as VIAGEM_X, _Mundo, _ligar, _rodar, _servico as servico_de
+
+    mundo = _Mundo()
+    mundo.parada.tipo_da_parada = "hospedagem"
+    _ligar(monkeypatch, mundo)
+    _viagem, apagados = _ligar_viagem_falsa(monkeypatch)
+    hotel = OperacaoPlanejada(
+        referencia="h", tipo="definir_hospedagem", entidade="dia", id_do_dia=_DIA, id_da_parada=_PARADA, numero_do_dia=1, ordem_no_dia=1,
+        nome_da_parada="Pão de Açúcar", nome_novo="Hotel Novo", cidade="Rio de Janeiro", pais="Brasil", explicacao="Trocar.", valida=True,
+        lugar_verificado=LugarVerificado(id_google="g-h", nome_do_lugar="Hotel Novo", cidade="Rio de Janeiro", pais="Brasil", latitude=Decimal("-22.9"), longitude=Decimal("-43.2")),
+    )
+    _linha_composta(mundo, "plano_composto", [hotel])
+
+    resultado = _rodar(servico_de(mundo, None).confirmar(CONTA_X, VIAGEM_X, _CONFIRMACAO))
+
+    assert resultado.mensagem.startswith("Pronto! A hospedagem foi atualizada")
+    assert mundo.parada.origem_da_hospedagem == "informada" and mundo.parada.nome_da_parada == "Hotel Novo"
+    assert apagados == [[_PARADA]]  # G3: só os trechos da parada cujo lugar mudou
+
+
+# ---------- D9: hotel por faixa de dias ----------
+
+
+def test_D9_bate_volta_sem_hotel_proprio_mantem_o_hotel_e_nao_e_troca_de_cidade():
+    hotel = _lugar("Hotel Rio", "-22.97", "-43.18")
+    rio_a, rio_b = _lugar("Cristo", "-22.95"), _lugar("Pão", "-22.91")
+    peto = _lugar("Museu Imperial", "-22.51", "-43.17", "Petrópolis")
+    dias = [
+        DiaDoPlano(1, [_parada(1, "Hotel Rio", "hospedagem", hotel), _parada(2, "Cristo", lugar=rio_a)]),
+        DiaDoPlano(2, [_parada(1, "Museu Imperial", lugar=peto, cidade="Petrópolis"), _parada(2, "Catedral", lugar=peto, cidade="Petrópolis")]),
+        DiaDoPlano(3, [_parada(1, "Pão", lugar=rio_b), _parada(2, "Cristo", lugar=rio_a)]),
+        DiaDoPlano(4, [_parada(1, "Cristo", lugar=rio_a), _parada(2, "Pão", lugar=rio_b)]),
+    ]
+    planos = planejar_dias(dias, _mapa(hotel, rio_a, rio_b, peto))
+
+    assert planos[1].fim_motivo == "retorna_a_hospedagem"  # o dia seguinte não tem OUTRA hospedagem: não é troca de cidade
+    assert planos[2].hospedagem.parada.nome_da_parada == "Hotel Rio" and planos[2].trechos_extras == ["ida", "retorno"]
+    assert planos[2].origem.tipo == "hospedagem" and planos[2].destino.tipo == "hospedagem"
+    assert planos[3].inicio_motivo == "sai_da_hospedagem"
+
+
+def test_D9_hotel_em_municipio_vizinho_vale_nos_dias_seguintes():
+    niteroi = _lugar("Hotel Niterói", "-22.88", "-43.10", "Niterói")
+    a, b = _lugar("Cristo", "-22.95"), _lugar("Pão", "-22.91")
+    dias = [
+        DiaDoPlano(1, [_parada(1, "Cristo", lugar=a), _parada(2, "Hotel Niterói", "hospedagem", niteroi, "Niterói", origem="informada")]),
+        DiaDoPlano(2, [_parada(1, "Pão", lugar=b), _parada(2, "Cristo", lugar=a)]),
+        DiaDoPlano(3, [_parada(1, "Cristo", lugar=a), _parada(2, "Pão", lugar=b)]),
+    ]
+    planos = planejar_dias(dias, _mapa(niteroi, a, b))
+
+    assert planos[1].fim_motivo == "termina_na_hospedagem" and planos[1].hospedagem.origem == "informada"
+    assert planos[2].hospedagem.parada.nome_da_parada == "Hotel Niterói" and planos[2].inicio_motivo == "sai_da_hospedagem"
+    assert planos[2].fim_motivo == "retorna_a_hospedagem" and planos[2].trechos_extras == ["ida", "retorno"]
+    assert planos[3].hospedagem.parada.cidade == "Niterói" and planos[3].ida is not None
+
+
+def test_D9_novo_hotel_assume_a_faixa_e_hotel_sem_coordenada_nao_deixa_o_antigo_valer():
+    h1, h2 = _lugar("Hotel A", "-22.97", "-43.18"), _lugar("Hotel B", "-22.80", "-43.30")
+    a, b = _lugar("A"), _lugar("B", "-22.91")
+    dias = [
+        DiaDoPlano(1, [_parada(1, "Hotel A", "hospedagem", h1), _parada(2, "A", lugar=a)]),
+        DiaDoPlano(2, [_parada(1, "A", lugar=a), _parada(2, "B", lugar=b)]),
+        DiaDoPlano(3, [_parada(1, "Hotel B", "hospedagem", h2), _parada(2, "B", lugar=b)]),
+        DiaDoPlano(4, [_parada(1, "A", lugar=a), _parada(2, "B", lugar=b)]),
+    ]
+    planos = planejar_dias(dias, _mapa(h1, h2, a, b))
+    assert planos[2].hospedagem.parada.nome_da_parada == "Hotel A" and planos[2].fim_motivo == "termina_na_ultima_atividade_troca_de_cidade"
+    assert planos[4].hospedagem.parada.nome_da_parada == "Hotel B"
+
+    sem_local = [*dias[:2], DiaDoPlano(3, [_parada(1, "Hotel B", "hospedagem"), _parada(2, "B", lugar=b)]), dias[3]]
+    viagem = SimpleNamespace(id_lugar_aeroporto_chegada=None, id_lugar_aeroporto_saida=None)
+    contexto = construir_contexto(sem_local, _mapa(h1, a, b), viagem)
+    assert contexto.planos[4].hospedagem is None and contexto.planos[4].ida is None  # nunca o hotel antigo no lugar do novo
+    assert "não tem local confirmado" in contexto.avisos_do_dia(contexto.planos[4])[0]
+
+
+def _contexto_rio_e_sao_paulo():
+    rio = [_p("Hotel Rio", 1, _t("08:00"), _t("09:00"), "hospedagem", cidade="Rio de Janeiro"), _p("Cristo", 2, _t("10:00"), _t("12:00"), cidade="Rio de Janeiro")]
+    sp = [_p("Ibirapuera", 1, _t("10:00"), _t("12:00"), cidade="São Paulo"), _p("MASP", 2, _t("14:00"), _t("16:00"), cidade="São Paulo")]
+    contexto = _ctx(rio, sp, dias=2)
+    destinos = [DestinoDoContexto(id=uuid.uuid4(), ordem_do_destino=1, nome_destino="Rio de Janeiro", cidade="Rio de Janeiro"),
+                DestinoDoContexto(id=uuid.uuid4(), ordem_do_destino=2, nome_destino="São Paulo", cidade="São Paulo")]
+    return contexto.model_copy(update={"destinos": destinos})
+
+
+def test_I3_hotel_de_outra_cidade_nao_troca_o_unico_hotel_do_roteiro_e_entra_no_1o_dia_da_cidade():
+    contexto = _contexto_rio_e_sao_paulo()
+    hotel_sp = _candidato("Hotel Paulista", "São Paulo", "Brasil", "-23.55", "-46.63", ["lodging", "hotel"])
+    plano = _planejar(contexto, hotel_sp, dict(operacao="definir_hospedagem", lugar_ref="b1", numero_do_dia=None)).plano
+
+    assert plano.situacao == "validada"
+    operacao = plano.operacoes[0]
+    assert operacao.id_da_parada is None and operacao.id_da_nova_parada is not None  # novo hotel, o do Rio fica
+    assert operacao.numero_do_dia == 2 and operacao.cidade == "São Paulo"
+    final = aplicar_ao_contexto(contexto, operacao)
+    assert [p.nome_da_parada for p in final.proposta.dias[0].paradas if p.tipo_da_parada == "hospedagem"] == ["Hotel Rio"]
+    assert [p.nome_da_parada for p in final.proposta.dias[1].paradas if p.tipo_da_parada == "hospedagem"] == ["Hotel Paulista"]
+
+
+def test_I3_hotel_na_cidade_do_roteiro_troca_o_hotel_dela_e_municipio_vizinho_troca_o_unico_hotel():
+    contexto = _contexto_rio_e_sao_paulo()
+    novo_rio = _candidato("Hotel Leme", "Rio de Janeiro", "Brasil", "-22.96", "-43.17", ["lodging"])
+    trocado = _planejar(contexto, novo_rio, dict(operacao="definir_hospedagem", lugar_ref="b1", numero_do_dia=None)).plano.operacoes[0]
+    assert trocado.id_da_parada is not None and trocado.nome_do_lugar_atual == "Hotel Rio"
+
+    # município vizinho (≤ 100 km das paradas localizadas, D8): troca o único hotel da viagem
+    unico = _ctx([_p("Hotel Mar", 1, _t("08:00"), _t("09:00"), "hospedagem", confirmado=True), _p("Museu", 2, _t("10:00"), _t("12:00"), confirmado=True)], dias=1)
+    vizinho = _candidato("Hotel Lauro", "Lauro de Freitas", "Brasil", "-12.90", "-38.32", ["lodging"])
+    plano = _planejar(unico, vizinho, dict(operacao="definir_hospedagem", lugar_ref="b1", numero_do_dia=None)).plano
+    assert plano.situacao == "validada" and plano.operacoes[0].id_da_parada is not None and plano.operacoes[0].cidade == "Lauro de Freitas"
+
+
+# ---------- I5, D10 ----------
+
+
+def test_I5_normalizar_escolha_cobre_definir_aeroporto_e_descarta_a_escolha_do_modelo():
+    from app.ia.composto import normalizar_escolha_da_chegada
+
+    itens = _itens(dict(operacao="definir_aeroporto_chegada", lugar_ref="b1", hora_de_chegada="15:00", se_nao_couber="retirar"),
+                   dict(operacao="definir_aeroporto_saida", lugar_ref="b1", hora_de_saida="20:00", se_nao_couber="passar_para_dia"))
+    sem_apoio = normalizar_escolha_da_chegada(itens, "chego pelo Galeão às 15h e saio às 20h")
+    assert [i.se_nao_couber for i in sem_apoio] == [None, None]  # a pessoa não escolheu: o modelo não escolhe por ela
+    com_apoio = normalizar_escolha_da_chegada(itens[:1], "pode retirar o que não couber")
+    assert com_apoio[0].se_nao_couber == "retirar"
+
+
+def test_I5_dica_de_nao_cabe_repete_a_operacao_do_pedido_e_preserva_o_aeroporto():
+    import json
+
+    from app.ia.ferramentas import NOME_PROPOR, ExecutorDeFerramentas
+
+    contexto = _contexto_do_rio()
+    galeao = _galeao()
+    item = {k: None for k in ItemDeOperacao.model_fields} | dict(operacao="definir_aeroporto_chegada", lugar_ref="b1", hora_de_chegada="17:00")
+    executor = ExecutorDeFerramentas(configuracao=None, contexto=contexto, mensagem="chego pelo Galeão às 17h", recentes=(), pesquisar=None)
+    executor.resolver = lambda ref: galeao
+    resposta = json.loads(asyncio.run(executor.executar(NOME_PROPOR, json.dumps({"operacoes": [item]}))))
+
+    assert resposta["preparada"] is False and resposta["codigo"] == "chegada_atividade_nao_cabe"
+    assert "chame definir_aeroporto_chegada de novo com os MESMOS parâmetros" in resposta["instrucao"]
+    assert "lugar_ref" in resposta["instrucao"]
+
+
+def test_D10_ajustar_saida_so_vale_para_o_ultimo_dia():
+    plano = _planejar(_contexto_do_rio(), None, dict(operacao="ajustar_saida", numero_do_dia=1, hora_de_saida="20:00")).plano
+    assert plano.codigo == "saida_dia_invalido" and "último dia da viagem (dia 2)" in plano.pergunta and plano.operacoes == []
+    ok = _planejar(_contexto_do_rio(), None, dict(operacao="ajustar_saida", numero_do_dia=2, hora_de_saida="22:00")).plano
+    assert ok.situacao == "validada"
+
+
+def test_D10_ajustar_chegada_no_dia1_guarda_a_hora_e_em_outro_dia_nao():
+    contexto = _contexto_do_rio()
+    dia1 = _planejar(contexto, None, dict(operacao="ajustar_chegada", numero_do_dia=1, hora_de_chegada="09:30")).plano
+    assert dia1.operacoes[0].tipo == "definir_aeroporto_chegada" and dia1.operacoes[0].hora_do_voo == time(9, 30)
+    assert dia1.operacoes[0].nome_novo is None and dia1.tipo_do_plano == "ajustar_chegada"
+    assert dia1.resumo_estruturado.mudancas[-1] == "Voo de chegada às 09:30." or "Voo de chegada às 09:30." in dia1.resumo_estruturado.mudancas
+    dia2 = _planejar(contexto, None, dict(operacao="ajustar_chegada", numero_do_dia=2, hora_de_chegada="09:30", se_nao_couber="retirar")).plano
+    assert all(o.tipo != "definir_aeroporto_chegada" for o in dia2.operacoes)
+
+
+def test_D10_dia_com_uma_atividade_mede_ida_e_retorno(monkeypatch):
+    servico, ids, (_hotel, _a1, c, d), id_do_dia = _cenario_do_calculo()
+    uma = [c]
+    antigo = servico._paradas.listar.side_effect
+    servico._paradas.listar.side_effect = lambda dia, **k: uma if dia == id_do_dia else antigo(dia, **k)
+    disponibilidade = asyncio.run(servico.disponibilidade_do_dia(_CONTA, _VIAGEM, _PROPOSTA, id_do_dia))
+    assert disponibilidade.pode_calcular is True and disponibilidade.codigo_calcular is None
+
+    chamadas = _medir_com(monkeypatch, [TrechoMedido(6400, 1080, "ida"), TrechoMedido(7100, 1200, "volta")])
+    # dia 2 é o do meio num roteiro de 3 dias: sai e volta ao hotel
+    resultado = asyncio.run(servico.calcular_dia(_CONTA, _VIAGEM, _PROPOSTA, id_do_dia, PedidoDoDia(), _configuracao()))
+
+    assert len(chamadas) == 1 and len(chamadas[0][0][3]) == 1  # hotel → atividade → hotel
+    assert resultado.trechos == [] and resultado.trecho_de_ida.distancia_em_metros == 6400 and resultado.trecho_de_retorno.distancia_em_metros == 7100
+
+
+def test_D10_dia_com_uma_atividade_e_sem_hospedagem_continua_indisponivel():
+    servico, _ids, (hotel, _a1, c, _d), id_do_dia = _cenario_do_calculo()
+    hotel.id_lugar = None
+    antigo = servico._paradas.listar.side_effect
+    servico._paradas.listar.side_effect = lambda dia, **k: [c] if dia == id_do_dia else antigo(dia, **k)
+    disponibilidade = asyncio.run(servico.disponibilidade_do_dia(_CONTA, _VIAGEM, _PROPOSTA, id_do_dia))
+    assert disponibilidade.pode_calcular is False and disponibilidade.codigo_calcular == "dia_com_menos_de_duas_paradas"
+
+
+def test_M2_patch_de_parada_limpa_a_origem_quando_o_tipo_muda_e_marca_informada_ao_trocar_o_hotel():
+    from app.esquemas.parada import AtualizacaoDeParada
+    from app.servicos.parada import ParadaServico
+
+    def servico_com(parada):
+        servico = ParadaServico(AsyncMock())
+        servico._viagens, servico._propostas, servico._dias = AsyncMock(), AsyncMock(), AsyncMock()
+        servico._viagens.pertence_ao_usuario.return_value = servico._propostas.pertence_a_viagem.return_value = servico._dias.pertence_a_proposta.return_value = True
+        servico._paradas = AsyncMock()
+        servico._paradas.buscar_do_dia.return_value = parada
+        servico._lugares = AsyncMock()
+        return servico
+
+    parada = Parada(id=uuid.uuid4(), id_do_dia=_DIA, ordem_no_dia=1, nome_da_parada="Hotel", cidade="Rio", pais="Brasil", tipo_da_parada="hospedagem",
+                    origem_da_hospedagem="sugerida", horario_visita="ainda_nao_verificado")
+    asyncio.run(servico_com(parada).atualizar(_CONTA, _VIAGEM, _PROPOSTA, _DIA, parada.id, AtualizacaoDeParada(id_lugar=uuid.uuid4())))
+    assert parada.origem_da_hospedagem == "informada"  # a pessoa trocou o LUGAR do hotel: deixou de ser sugestão do ViaGen (N7)
+    asyncio.run(servico_com(parada).atualizar(_CONTA, _VIAGEM, _PROPOSTA, _DIA, parada.id, AtualizacaoDeParada(tipo_da_parada="atracao")))
+    assert parada.tipo_da_parada == "atracao" and parada.origem_da_hospedagem is None
+
+
+# ---------- re-revisão (D11): N1, N2, N3, N4, N5, N7 ----------
+
+
+def test_N1_o_mesmo_hotel_repetido_em_dias_seguidos_nao_e_troca_de_cidade():
+    hotel = _lugar("Hotel Copacabana", "-22.97", "-43.18")
+    a, b = _lugar("A"), _lugar("B", "-22.91")
+    # roteiro antigo: o modelo repetiu o hotel (mesmo lugar) no dia 2 e no dia 3
+    dias = [DiaDoPlano(n, [_parada(1, "Hotel Copacabana", "hospedagem", hotel), _parada(2, "A", lugar=a), _parada(3, "B", lugar=b)]) for n in (1, 2, 3)]
+    planos = planejar_dias(dias, _mapa(hotel, a, b))
+
+    assert planos[1].fim_motivo == "termina_na_ultima_atividade_ultimo_dia" or planos[1].fim_motivo == "retorna_a_hospedagem"
+    assert planos[1].fim_motivo == "retorna_a_hospedagem" and planos[1].retorno is not None  # nunca "troca de cidade"
+    assert planos[2].fim_motivo == "retorna_a_hospedagem"
+    assert all("troca_de_cidade" not in (p.fim_motivo or "") for p in planos.values())
+
+
+def test_N1_hotel_sem_lugar_repetido_pelo_nome_tambem_e_continuacao_e_outro_lugar_e_troca():
+    a = _lugar("A")
+    sem_local = [DiaDoPlano(n, [_parada(1, "Hotel X", "hospedagem"), _parada(2, "A", lugar=a)]) for n in (1, 2, 3)]
+    viagem = SimpleNamespace(id_lugar_aeroporto_chegada=None, id_lugar_aeroporto_saida=None)
+    contexto = construir_contexto(sem_local, _mapa(a), viagem)
+    assert all(p.fim_motivo != "termina_na_ultima_atividade_troca_de_cidade" for p in contexto.planos.values())
+
+    h1, h2 = _lugar("Hotel 1", "-22.97", "-43.18"), _lugar("Hotel 2", "-22.80", "-43.30")
+    dias = [DiaDoPlano(1, [_parada(1, "Hotel 1", "hospedagem", h1), _parada(2, "A", lugar=a)]),
+            DiaDoPlano(2, [_parada(1, "Hotel 2", "hospedagem", h2), _parada(2, "A", lugar=a)])]
+    assert planejar_dias(dias, _mapa(h1, h2, a))[1].fim_motivo == "termina_na_ultima_atividade_troca_de_cidade"
+
+
+def test_N3_dia_sem_hotel_vigente_antes_do_primeiro_hotel_diz_sem_hospedagem():
+    a, b, hotel = _lugar("A"), _lugar("B", "-22.91"), _lugar("Hotel", "-22.97", "-43.18")
+    dias = [DiaDoPlano(1, [_parada(1, "A", lugar=a), _parada(2, "B", lugar=b)]),
+            DiaDoPlano(2, [_parada(1, "A", lugar=a), _parada(2, "B", lugar=b)]),
+            DiaDoPlano(3, [_parada(1, "Hotel", "hospedagem", hotel), _parada(2, "A", lugar=a)]),
+            DiaDoPlano(4, [_parada(1, "A", lugar=a), _parada(2, "B", lugar=b)])]
+    planos = planejar_dias(dias, _mapa(a, b, hotel))
+    assert planos[2].fim_motivo == "termina_na_ultima_atividade_sem_hospedagem" and planos[2].retorno is None
+    assert planos[1].fim_motivo == "termina_na_ultima_atividade_sem_hospedagem"
+    assert planos[4].fim_motivo == "termina_na_ultima_atividade_ultimo_dia"
+
+
+def _contexto_rio_e_sp_com_hotel_so_no_rio():
+    def rio(nome, ordem, h, tipo="atracao"):
+        parada = _p(nome, ordem, _t(f"{h}:00"), _t(f"{int(h) + 2:02d}:00"), tipo, cidade="Rio de Janeiro")
+        return parada.model_copy(update={"lugar": parada.lugar or _lugar_do_contexto(nome, "-22.95", "-43.20", "Rio de Janeiro")})
+
+    def sp(nome, ordem, h):
+        parada = _p(nome, ordem, _t(f"{h}:00"), _t(f"{int(h) + 2:02d}:00"), cidade="São Paulo")
+        return parada.model_copy(update={"lugar": _lugar_do_contexto(nome, "-23.55", "-46.63", "São Paulo")})
+
+    base = _ctx([rio("Hotel Rio", 1, "08", "hospedagem"), rio("Cristo", 2, "10")], [rio("Pão", 1, "10")], dias=5)
+    d3 = base.proposta.dias[0].model_copy(update={"id": uuid.uuid4(), "numero_do_dia": 3, "paradas": [rio("Lapa", 1, "10")]})
+    d4 = base.proposta.dias[0].model_copy(update={"id": uuid.uuid4(), "numero_do_dia": 4, "paradas": [sp("Ibirapuera", 1, "10")]})
+    d5 = base.proposta.dias[0].model_copy(update={"id": uuid.uuid4(), "numero_do_dia": 5, "paradas": [sp("MASP", 1, "10")]})
+    dias = [*base.proposta.dias, d3, d4, d5]
+    destinos = [DestinoDoContexto(id=uuid.uuid4(), ordem_do_destino=1, nome_destino="Rio de Janeiro", cidade="Rio de Janeiro"),
+                DestinoDoContexto(id=uuid.uuid4(), ordem_do_destino=2, nome_destino="São Paulo", cidade="São Paulo")]
+    return base.model_copy(update={"destinos": destinos, "proposta": base.proposta.model_copy(update={"dias": dias})})
+
+
+def _lugar_do_contexto(nome, lat, lon, cidade):
+    from app.ia.contexto import LugarDoContexto
+
+    return LugarDoContexto(id=uuid.uuid4(), nome_do_lugar=nome, endereco_completo=None, cidade=cidade, pais="Brasil", sigla_do_pais="BR",
+                           latitude=Decimal(lat), longitude=Decimal(lon))
+
+
+def test_N2_hotel_em_guarulhos_com_rio_e_sp_nao_troca_o_hotel_do_rio():
+    contexto = _contexto_rio_e_sp_com_hotel_so_no_rio()
+    guarulhos = _candidato("Hotel Guarulhos", "Guarulhos", "Brasil", "-23.45", "-46.53", ["lodging"])  # ~20 km de SP, ~360 km do Rio
+    plano = _planejar(contexto, guarulhos, dict(operacao="definir_hospedagem", lugar_ref="b1", numero_do_dia=None)).plano
+
+    assert plano.situacao == "validada"
+    operacao = plano.operacoes[0]
+    assert operacao.id_da_parada is None and operacao.id_da_nova_parada is not None  # hotel NOVO
+    assert operacao.numero_do_dia == 4 and operacao.nome_do_lugar_atual is None  # no 1º dia perto dele (SP), não no Rio
+    final = aplicar_ao_contexto(contexto, operacao)
+    hoteis = {d.numero_do_dia: [p.nome_da_parada for p in d.paradas if p.tipo_da_parada == "hospedagem"] for d in final.proposta.dias}
+    assert hoteis[1] == ["Hotel Rio"] and hoteis[4] == ["Hotel Guarulhos"]
+
+
+def test_N2_hotel_perto_do_rio_em_municipio_vizinho_troca_o_hotel_do_rio_e_longe_de_tudo_e_recusado():
+    contexto = _contexto_rio_e_sp_com_hotel_so_no_rio()
+    niteroi = _candidato("Hotel Niterói", "Niterói", "Brasil", "-22.88", "-43.10", ["lodging"])
+    plano = _planejar(contexto, niteroi, dict(operacao="definir_hospedagem", lugar_ref="b1", numero_do_dia=None)).plano
+    assert plano.operacoes[0].id_da_parada is not None and plano.operacoes[0].nome_do_lugar_atual == "Hotel Rio"
+
+    longe = _candidato("Hotel Manaus", "Manaus", "Brasil", "-3.10", "-60.02", ["lodging"])
+    recusa = _planejar(contexto, longe, dict(operacao="definir_hospedagem", lugar_ref="b1", numero_do_dia=None)).plano
+    assert recusa.codigo == "inviavel_geografico"
+
+
+def test_N4_o_registro_da_hora_do_voo_nao_conta_no_teto_de_8_operacoes():
+    from app.servicos.confirmacao_de_alteracao import MAXIMO_DE_OPERACOES
+
+    # chegada às 21h: as 8 atividades do dia saem (8 operações) e o registro da hora do voo seria a 9ª
+    paradas = [_p(f"Atividade {i}", i, _t(f"{9 + i:02d}:00"), _t(f"{9 + i:02d}:50")) for i in range(1, 9)]
+    contexto = _ctx(paradas, dias=1)
+    plano = _planejar(contexto, None, dict(operacao="ajustar_chegada", numero_do_dia=1, hora_de_chegada="21:00", se_nao_couber="retirar")).plano
+
+    assert plano.situacao == "validada", plano.resumo
+    assert len(plano.operacoes) == MAXIMO_DE_OPERACOES and operacoes_executaveis(plano) is not None
+    assert [o.tipo for o in plano.operacoes] == ["remover_atividade"] * 8 and not any(o.tipo == "definir_aeroporto_chegada" for o in plano.operacoes)
+    carregam = [o for o in plano.operacoes if o.registra_voo == "chegada"]
+    assert len(carregam) == 1 and carregam[0].hora_do_voo == time(21, 0)  # o registro foi mesclado, não perdido
+
+    # com 7 atividades continua a operação própria (9 não é pedido; 8 = 7 + registro)
+    sete = _planejar(_ctx(paradas[:7], dias=1), None, dict(operacao="ajustar_chegada", numero_do_dia=1, hora_de_chegada="21:00", se_nao_couber="retirar")).plano
+    assert sete.operacoes[0].tipo == "definir_aeroporto_chegada" and len(sete.operacoes) == 8 and all(o.registra_voo is None for o in sete.operacoes)
+
+    # 9 atividades que saem passam do teto de verdade: continua pedindo para dividir
+    nove = [_p(f"Atividade {i}", i, _t(f"{8 + i:02d}:00"), _t(f"{8 + i:02d}:50")) for i in range(1, 10)]
+    recusado = _planejar(_ctx(nove, dias=1), None, dict(operacao="ajustar_chegada", numero_do_dia=1, hora_de_chegada="21:00", se_nao_couber="retirar")).plano
+    assert recusado.codigo == "muitas_operacoes"
+
+
+def test_N4_hora_do_voo_mesclada_chega_a_viagem_sem_gravar_aeroporto(monkeypatch):
+    viagem = SimpleNamespace(id_lugar_aeroporto_chegada=None, hora_de_chegada=None, id_lugar_aeroporto_saida=None, hora_de_saida=None,
+                             antecedencia_da_saida_em_minutos=None, data_atualizacao=None)
+    monkeypatch.setattr("app.servicos.execucao_de_alteracao.ViagemRepository", lambda _sessao: _RepositorioDeViagem(viagem))
+    operacao = OperacaoPlanejada(referencia="x", tipo="alterar_horarios", entidade="parada", id_do_dia=uuid.uuid4(), id_da_parada=uuid.uuid4(),
+                                 id_do_lugar=uuid.uuid4(), hora_do_voo=time(21, 0), antecedencia_em_minutos=120, registra_voo="saida",
+                                 explicacao="e", valida=True)
+    asyncio.run(ExecucaoDeAlteracao(None, None)._aplicar_na_viagem(None, uuid.uuid4(), [operacao]))
+    assert viagem.hora_de_saida == time(21, 0) and viagem.antecedencia_da_saida_em_minutos == 120
+    assert viagem.id_lugar_aeroporto_saida is None and viagem.hora_de_chegada is None
+
+
+def test_N5_reverter_apaga_trechos_e_so_bloqueia_por_confirmacao_pendente():
+    from pathlib import Path
+
+    texto = (Path(__file__).resolve().parents[1] / "db" / "migracoes" / "2026-11-23-hospedagem-aeroportos-trechos-reverter.sql").read_text()
+    assert "SELECT 1 FROM trechos_da_hospedagem" not in texto  # os trechos são cache recalculável: não bloqueiam
+    assert "DROP TABLE IF EXISTS trechos_da_hospedagem" in texto
+    assert "WHERE situacao = 'pendente'" in texto  # só a pendente bloqueia
+    assert "UPDATE confirmacoes SET tipo = 'plano_composto' WHERE tipo = 'ajustar_saida'" in texto  # o histórico encerrado fica
+    assert "origem_da_hospedagem = 'informada'" in texto and "'sugerida'" in texto
+
+
+def test_N7_patch_so_do_nome_mantem_a_origem_e_a_troca_de_lugar_marca_informada():
+    from app.esquemas.parada import AtualizacaoDeParada
+    from app.servicos.parada import ParadaServico
+
+    def servico_com(parada):
+        servico = ParadaServico(AsyncMock())
+        servico._viagens, servico._propostas, servico._dias = AsyncMock(), AsyncMock(), AsyncMock()
+        servico._viagens.pertence_ao_usuario.return_value = servico._propostas.pertence_a_viagem.return_value = servico._dias.pertence_a_proposta.return_value = True
+        servico._paradas = AsyncMock()
+        servico._paradas.buscar_do_dia.return_value = parada
+        servico._lugares = AsyncMock()
+        servico._lugares.existe.return_value = True
+        return servico
+
+    parada = Parada(id=uuid.uuid4(), id_do_dia=_DIA, ordem_no_dia=1, nome_da_parada="Hotel Atlantico", cidade="Rio", pais="Brasil", tipo_da_parada="hospedagem",
+                    origem_da_hospedagem="sugerida", horario_visita="ainda_nao_verificado")
+    asyncio.run(servico_com(parada).atualizar(_CONTA, _VIAGEM, _PROPOSTA, _DIA, parada.id, AtualizacaoDeParada(nome_da_parada="Hotel Atlântico")))
+    assert parada.origem_da_hospedagem == "sugerida"  # erro de digitação corrigido: continua a sugestão do ViaGen
+    asyncio.run(servico_com(parada).atualizar(_CONTA, _VIAGEM, _PROPOSTA, _DIA, parada.id, AtualizacaoDeParada(id_lugar=uuid.uuid4())))
+    assert parada.origem_da_hospedagem == "informada"
+
+
+# ---------- ressalvas finais (R1, R2) ----------
+
+
+def test_R1_hotel_repetido_no_meio_ou_no_fim_do_dia_2_nao_tira_a_ida_do_dia_2():
+    hotel = _lugar("Hotel", "-22.97", "-43.18")
+    a, b = _lugar("A"), _lugar("B", "-22.91")
+    dias = [
+        DiaDoPlano(1, [_parada(1, "Hotel", "hospedagem", hotel), _parada(2, "A", lugar=a)]),
+        DiaDoPlano(2, [_parada(1, "A", lugar=a), _parada(2, "Hotel", "hospedagem", hotel), _parada(3, "B", lugar=b)]),  # repetido no meio
+        DiaDoPlano(3, [_parada(1, "A", lugar=a), _parada(2, "B", lugar=b), _parada(3, "Hotel", "hospedagem", hotel)]),  # repetido no fim
+        DiaDoPlano(4, [_parada(1, "A", lugar=a), _parada(2, "B", lugar=b)]),
+    ]
+    planos = planejar_dias(dias, _mapa(hotel, a, b))
+
+    assert planos[2].hospedagem.numero_do_dia == 1  # a faixa começa na PRIMEIRA ocorrência
+    assert planos[2].inicio_motivo == "sai_da_hospedagem" and planos[2].ida is not None and planos[2].origem.tipo == "hospedagem"
+    assert planos[2].fim_motivo == "retorna_a_hospedagem" and planos[2].trechos_extras == ["ida", "retorno"]
+    assert planos[3].inicio_motivo == "sai_da_hospedagem" and planos[3].fim_motivo == "termina_na_hospedagem" and planos[3].retorno is None
+    assert planos[4].hospedagem.numero_do_dia == 1 and planos[4].ida is not None
+
+
+def test_R1_hotel_repetido_como_primeira_ou_ultima_parada_do_dia_nao_pede_trecho_de_zero_metros():
+    hotel = _lugar("Hotel", "-22.97", "-43.18")
+    a = _lugar("A")
+    dias = [DiaDoPlano(1, [_parada(1, "Hotel", "hospedagem", hotel), _parada(2, "A", lugar=a)]),
+            DiaDoPlano(2, [_parada(1, "Hotel", "hospedagem", hotel), _parada(2, "A", lugar=a), _parada(3, "Hotel", "hospedagem", hotel)]),
+            DiaDoPlano(3, [_parada(1, "A", lugar=a), _parada(2, "A", lugar=a)])]
+    dia2 = planejar_dias(dias, _mapa(hotel, a))[2]
+    assert dia2.inicio_motivo == "comeca_na_hospedagem" and dia2.ida is None
+    assert dia2.fim_motivo == "termina_na_hospedagem" and dia2.retorno is None
+
+
+def test_R1_o_hotel_novo_continua_sendo_troca_e_assume_a_faixa():
+    h1, h2 = _lugar("Hotel 1", "-22.97", "-43.18"), _lugar("Hotel 2", "-22.80", "-43.30")
+    a = _lugar("A")
+    dias = [DiaDoPlano(1, [_parada(1, "Hotel 1", "hospedagem", h1), _parada(2, "A", lugar=a)]),
+            DiaDoPlano(2, [_parada(1, "A", lugar=a), _parada(2, "Hotel 1", "hospedagem", h1)]),
+            DiaDoPlano(3, [_parada(1, "Hotel 2", "hospedagem", h2), _parada(2, "A", lugar=a)]),
+            DiaDoPlano(4, [_parada(1, "A", lugar=a), _parada(2, "A", lugar=a)])]
+    planos = planejar_dias(dias, _mapa(h1, h2, a))
+    assert planos[2].hospedagem.numero_do_dia == 1  # o hotel repetido no dia 2 não reabre a faixa
+    assert planos[2].fim_motivo == "termina_na_ultima_atividade_troca_de_cidade"  # o dia 3 tem OUTRO hotel
+    assert planos[4].hospedagem.parada.nome_da_parada == "Hotel 2"
+
+
+def test_R2_a_opcao_da_pergunta_ambigua_diz_o_que_acontece_com_o_dia_1():
+    from app.ia.composto import _perto  # noqa: F401  (o ramo sem dias próximos é o da pergunta)
+
+    # hotel de município "da viagem pelo nome" mas sem nenhuma parada localizada perto: pergunta com o texto coerente
+    contexto = _contexto_rio_e_sp_com_hotel_so_no_rio()
+    sem_pontos = contexto.model_copy(update={"proposta": contexto.proposta.model_copy(update={"dias": [
+        d.model_copy(update={"paradas": [p.model_copy(update={"lugar": None}) for p in d.paradas]}) for d in contexto.proposta.dias]})})
+    candidato = _candidato("Hotel Longe", "Niterói", "Brasil", "-22.88", "-43.10", ["lodging"])
+    # `lugar_verificado_aceito` precisa passar: Niterói é cidade do roteiro aqui (destino Rio); força o ramo da pergunta
+    sem_pontos = sem_pontos.model_copy(update={"destinos": [*sem_pontos.destinos, DestinoDoContexto(id=uuid.uuid4(), ordem_do_destino=3, nome_destino="Niterói", cidade="Niterói")]})
+    pergunta = _planejar(sem_pontos, candidato, dict(operacao="definir_hospedagem", lugar_ref="b1", numero_do_dia=None)).plano
+
+    assert pergunta.codigo == "hospedagem_ambigua"
+    assert pergunta.opcoes[-1] == "Trocar a hospedagem do dia 1"  # o dia 1 já tem hotel: a escolha troca esse hotel
+    assert not any("Incluir como nova" in o for o in pergunta.opcoes)
+    # e a escolha tem o efeito dito: numero_do_dia=1 troca o hotel do dia 1
+    troca = _planejar(sem_pontos, candidato, dict(operacao="definir_hospedagem", lugar_ref="b1", numero_do_dia=1)).plano.operacoes[0]
+    assert troca.id_da_parada is not None and troca.numero_do_dia == 1 and troca.nome_do_lugar_atual == "Hotel Rio"
+
+
+# ---------- achados do Tester (D12): G1, G2, G3 ----------
+
+
+def _rio_e_sp_sem_hotel_em_sp():
+    hotel = _lugar("Hotel Rio", "-22.97", "-43.18")
+    rio = [_lugar(n, f"-22.9{i}", f"-43.2{i}") for i, n in enumerate("ABC")]
+    sp = [_lugar(n, f"-23.5{i}", f"-46.6{i}", "São Paulo") for i, n in enumerate("DE")]
+    petropolis = _lugar("Museu Imperial", "-22.51", "-43.17", "Petrópolis")
+    niteroi = _lugar("Hotel Niterói", "-22.88", "-43.10", "Niterói")
+    dias = [
+        DiaDoPlano(1, [_parada(1, "Hotel Rio", "hospedagem", hotel), _parada(2, "A", lugar=rio[0])]),
+        DiaDoPlano(2, [_parada(1, "Museu", lugar=petropolis, cidade="Petrópolis"), _parada(2, "B", lugar=rio[1])]),  # bate-volta
+        DiaDoPlano(3, [_parada(1, "C", lugar=rio[2]), _parada(2, "A", lugar=rio[0])]),
+        DiaDoPlano(4, [_parada(1, "D", lugar=sp[0], cidade="São Paulo"), _parada(2, "E", lugar=sp[1], cidade="São Paulo")]),
+        DiaDoPlano(5, [_parada(1, "E", lugar=sp[1], cidade="São Paulo"), _parada(2, "D", lugar=sp[0], cidade="São Paulo")]),
+    ]
+    return dias, _mapa(hotel, petropolis, niteroi, *rio, *sp)
+
+
+def test_G2_dia_em_outra_cidade_sem_hotel_proprio_fica_sem_hospedagem_e_avisa():
+    dias, lugares = _rio_e_sp_sem_hotel_em_sp()
+    viagem = SimpleNamespace(id_lugar_aeroporto_chegada=None, id_lugar_aeroporto_saida=None)
+    contexto = construir_contexto(dias, lugares, viagem)
+    planos = contexto.planos
+
+    assert planos[2].hospedagem is not None and planos[2].trechos_extras == ["ida", "retorno"]  # bate-volta Petrópolis (~50 km): herda
+    assert planos[3].hospedagem is not None and planos[3].fim_motivo == "retorna_a_hospedagem"
+    for numero in (4, 5):  # São Paulo está a ~360 km do hotel do Rio
+        plano = planos[numero]
+        assert plano.hospedagem is None and plano.hospedagem_distante is True
+        assert plano.ida is None and plano.retorno is None and plano.trechos_extras == []
+        assert plano.inicio_motivo == "comeca_na_primeira_atividade"
+        assert plano.fim_motivo in ("termina_na_ultima_atividade_sem_hospedagem", "termina_na_ultima_atividade_ultimo_dia")
+    assert planos[4].fim_motivo == "termina_na_ultima_atividade_sem_hospedagem"
+    assert contexto.avisos_do_dia(planos[4]) == ["Sem hospedagem definida nesta cidade; peça ao assistente para incluir o hotel."]
+    assert contexto.avisos_do_dia(planos[3]) == []
+
+
+def test_G2_niteroi_continua_herdando_e_dia_sem_parada_localizada_herda_sem_gerar_viagem():
+    hotel = _lugar("Hotel", "-22.97", "-43.18")
+    niteroi, a = _lugar("Praia de Icaraí", "-22.90", "-43.11", "Niterói"), _lugar("A")
+    dias = [DiaDoPlano(1, [_parada(1, "Hotel", "hospedagem", hotel), _parada(2, "A", lugar=a)]),
+            DiaDoPlano(2, [_parada(1, "Icaraí", lugar=niteroi, cidade="Niterói"), _parada(2, "A", lugar=a)]),
+            DiaDoPlano(3, [_parada(1, "Livre", "livre"), _parada(2, "Almoço", "restaurante")]),  # nada localizado
+            DiaDoPlano(4, [_parada(1, "A", lugar=a), _parada(2, "Icaraí", lugar=niteroi, cidade="Niterói")])]
+    planos = planejar_dias(dias, _mapa(hotel, niteroi, a))
+    assert planos[2].hospedagem is not None and planos[2].ida is not None
+    # sem paradas localizadas não há origem, destino nem trecho: herdar o hotel não produz nenhuma viagem (decisão de segurança)
+    assert planos[3].hospedagem is not None and planos[3].origem is None and planos[3].trechos_extras == []
+    assert planos[4].hospedagem is not None and planos[4].ida is not None
+
+
+def test_G2_o_dia_do_proprio_check_in_nunca_fica_sem_hotel_e_o_roteiro_completo_traz_o_aviso():
+    servico, (_d1, _d2), ids, (_hotel, a, b) = _servico_do_roteiro()
+    longe = _lugar_orm(uuid.uuid4(), "-23.55", "-46.63", "Ibirapuera")  # São Paulo, o hotel está no Rio
+    servico._lugares.buscar_por_ids.return_value = [*servico._lugares.buscar_por_ids.return_value, longe]
+    a.id_lugar = b.id_lugar = longe.id  # as atividades do dia 2 passam a ser em São Paulo
+    roteiro = asyncio.run(servico.buscar(_CONTA, _VIAGEM, _PROPOSTA))
+
+    dia1, dia2 = roteiro.dias
+    assert dia1.hospedagem_do_dia is not None and dia1.avisos == []
+    assert dia2.hospedagem_do_dia is None and dia2.origem_do_dia.tipo == "atividade"
+    assert dia2.fim_do_dia_motivo in ("termina_na_ultima_atividade_ultimo_dia", "termina_na_ultima_atividade_sem_hospedagem")
+    assert dia2.avisos == ["Sem hospedagem definida nesta cidade; peça ao assistente para incluir o hotel."]
+    assert roteiro.hospedagens and roteiro.hospedagens[0].parada.numero_do_dia == 1  # o hotel do Rio continua listado
+
+
+def test_G1_dia_que_pode_calcular_so_pelos_trechos_extras_nao_traz_o_motivo_de_duas_paradas():
+    servico, _ids, (_hotel, _a1, c, _d), id_do_dia = _cenario_do_calculo()
+    antigo = servico._paradas.listar.side_effect
+    servico._paradas.listar.side_effect = lambda dia, **k: [c] if dia == id_do_dia else antigo(dia, **k)
+    disponibilidade = asyncio.run(servico.disponibilidade_do_dia(_CONTA, _VIAGEM, _PROPOSTA, id_do_dia))
+
+    assert disponibilidade.pode_calcular is True
+    assert disponibilidade.motivo is None or "duas paradas" not in disponibilidade.motivo
+    assert disponibilidade.codigo_propor == "dia_com_menos_de_duas_paradas"  # a otimização continua indisponível (campo próprio)
+
+    sem_hotel, _i, (hotel, _a, c2, _d2), id2 = _cenario_do_calculo()
+    hotel.id_lugar = None
+    antigo2 = sem_hotel._paradas.listar.side_effect
+    sem_hotel._paradas.listar.side_effect = lambda dia, **k: [c2] if dia == id2 else antigo2(dia, **k)
+    indisponivel = asyncio.run(sem_hotel.disponibilidade_do_dia(_CONTA, _VIAGEM, _PROPOSTA, id2))
+    assert indisponivel.pode_calcular is False and "duas paradas" in indisponivel.motivo  # aqui a frase continua valendo
+
+
+def test_G3_trocar_o_hotel_so_apaga_trechos_das_paradas_cujo_lugar_mudou(monkeypatch):
+    from app.esquemas.alteracao import LugarVerificado
+    from tests.test_execucao_de_alteracao import _CONFIRMACAO, _CONTA as CONTA_X, _DIA, _PARADA, _VIAGEM as VIAGEM_X, _Mundo, _ligar, _rodar, _servico as servico_de
+
+    mundo = _Mundo()
+    mundo.parada.tipo_da_parada = "hospedagem"
+    _ligar(monkeypatch, mundo)
+    _viagem, apagados = _ligar_viagem_falsa(monkeypatch)
+    hotel = OperacaoPlanejada(
+        referencia="h", tipo="definir_hospedagem", entidade="dia", id_do_dia=_DIA, id_da_parada=_PARADA, numero_do_dia=1, ordem_no_dia=1,
+        nome_da_parada="Pão de Açúcar", nome_novo="Hotel Novo", cidade="Rio de Janeiro", pais="Brasil", explicacao="Trocar.", valida=True,
+        lugar_verificado=LugarVerificado(id_google="g-h", nome_do_lugar="Hotel Novo", cidade="Rio de Janeiro", pais="Brasil", latitude=Decimal("-22.9"), longitude=Decimal("-43.2")),
+    )
+    _linha_composta(mundo, "plano_composto", [hotel])
+    _rodar(servico_de(mundo, None).confirmar(CONTA_X, VIAGEM_X, _CONFIRMACAO))
+    assert apagados == [[_PARADA]]  # só a parada que mudou de lugar; a "ida aeroporto → 1ª atividade" de outra parada fica
+
+
+def test_G3_a_ida_do_aeroporto_ao_primeiro_compromisso_sobrevive_a_troca_do_hotel_no_roteiro_completo():
+    galeao = _lugar_orm(uuid.uuid4(), "-22.81", "-43.25", "Galeão")
+    novo_hotel = _lugar_orm(uuid.uuid4(), "-22.99", "-43.20", "Hotel Novo")
+    servico, (d1, d2), ids, (hotel, a, b) = _servico_do_roteiro(viagem_extra={"id_lugar_aeroporto_chegada": galeao.id}, lugares_extra=[galeao, novo_hotel])
+    # dia 1: a 1ª atividade é A (o hotel é a 2ª parada); a ida do aeroporto vai a A
+    primeira = _parada_orm(d1.id, 1, ids["a"], "A", "atracao")
+    hotel.ordem_no_dia = 2
+    por_dia = {d1.id: [primeira, hotel], d2.id: [a, b]}
+    servico._paradas.listar.side_effect = lambda dia, **_k: por_dia[dia]
+    ida = SimpleNamespace(id_do_dia=d1.id, papel="ida", id_parada=primeira.id, id_lugar=galeao.id, tipo_do_ponto="aeroporto_de_chegada",
+                          transporte="carro", distancia_em_metros=21000, tempo_em_segundos=2400, data_calculo=_INSTANTE)
+    servico._trechos.listar_dos_dias.return_value = [ida]
+    antes = asyncio.run(servico.buscar(_CONTA, _VIAGEM, _PROPOSTA))
+    assert antes.dias[0].trecho_de_ida.distancia_em_metros == 21000 and antes.dias[0].hospedagem_do_dia.nome == "Hotel"
+
+    hotel.id_lugar = novo_hotel.id  # a troca do hotel (a confirmação também marca 'informada')
+    hotel.origem_da_hospedagem = "informada"
+    depois = asyncio.run(servico.buscar(_CONTA, _VIAGEM, _PROPOSTA))
+    assert depois.dias[0].hospedagem_do_dia.latitude == Decimal("-22.99") and depois.dias[0].hospedagem_do_dia.origem == "informada"
+    assert depois.dias[0].trecho_de_ida is not None and depois.dias[0].trecho_de_ida.origem.tipo == "aeroporto_de_chegada"
+    assert depois.dias[0].trecho_de_ida.destino.nome == "A" and depois.dias[0].trecho_de_ida.distancia_em_metros == 21000  # continua válida

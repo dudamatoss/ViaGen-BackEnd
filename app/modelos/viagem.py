@@ -1,7 +1,7 @@
 """Mapeamento da tabela `viagens`. Não cria a tabela."""
 
 import uuid
-from datetime import date, datetime
+from datetime import date, datetime, time
 from decimal import Decimal
 
 from sqlalchemy import (
@@ -15,6 +15,7 @@ from sqlalchemy import (
     Numeric,
     PrimaryKeyConstraint,
     Text,
+    Time,
     text,
 )
 from sqlalchemy.dialects.postgresql import TIMESTAMP, UUID
@@ -79,6 +80,27 @@ class Viagem(Base):
             text("data_criacao DESC"),
         ),
         Index("indice_lugar_de_partida", text("id_lugar_partida")),
+        ForeignKeyConstraint(
+            ["id_lugar_aeroporto_chegada"],
+            ["lugares.id"],
+            name="viagens_id_lugar_aeroporto_chegada_fkey",
+            onupdate="NO ACTION",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["id_lugar_aeroporto_saida"],
+            ["lugares.id"],
+            name="viagens_id_lugar_aeroporto_saida_fkey",
+            onupdate="NO ACTION",
+            ondelete="RESTRICT",
+        ),
+        CheckConstraint(
+            "antecedencia_da_saida_em_minutos IS NULL OR "
+            "(antecedencia_da_saida_em_minutos >= 0 AND antecedencia_da_saida_em_minutos <= 1440)",
+            name="viagens_antecedencia_da_saida",
+        ),
+        Index("indice_aeroporto_de_chegada", text("id_lugar_aeroporto_chegada")),
+        Index("indice_aeroporto_de_saida", text("id_lugar_aeroporto_saida")),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -117,8 +139,19 @@ class Viagem(Base):
         server_default=text("false"),
         default=False,
     )
+    # Tarefa 12 (migration 2026-11-23). Nulos nas viagens anteriores. O aeroporto só entra por operação do
+    # assistente; o banco não guarda data de voo (dia 1 = data_de_inicio, último dia = último dia do roteiro).
+    id_lugar_aeroporto_chegada: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    hora_de_chegada: Mapped[time | None] = mapped_column(Time(timezone=False))
+    id_lugar_aeroporto_saida: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    hora_de_saida: Mapped[time | None] = mapped_column(Time(timezone=False))
+    antecedencia_da_saida_em_minutos: Mapped[int | None] = mapped_column(Integer)
     usuario: Mapped["Usuario"] = relationship(back_populates="viagens")
-    lugar_partida: Mapped["Lugar | None"] = relationship(back_populates="viagens")
+    lugar_partida: Mapped["Lugar | None"] = relationship(
+        "Lugar",
+        foreign_keys="Viagem.id_lugar_partida",
+        back_populates="viagens",
+    )
     destinos: Mapped[list["Destino"]] = relationship(
         "Destino",
         back_populates="viagem",

@@ -32,7 +32,7 @@ _INSTANTE = datetime(2026, 11, 6, 22, 0, tzinfo=timezone.utc)
 
 def _servico():
     servico = RoteiroCompletoServico(AsyncMock())
-    for nome in ("_viagens", "_propostas", "_dias", "_paradas", "_lugares", "_destinos", "_trajetos"):
+    for nome in ("_viagens", "_propostas", "_dias", "_paradas", "_lugares", "_destinos", "_trajetos", "_trechos"):
         setattr(servico, nome, AsyncMock())
     return servico
 
@@ -42,6 +42,8 @@ def _mundo(servico):
         id=_VIAGEM, id_do_usuario=_CONTA, local_de_partida="São Paulo", quantidade_de_viajantes=2, data_de_inicio=date(2026, 12, 1),
         faixa_de_orcamento="moderado", orcamento_por_pessoa=Decimal("1500.50"), moeda="BRL", atracoes="Museus", observacoes=None,
         resumo_do_roteiro="Três dias em Lisboa.", link_da_imagem_de_capa="https://exemplo/capa.jpg",
+        id_lugar_aeroporto_chegada=None, id_lugar_aeroporto_saida=None, hora_de_chegada=None, hora_de_saida=None,
+        antecedencia_da_saida_em_minutos=None,
     )
     proposta = SimpleNamespace(id=_PROPOSTA, numero_da_proposta=2, status_exibicao="exibida", atual=True, data_inicio=date(2026, 12, 1), quantidade_de_dias=2)
     destino = SimpleNamespace(ordem_do_destino=1, nome_destino="Lisboa", cidade="Lisboa", pais="Portugal", sigla_do_pais="PT", quantidade_de_dias=2, id_lugar=None)
@@ -74,6 +76,7 @@ def _mundo(servico):
     servico._paradas.listar.side_effect = lambda dia, **_k: por_dia[dia]
     servico._lugares.buscar_por_ids.return_value = [lugar]
     servico._trajetos.listar_por_saidas.return_value = [trajeto]
+    servico._trechos.listar_dos_dias.return_value = []
     return SimpleNamespace(chegada=chegada, torre=torre, castelo=castelo, trajeto=trajeto, lugar=lugar)
 
 
@@ -104,7 +107,7 @@ def test_nao_vaza_dono_nem_capa_e_o_json_so_tem_o_contrato():
 
     texto = str(corpo)
     assert "id_do_usuario" not in texto and "capa" not in texto and "data_consulta" not in texto and "tipo_busca" not in texto
-    assert set(corpo["viagem"]) == {"local_de_partida", "quantidade_de_viajantes", "data_de_inicio", "faixa_de_orcamento", "orcamento_por_pessoa", "moeda", "atracoes", "observacoes", "resumo_do_roteiro"}
+    assert set(corpo["viagem"]) == {"local_de_partida", "quantidade_de_viajantes", "data_de_inicio", "faixa_de_orcamento", "orcamento_por_pessoa", "moeda", "atracoes", "observacoes", "resumo_do_roteiro", "aeroporto_de_chegada", "aeroporto_de_saida"}
     assert set(corpo["dias"][0]["paradas"][2]["lugar"]) == {"id", "id_google", "nome_do_lugar", "endereco_completo", "latitude", "longitude", "cidade", "pais"}
 
 

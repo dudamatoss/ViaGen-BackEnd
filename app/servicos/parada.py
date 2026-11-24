@@ -13,6 +13,7 @@ from app.repositorios.parada import ParadaRepository
 from app.repositorios.proposta import PropostaRepository
 from app.repositorios.viagem import ViagemRepository
 from app.servicos.base import Servico
+from app.servicos.hospedagem_do_dia import origem_efetiva
 
 
 class ParadaServico(Servico):
@@ -101,6 +102,7 @@ class ParadaServico(Servico):
         trocou_o_local = (
             "nome_da_parada" in alteracoes and alteracoes["nome_da_parada"] != parada.nome_da_parada
         ) or ("id_lugar" in alteracoes and alteracoes["id_lugar"] != parada.id_lugar)
+        trocou_o_lugar = "id_lugar" in alteracoes and alteracoes["id_lugar"] != parada.id_lugar
         for campo, valor in alteracoes.items():
             setattr(parada, campo, valor)
         if trocou_o_local:
@@ -110,6 +112,13 @@ class ParadaServico(Servico):
             for campo in _CONTEUDO_DO_LOCAL:
                 if campo not in alteracoes:
                     setattr(parada, campo, None)
+        # Tarefa 12: só hospedagem tem origem. Trocar o tipo a limpa; trocar o lugar do hotel por PATCH é escolha da
+        # pessoa fora do assistente, então deixa de ser uma sugestão do ViaGen.
+        if parada.tipo_da_parada != "hospedagem":
+            parada.origem_da_hospedagem = None
+        elif trocou_o_lugar:
+            # N7: corrigir só o nome do hotel (digitação) não muda a origem; trocar o LUGAR é escolha da pessoa.
+            parada.origem_da_hospedagem = "informada"
         await self._paradas.atualizar(parada)
         await self.concluir()
         return _saida(parada)
@@ -182,6 +191,8 @@ def _aplicar(parada: Parada, dados: CadastroDeParada) -> None:
     parada.horario_visita = dados.horario_visita
     parada.comentario = dados.comentario
     parada.tipo_da_parada = dados.tipo_da_parada
+    if parada.tipo_da_parada != "hospedagem":
+        parada.origem_da_hospedagem = None  # só hospedagem tem origem (Tarefa 12)
     parada.atividade_principal = dados.atividade_principal
     parada.descricao = dados.descricao
     parada.destaques = dados.destaques
@@ -206,4 +217,5 @@ def _saida(parada: Parada) -> ParadaSaida:
         descricao=parada.descricao,
         destaques=parada.destaques,
         dicas=parada.dicas,
+        origem_da_hospedagem=origem_efetiva(parada) if parada.tipo_da_parada == "hospedagem" else None,
     )

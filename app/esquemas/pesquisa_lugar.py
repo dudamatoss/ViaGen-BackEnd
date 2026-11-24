@@ -18,6 +18,7 @@ CategoriaDeLugar = Literal[
     "parque",
     "compras",
     "hospedagem",
+    "aeroporto",
     "ponto_turistico",
     "atracao",
     "atividade",

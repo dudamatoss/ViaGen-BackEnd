@@ -22,7 +22,14 @@ TIPOS_EXECUTAVEIS = frozenset(
         "alterar_horarios",
         "reorganizar_sequencia",
         "transferir_entre_dias",
+        "definir_hospedagem",
+        "definir_aeroporto_chegada",
+        "definir_aeroporto_saida",
     }
+)
+# Operações com lugar de candidato verificado (o lugar só vai ao catálogo na execução).
+TIPOS_COM_LUGAR_DE_CANDIDATO = frozenset(
+    {"adicionar_parada", "substituir_lugar", "definir_hospedagem", "definir_aeroporto_chegada", "definir_aeroporto_saida"}
 )
 _COM_PARADA = frozenset(
     {
@@ -34,7 +41,9 @@ _COM_PARADA = frozenset(
 )
 
 
-TIPOS_DE_PLANO_COMPOSTO = frozenset({"plano_composto", "ajustar_chegada", "deslocar_a_partir_de", "ajustar_ritmo"})
+TIPOS_DE_PLANO_COMPOSTO = frozenset(
+    {"plano_composto", "ajustar_chegada", "ajustar_saida", "deslocar_a_partir_de", "ajustar_ritmo"}
+)
 MAXIMO_DE_OPERACOES = 8
 
 
@@ -50,6 +59,8 @@ def _executavel(operacao: OperacaoPlanejada) -> bool:
     if operacao.tipo == "substituir_lugar" and not (
         operacao.nome_novo and operacao.cidade and operacao.pais
     ):
+        return False
+    if operacao.tipo == "definir_hospedagem" and not (operacao.nome_novo and operacao.cidade and operacao.pais):
         return False
     if operacao.tipo == "reorganizar_sequencia" and not operacao.nova_ordem:
         return False
@@ -134,7 +145,7 @@ async def gravar_plano(
     leva_lugar = any(
         indice < len(candidatos)
         and candidatos[indice] is not None
-        and operacao.tipo in {"adicionar_parada", "substituir_lugar"}
+        and operacao.tipo in TIPOS_COM_LUGAR_DE_CANDIDATO
         for indice, operacao in enumerate(operacoes)
     )
     if len(operacoes) > 1 or plano.tipo_do_plano is not None or leva_lugar:
@@ -231,7 +242,7 @@ async def _gravar_composto(
     finais = []
     for indice, operacao in enumerate(operacoes):
         candidato = candidatos[indice] if indice < len(candidatos) else None
-        if candidato is not None and operacao.tipo in {"adicionar_parada", "substituir_lugar"}:
+        if candidato is not None and operacao.tipo in TIPOS_COM_LUGAR_DE_CANDIDATO:
             operacao = operacao.model_copy(update={"lugar_verificado": _verificado(candidato)})
         finais.append(operacao)
     tipo = plano.tipo_do_plano or "plano_composto"

@@ -21,6 +21,9 @@ TipoDeOperacao = Literal[
     "reorganizar_sequencia",
     "transferir_entre_dias",
     "adaptar_preferencias",
+    "definir_hospedagem",
+    "definir_aeroporto_chegada",
+    "definir_aeroporto_saida",
 ]
 
 
@@ -80,13 +83,26 @@ class OperacaoPlanejada(EsquemaSaida):
         exclude=True,
         description="Dados do candidato verificado (incl. `place_id`). Fora da resposta da API.",
     )
+    # Tarefa 12 (aditivos): hora do voo (nunca presumida), antecedência pedida e o hotel/aeroporto que será trocado.
+    hora_do_voo: time | None = None
+    antecedencia_em_minutos: int | None = None
+    nome_do_lugar_atual: str | None = None
+    registra_voo: Literal["chegada", "saida"] | None = Field(
+        default=None,
+        description=(
+            "Só quando o plano passaria do teto de operações: a hora do voo (`hora_do_voo`) vai junto desta operação, em vez de "
+            "numa operação própria de registro. A execução grava `viagens.hora_de_chegada/hora_de_saida`."
+        ),
+    )
     explicacao: str
     justificativa: str = ""
     valida: bool
     codigo: str | None = None
 
 
-AcaoNaAtividade = Literal["horario", "removida", "movida", "adicionada", "trocada", "reordenada"]
+AcaoNaAtividade = Literal[
+    "horario", "removida", "movida", "adicionada", "trocada", "reordenada", "hospedagem_definida"
+]
 
 
 class AtividadeAfetada(EsquemaSaida):

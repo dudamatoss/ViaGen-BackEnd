@@ -324,6 +324,11 @@ class _Viagem:
     def __init__(self, meio: str | None = "carro") -> None:
         self.meio_de_locomocao = meio
         self.evitar_pedagios = False
+        self.id_lugar_aeroporto_chegada = None
+        self.id_lugar_aeroporto_saida = None
+        self.hora_de_chegada = None
+        self.hora_de_saida = None
+        self.antecedencia_da_saida_em_minutos = None
 
 
 class _Dia:

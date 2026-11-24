@@ -52,7 +52,7 @@ MAXIMO_DE_PESQUISAS_POR_TURNO = 2
 
 CATEGORIAS = (
     "restaurante", "cafeteria", "bar", "balada", "museu", "parque", "compras",
-    "hospedagem", "ponto_turistico", "atracao", "atividade", "outros",
+    "hospedagem", "aeroporto", "ponto_turistico", "atracao", "atividade", "outros",
 )
 
 _PRECOS = {
@@ -89,8 +89,9 @@ def _esquema_do_item() -> dict[str, Any]:
         "hora_de_fim": {"type": texto, "description": "HH:MM"},
         "nova_ordem": {"type": _nulavel("array"), "items": {"type": "integer"}},
         "lugar_ref": {"type": texto, "description": "ref do candidato (b* desta busca, r* da última lista). Só em adicionar_parada e substituir_lugar."},
-        "hora_de_chegada": {"type": texto, "description": "HH:MM, em ajustar_chegada."},
-        "margem_minutos": {"type": inteiro, "description": "Folga entre a chegada e a primeira atividade (padrão 60)."},
+        "hora_de_chegada": {"type": texto, "description": "HH:MM, em ajustar_chegada e definir_aeroporto_chegada (hora do voo)."},
+        "hora_de_saida": {"type": texto, "description": "HH:MM, em ajustar_saida e definir_aeroporto_saida (hora do voo de saída)."},
+        "margem_minutos": {"type": inteiro, "description": "Em ajustar_chegada: folga entre a chegada e a primeira atividade (padrão 60). Em ajustar_saida e definir_aeroporto_saida: antecedência antes do voo em minutos (padrão 180); só preencha se a pessoa disse outra."},
         "minutos": {"type": inteiro, "description": "Em deslocar_a_partir_de: positivo empurra para mais tarde, negativo para mais cedo."},
         "nivel": {"type": texto, "enum": ["tranquilo", "movimentado", None]},
         "maximo_por_dia": {"type": inteiro, "description": "Em ajustar_ritmo tranquilo: atividades principais por dia (padrão 3)."},
@@ -151,9 +152,13 @@ FERRAMENTAS: list[dict[str, Any]] = [
             "aplicado se alguma operação falhar. Devolve se foi preparado ou o que falta/está errado, para "
             "você corrigir ou perguntar. Operações simples: adicionar_parada, remover_atividade, "
             "substituir_lugar, alterar_horarios, reorganizar_sequencia, transferir_entre_dias. Incluir é "
-            "adicionar_parada; substituir_lugar e remover_atividade só para a parada que a pessoa citou. Instruções que "
+            "adicionar_parada; substituir_lugar e remover_atividade só para a parada que a pessoa citou. Hospedagem e "
+            "aeroportos: definir_hospedagem (trocar ou definir o hotel; lugar_ref de uma pesquisa de categoria "
+            "hospedagem), definir_aeroporto_chegada e definir_aeroporto_saida (lugar_ref de uma pesquisa de categoria "
+            "aeroporto; hora_de_chegada ou hora_de_saida só se a pessoa disse a hora do voo: nunca invente voo nem hora). "
+            "Instruções que "
             "o servidor expande em operações simples e mostra no cartão: ajustar_chegada (hora_de_chegada, "
-            "numero_do_dia, margem_minutos), deslocar_a_partir_de (numero_do_dia, a atividade, minutos) e "
+            "numero_do_dia, margem_minutos), ajustar_saida (hora_de_saida e margem_minutos = antecedência; vale sempre para o último dia: não passe numero_do_dia), deslocar_a_partir_de (numero_do_dia, a atividade, minutos) e "
             "ajustar_ritmo (nivel tranquilo, com maximo_por_dia e nomes_a_remover; ou movimentado, com "
             "numero_do_dia, lugares_refs e duracao_minutos)."
         ),
@@ -516,12 +521,17 @@ class ExecutorDeFerramentas:
                     "instrucao": (
                         "A alteração está preparada e NÃO foi aplicada: a pessoa a confirma por um botão. "
                         "Diga só isso; nunca diga que foi feita."
+                        + (
+                            " Falta a hora do voo: pergunte a que horas é (nunca invente voo nem horário)."
+                            if "hora_do_voo" in plano.informacoes_ausentes
+                            else ""
+                        )
                     ),
                 }
             )
         self.plano_recusado = plano
         dica = None
-        if inviavel:
+        if inviavel or plano.codigo == "inviavel_geografico":
             dica = (
                 "O pedido não é viável com esta viagem. Responda em uma ou duas frases: explique o limite e ofereça "
                 "alternativas dentro da viagem. Não chame propor_alteracao de novo para esse pedido."
@@ -532,11 +542,24 @@ class ExecutorDeFerramentas:
                 "operação do plano e chame de novo só com o escopo pedido, ou responda com a pergunta devolvida."
             )
         elif plano.codigo == "chegada_atividade_nao_cabe":
+            # I5: repete a MESMA operação do pedido (se era definir_aeroporto_chegada, o aeroporto não se perde).
+            origem = next(
+                (i.operacao for i in args.operacoes if i.operacao in ("definir_aeroporto_chegada", "ajustar_chegada")), "ajustar_chegada"
+            )
             dica = (
                 "Alguma atividade não cabe depois da chegada. Responda com a pergunta devolvida. Quando a pessoa "
-                "escolher, chame ajustar_chegada de novo com se_nao_couber (retirar; passar_para_dia, com "
-                "numero_do_dia_destino; ou manter, se ela quer manter as atividades e mudar a chegada). Não passe "
-                "atividade para outro dia por conta própria."
+                f"escolher, chame {origem} de novo com os MESMOS parâmetros (inclusive lugar_ref e a hora) e acrescente "
+                "se_nao_couber (retirar; passar_para_dia, com numero_do_dia_destino; ou manter, se ela quer manter as "
+                "atividades e mudar a chegada). Não passe atividade para outro dia por conta própria."
+            )
+        elif plano.codigo == "saida_atividade_nao_cabe":
+            origem = next(
+                (i.operacao for i in args.operacoes if i.operacao in ("definir_aeroporto_saida", "ajustar_saida")), "ajustar_saida"
+            )
+            dica = (
+                "Alguma atividade não cabe antes do voo de saída. Responda com a pergunta devolvida. Quando a pessoa "
+                f"escolher, chame {origem} de novo com os MESMOS parâmetros (inclusive lugar_ref e a hora) e acrescente "
+                "se_nao_couber (retirar; ou manter, se ela quer manter as atividades e mudar o horário do voo)."
             )
         elif recusada_pela_guarda:
             dica = (

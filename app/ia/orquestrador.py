@@ -1019,6 +1019,8 @@ async def _dias_e_paradas(
                 descricao=parada.descricao,
                 destaques=parada.destaques,
                 dicas=parada.dicas,
+                # Tarefa 12: o hotel gerado é sempre uma sugestão do ViaGen (a pessoa o troca pelo assistente).
+                origem_da_hospedagem="sugerida" if parada.tipo_da_parada == "hospedagem" else None,
             )
             await paradas_repo.adicionar(atividade)
             paradas.append(atividade)

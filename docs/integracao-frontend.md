@@ -777,3 +777,26 @@ Exemplo (recortado) para "meu voo chega às 15h no dia 1":
 - **Lugar nomeado fora das opções:** o assistente pesquisa o lugar antes de propor; a pergunta de "lugar ainda não pesquisado" não traz opções.
 - **Inclusão sem horário:** nunca cria parada sem horário; pergunta com as folgas reais (`plano.codigo` `inclusao_sem_horario`, `plano.opcoes` com os intervalos).
 - **Reexibir uma opção ("a terceira")** mantém o número que a pessoa viu; `lugares[].numero` pode não começar em 1 nesse caso.
+
+
+## Hospedagem do dia e aeroportos (Tarefa 12, etapa 1)
+
+Tudo aditivo: cliente antigo ignora os campos novos. O contrato completo (regra R2, exemplos, retrocompatibilidade) está em
+`tarefa12-hospedagem-rotas-2026-11-23/etapas/e1-contrato.md`. Migration `db/migracoes/2026-11-23-hospedagem-aeroportos-trechos.sql`.
+
+- `GET .../roteiro-completo`: `viagem.aeroporto_de_chegada/aeroporto_de_saida` (`lugar`, `hora`, `antecedencia_*`), `hospedagens[]`,
+  `paradas[].origem_da_hospedagem` (`sugerida` | `informada`, só em hospedagem; nulo no banco vale `sugerida`) e, por dia,
+  `hospedagem_do_dia`, `origem_do_dia`, `destino_do_dia`, `inicio_do_dia_motivo`, `fim_do_dia_motivo`, `trecho_de_ida`,
+  `trecho_de_retorno` (sem polilinha: ela não é gravada).
+- `GET /viagens/{id}`: `aeroporto_de_chegada` e `aeroporto_de_saida` (só leitura; o aeroporto só entra pelo assistente).
+- `POST .../trajetos/calculo` (`CalculoDoDia`): `origem_do_dia`, `destino_do_dia`, motivos, `trecho_de_ida`, `trecho_de_retorno`
+  (com `polilinha`) e `avisos`. A hospedagem e o aeroporto entram na MESMA chamada de rota de cada cadeia (nenhuma requisição a mais);
+  com mais de 25 atividades na cadeia o dia é medido como antes e o aviso explica.
+- `GET .../acoes-de-deslocamento`: `trechos_extras_previstos` (`ida`, `retorno`).
+- Assistente: operações `definir_hospedagem`, `definir_aeroporto_chegada`, `definir_aeroporto_saida` e a instrução `ajustar_saida`
+  (plano `tipo_do_plano: "ajustar_saida"`; as demais viajam num `plano_composto`). Campos novos em `operacoes[]`: `hora_do_voo`,
+  `antecedencia_em_minutos`, `nome_do_lugar_atual`. Códigos de pergunta novos em `plano.codigo`: `hospedagem_sem_lugar`,
+  `hospedagem_invalida`, `hospedagem_ambigua`, `aeroporto_sem_dados`, `aeroporto_invalido`, `saida_sem_horario`,
+  `saida_atividade_nao_cabe`, `saida_novo_horario` (todos com `pergunta` e `opcoes`, como os demais esclarecimentos);
+  hotel ou aeroporto fora da viagem recusa com `inviavel_geografico`.
+- Pesquisa de lugares: categoria nova `aeroporto` (`POST /lugares/pesquisa` e no assistente).

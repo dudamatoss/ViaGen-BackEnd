@@ -348,6 +348,7 @@ _TABELAS = [
     "usuarios", "preferencias", "notificacoes", "configuracoes", "lugares", "viagens", "destinos",
     "pontos_destino", "propostas", "dias_roteiro", "paradas", "trajetos", "conversas", "mensagens",
     "geracoes", "chamadas_ia", "avisos_roteiro", "confirmacoes",
+    "trechos_da_hospedagem",
 ]
 
 
@@ -355,7 +356,7 @@ def _contagens() -> dict[str, int]:
     from app.persistencia import Base, registrar_modelos
 
     registrar_modelos()
-    assert set(Base.metadata.tables) == set(_TABELAS), "o ORM e a lista das 18 tabelas divergem; atualize o teste"
+    assert set(Base.metadata.tables) == set(_TABELAS), "o ORM e a lista das 19 tabelas divergem; atualize o teste"
     with psycopg.connect(dbname=BANCO) as conexao:
         atuais = {
             linha[0]
@@ -363,12 +364,12 @@ def _contagens() -> dict[str, int]:
                 "SELECT relname FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind = 'r'"
             )
         }
-        assert atuais == set(_TABELAS), "a lista das 18 tabelas mudou; atualize o teste"
+        assert atuais == set(_TABELAS), "a lista das 19 tabelas mudou; atualize o teste"
         return {t: conexao.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t in _TABELAS}
 
 
 def _semear_a_conta(id_do_usuario: str) -> None:
-    """Uma linha em cada uma das 16 tabelas que dependem da conta, mais um lugar do catálogo."""
+    """Uma linha em cada uma das 17 tabelas que dependem da conta, mais um lugar do catálogo."""
 
     with psycopg.connect(dbname=BANCO, autocommit=True) as c:
         def um(sql: str, *p):
@@ -409,6 +410,11 @@ def _semear_a_conta(id_do_usuario: str) -> None:
             for ordem in (1, 2)
         ]
         c.execute("INSERT INTO trajetos (id_saida, id_chegada) VALUES (%s, %s)", (paradas[0], paradas[1]))
+        c.execute(
+            "INSERT INTO trechos_da_hospedagem (id_do_dia, papel, id_parada, id_lugar, tipo_do_ponto) "
+            "VALUES (%s, 'ida', %s, %s, 'hospedagem')",
+            (dia, paradas[0], lugar),
+        )
         conversa = um("INSERT INTO conversas (id_da_viagem) VALUES (%s) RETURNING id", viagem)
         mensagem = um(
             "INSERT INTO mensagens (id_da_conversa, ordem_da_mensagem, quem_escreveu, texto_da_mensagem) "

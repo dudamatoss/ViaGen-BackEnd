@@ -117,6 +117,8 @@ def test_saida_traz_o_pedido_sem_destino_nem_proposta():
         "resumo_do_roteiro",
         "data_criacao",
         "data_atualizacao",
+        "aeroporto_de_chegada",
+        "aeroporto_de_saida",
     }
 
 

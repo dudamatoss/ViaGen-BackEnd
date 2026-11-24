@@ -64,6 +64,7 @@ class ParadaAlvo:
     descricao: str | None = None
     destaques: list[str] | None = None
     dicas: list[str] | None = None
+    origem_da_hospedagem: str | None = None
 
 
 @dataclass
@@ -97,6 +98,13 @@ def aplicar(operacao: OperacaoPlanejada, dias: list[DiaAlvo]) -> EfeitoDaAlterac
         return _reorganizar(operacao, copia)
     if operacao.tipo == "transferir_entre_dias":
         return _transferir(operacao, copia)
+    if operacao.tipo == "definir_hospedagem":
+        return _definir_hospedagem(operacao, copia)
+    if operacao.tipo in ("definir_aeroporto_chegada", "definir_aeroporto_saida"):
+        # Aeroporto e hora do voo são da viagem, não de um dia: a execução grava em `viagens`. Nenhuma parada muda;
+        # o dia (1º ou último) fica "afetado" só para o trecho de ida/retorno ser recalculado.
+        dia = _exigir_dia(copia, operacao.id_do_dia)
+        return EfeitoDaAlteracao(copia, [dia.id], True)
     raise ExecucaoRecusada(MENSAGEM_INVALIDA, "invalida")
 
 
@@ -220,6 +228,48 @@ def _adicionar(operacao: OperacaoPlanejada, dias: list[DiaAlvo]) -> EfeitoDaAlte
             id_lugar=operacao.id_do_lugar,
             hora_de_inicio=operacao.hora_de_inicio,
             hora_de_fim=operacao.hora_de_fim,
+        )
+    )
+    return EfeitoDaAlteracao(dias, [dia.id], True)
+
+
+def _definir_hospedagem(operacao: OperacaoPlanejada, dias: list[DiaAlvo]) -> EfeitoDaAlteracao:
+    """Troca o lugar da hospedagem da cidade (marca `informada`) ou cria a parada no dia pedido, sem hora inventada."""
+
+    dia = _exigir_dia(dias, operacao.id_do_dia)
+    if not operacao.nome_novo or not operacao.cidade or not operacao.pais:
+        raise ExecucaoRecusada(MENSAGEM_INVALIDA, "invalida")
+    if operacao.id_da_parada is not None:
+        parada = _exigir_parada(dia, operacao.id_da_parada)
+        parada.nome_da_parada = operacao.nome_novo
+        parada.cidade = operacao.cidade
+        parada.pais = operacao.pais
+        parada.id_lugar = operacao.id_do_lugar
+        parada.tipo_da_parada = "hospedagem"
+        # O conteúdo descrevia o hotel antigo: nada dele vale para o novo.
+        parada.atividade_principal = None
+        parada.descricao = None
+        parada.destaques = None
+        parada.dicas = None
+        parada.comentario = None
+        parada.origem_da_hospedagem = "informada"
+        return EfeitoDaAlteracao(dias, [dia.id], True)
+    # Sem hospedagem na cidade: cria no fim do dia, sem horário (o horário de check-in não é inventado).
+    ordenadas = sorted(dia.paradas, key=lambda item: item.ordem_no_dia)
+    proxima = (ordenadas[-1].ordem_no_dia if ordenadas else 0) + 1
+    dia.paradas.append(
+        ParadaAlvo(
+            id=operacao.id_da_nova_parada or uuid.uuid4(),
+            id_do_dia=dia.id,
+            ordem_no_dia=proxima,
+            nome_da_parada=operacao.nome_novo,
+            cidade=operacao.cidade,
+            pais=operacao.pais,
+            id_lugar=operacao.id_do_lugar,
+            hora_de_inicio=None,
+            hora_de_fim=None,
+            tipo_da_parada="hospedagem",
+            origem_da_hospedagem="informada",
         )
     )
     return EfeitoDaAlteracao(dias, [dia.id], True)

@@ -81,6 +81,11 @@ TIPOS = {
     "orcamento_por_pessoa": "numeric(12,2)",
     "meio_de_locomocao": "text",
     "evitar_pedagios": "boolean",
+    "id_lugar_aeroporto_chegada": "uuid",
+    "hora_de_chegada": "time without time zone",
+    "id_lugar_aeroporto_saida": "uuid",
+    "hora_de_saida": "time without time zone",
+    "antecedencia_da_saida_em_minutos": "integer",
 }
 
 FAIXAS = (
@@ -145,6 +150,9 @@ def test_mapeamento_confere_com_a_tabela_viagens():
             "viagens_pkey",
             "viagens_id_do_usuario_fkey",
             "viagens_id_lugar_partida_fkey",
+            "viagens_id_lugar_aeroporto_chegada_fkey",
+            "viagens_id_lugar_aeroporto_saida_fkey",
+            "viagens_antecedencia_da_saida",
             "viagens_dias",
             "viagens_viajantes",
             "viagens_faixa",
@@ -173,6 +181,8 @@ def test_mapeamento_confere_com_a_tabela_viagens():
             "viagens_pkey",
             "indice_viagens_do_usuario_por_data",
             "indice_lugar_de_partida",
+            "indice_aeroporto_de_chegada",
+            "indice_aeroporto_de_saida",
         }
         assert "(id_do_usuario, data_criacao DESC)" in definicoes["indice_viagens_do_usuario_por_data"]
         assert "(id_lugar_partida)" in definicoes["indice_lugar_de_partida"]
