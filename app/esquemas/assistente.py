@@ -4,9 +4,10 @@ O corpo traz só o texto. A conta sai do token e a conversa sai da viagem.
 Sugestões e ressalvas desta resposta não são colunas do banco.
 """
 
-from typing import Literal
+import uuid
+from typing import Annotated, Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from app.esquemas.alteracao import PlanoDeAlteracao
 from app.esquemas.base import EsquemaCadastro, EsquemaSaida
@@ -18,15 +19,54 @@ from app.esquemas.mensagem import MensagemSaida
 LIMITE_DO_TEXTO = 4000
 
 
-class PedidoDoAssistente(EsquemaCadastro):
-    """Mensagem do usuário. Não escolhe dono, conversa nem autor."""
+class AcaoIncluirLugar(EsquemaCadastro):
+    """Clique em "incluir" de um lugar da lista mostrada. O servidor resolve o lugar; nenhum nome nem place_id vem do cliente."""
 
-    texto: str = Field(
+    tipo: Literal["incluir_lugar"]
+    id_da_lista: uuid.UUID = Field(description="`id_da_lista` do turno que mostrou a lista.")
+    numero: int = Field(ge=1, le=50, description="Posição na lista (`LugarRecomendado.numero`).")
+    numero_do_dia: int | None = Field(default=None, ge=1, le=366, description="Dia em que incluir, se a tela souber (opcional).")
+
+
+class AcaoEscolherOpcao(EsquemaCadastro):
+    """Clique numa opção da pergunta do plano (`plano.opcoes`). O `rotulo` é o eco do texto: tem de bater com a opção guardada."""
+
+    tipo: Literal["escolher_opcao"]
+    id_da_pergunta: uuid.UUID = Field(description="`plano.id_da_pergunta` da pergunta exibida.")
+    indice: int = Field(ge=0, le=20, description="Posição em `plano.opcoes`.")
+    rotulo: str = Field(min_length=1, max_length=200, description="Texto da opção, como exibido.")
+
+
+AcaoDoAssistente = Annotated[AcaoIncluirLugar | AcaoEscolherOpcao, Field(discriminator="tipo")]
+
+
+class PedidoDoAssistente(EsquemaCadastro):
+    """Mensagem digitada (`texto`) OU clique (`acao`): exatamente um. Não escolhe dono, conversa nem autor."""
+
+    texto: str | None = Field(
+        default=None,
         min_length=1,
         max_length=LIMITE_DO_TEXTO,
-        description="Texto da pessoa. Espaços nas pontas saem. Acima do teto é recusado.",
+        description="Texto da pessoa. Espaços nas pontas saem. Acima do teto é recusado. Ausente quando vem `acao`.",
         examples=["O que fazer no primeiro dia?"],
     )
+    acao: AcaoDoAssistente | None = Field(
+        default=None,
+        description="Clique na tela (lugar da lista ou opção de pergunta). O servidor não grava fala de usuário nesse turno.",
+    )
+
+    @model_validator(mode="after")
+    def _texto_ou_acao(self) -> "PedidoDoAssistente":
+        if (self.texto is None) == (self.acao is None):
+            raise ValueError("informe exatamente um entre `texto` e `acao`")
+        return self
+
+
+class AcaoRegistrada(EsquemaSaida):
+    """O que o clique significou, escrito pelo servidor (chip da tela). Não é uma fala e não fica no histórico."""
+
+    tipo: Literal["incluir_lugar", "escolher_opcao"]
+    rotulo: str
 
 
 class LugarRecomendado(EsquemaSaida):
@@ -51,7 +91,18 @@ class TurnoDoAssistenteSaida(EsquemaSaida):
     """Turno gravado. A fala do assistente falta quando a consulta não produziu resposta."""
 
     conversa: ConversaSaida
-    mensagem_do_usuario: MensagemSaida
+    mensagem_do_usuario: MensagemSaida | None = Field(
+        default=None,
+        description="Nula quando o pedido veio como `acao` (clique): o servidor não grava fala de usuário nesse turno.",
+    )
+    acao_registrada: AcaoRegistrada | None = Field(
+        default=None,
+        description="Só em turno de ação: `{tipo, rotulo: 'Você escolheu: <nome>'}`, texto do servidor (aditivo).",
+    )
+    id_da_lista: uuid.UUID | None = Field(
+        default=None,
+        description="Identifica a lista de `lugares` deste turno; volta na ação `incluir_lugar`. Nulo sem lugares (aditivo).",
+    )
     mensagem_do_assistente: MensagemSaida | None = None
     geracao: GeracaoSaida
     chamada: ChamadaIAResumo | None = None

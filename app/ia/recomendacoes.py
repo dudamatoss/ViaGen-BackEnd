@@ -26,7 +26,7 @@ import re
 import time
 import uuid
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 
 from app.esquemas.pesquisa_lugar import ResultadoDePesquisa
@@ -128,30 +128,74 @@ def candidatos_da_pesquisa(
     return tuple(candidatos[:limite])
 
 
-_guardados: "OrderedDict[tuple[uuid.UUID, uuid.UUID], tuple[float, tuple[Candidato, ...]]]" = OrderedDict()
+_guardados: "OrderedDict[tuple[uuid.UUID, uuid.UUID], tuple[float, tuple[Candidato, ...], uuid.UUID]]" = OrderedDict()
 
 
-def guardar(id_da_viagem: uuid.UUID, id_do_usuario: uuid.UUID, candidatos: tuple[Candidato, ...]) -> None:
-    """Substitui a lista da viagem pela última lista mostrada. Lista vazia não apaga a anterior."""
+def guardar(id_da_viagem: uuid.UUID, id_do_usuario: uuid.UUID, candidatos: tuple[Candidato, ...]) -> uuid.UUID | None:
+    """Substitui a lista da viagem pela última lista mostrada. Lista vazia não apaga a anterior.
+
+    Devolve o identificador DESTA lista (E2): o cliente o devolve na ação `incluir_lugar`, e o servidor só a aceita se for a
+    lista vigente da conta e da viagem (lista trocada, vencida ou de outro processo → ação obsoleta).
+    """
 
     if not candidatos:
-        return
+        return None
     chave = (id_da_viagem, id_do_usuario)
     _guardados.pop(chave, None)
-    _guardados[chave] = (time.monotonic() + VALIDADE_EM_SEGUNDOS, candidatos)
+    identificador = uuid.uuid4()
+    _guardados[chave] = (time.monotonic() + VALIDADE_EM_SEGUNDOS, candidatos, identificador)
     while len(_guardados) > LIMITE_DE_CONVERSAS:
         _guardados.popitem(last=False)
+    return identificador
 
 
-def recentes(id_da_viagem: uuid.UUID, id_do_usuario: uuid.UUID) -> tuple[Candidato, ...]:
+def _lista_vigente(id_da_viagem: uuid.UUID, id_do_usuario: uuid.UUID):
     chave = (id_da_viagem, id_do_usuario)
     item = _guardados.get(chave)
     if item is None:
-        return ()
+        return None
     if time.monotonic() >= item[0]:
         _guardados.pop(chave, None)
-        return ()
-    return item[1]
+        return None
+    return item
+
+
+def recentes(id_da_viagem: uuid.UUID, id_do_usuario: uuid.UUID) -> tuple[Candidato, ...]:
+    item = _lista_vigente(id_da_viagem, id_do_usuario)
+    return () if item is None else item[1]
+
+
+# E2-1: a lista que o ÚLTIMO turno exibiu (por id). Serve para saber se a mensagem seguinte responde a ela, sem depender de o
+# texto da fala citar os nomes (o modelo real não os escreve: os nomes vão em `lugares`). Turno sem lugares limpa a marca.
+_exibicoes: "OrderedDict[tuple[uuid.UUID, uuid.UUID], uuid.UUID]" = OrderedDict()
+
+
+def marcar_exibicao(id_da_viagem: uuid.UUID, id_do_usuario: uuid.UUID, id_da_lista: uuid.UUID | None) -> None:
+    chave = (id_da_viagem, id_do_usuario)
+    _exibicoes.pop(chave, None)
+    if id_da_lista is not None:
+        _exibicoes[chave] = id_da_lista
+        while len(_exibicoes) > LIMITE_DE_CONVERSAS:
+            _exibicoes.popitem(last=False)
+
+
+def lista_exibida_no_ultimo_turno(id_da_viagem: uuid.UUID, id_do_usuario: uuid.UUID) -> bool:
+    """A lista vigente é exatamente a que o último turno mostrou (e ainda não venceu)."""
+
+    exibida = _exibicoes.get((id_da_viagem, id_do_usuario))
+    return exibida is not None and exibida == id_da_lista_vigente(id_da_viagem, id_do_usuario)
+
+
+def id_da_lista_vigente(id_da_viagem: uuid.UUID, id_do_usuario: uuid.UUID) -> uuid.UUID | None:
+    item = _lista_vigente(id_da_viagem, id_do_usuario)
+    return None if item is None else item[2]
+
+
+def lista_por_id(id_da_viagem: uuid.UUID, id_do_usuario: uuid.UUID, id_da_lista: uuid.UUID) -> tuple[Candidato, ...] | None:
+    """A lista só se for a vigente desta conta e viagem com este identificador; senão None (ação obsoleta)."""
+
+    item = _lista_vigente(id_da_viagem, id_do_usuario)
+    return item[1] if item is not None and item[2] == id_da_lista else None
 
 
 @dataclass(frozen=True)
@@ -172,6 +216,11 @@ class PedidoPendente:
     # aeroporto achado na busca do turno anterior precisa sobreviver à pergunta, senão a resposta cai em `lugar_desconhecido`.
     codigo: str | None = None
     candidatos: tuple[tuple[str, "Candidato"], ...] = ()
+    # E2: identificador da pergunta (volta na ação `escolher_opcao`) e as opções exibidas, na ordem.
+    opcoes: tuple[str, ...] = ()
+    id: uuid.UUID = field(default_factory=uuid.uuid4)
+    # E2b: a mensagem que gerou o pedido; a escolha da opção é lida JUNTO dela pelas guardas ("Tire o Mercado… Sim, retirar o Farol").
+    mensagem: str | None = None
 
 
 _pedidos: "OrderedDict[tuple[uuid.UUID, uuid.UUID], tuple[float, PedidoPendente]]" = OrderedDict()
@@ -196,6 +245,11 @@ def pedido_pendente(id_da_viagem: uuid.UUID, id_do_usuario: uuid.UUID) -> Pedido
     return item[1]
 
 
+def pedido_por_id(id_da_viagem: uuid.UUID, id_do_usuario: uuid.UUID, id_da_pergunta: uuid.UUID) -> PedidoPendente | None:
+    pedido = pedido_pendente(id_da_viagem, id_do_usuario)
+    return pedido if pedido is not None and pedido.id == id_da_pergunta else None
+
+
 def limpar_pedido(id_da_viagem: uuid.UUID, id_do_usuario: uuid.UUID) -> None:
     _pedidos.pop((id_da_viagem, id_do_usuario), None)
 
@@ -211,6 +265,7 @@ def esquecer_da_viagem(id_da_viagem: uuid.UUID) -> None:
 
     for chave in [chave for chave in _guardados if chave[0] == id_da_viagem]:
         _guardados.pop(chave, None)
+        _exibicoes.pop(chave, None)
     for chave in [chave for chave in _pedidos if chave[0] == id_da_viagem]:
         _pedidos.pop(chave, None)
 
@@ -220,3 +275,4 @@ def esquecer_todos() -> None:
 
     _guardados.clear()
     _pedidos.clear()
+    _exibicoes.clear()

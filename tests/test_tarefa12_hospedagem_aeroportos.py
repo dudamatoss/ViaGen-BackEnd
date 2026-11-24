@@ -665,7 +665,8 @@ class _RepositorioDeViagem:
 
 
 def _operacao_de_aeroporto(tipo, **campos):
-    return OperacaoPlanejada(referencia=tipo, tipo=tipo, entidade="roteiro", id_do_dia=uuid.uuid4(), numero_do_dia=1, explicacao="e", valida=True, **campos)
+    campos = {"numero_do_dia": 1, **campos}
+    return OperacaoPlanejada(referencia=tipo, tipo=tipo, entidade="roteiro", id_do_dia=uuid.uuid4(), explicacao="e", valida=True, **campos)
 
 
 def test_execucao_grava_aeroporto_e_hora_so_quando_informados(monkeypatch):
@@ -702,11 +703,11 @@ def test_mensagens_naturais_de_sucesso():
     assert _mensagem_de_sucesso(linha(), [com_lugar, horario]) == "Pronto! O aeroporto de chegada foi registrado no seu planejamento."
     assert _mensagem_de_sucesso(linha(), [chegada, horario]) == "Pronto! O horário do voo foi registrado no seu planejamento."  # só a hora, sem lugar
     assert _mensagem_de_sucesso(linha(), [_operacao_de_aeroporto("definir_aeroporto_saida", nome_novo="Galeão")]) == "Pronto! O aeroporto de saída foi registrado no seu planejamento."
-    assert _mensagem_de_sucesso(linha("ajustar_chegada", "Ajustar."), [chegada, horario]) == "Ajustar. A alteração foi aplicada ao roteiro."
+    assert _mensagem_de_sucesso(linha("ajustar_chegada", "Ajustar."), [chegada, horario]) == "Pronto! O dia 1 foi ajustado à sua chegada."
     assert _mensagem_de_sucesso(linha("ajustar_saida"), [saida, horario]) == "Pronto! O último dia foi ajustado ao seu voo."
     adicionar = _operacao_de_aeroporto("adicionar_parada")
-    assert _mensagem_de_sucesso(linha(explicacao="Incluir X."), [hotel, adicionar]) == "Incluir X. A alteração foi aplicada ao roteiro."
-    assert _mensagem_de_sucesso(linha("alterar_horarios", "Mudar."), [horario]) == "Mudar. A alteração foi aplicada ao roteiro."
+    assert _mensagem_de_sucesso(linha(explicacao="Incluir X."), [hotel, adicionar]) == "Pronto! O lugar foi adicionado ao dia 1."
+    assert _mensagem_de_sucesso(linha("alterar_horarios", "Mudar."), [horario]) == "Pronto! O horário foi atualizado."
 
 
 def test_pesquisa_por_categoria_aeroporto_filtra_pela_familia_e_o_candidato_traz_os_tipos():
@@ -2417,8 +2418,13 @@ def test_D17_S14_salvador_com_viagem_so_ao_rio_e_recusado_sem_busca():
 # ---------- Q1–Q6 (revisão), D7 e S10 turno 2 (reteste 5) ----------
 
 
-def _por_area(nome, opcoes, cidade="Rio de Janeiro", numero=1):
+def _por_area(nome, opcoes, cidade="Rio de Janeiro", numero=None):
+    """Candidato de uma lista de área já MOSTRADA: `numero` é a posição na lista que a pessoa viu (E2: a posição vale a da tela)."""
+
     from dataclasses import replace
+
+    if numero is None:
+        numero = list(opcoes).index(nome) + 1 if nome in opcoes else 1
 
     return replace(_candidato(nome, cidade, "Brasil", "-22.95", "-43.22", ["lodging", "hotel"]), por_area=True, opcoes_da_area=tuple(opcoes), numero=numero)
 
@@ -2825,3 +2831,39 @@ def test_D8_fluxo_de_2_turnos_pelo_servico_o_segundo_turno_nao_chama_o_modelo_ne
     assert segundo.plano.pode_executar is True and segundo.plano.codigo != "lugar_desconhecido"
     assert {"definir_aeroporto_saida", "remover_atividade"} <= {o.tipo for o in segundo.plano.operacoes}
     assert recomendacoes.pedido_pendente is not None
+
+
+# ---------- E2: mensagens naturais por tipo de operação (tabela do contrato) e cancelar ----------
+
+
+@pytest.mark.parametrize(
+    ("tipo_da_linha", "operacoes", "esperado"),
+    [
+        ("plano_composto", [("adicionar_parada", dict(nome_novo="Museu do Azulejo", numero_do_dia=2))], "Pronto! Museu do Azulejo foi adicionado ao dia 2."),
+        ("plano_composto", [("adicionar_parada", dict(nome_novo="A")), ("adicionar_parada", dict(nome_novo="B"))], "Pronto! 2 lugares foram adicionados ao seu roteiro."),
+        ("remover_atividade", [("remover_atividade", dict(nome_da_parada="Jantar na Lapa"))], "Pronto! Jantar na Lapa saiu do seu roteiro."),
+        ("plano_composto", [("remover_atividade", dict(nome_da_parada="A")), ("remover_atividade", dict(nome_da_parada="B"))], "Pronto! 2 atividades saíram do seu roteiro."),
+        ("substituir_lugar", [("substituir_lugar", dict(nome_da_parada="Bar A", nome_novo="Bar B"))], "Pronto! Bar A foi trocado por Bar B."),
+        ("alterar_horarios", [("alterar_horarios", dict(nome_da_parada="Almoço"))], "Pronto! O horário de Almoço foi atualizado."),
+        ("plano_composto", [("alterar_horarios", dict(nome_da_parada="A")), ("alterar_horarios", dict(nome_da_parada="B"))], "Pronto! Os horários do dia 1 foram atualizados."),
+        ("reorganizar_sequencia", [("reorganizar_sequencia", dict())], "Pronto! A ordem das atividades do dia 1 foi atualizada."),
+        ("transferir_entre_dias", [("transferir_entre_dias", dict(nome_da_parada="Cristo", numero_do_dia_destino=3))], "Pronto! Cristo passou para o dia 3."),
+        ("ajustar_chegada", [("alterar_horarios", dict())], "Pronto! O dia 1 foi ajustado à sua chegada."),
+        ("deslocar_a_partir_de", [("alterar_horarios", dict())], "Pronto! Os horários do dia 1 foram deslocados."),
+        ("ajustar_ritmo", [("alterar_horarios", dict())], "Pronto! O ritmo do dia 1 foi ajustado."),
+        ("plano_composto", [("adicionar_parada", dict(nome_novo="X")), ("remover_atividade", dict(nome_da_parada="Y"))], "Pronto! As alterações foram aplicadas ao seu roteiro."),
+        # horário que acompanha uma inclusão não vira "mistura": a fala é da inclusão
+        ("plano_composto", [("adicionar_parada", dict(nome_novo="Museu", numero_do_dia=2)), ("alterar_horarios", dict(nome_da_parada="Almoço"))], "Pronto! Museu foi adicionado ao dia 2."),
+    ],
+)
+def test_E2_mensagem_natural_de_sucesso_por_tipo_de_operacao(tipo_da_linha, operacoes, esperado):
+    linha = SimpleNamespace(tipo=tipo_da_linha, explicacao="Resumo longo do cartão que NÃO deve aparecer.")
+    itens = [_operacao_de_aeroporto(tipo, **campos) for tipo, campos in operacoes]
+    mensagem = _mensagem_de_sucesso(linha, itens)
+    assert mensagem == esperado and "Resumo longo" not in mensagem and "foi aplicada ao roteiro" not in mensagem
+
+
+def test_E2_cancelar_usa_a_frase_curta():
+    from app.servicos.execucao_de_alteracao import MENSAGEM_DE_CANCELAMENTO
+
+    assert MENSAGEM_DE_CANCELAMENTO == "Tudo bem, não alterei o seu roteiro."

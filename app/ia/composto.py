@@ -1154,9 +1154,18 @@ def planejar_operacoes(
                         # ambiguidade: o pedido está atendido, e remover agora tiraria o Museu que acabou de entrar.
                         continue
                     primitiva.id_do_alvo = alvo_original.id
+            era_sem_horario = primitiva.saida.operacao == "adicionar_parada" and primitiva.saida.parametros.hora_de_inicio is None
             sem_horario = _inclusao_sem_horario(estado, primitiva)
             if sem_horario is not None:
                 return ResultadoDoPlano(_recusa(sem_horario, posicao, len(itens), _rotulo_do_item(item, resolver)), posicao=posicao, total=len(itens))
+            if era_sem_horario and primitiva.saida.parametros.hora_de_inicio is not None:
+                parametros = primitiva.saida.parametros
+                aviso = (
+                    f"Você não disse o horário: usei a única folga do dia ({parametros.hora_de_inicio.strftime('%H:%M')}–"
+                    f"{parametros.hora_de_fim.strftime('%H:%M')}). Confira no cartão."
+                )
+                if aviso not in avisos:
+                    avisos.append(aviso)
             resultado = _planejar_primitiva(estado, primitiva, mensagem if so_um_simples else None)
             if isinstance(resultado, PlanoDeAlteracao):
                 if resultado.codigo in ("parada_inexistente", "referencia_ambigua"):
@@ -1395,6 +1404,66 @@ def _folgas_do_dia(dia: DiaDoContexto) -> list[str]:
     return opcoes
 
 
+def _folgas_com_duracao(dia: DiaDoContexto, duracao: int) -> list[tuple[int, int]]:
+    """Primeira janela livre de `duracao` minutos em cada período do dia (manhã, tarde, noite), em minutos desde 00:00."""
+
+    ocupados = sorted(
+        (_minutos(p.hora_de_inicio), (_minutos(p.hora_de_fim) if p.hora_de_fim else _minutos(p.hora_de_inicio) + 60))
+        for p in dia.paradas
+        if p.hora_de_inicio is not None
+    )
+    janelas: list[tuple[int, int]] = []
+    for ancora in (_JANELA_DO_DIA[0], 14 * 60, 19 * 60):
+        for inicio in range(ancora, _JANELA_DO_DIA[1], 30):
+            fim = inicio + duracao
+            if fim > _JANELA_DO_DIA[1]:
+                break
+            if all(fim + _FOLGA_ENTRE_ATIVIDADES <= o_i or inicio >= o_f + _FOLGA_ENTRE_ATIVIDADES for o_i, o_f in ocupados):
+                if (inicio, fim) not in janelas:
+                    janelas.append((inicio, fim))
+                break
+    return janelas
+
+
+def folgas_de_encaixe(
+    estado: ContextoDaViagem, item: ItemDeOperacao, candidato: Candidato | None, dia_fixo: int | None = None
+) -> list[tuple[int, str, str]]:
+    """E2-R1/D19: onde encaixar a inclusão que cruzou outra atividade: (dia, "HH:MM", "HH:MM"), da melhor para a pior.
+
+    Ordem: o dia proposto (ou o único permitido, se a pessoa o escolheu) e depois os demais em ordem de número; em cada dia, só
+    as folgas PLAUSÍVEIS para o lugar (regra E2-3), na duração proposta (início/fim do modelo, `duracao_minutos` ou o padrão).
+    """
+
+    inicio = _minutos(_ler_hora(item.hora_de_inicio))
+    fim = _minutos(_ler_hora(item.hora_de_fim))
+    duracao = fim - inicio if inicio is not None and fim is not None and fim > inicio else (item.duracao_minutos or _DURACAO_PADRAO)
+    dias = _dias_ordenados(estado)
+    proposto = item.numero_do_dia
+    ordem = ([d for d in dias if d.numero_do_dia == dia_fixo] if dia_fixo else
+             [*[d for d in dias if d.numero_do_dia == proposto], *[d for d in dias if d.numero_do_dia != proposto]])
+    achados: list[tuple[int, str, str]] = []
+    for dia in ordem:
+        for ini, fim_do_encaixe in _folgas_com_duracao(dia, duracao):
+            if _folga_plausivel(f"{_texto_hora(ini)}–{_texto_hora(fim_do_encaixe)}", candidato):
+                achados.append((dia.numero_do_dia, _texto_hora(ini), _texto_hora(fim_do_encaixe)))
+                break  # a primeira folga plausível de cada dia
+    return achados
+
+
+def _folga_plausivel(folga: str, candidato: Candidato | None) -> bool:
+    """E2-3: a única folga só vira o horário se for plausível para o lugar (museu às 21h não: pergunta).
+
+    Visita de dia: começa entre 08:00 e 18:00. Restaurante, bar, balada e afins: até 21:00.
+    """
+
+    inicio = _minutos(_ler_hora(folga.split("–")[0]))
+    if inicio is None:
+        return False
+    categoria = _normal(candidato.categoria if candidato is not None else "")
+    noturno = any(palavra in categoria for palavra in ("restaur", "bar", "balada", "noturna", "pub", "cafe", "jantar"))
+    return 8 * 60 <= inicio <= (21 * 60 if noturno else 18 * 60)
+
+
 def _inclusao_sem_horario(estado: ContextoDaViagem, primitiva: Primitiva) -> PlanoDeAlteracao | None:
     """Incluir sem horário (ex.: "à noite") nunca vira parada de horário nulo no fim do dia.
 
@@ -1409,6 +1478,12 @@ def _inclusao_sem_horario(estado: ContextoDaViagem, primitiva: Primitiva) -> Pla
     if isinstance(dia, PlanoDeAlteracao):
         return dia
     opcoes = _folgas_do_dia(dia)
+    if len(opcoes) == 1 and _folga_plausivel(opcoes[0], primitiva.candidato):
+        # P6: uma só folga no dia → ela é o horário (o cartão mostra e a pessoa confirma ou edita); sem pergunta.
+        inicio, fim = opcoes[0].split("–")
+        parametros = saida.parametros.model_copy(update={"hora_de_inicio": _ler_hora(inicio), "hora_de_fim": _ler_hora(fim)})
+        primitiva.saida = saida.model_copy(update={"parametros": parametros})
+        return None
     nome = saida.parametros.nome_da_parada or "o lugar"
     pergunta = f"Que horário você quer para “{nome}” no dia {dia.numero_do_dia}?"
     if opcoes:
@@ -2098,9 +2173,9 @@ def _hotel_nomeado(candidato: Candidato, mensagem: str | None, *, por_posicao: b
     if not texto:
         return False
     posicao = ordinal_escolhido(mensagem) if por_posicao else None
-    opcoes = candidato.opcoes_da_area
-    if posicao is not None and opcoes and 1 <= posicao <= len(opcoes):
-        return _normal(opcoes[posicao - 1]) == _normal(candidato.nome)
+    if posicao is not None and candidato.por_area:
+        # A posição é a da lista que a pessoa VIU (`numero` do candidato guardado), não a da busca do servidor.
+        return posicao == candidato.numero
     nome_inteiro = _normal(candidato.nome)
     if nome_inteiro and (nome_inteiro == texto or f" {nome_inteiro} " in f" {texto} "):
         return True  # o clique na opção (texto igual) ou o nome completo dentro da frase
@@ -2117,9 +2192,13 @@ def _hotel_nomeado(candidato: Candidato, mensagem: str | None, *, por_posicao: b
     return all(p in palavras_da_mensagem for p in distintivas)
 
 
-def lista_de_hotel_imediata(candidatos: tuple[Candidato, ...], ultima_fala_do_assistente: str | None) -> bool:
+def lista_de_hotel_imediata(
+    candidatos: tuple[Candidato, ...], ultima_fala_do_assistente: str | None, lista_exibida_agora: bool = False
+) -> bool:
     """R1: a fala IMEDIATAMENTE anterior do assistente é a lista de área (cita algum hotel da lista) ou a pergunta `hospedagem_escolha`."""
 
+    if lista_exibida_agora and any(c.por_area for c in candidatos):
+        return True  # o último turno exibiu a lista de área (registro do servidor; o texto da fala pode não citar os nomes)
     texto = _normal(ultima_fala_do_assistente)
     if not texto:
         return False
@@ -2128,6 +2207,46 @@ def lista_de_hotel_imediata(candidatos: tuple[Candidato, ...], ultima_fala_do_as
     return any(
         _normal(nome) and _normal(nome) in texto for c in candidatos if c.por_area for nome in (c.nome, *c.opcoes_da_area)
     )
+
+
+_COM_VERBO = re.compile(
+    r"\b(inclu\w*|adicion\w*|coloc\w*|poe|bota\w*|quero|queria|gostei|vamos|ver|mostr\w*|detalh\w*|fal\w*|conta|diga|tir\w*|remov\w*|troc\w*|"
+    r"reserv\w*|escolh\w*|fico|ficar|prefiro)\b"
+)
+# E2-1: pergunta de INFORMAÇÃO sobre a opção ("o primeiro é caro?", "o segundo é longe?", "e o primeiro?") vai ao modelo, não vira
+# "o que fazer com ele?".
+_PERGUNTA_DE_INFORMACAO = re.compile(
+    r"\b(e|eh|fica|ficam|custa|custam|tem|qual|quais|quanto|quantos|quando|onde|como|porque|abre|fecha|funciona|horario|horarios|"
+    r"preco|caro|barato|longe|perto|nota|avaliacao|avaliado|melhor|pior|diferenca)\b"
+)
+
+
+def escolha_sem_verbo(
+    candidatos: tuple[Candidato, ...], mensagem: str | None, lista_acabou_de_ser_exibida: bool
+) -> Candidato | None:
+    """P2: mensagem curta que só ESCOLHE uma opção da lista que o turno anterior acabou de mostrar ("a terceira", "opção 2").
+
+    `lista_acabou_de_ser_exibida` vem do registro da lista exibida no turno anterior (não do texto da fala). Sem verbo de
+    incluir/ver/tirar e SEM cara de pergunta ("?", "é caro", "fica longe", "qual…"): o servidor pergunta "o que fazer com ela?"
+    com dois botões; pergunta de informação segue para o modelo.
+    """
+
+    texto = _normal(mensagem)
+    if (
+        not texto
+        or not lista_acabou_de_ser_exibida
+        or not candidatos
+        or "?" in (mensagem or "")
+        or len(texto.split()) > 5
+        or texto.startswith(("nao", "nem"))
+        or _COM_VERBO.search(texto)
+        or _PERGUNTA_DE_INFORMACAO.search(texto)
+    ):
+        return None
+    posicao = ordinal_escolhido(mensagem)
+    if posicao is None:
+        return None
+    return next((c for c in candidatos if c.numero == posicao), None)
 
 
 def hotel_escolhido_da_lista(
@@ -2238,9 +2357,25 @@ def _com_hora_da_chegada(estado: ContextoDaViagem, item: ItemDeOperacao, expansa
     """D10: `ajustar_chegada` no dia 1 também guarda a hora do voo (`viagens.hora_de_chegada`). Em outro dia, não."""
 
     dias = _dias_ordenados(estado)
-    if not isinstance(expansao, Expansao) or not dias:
+    if not dias:
         return expansao
     numero = item.numero_do_dia if item.numero_do_dia is not None else (dias[0].numero_do_dia if len(dias) == 1 else None)
+    if isinstance(expansao, PlanoDeAlteracao):
+        if expansao.codigo == "nada_a_ajustar" and numero == dias[0].numero_do_dia and _ler_hora(item.hora_de_chegada) is not None:
+            # P8: o dia 1 já começa depois da chegada, mas a hora do voo é dado novo: o plano é só o registro dela (sem pergunta).
+            hora = _texto_hora(_minutos(_ler_hora(item.hora_de_chegada)))
+            registro = Primitiva(
+                _saida_neutra(),
+                item_novo=ItemDeOperacao(operacao="definir_aeroporto_chegada", hora_de_chegada=item.hora_de_chegada),
+            )
+            return Expansao(
+                [registro], "", item.operacao,
+                avisos=[f"O dia {numero} já começa depois da chegada às {hora}; só registrei o horário do voo."],
+                entendi=f"Você chega no dia {numero} às {hora}.",
+            )
+        return expansao
+    if not isinstance(expansao, Expansao):
+        return expansao
     if numero != dias[0].numero_do_dia:
         return expansao
     registro = Primitiva(

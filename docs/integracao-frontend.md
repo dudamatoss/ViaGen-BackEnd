@@ -800,3 +800,38 @@ Tudo aditivo: cliente antigo ignora os campos novos. O contrato completo (regra 
   `saida_atividade_nao_cabe`, `saida_novo_horario` (todos com `pergunta` e `opcoes`, como os demais esclarecimentos);
   hotel ou aeroporto fora da viagem recusa com `inviavel_geografico`.
 - Pesquisa de lugares: categoria nova `aeroporto` (`POST /lugares/pesquisa` e no assistente).
+
+## Assistente: ação estruturada, mensagens naturais e menos perguntas (Tarefa 12, etapa 2)
+
+Contrato completo e decisões: `tarefa12-hospedagem-rotas-2026-11-23/etapas/e2-contrato.md` (§9 traz o que mudou na implementação) e
+`etapas/e2-backend.md`. **Sem migration.** Clientes antigos que só mandam `texto` continuam funcionando.
+
+- **`POST /viagens/{id}/assistente`** aceita `texto` **ou** `acao` (exatamente um; os dois juntos ou nenhum → `422`; campo extra → `422`):
+  - `{"acao": {"tipo": "incluir_lugar", "id_da_lista": "<uuid>", "numero": 2, "numero_do_dia": null}}` — clique em "incluir" de um lugar
+    da lista exibida. `id_da_lista` vem de `TurnoDoAssistenteSaida.id_da_lista` do turno que mostrou a lista; `numero` é o
+    `LugarRecomendado.numero` **exibido**. O servidor resolve o lugar (nenhum nome nem place_id sai do cliente).
+  - `{"acao": {"tipo": "escolher_opcao", "id_da_pergunta": "<uuid>", "indice": 0, "rotulo": "Retirar do roteiro"}}` — clique numa opção de
+    `plano.opcoes`. `id_da_pergunta` vem de `plano.id_da_pergunta`; `rotulo` tem de ser **igual** a `plano.opcoes[indice]`.
+- **Turno de ação não grava fala de usuário**: `mensagem_do_usuario` vem **`null`** (a tela não desenha bolha de usuário), `geracao.id_mensagem`
+  é `null` e o histórico (`GET .../mensagens`) só ganha a fala do assistente. A tela mostra o chip `acao_registrada.rotulo`
+  ("Você escolheu: <nome>"), escrito pelo servidor; ele é só da sessão (não é persistido).
+- **Campos novos na resposta** (aditivos): `acao_registrada {tipo, rotulo}` (só em turno de ação), `id_da_lista` (uuid da lista de `lugares`
+  deste turno; troca a cada nova lista) e `plano.id_da_pergunta` (uuid da pergunta cujas `opcoes` a tela exibe).
+- **Ação obsoleta** (lista/pergunta trocada, respondida, vencida — 30 min — ou de outro processo): `201` com fala fixa e
+  `classificacao: "esclarecimento"`, **sem chamar o modelo**: "Essa lista já não está mais disponível. Quer que eu pesquise de novo?" /
+  "Essa pergunta já foi respondida ou expirou. Pode me dizer de novo o que prefere?". Limite conhecido: a lista e a pergunta ficam na memória
+  do processo (um worker); com vários workers a ação pode cair em outro processo e responder "obsoleta".
+- **Opções aplicadas pelo servidor, sem novo turno do modelo** (E2b): "Retirar do roteiro"/"Manter…"/"Passar para o dia N" (voo que não cabe),
+  a escolha de um hotel da pergunta `hospedagem_escolha`, a folga escolhida em `inclusao_sem_horario`, o consentimento de `escopo_nao_pedido`
+  / `troca_nao_pedida` ("Sim, retirar X", "Trocar X") e as desistências ("Manter como está", "Não, manter como está", "Cancelar"; resposta
+  fixa "Tudo bem, não alterei o seu roteiro."). O cartão (`pode_executar`) continua exigindo o botão de confirmar.
+- **Hotel de uma lista de área** ("um hotel no Leblon"): `incluir_lugar` do hotel exibido vira o cartão `definir_hospedagem` **desse** hotel
+  (a posição é a da lista que a tela mostrou). Mensagem digitada sem verbo ("o segundo") vira a pergunta fixa `opcao_sem_verbo` com as
+  opções `["Incluir no roteiro", "Ver detalhes"]` (use `escolher_opcao`).
+- **Mensagens de sucesso e cancelamento** (`POST .../execucao`, e a fala gravada): curtas, por tipo de operação — "Pronto! {nome} foi
+  adicionado ao dia {n}.", "Pronto! {nome} saiu do seu roteiro.", "Pronto! {antigo} foi trocado por {novo}.", "Pronto! O horário de {nome}
+  foi atualizado.", "Pronto! O dia 1 foi ajustado à sua chegada.", "Pronto! As alterações foram aplicadas ao seu roteiro." (mistura);
+  cancelar: "Tudo bem, não alterei o seu roteiro." O resumo longo fica só no cartão.
+- **Menos perguntas**: pedido completo e válido vira cartão direto; uma só folga no dia vira o horário da inclusão (aviso no cartão);
+  "chego às Xh" com o dia já começando depois da chegada só registra a hora do voo (aviso no cartão). Continuam perguntando: hora do
+  voo ausente, atividade que não cabe, cidade fora da viagem (`inviavel_geografico`), várias folgas, "sim" digitado (a confirmação é o botão).

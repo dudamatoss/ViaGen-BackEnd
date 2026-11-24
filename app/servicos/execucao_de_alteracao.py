@@ -189,7 +189,7 @@ class ExecucaoDeAlteracao:
             agora = datetime.now(timezone.utc)
             linha.situacao = "cancelada"
             linha.data_cancelamento = agora
-            mensagem = f"{linha.explicacao} A alteração foi cancelada. O roteiro não mudou."
+            mensagem = MENSAGEM_DE_CANCELAMENTO
             await self._registrar_fala(sessao, id_da_viagem, mensagem, agora)
             await ConfirmacaoRepository(sessao).atualizar(linha)
             await sessao.commit()
@@ -641,8 +641,83 @@ _MUDA_O_PONTO_DO_DIA = frozenset({"definir_hospedagem", "definir_aeroporto_chega
 _COM_OUTRO_EFEITO = frozenset({"adicionar_parada", "substituir_lugar", "reorganizar_sequencia", "transferir_entre_dias"})
 
 
+MENSAGEM_DE_CANCELAMENTO = "Tudo bem, não alterei o seu roteiro."
+
+_PRINCIPAIS = ("adicionar_parada", "remover_atividade", "substituir_lugar", "transferir_entre_dias", "reorganizar_sequencia")
+
+
+def _nome_curto(*nomes: str | None) -> str:
+    for nome in nomes:
+        limpo = " ".join((nome or "").split())
+        if limpo:
+            return limpo[:80]
+    return ""
+
+
+def _mensagem_natural(linha, operacoes) -> str:
+    """Frase curta e natural do que mudou (E2, D15). O nome vem das operações já validadas pelo servidor, nunca do texto livre."""
+
+    por_tipo: dict[str, list] = {}
+    for item in operacoes:
+        por_tipo.setdefault(item.tipo, []).append(item)
+    if linha.tipo == "ajustar_chegada":
+        # E2-2: só diz "o dia foi ajustado" se o dia mudou de fato; só o registro da hora do voo (P8) tem a frase do voo.
+        mudancas = [item for item in operacoes if item.tipo != "definir_aeroporto_chegada"]
+        if not mudancas:
+            return "Pronto! O horário do voo foi registrado no seu planejamento."
+        dias_afetados = sorted({item.numero_do_dia for item in mudancas if item.numero_do_dia is not None})
+        if len(dias_afetados) == 1:
+            return f"Pronto! O dia {dias_afetados[0]} foi ajustado à sua chegada."
+        return "Pronto! O roteiro foi ajustado à sua chegada."
+    horarios = por_tipo.get("alterar_horarios", [])
+    dias = sorted({item.numero_do_dia for item in horarios if item.numero_do_dia is not None})
+    dia = dias[0] if len(dias) == 1 else None
+    if linha.tipo == "deslocar_a_partir_de":
+        return f"Pronto! Os horários do dia {dia} foram deslocados." if dia else "Pronto! Os horários foram deslocados."
+    if linha.tipo == "ajustar_ritmo":
+        return f"Pronto! O ritmo do dia {dia} foi ajustado." if dia else "Pronto! O ritmo do roteiro foi ajustado."
+    principais = [tipo for tipo in _PRINCIPAIS if tipo in por_tipo]
+    if len(principais) > 1:
+        return "Pronto! As alterações foram aplicadas ao seu roteiro."
+    if principais:
+        tipo = principais[0]
+        itens = por_tipo[tipo]
+        primeiro = itens[0]
+        quantos = len(itens)
+        if tipo == "adicionar_parada":
+            if quantos > 1:
+                return f"Pronto! {quantos} lugares foram adicionados ao seu roteiro."
+            nome = _nome_curto(primeiro.nome_novo, primeiro.nome_da_parada)
+            onde = f" ao dia {primeiro.numero_do_dia}" if primeiro.numero_do_dia else " ao seu roteiro"
+            return f"Pronto! {nome} foi adicionado{onde}." if nome else f"Pronto! O lugar foi adicionado{onde}."
+        if tipo == "remover_atividade":
+            if quantos > 1:
+                return f"Pronto! {quantos} atividades saíram do seu roteiro."
+            nome = _nome_curto(primeiro.nome_da_parada)
+            return f"Pronto! {nome} saiu do seu roteiro." if nome else "Pronto! A atividade saiu do seu roteiro."
+        if tipo == "substituir_lugar":
+            if quantos > 1:
+                return f"Pronto! {quantos} lugares foram trocados no seu roteiro."
+            antigo = _nome_curto(primeiro.nome_da_parada, primeiro.nome_do_lugar_atual)
+            novo = _nome_curto(primeiro.nome_novo)
+            return f"Pronto! {antigo} foi trocado por {novo}." if antigo and novo else "Pronto! O lugar foi trocado no seu roteiro."
+        if tipo == "transferir_entre_dias":
+            nome = _nome_curto(primeiro.nome_da_parada)
+            destino = primeiro.numero_do_dia_destino
+            if quantos == 1 and nome and destino:
+                return f"Pronto! {nome} passou para o dia {destino}."
+            return "Pronto! As atividades mudaram de dia no seu roteiro."
+        return f"Pronto! A ordem das atividades do dia {primeiro.numero_do_dia} foi atualizada." if primeiro.numero_do_dia else "Pronto! A ordem das atividades foi atualizada."
+    if horarios:
+        if len(horarios) == 1:
+            nome = _nome_curto(horarios[0].nome_da_parada)
+            return f"Pronto! O horário de {nome} foi atualizado." if nome else "Pronto! O horário foi atualizado."
+        return f"Pronto! Os horários do dia {dia} foram atualizados." if dia else "Pronto! Os horários foram atualizados."
+    return "Pronto! As alterações foram aplicadas ao seu roteiro."
+
+
 def _mensagem_de_sucesso(linha, operacoes) -> str:
-    """Frase natural do resultado. As operações novas (hospedagem, aeroportos) têm a sua; o resto segue como antes."""
+    """Frase natural do resultado (E2): hospedagem/aeroportos/voo têm a sua; o resto vem de `_mensagem_natural`."""
 
     tipos = {item.tipo for item in operacoes}
     # Aeroporto sem lugar (só a hora do voo): o que mudou foi o horário, não o aeroporto.
@@ -659,7 +734,7 @@ def _mensagem_de_sucesso(linha, operacoes) -> str:
     ):
         if linha.tipo == "ajustar_saida":
             return "Pronto! O último dia foi ajustado ao seu voo."
-        return f"{linha.explicacao} A alteração foi aplicada ao roteiro."
+        return _mensagem_natural(linha, operacoes)
     if tipos & _MUDA_O_PONTO_DO_DIA and not tipos & _COM_OUTRO_EFEITO:
         if linha.tipo == "ajustar_saida" or ("definir_aeroporto_saida" in tipos and "alterar_horarios" in tipos):
             return "Pronto! O último dia foi ajustado ao seu voo."
@@ -670,7 +745,7 @@ def _mensagem_de_sucesso(linha, operacoes) -> str:
         return "Pronto! O aeroporto de saída foi registrado no seu planejamento."
     if linha.tipo == "ajustar_saida":
         return "Pronto! O último dia foi ajustado ao seu voo."
-    return f"{linha.explicacao} A alteração foi aplicada ao roteiro."
+    return _mensagem_natural(linha, operacoes)
 
 
 def _com_motivo(erro: ExecucaoRecusada) -> ExecucaoRecusada:

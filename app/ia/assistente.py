@@ -5,11 +5,12 @@ o texto livre. Lugar, trajeto e ordem não são gravados.
 """
 
 import asyncio
+import contextvars
 import logging
 import re
 import unicodedata
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.exc import IntegrityError, OperationalError
@@ -17,7 +18,13 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.configuracao import Configuracao
 from app.erros import RecursoNaoEncontrado
-from app.esquemas.assistente import LIMITE_DO_TEXTO, TurnoDoAssistenteSaida
+from app.esquemas.assistente import (
+    LIMITE_DO_TEXTO,
+    AcaoEscolherOpcao,
+    AcaoIncluirLugar,
+    AcaoRegistrada,
+    TurnoDoAssistenteSaida,
+)
 from app.esquemas.chamada_ia import ChamadaIAResumo
 from app.esquemas.conversa import ConversaSaida
 from app.esquemas.geracao import GeracaoSaida
@@ -25,7 +32,17 @@ from app.esquemas.mensagem import MensagemSaida
 from app.esquemas.alteracao import PlanoDeAlteracao
 from app.ia.destino_citado import destino_inviavel_citado, dica_de_destino_inviavel, hospedagem_fora_da_viagem, municipio_vizinho_pedido
 from app.ia.voo_citado import dica_de_voo, voo_citado
-from app.ia.composto import hotel_escolhido_da_lista, lista_de_hotel_imediata
+from app.ia.acao import (
+    CODIGO_OPCAO_SEM_VERBO,
+    OPCAO_DETALHES,
+    OPCAO_INCLUIR,
+    TEXTO_DE_CANCELAMENTO,
+    AcaoObsoleta,
+    AcaoResolvida,
+    e_desistencia,
+    resolver_acao,
+)
+from app.ia.composto import escolha_sem_verbo, hotel_escolhido_da_lista, lista_de_hotel_imediata, plano_de_pergunta
 from app.ia.destino_citado import dica_de_municipio_vizinho
 from app.ia.alteracao import (
     NOMES_INTERNOS,
@@ -58,6 +75,7 @@ from app.mapas.pesquisa import pesquisar_no_google
 from app.esquemas.assistente import LugarRecomendado
 from app.ia.ferramentas import preco_legivel
 from app.ia import recomendacoes
+from app.ia.recomendacoes import PedidoPendente
 from app.ia.consulta import aplicar_consulta
 from app.ia.contexto import ContextoServico
 from app.ia.validacao import viagem_fora_dos_limites
@@ -79,7 +97,7 @@ from app.ia.erros import (
 )
 from app.ia.prompts.alteracao import montar_alteracao
 from app.ia.prompts.assistente import montar_assistente
-from app.ia.prompts.comum import Fala, PedidoPreparado, texto_de_usuario
+from app.ia.prompts.comum import EntradaDePromptInvalida, Fala, PedidoPreparado, texto_de_usuario
 from app.ia.prompts.saida import RespostaEstruturadaInvalida
 from app.modelos.chamada_ia import ChamadaIA
 from app.modelos.conversa import Conversa
@@ -238,6 +256,8 @@ class _Leitura:
 _FORNECEDOR = "openai"
 _MOTIVO = "extrair_dados"
 _ORIGEM = "ajuste_do_assistente"
+# E2: o que o clique significou, para `_turno` preencher `acao_registrada` sem repassar o valor por todos os caminhos de saída.
+_ACAO_REGISTRADA: "contextvars.ContextVar[AcaoRegistrada | None]" = contextvars.ContextVar("acao_registrada_do_turno", default=None)
 _PAPEIS = {"usuario": "user", "assistente": "assistant"}
 _CODIGOS = {
     ChaveDaOpenAIAusente: "chave_ausente",
@@ -348,16 +368,37 @@ class AssistenteServico:
         self,
         id_do_solicitante: uuid.UUID,
         id_da_viagem: uuid.UUID,
-        texto: str,
+        texto: str | None = None,
+        acao: AcaoIncluirLugar | AcaoEscolherOpcao | None = None,
     ) -> TurnoDoAssistenteSaida:
-        mensagem = texto_de_usuario(texto)
+        """Turno do assistente: `texto` digitado OU `acao` (clique), exatamente um (E2).
+
+        No turno de ação o servidor resolve o clique no que ELE guardou, não grava fala de usuário (a geração fica com
+        `id_mensagem` nulo) e devolve `mensagem_do_usuario = null` e `acao_registrada`. Ação obsoleta → resposta fixa, sem modelo.
+        """
+
+        if (texto is None) == (acao is None):
+            raise EntradaDePromptInvalida()
+        mensagem = texto_de_usuario(texto) if texto is not None else ""
         async with await _trava_da_viagem(id_da_viagem):
             contexto = await self._contexto(id_do_solicitante, id_da_viagem)
-            _exigir_configuracao(self._configuracao)
+            # A chave da IA só é exigida quando o modelo vai ser chamado (`_exigir_configuracao` antes de cada chamada): ação
+            # obsoleta, desistência, E2b e a pergunta fixa do P2 respondem sem ele e funcionam mesmo sem chave configurada.
+            resolvida: AcaoResolvida | None = None
+            if acao is not None:
+                achada = resolver_acao(acao, id_da_viagem, id_do_solicitante)
+                if isinstance(achada, AcaoObsoleta):
+                    return await self._responder_obsoleta(id_do_solicitante, id_da_viagem, contexto, achada.texto)
+                resolvida = achada
+                mensagem = achada.texto_interno
+                _ACAO_REGISTRADA.set(AcaoRegistrada(tipo=achada.tipo, rotulo=achada.rotulo))  # type: ignore[arg-type]
+            else:
+                _ACAO_REGISTRADA.set(None)
             conversa, historico, geracao, fala_do_usuario = await self._registrar(
                 id_do_solicitante,
                 id_da_viagem,
                 mensagem,
+                gravar_fala=acao is None,
             )
             candidatos = recomendacoes.recentes(id_da_viagem, id_do_solicitante)
             estado = await self._estado_da_conversa(id_do_solicitante, id_da_viagem, candidatos)
@@ -387,8 +428,10 @@ class AssistenteServico:
                         historico,
                         estado,
                         candidatos,
+                        resolvida,
                     )
                 pedido = montar_assistente(contexto, mensagem, historico, estado)
+                _exigir_configuracao(self._configuracao)
                 try:
                     uso = await self._solicitar(
                         self._configuracao,
@@ -511,11 +554,102 @@ class AssistenteServico:
                 await self._encerrar_orfa(id_da_viagem, geracao)
                 raise
 
+    def _decidir_no_servidor(self, acao, pendente, executor, contexto, mensagem):
+        """O que o servidor resolve sozinho, sem chamar o modelo (D8, E2b e D9).
+
+        Devolve `("executor", ex)` (cartão ou pergunta já montados), `("fala", texto)` (só desiste) ou None (segue o modelo).
+        """
+
+        if acao is None:
+            refeito = self._reaplicar_encaixe(pendente, executor, contexto, mensagem, [])
+            return ("executor", refeito) if refeito is not None else None
+        if acao.candidato is not None and acao.opcao in (None, OPCAO_INCLUIR):
+            candidato = acao.candidato
+            if _e_hotel(candidato):
+                # D9: o hotel que a pessoa clicou na lista que VIU vira o cartão `definir_hospedagem` desse mesmo hotel.
+                refeito = self._propor_hotel(executor, contexto, mensagem, candidato, acao.numero_do_dia)
+                return ("executor", refeito) if refeito is not None else None
+            return None
+        pendente = acao.pendente
+        if e_desistencia(pendente, acao.opcao):
+            return ("fala", TEXTO_DE_CANCELAMENTO)
+        if pendente is not None and pendente.codigo == "hospedagem_escolha":
+            achado = next((c for _ref, c in pendente.candidatos if c.nome == acao.opcao), None)
+            if achado is not None:
+                refeito = self._propor_hotel(executor, contexto, mensagem, achado, None)
+                return ("executor", refeito) if refeito is not None else None
+            return None
+        refeito = self._reaplicar_encaixe(pendente, executor, contexto, acao.opcao or mensagem, [])
+        if refeito is None:
+            refeito = self._reaplicar_itens(pendente, executor, contexto, acao.opcao or mensagem)
+        return ("executor", refeito) if refeito is not None else None
+
+    def _reaplicar_itens(self, pendente, executor, contexto, rotulo):
+        """E2b: a opção escolhida só CONSENTE ou completa o pedido que travou; o servidor o repete sem o modelo.
+
+        - `inclusao_sem_horario`: a opção é a folga ("19:00–20:30") → vira o horário da inclusão que travou.
+        - `escopo_nao_pedido` ("Sim, retirar X", "Incluir o dia 3", "Todos os dias") e `troca_nao_pedida` ("Trocar X"): a
+          opção é o consentimento; os mesmos itens passam de novo pelas guardas, que leem a opção como a resposta da pessoa.
+        Só vale se o plano refeito sai validado (cartão); senão devolve None e o modelo segue com a escolha como dado.
+        """
+
+        from app.ia.composto import ItemDeOperacao, _normal
+        from app.ia.ferramentas import ArgumentosDeProposta
+
+        if pendente is None or not pendente.itens or pendente.codigo not in ("inclusao_sem_horario", "escopo_nao_pedido", "troca_nao_pedida"):
+            return None
+        try:
+            itens = [ItemDeOperacao(**dados) for dados in pendente.itens]
+            if pendente.codigo == "inclusao_sem_horario":
+                folga = re.fullmatch(r"(\d{2}:\d{2})\s*[–-]\s*(\d{2}:\d{2})", (rotulo or "").strip())
+                posicao = max(min(pendente.posicao, len(itens)), 1) - 1
+                if folga is None or itens[posicao].operacao != "adicionar_parada":
+                    return None
+                itens[posicao] = itens[posicao].model_copy(update={"hora_de_inicio": folga.group(1), "hora_de_fim": folga.group(2)})
+            elif _normal(rotulo).startswith(("nao", "so o dia", "so ")) or "encaixar" in _normal(rotulo):
+                return None  # recusa ou outro caminho (encaixe antes/depois, só um dia): quem decide é o modelo
+            junto = f"{pendente.mensagem}. {rotulo}" if pendente.mensagem else rotulo
+            tentativa = self._novo_executor(executor, contexto, junto)
+            tentativa.semear(pendente)
+            tentativa._propor(ArgumentosDeProposta(operacoes=itens))
+        except Exception:
+            _registro.warning("reaplicacao da opcao nao foi possivel")
+            return None
+        return tentativa if tentativa.plano is not None else None
+
+    def _novo_executor(self, executor, contexto, mensagem):
+        from app.ia.ferramentas import ExecutorDeFerramentas as _Executor
+
+        return _Executor(
+            configuracao=self._configuracao,
+            contexto=contexto,
+            mensagem=mensagem,
+            recentes=executor._recentes,
+            pesquisar=self._pesquisar,
+            anteriores=executor._anteriores,
+        )
+
+    def _propor_hotel(self, executor, contexto, mensagem, candidato, numero_do_dia):
+        """`definir_hospedagem` do hotel escolhido pelo clique: a escolha da pessoa dispensa o modelo e a guarda de área."""
+
+        from app.ia.composto import ItemDeOperacao
+        from app.ia.ferramentas import ArgumentosDeProposta
+
+        try:
+            tentativa = self._novo_executor(executor, contexto, mensagem)
+            tentativa.lugares_do_turno["b1"] = replace(candidato, por_area=False, opcoes_da_area=())
+            item = ItemDeOperacao(operacao="definir_hospedagem", lugar_ref="b1", numero_do_dia=numero_do_dia)
+            tentativa._propor(ArgumentosDeProposta(operacoes=[item]))
+        except Exception:  # pragma: no cover - o modelo cuida
+            _registro.warning("hotel escolhido nao pode ser proposto no servidor")
+            return None
+        return tentativa if (tentativa.plano is not None or tentativa.plano_recusado is not None) else None
+
     def _reaplicar_encaixe(self, pendente, executor, contexto, mensagem, historico):
         """Resposta à pergunta `saida/chegada_atividade_nao_cabe`: refaz o plano com a escolha da pessoa, sem o modelo.
 
-        Só quando a mensagem escolhe sem ambiguidade (retirar ou manter, ou passar de dia na chegada) e o plano refeito sai
-        validado (cartão). Qualquer outra coisa devolve None e o turno segue normal.
+        Só quando a mensagem (ou o rótulo da opção clicada) escolhe sem ambiguidade (retirar, manter, ou passar de dia na
+        chegada) e o plano refeito sai validado (cartão). Qualquer outra coisa devolve None e o turno segue normal.
         """
 
         from app.ia.composto import ItemDeOperacao, _ESCOLHA_MANTER, _ESCOLHA_PASSAR, _ESCOLHA_RETIRAR, _apoio, _normal
@@ -531,27 +665,41 @@ class AssistenteServico:
         ]
         if len(escolhas) != 1:
             return None
+        dia_destino = re.search(r"\bdia\s+(\d+)\b", texto)
         try:
             itens = []
             for dados in pendente.itens:
                 item = ItemDeOperacao(**dados)
                 if item.operacao in ("ajustar_chegada", "ajustar_saida", "definir_aeroporto_chegada", "definir_aeroporto_saida"):
-                    item = item.model_copy(update={"se_nao_couber": escolhas[0]})
+                    atualizacao = {"se_nao_couber": escolhas[0]}
+                    if escolhas[0] == "passar_para_dia" and dia_destino:
+                        atualizacao["numero_do_dia_destino"] = int(dia_destino.group(1))
+                    item = item.model_copy(update=atualizacao)
                 itens.append(item)
-            tentativa = ExecutorDeFerramentas(
-                configuracao=self._configuracao,
-                contexto=contexto,
-                mensagem=mensagem,
-                recentes=executor._recentes,
-                pesquisar=self._pesquisar,
-                anteriores=executor._anteriores,
-            )
+            tentativa = self._novo_executor(executor, contexto, mensagem)
             tentativa.semear(pendente)
             tentativa._propor(ArgumentosDeProposta(operacoes=itens))
         except Exception:  # item antigo que não valida mais: o modelo cuida
             _registro.warning("reaplicacao do encaixe nao foi possivel")
             return None
         return tentativa if tentativa.plano is not None else None
+
+    async def _responder_obsoleta(self, id_do_solicitante, id_da_viagem, contexto, texto):
+        """Ação cuja lista/pergunta não vale mais: esclarecimento fixo, sem modelo, sem fala de usuário e sem custo."""
+
+        _ACAO_REGISTRADA.set(None)
+        conversa, _historico, geracao, _fala = await self._registrar(id_do_solicitante, id_da_viagem, "", gravar_fala=False)
+        executor = ExecutorDeFerramentas(
+            configuracao=self._configuracao, contexto=contexto, mensagem="", recentes=(), pesquisar=self._pesquisar
+        )
+        try:
+            return await self._responder_turno(
+                id_do_solicitante, id_da_viagem, conversa, geracao, None, None,
+                RespostaDoTurno(texto=texto, intencao="esclarecimento"), executor,
+            )
+        except Exception:
+            await self._encerrar_orfa(id_da_viagem, geracao)
+            raise
 
     async def _turno_com_ferramentas(
         self,
@@ -565,6 +713,7 @@ class AssistenteServico:
         historico: list[Fala],
         estado: dict[str, object] | None,
         candidatos: tuple[recomendacoes.Candidato, ...],
+        acao: AcaoResolvida | None = None,
     ) -> TurnoDoAssistenteSaida:
         """Turno único: o modelo entende a intenção e pede ferramentas; o servidor valida e escreve.
 
@@ -615,7 +764,10 @@ class AssistenteServico:
             escolhido = hotel_escolhido_da_lista(
                 candidatos,
                 mensagem,
-                imediato=ultima_e_do_assistente and lista_de_hotel_imediata(candidatos, ultima_do_assistente),
+                imediato=ultima_e_do_assistente
+                and lista_de_hotel_imediata(
+                    candidatos, ultima_do_assistente, recomendacoes.lista_exibida_no_ultimo_turno(id_da_viagem, id_do_solicitante)
+                ),
             )
             if escolhido is not None and not confirmacao_solta(mensagem):
                 estado = {**(estado or {}), "dica_de_escolha_de_hotel": {
@@ -642,17 +794,43 @@ class AssistenteServico:
                     "aeroporto" if "aeroporto" in mensagem.casefold() else "hospedagem",
                 )
                 executor.nomes_extras = (*executor.nomes_extras, cidade_da_hospedagem)
-            reaplicado = None if confirmacao_solta(mensagem) else self._reaplicar_encaixe(
-                pedido_pendente, executor, contexto, mensagem, historico
-            )
-            if reaplicado is not None:
-                # D8: a resposta à pergunta de encaixe ("Retirar do roteiro") reaplica o MESMO pedido (mesmo aeroporto e hora) no
-                # servidor, sem nova chamada ao modelo: o cartão sai ou, se ainda faltar algo, o fluxo normal segue com o modelo.
-                executor = reaplicado
+            if acao is not None and acao.candidato is not None and not _e_hotel(acao.candidato):
+                # D19: o clique em "Incluir no roteiro" é o pedido completo; se o horário do modelo colidir, o servidor encaixa.
+                executor.encaixe_automatico = True
+                executor.dia_do_encaixe = acao.numero_do_dia
+            ultima = next((f.texto for f in reversed(historico) if f.quem_escreveu != "usuario"), None) if historico and historico[-1].quem_escreveu != "usuario" else None
+            exibida_agora = recomendacoes.lista_exibida_no_ultimo_turno(id_da_viagem, id_do_solicitante)
+            sem_verbo = None if acao is not None or confirmacao_solta(mensagem) else escolha_sem_verbo(candidatos, mensagem, exibida_agora)
+            if sem_verbo is not None:
+                # P2: "a terceira" digitada, sem verbo: pergunta fixa com dois botões (incluir / ver detalhes) em vez de texto livre.
+                pergunta = f"O que você quer fazer com {sem_verbo.nome}?"
+                executor.pedido_recusado = PedidoPendente(
+                    pergunta=pergunta, itens=(), posicao=1, total=1, codigo=CODIGO_OPCAO_SEM_VERBO,
+                    candidatos=((f"r{sem_verbo.numero}", sem_verbo),), opcoes=(OPCAO_INCLUIR, OPCAO_DETALHES),
+                )
+                executor.plano_recusado = plano_de_pergunta(CODIGO_OPCAO_SEM_VERBO, pergunta, [OPCAO_INCLUIR, OPCAO_DETALHES])
+                decidido = ("pergunta", None)
+            else:
+                decidido = None if confirmacao_solta(mensagem) else self._decidir_no_servidor(
+                    acao, pedido_pendente, executor, contexto, mensagem
+                )
+            if decidido is not None and decidido[0] == "pergunta":
+                uso = None
+                resposta = montar_resposta_do_turno(SaidaDoTurno(intencao="esclarecimento", texto="O que prefere?"), executor, contexto)
+            elif decidido is not None and decidido[0] == "fala":
+                # E2b: a opção só desiste ("Manter como está"): resposta fixa, sem modelo; nada muda e a pergunta se encerra.
+                recomendacoes.limpar_pedido(id_da_viagem, id_do_solicitante)
+                uso = None
+                resposta = RespostaDoTurno(texto=decidido[1], intencao="esclarecimento")
+            elif decidido is not None:
+                # D8/E2b/D9: a resposta à pergunta de encaixe, a opção que o servidor sabe aplicar e o hotel escolhido na lista
+                # são refeitos no servidor, sem nova chamada ao modelo: o cartão sai (ou a pergunta, se ainda faltar algo).
+                executor = decidido[1]
                 uso = None
                 resposta = montar_resposta_do_turno(SaidaDoTurno(intencao="alteracao", texto="Preparei a alteração."), executor, contexto)
             else:
                 pedido = montar_turno(contexto, mensagem, historico, estado)
+                _exigir_configuracao(self._configuracao)  # sobe como antes (integracao_indisponivel); a geração é fechada como falha
                 try:
                     extras = {"revisar": executor.revisar} if self._turno is solicitar_turno else {}
                     uso = await self._turno(
@@ -808,19 +986,33 @@ class AssistenteServico:
             elif plano is None:
                 plano = plano_de_conversa(_CLASSIFICACAO_DO_PLANO.get(resposta.intencao, "esclarecimento"))
             await sessao.commit()
+            # E2: pergunta com opções vira pedido pendente com identificador (a tela devolve o id e o índice no clique).
+            pedido_guardado = executor.pedido_recusado
+            if executor.plano is None and plano is not None and plano.pergunta and plano.opcoes:
+                if pedido_guardado is None:
+                    pedido_guardado = PedidoPendente(
+                        pergunta=plano.pergunta, itens=(), posicao=1, total=1, codigo=plano.codigo
+                    )
+                pedido_guardado = replace(pedido_guardado, opcoes=tuple(plano.opcoes))
+                executor.pedido_recusado = pedido_guardado
+                plano = plano.model_copy(update={"id_da_pergunta": pedido_guardado.id})
             if executor.plano is not None:
                 # F-B6: cartão preparado no turno: o pedido pendente (pergunta) some, mesmo que uma chamada anterior
                 # do mesmo turno tenha sido recusada. Cartão mais recente prevalece sobre pergunta mais antiga.
                 recomendacoes.limpar_pedido(id_da_viagem, id_do_solicitante)
             elif executor.pedido_recusado is not None:
                 recomendacoes.guardar_pedido(id_da_viagem, id_do_solicitante, executor.pedido_recusado)
+            id_da_lista = None
             if resposta.lugares and not resposta.manter_lista:
                 # A lista que a pessoa viu vira a base de "o segundo". O place_id fica só no servidor.
-                recomendacoes.guardar(
+                id_da_lista = recomendacoes.guardar(
                     id_da_viagem,
                     id_do_solicitante,
                     tuple(item.candidato.com_numero(item.numero) for item in resposta.lugares),
                 )
+            elif resposta.lugares:
+                id_da_lista = recomendacoes.id_da_lista_vigente(id_da_viagem, id_do_solicitante)
+            recomendacoes.marcar_exibicao(id_da_viagem, id_do_solicitante, id_da_lista)  # E2-1: o que ESTE turno mostrou
             return _turno(
                 conversa_gravada,
                 fala_do_usuario,
@@ -833,6 +1025,7 @@ class AssistenteServico:
                 plano,
                 intencao=resposta.intencao,
                 lugares=[_lugar_recomendado(item) for item in resposta.lugares],
+                id_da_lista=id_da_lista,
             )
 
     async def _contexto(self, id_do_solicitante: uuid.UUID, id_da_viagem: uuid.UUID):
@@ -847,17 +1040,19 @@ class AssistenteServico:
         id_do_solicitante: uuid.UUID,
         id_da_viagem: uuid.UUID,
         texto: str,
+        gravar_fala: bool = True,
     ):
         try:
-            return await self._gravar_pedido(id_do_solicitante, id_da_viagem, texto)
+            return await self._gravar_pedido(id_do_solicitante, id_da_viagem, texto, gravar_fala)
         except IntegrityError:
-            return await self._gravar_pedido(id_do_solicitante, id_da_viagem, texto)
+            return await self._gravar_pedido(id_do_solicitante, id_da_viagem, texto, gravar_fala)
 
     async def _gravar_pedido(
         self,
         id_do_solicitante: uuid.UUID,
         id_da_viagem: uuid.UUID,
         texto: str,
+        gravar_fala: bool = True,
     ):
         async with self._fabrica() as sessao:
             if not await ViagemRepository(sessao).pertence_ao_usuario(
@@ -882,7 +1077,8 @@ class AssistenteServico:
             )
             fala = None
             if (
-                anteriores
+                gravar_fala
+                and anteriores
                 and anteriores[-1].quem_escreveu == "usuario"
                 and anteriores[-1].texto_da_mensagem == texto
             ):
@@ -890,7 +1086,7 @@ class AssistenteServico:
                 # mesma. Reaproveita a fala em vez de duplicá-la no histórico. A geração é nova.
                 fala = anteriores[-1]
                 anteriores = anteriores[:-1]
-            if fala is None:
+            if fala is None and gravar_fala:
                 ordem = 1 + await mensagens.maior_ordem(conversa.id)
                 fala = Mensagem(
                     id_da_conversa=conversa.id,
@@ -903,7 +1099,7 @@ class AssistenteServico:
             geracao = Geracao(
                 id_da_viagem=id_da_viagem,
                 origem=_ORIGEM,
-                id_mensagem=fala.id,
+                id_mensagem=fala.id if fala is not None else None,  # turno de ação: nenhuma fala de usuário
                 status_geracao="em_andamento",
                 id_proposta_gerada=None,
                 codigo_erro=None,
@@ -1347,7 +1543,7 @@ def _modelo(origem: UsoDoAssistente | UsoDaAlteracao | ErroDaOpenAI | None) -> s
 
 def _turno(
     conversa: Conversa,
-    fala_do_usuario: Mensagem,
+    fala_do_usuario: Mensagem | None,
     resposta: Mensagem | None,
     geracao: Geracao,
     chamada: ChamadaIA | None,
@@ -1357,6 +1553,7 @@ def _turno(
     plano: PlanoDeAlteracao | None = None,
     intencao: str | None = None,
     lugares: list[LugarRecomendado] | None = None,
+    id_da_lista: uuid.UUID | None = None,
 ) -> TurnoDoAssistenteSaida:
     return TurnoDoAssistenteSaida(
         conversa=ConversaSaida(
@@ -1365,7 +1562,9 @@ def _turno(
             data_criacao=conversa.data_criacao,
             data_atualizacao=conversa.data_atualizacao,
         ),
-        mensagem_do_usuario=_mensagem_saida(fala_do_usuario),
+        mensagem_do_usuario=_mensagem_saida(fala_do_usuario) if fala_do_usuario is not None else None,
+        acao_registrada=_ACAO_REGISTRADA.get() if fala_do_usuario is None else None,
+        id_da_lista=id_da_lista,
         mensagem_do_assistente=_mensagem_saida(resposta) if resposta is not None else None,
         geracao=GeracaoSaida(
             id=geracao.id,
@@ -1434,3 +1633,11 @@ def _mensagem_saida(mensagem: Mensagem) -> MensagemSaida:
 
 def _agora() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _e_hotel(candidato) -> bool:
+    """O lugar da lista é hospedagem de verdade (tipo principal do Google) ou veio de um pedido de área de hotel."""
+
+    from app.mapas.pesquisa import _HOSPEDAGEM
+
+    return bool(candidato.por_area) or candidato.tipo_principal in _HOSPEDAGEM

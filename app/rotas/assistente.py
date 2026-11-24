@@ -222,7 +222,7 @@ async def conversar_com_assistente(
     conversa e das mensagens.
     """
 
-    return await servico.conversar(usuario.id, id_da_viagem, dados.texto)
+    return await servico.conversar(usuario.id, id_da_viagem, dados.texto, dados.acao)
 
 
 @roteador.post(

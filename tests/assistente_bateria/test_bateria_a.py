@@ -418,14 +418,18 @@ def test_A16_ajustar_chegada_sem_horario_pergunta_e_nao_cria_cartao():
     rodar(cenario())
 
 
-def test_A17_ajustar_chegada_quando_nao_ha_nada_a_mudar_nao_cria_cartao():
+def test_A17_ajustar_chegada_quando_nao_ha_nada_a_mudar_so_registra_a_hora_do_voo():
+    """E2/P8: o dia já começa depois da chegada, mas a hora do voo é dado novo: o cartão só a registra (sem pergunta)."""
+
     async def cenario():
         async with a.cena() as c:
             antes = c.snap()
             # a chegada já está às 09:00 e nada começa antes dela
             s = await c.falar("chego às 9h no dia 1", propor(item(operacao="ajustar_chegada", numero_do_dia=1, hora_de_chegada="09:00")), final("informacao_nova", "Anotado."))
-            assert s.plano.pode_executar is False and c.pendentes() == []
-            v0(c, antes)
+            assert s.plano.pode_executar is True and s.plano.classificacao == "alteracao" and s.plano.pergunta is None
+            assert [o.tipo for o in s.plano.operacoes] == ["definir_aeroporto_chegada"] and len(c.pendentes()) == 1
+            assert any("só registrei o horário do voo" in aviso for aviso in s.plano.avisos)
+            assert c.snap()["paradas"] == antes["paradas"]  # nada foi aplicado: o roteiro continua idêntico até o botão (só há o cartão pendente)
     rodar(cenario())
 
 

@@ -312,7 +312,7 @@ def test_cancelada_nao_executa_e_outra_conta_nao_ve(monkeypatch):
     assert cancelado.plano.executada is False
     assert mundo.linha.situacao == "cancelada"
     assert mundo.parada.hora_de_inicio == time(9, 0)
-    assert "não mudou" in cancelado.mensagem
+    assert cancelado.mensagem == "Tudo bem, não alterei o seu roteiro."  # E2/D15: frase natural do cancelamento
     with pytest.raises(ExecucaoRecusada):
         _rodar(servico.confirmar(_CONTA, _VIAGEM, _CONFIRMACAO))
 
@@ -736,7 +736,7 @@ def test_desfecho_do_mapa_fica_na_fala_gravada_da_conversa(monkeypatch):
     gravada = next(iter(falas.values())).texto_da_mensagem
     assert gravada == resultado.mensagem
     assert "Não foi possível confirmar o local no mapa: Praia de Icaraí." in gravada
-    assert gravada.startswith(mundo.linha.explicacao)
+    assert gravada.startswith("Pronto! ")  # E2/D15: frase natural curta, sem repetir o resumo do cartão
     assert len(falas) == 1
 
 

@@ -485,7 +485,8 @@ def test_reexibir_a_terceira_mantem_o_numero_e_nao_troca_a_lista_vigente(monkeyp
     async def segundo(executar):
         return _saida("Esta é a que você escolheu.", "recomendacao", [LugarEscolhido(ref="r3")])
 
-    r = _falar(_servico(memoria, _Modelo(segundo)), "a terceira")
+    # E2/P2: "a terceira" sozinha (sem verbo) agora vira a pergunta fixa com botões; com verbo ("mostra…") o modelo reexibe.
+    r = _falar(_servico(memoria, _Modelo(segundo)), "mostra a terceira de novo")
 
     assert [lugar.numero for lugar in r.lugares] == [3] and r.lugares[0].nome == "Casa Tres"
     assert "3. Casa Tres" in r.mensagem_do_assistente.texto_da_mensagem and "1. Casa Tres" not in r.mensagem_do_assistente.texto_da_mensagem

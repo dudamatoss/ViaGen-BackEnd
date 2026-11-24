@@ -270,6 +270,9 @@ class ExecutorDeFerramentas:
         # D2: o servidor detectou hora de voo sem dia na mensagem ({"sentido", "hora"}): sem proposta, a rodada é forçada.
         self.voo_esperado: dict[str, str] | None = None
         self.busca_anterior = False  # D8: a conversa já pesquisou lugares (pedido pendente com `b*`): nunca "não foi pesquisado"
+        # E2-R1/D19: turno de clique `incluir_lugar` (a pessoa não escolheu horário): se o horário do modelo colidir, o servidor encaixa.
+        self.encaixe_automatico = False
+        self.dia_do_encaixe: int | None = None
         self.escolha_de_hotel: Candidato | None = None  # S10: a pessoa escolheu um hotel da lista mostrada (nome/posição)
         self.escolha_forcada = False
         self.voo_forcado = False  # a rodada do voo já foi forçada (flag própria: não mistura com `rodada_forcada`)
@@ -614,6 +617,33 @@ class ExecutorDeFerramentas:
             dados["horarios"] = list(candidato.horarios)
         return _json(dados)
 
+    def _encaixar_na_folga(self, operacoes, resultado):
+        """D19: o clique em "Incluir no roteiro" é o pedido completo; horário que cruza → 1ª folga plausível (mesmo dia, depois outros).
+
+        Só refaz a inclusão que travou (`resultado.posicao`) e só se o plano refeito sai validado; senão devolve None e a
+        pergunta `horarios_sobrepostos` segue como está.
+        """
+
+        from app.ia.composto import folgas_de_encaixe
+
+        posicao = (resultado.posicao or 1) - 1
+        if not 0 <= posicao < len(operacoes) or operacoes[posicao].operacao != "adicionar_parada":
+            return None
+        item = operacoes[posicao]
+        candidato = self.resolver(item.lugar_ref)
+        for numero, inicio, fim in folgas_de_encaixe(self._contexto, item, candidato, self.dia_do_encaixe)[:6]:
+            itens = list(operacoes)
+            itens[posicao] = item.model_copy(update={"numero_do_dia": numero, "hora_de_inicio": inicio, "hora_de_fim": fim})
+            refeito = planejar_operacoes(self._contexto, itens, self._mensagem, self.resolver)
+            if refeito.plano.situacao == "validada":
+                aviso = (
+                    f"Coloquei no dia {numero}, {inicio}–{fim}, no primeiro horário livre: o horário que eu tinha escolhido "
+                    "cruzava outra atividade. Confira no cartão."
+                )
+                refeito.plano = refeito.plano.model_copy(update={"avisos": [*refeito.plano.avisos, aviso]})
+                return refeito
+        return None
+
     def _propor(self, args: ArgumentosDeProposta) -> str:
         if self.plano is not None:
             return _erro("Já há uma alteração preparada neste turno. Prepare uma por vez; responda à pessoa.")
@@ -635,6 +665,8 @@ class ExecutorDeFerramentas:
             escopo = False
         if resultado is None:
             resultado = planejar_operacoes(self._contexto, args.operacoes, self._mensagem, self.resolver)
+            if self.encaixe_automatico and resultado.plano.codigo == "horarios_sobrepostos":
+                resultado = self._encaixar_na_folga(args.operacoes, resultado) or resultado
             if avisos_de_viabilidade and resultado.plano.situacao == "validada":
                 resultado.plano = resultado.plano.model_copy(
                     update={"avisos": [*resultado.plano.avisos, *avisos_de_viabilidade]}
@@ -734,7 +766,13 @@ class ExecutorDeFerramentas:
                 posicao=resultado.posicao or 1,
                 total=resultado.total or len(args.operacoes),
                 codigo=plano.codigo,
-                candidatos=tuple((ref, c) for ref, c in self.lugares_do_turno.items() if ref in refs),
+                mensagem=self._mensagem,
+                candidatos=tuple(
+                    (ref, c)
+                    for ref, c in self.lugares_do_turno.items()
+                    # hospedagem_escolha: as outras opções da área também ficam (a escolha pelo botão resolve pelo nome)
+                    if ref in refs or (plano.codigo == "hospedagem_escolha" and c.por_area)
+                ),
             )
         return _json(
             {

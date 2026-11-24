@@ -387,12 +387,16 @@ def test_ajustar_chegada_encurta_a_atividade_que_ja_estava_em_andamento():
     assert "começaria antes da chegada" in plano.operacoes[1].explicacao
 
 
-def test_ajustar_chegada_sem_nada_a_mudar_diz_isso_e_nao_cria_cartao():
+def test_ajustar_chegada_sem_nada_a_mudar_so_registra_a_hora_do_voo_sem_perguntar():
+    """E2/P8: antes perguntava "Quer outra folga?"; agora o plano é só o registro da hora do voo (dia 1) e avisa que nada mudou."""
+
     contexto = _ctx([_p("Jantar", 1, _t("19:00"), _t("20:00"), "restaurante")])
 
     plano = _plano(contexto, dict(operacao="ajustar_chegada", numero_do_dia=1, hora_de_chegada="08:00")).plano
 
-    assert plano.codigo == "nada_a_ajustar" and plano.operacoes == [] and plano.pode_executar is False
+    assert plano.codigo != "nada_a_ajustar" and plano.pergunta is None and plano.situacao == "validada"
+    assert [o.tipo for o in plano.operacoes] == ["definir_aeroporto_chegada"] and plano.operacoes[0].hora_do_voo == time(8, 0)
+    assert any("já começa depois da chegada" in aviso for aviso in plano.avisos)
 
 
 @pytest.mark.parametrize("campos,codigo", [

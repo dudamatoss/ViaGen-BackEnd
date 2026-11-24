@@ -669,7 +669,11 @@ def test_endpoint_recusa_token_ausente_texto_longo_e_uuid_alheio(monkeypatch):
         nome = esquema["$ref"].rsplit("/", 1)[-1]
         esquema = cliente.app.openapi()["components"]["schemas"][nome]
     assert "texto" in esquema["properties"]
-    assert esquema["properties"]["texto"]["maxLength"] == 4000
+    # E2: `texto` passou a ser opcional (texto XOR acao): o limite de 4000 fica na variante string do anyOf.
+    texto_do_esquema = esquema["properties"]["texto"]
+    variantes = texto_do_esquema.get("anyOf") or [texto_do_esquema]
+    assert any(v.get("maxLength") == 4000 for v in variantes)
+    assert "acao" in esquema["properties"]
     assert "id_da_conversa" not in esquema["properties"]
     assert corpo["plano"]["classificacao"] == "pergunta"
     assert corpo["plano"]["executada"] is False

@@ -141,6 +141,13 @@ class PlanoDeAlteracao(EsquemaSaida):
     exige_confirmacao: bool
     id_da_confirmacao: uuid.UUID | None = None
     referencia_de_confirmacao: str | None = None
+    id_da_pergunta: uuid.UUID | None = Field(
+        default=None,
+        description=(
+            "Identifica a pergunta pendente cujas `opcoes` o cliente exibe (E2, aditivo). O botão de opção envia a ação "
+            "`escolher_opcao` com este id, o `indice` e o `rotulo`. Nulo quando o plano não é uma pergunta guardada."
+        ),
+    )
     resumo: str
     codigo: str | None = None
     operacoes: list[OperacaoPlanejada] = Field(default_factory=list)
