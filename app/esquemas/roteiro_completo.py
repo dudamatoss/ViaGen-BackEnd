@@ -88,7 +88,7 @@ class DiaDoRoteiro(EsquemaSaida):
     fim_do_dia_motivo: str | None = None
     trecho_de_ida: TrechoExtra | None = None
     trecho_de_retorno: TrechoExtra | None = None
-    avisos: list[str] = Field(default_factory=list, description="O que não pôde ser usado no dia (hotel/aeroporto sem local ou fora da cidade).")
+    avisos: list[str] = Field(default_factory=list, description="Avisos do dia: hotel/aeroporto sem local ou fora da cidade e horários de atividades que se sobrepõem.")
 
 
 class RoteiroCompleto(EsquemaSaida):

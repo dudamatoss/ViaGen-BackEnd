@@ -12,7 +12,7 @@ Data: **6 de novembro de 2026**. A etapa 114 preparou a chave, o cliente HTTP e 
 | Sugerir pontos turísticos | [Places API (New), Autocomplete](https://developers.google.com/maps/documentation/places/web-service/place-autocomplete) | `POST /pontos-turisticos/pesquisa` |
 | Gravar o lugar escolhido | [Places API (New), Place Details](https://developers.google.com/maps/documentation/places/web-service/place-details) | `POST /lugares/selecao` |
 | Medir deslocamento | [Routes API, computeRoutes](https://developers.google.com/maps/documentation/routes/compute_routes) | `POST .../trajetos/trecho` e `POST .../trajetos/calculo` |
-| Comparar a ordem de um dia | [Routes API, computeRouteMatrix](https://developers.google.com/maps/documentation/routes/compute_route_matrix) | `POST .../dias/{id}/otimizacao` |
+| Comparar a ordem de um dia | [Routes API, computeRouteMatrix](https://developers.google.com/maps/documentation/routes/compute_route_matrix) | Só a consulta `propor_ordem` do assistente (o `POST .../otimizacao` foi removido na Etapa 3 da Tarefa 12) |
 
 Geocoding continua fora. A chave do servidor precisa da Places API (New) e da Routes API. A chave do navegador continua só com a Maps JavaScript API.
 
@@ -113,7 +113,7 @@ Parada que já tem lugar com latitude e longitude usa esse par e não chama o Go
 
 ## Proposta de ordem
 
-`POST /viagens/{id}/propostas/{id}/dias/{id}/otimizacao` lê um único dia da viagem de quem pede. A resposta descreve a ordem atual, a ordem sugerida e, quando há medida, os totais e a diferença. A diferença é o total atual menos o total sugerido. Ela não altera `ordem_no_dia`, não grava trajeto e não grava confirmação. Pode gravar o lugar e a coordenada quando a identificação da parada for única e da mesma cidade. D14 permanece adiada e a questão 16 permanece aberta. A questão 30 continua sem tabela de confirmação, então não há endpoint para aplicar a ordem.
+O endpoint `POST .../dias/{id}/otimizacao` foi removido na Etapa 3 da Tarefa 12 (23/11/2026). A comparação de ordem continua só como **consulta de leitura do assistente** (`propor_ordem`): não altera `ordem_no_dia`, não grava trajeto e não grava confirmação. D14 permanece adiada e a questão 16 permanece aberta.
 
 A chamada é uma `computeRouteMatrix`. A máscara pede `originIndex`, `destinationIndex`, `distanceMeters`, `duration` e `condition`. O meio é sempre carro, com `TRAFFIC_UNAWARE`, e aceita até 625 elementos, isto é, 25 paradas. Dia com menos de duas paradas não chama o Google. Os totais dessa resposta ficam nulos.
 

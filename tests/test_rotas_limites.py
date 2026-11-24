@@ -337,7 +337,6 @@ def test_toda_rota_que_chama_o_google_exige_a_cota(monkeypatch):
         ("/pontos-turisticos/pesquisa", ("POST",)),
         ("/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/trajetos/trecho", ("POST",)),
         ("/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/trajetos/calculo", ("POST",)),
-        ("/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/otimizacao", ("POST",)),
     ]
     for chave in precisam:
         assert cota_google in rotas[chave], chave

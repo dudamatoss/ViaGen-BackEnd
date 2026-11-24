@@ -69,7 +69,7 @@ Reavaliar junto com a decisão de privacidade. Log estruturado sem corpo de prom
 
 ### D14. Otimização automática da ordem das paradas
 
-A Routes API documenta otimizar a ordem. Usar isso altera a proposta do modelo e fica para uma decisão de produto. A etapa 117, em 6 de novembro de 2026, devolve uma proposta dentro de um dia. Ela usa a matriz de rotas e uma busca local, sem `optimizeWaypointOrder`, sem gravar parada e sem gravar trajeto. D14 permanece **adiada**. A questão 16 continua aberta.
+A Routes API documenta otimizar a ordem. Usar isso altera a proposta do modelo e fica para uma decisão de produto. A etapa 117, em 6 de novembro de 2026, devolve uma proposta dentro de um dia. Ela usa a matriz de rotas e uma busca local, sem `optimizeWaypointOrder`, sem gravar parada e sem gravar trajeto. D14 permanece **adiada**. A questão 16 continua aberta. Em 23/11/2026 (Tarefa 12, etapa 3) o endpoint `POST .../otimizacao`, `OtimizacaoServico` e `PropostaDeOrdem` foram removidos (o único consumidor era o botão "Propor ordem do dia", também removido); `mapas/ordem.py`, `mapas/matriz.py` e a consulta `propor_ordem` do assistente continuam.
 
 ## Rejeitadas para a primeira versão
 

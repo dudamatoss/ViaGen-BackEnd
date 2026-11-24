@@ -155,10 +155,6 @@ def test_registro_reune_saude_e_os_dominios():
             {"POST"},
         ),
         (
-            "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/otimizacao",
-            {"POST"},
-        ),
-        (
             "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/trajetos/{id_do_trajeto}",
             {"GET"},
         ),
@@ -254,7 +250,6 @@ def test_aplicacao_publica_saude_cadastro_e_documentacao_local():
         "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/acoes-de-deslocamento",
         "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/trajetos/trecho",
         "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/trajetos/calculo",
-        "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/otimizacao",
         "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/trajetos/{id_do_trajeto}",
         "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/paradas/{id_saida}/trajeto-de-saida",
         "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/paradas/{id_chegada}/trajeto-de-chegada",

@@ -88,13 +88,10 @@ class DisponibilidadeDoDia(EsquemaSaida):
     id_do_dia: Identificador
     numero_do_dia: int
     pode_calcular: bool
-    pode_propor: bool
     parcial: bool = False
     codigo_calcular: str | None = None
-    codigo_propor: str | None = None
     motivo: str | None = None
     trechos_possiveis: int = 0
-    segmentos_otimizaveis: int = 0
     paradas_a_identificar: list[ParadaAIdentificar] = Field(default_factory=list)
     paradas_sem_localizacao: list[ParadaSemLocalizacao] = Field(default_factory=list)
     trechos_extras_previstos: list[str] = Field(

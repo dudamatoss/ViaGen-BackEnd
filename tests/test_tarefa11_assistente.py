@@ -399,13 +399,13 @@ def test_M3_datas_nao_viram_dia_e_ordinais_coordenados_valem():
     assert dias_citados(contexto, "dia 2") == {2}
 
 
-def test_M4_post_e_get_da_otimizacao_usam_os_mesmos_estados():
+def test_M4_post_e_get_do_calculo_usam_os_mesmos_estados():
     from app.servicos.disponibilidade_de_deslocamento import estado_com_ponto, estado_da_parada
     from tests.test_disponibilidade_deslocamento import _com_lugar, _lugar, _parada
 
     generica_com_lugar_sem_coordenada = _parada(1, tipo=None, nome="Almoço", lugar=uuid.uuid4())
     sem_coord = _lugar(generica_com_lugar_sem_coordenada.id_lugar, None, None)
-    # GET: a genérica antiga com lugar ligado (sem coordenada) é "a identificar", e o POST a trata igual.
+    # GET: a genérica antiga com lugar ligado (sem coordenada) é "a identificar", e o POST do cálculo a trata igual.
     assert estado_da_parada(generica_com_lugar_sem_coordenada, {sem_coord.id: sem_coord}) == "a_identificar"
     assert estado_com_ponto(generica_com_lugar_sem_coordenada, False) == "sem_local"  # depois da identificação falhar
     assert estado_com_ponto(generica_com_lugar_sem_coordenada, True) == "localizada"

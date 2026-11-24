@@ -885,7 +885,7 @@ def test_B3_A5_erro_de_cota_do_google_nao_vira_local_nao_encontrado_e_falha_defi
             # então `pode_calcular` é True; o que não pode é sumir o aviso de qual atividade falta localizar e a otimização
             # (propor a ordem) continua indisponível por falta de duas paradas localizadas seguidas.
             assert [p.nome for p in d.paradas_sem_localizacao] == ["Passeio de bairro"]
-            assert d.pode_calcular is True and d.parcial is True and d.pode_propor is False and d.trechos_extras_previstos == ["ida", "retorno"]
+            assert d.pode_calcular is True and d.parcial is True and d.trechos_extras_previstos == ["ida", "retorno"]
             assert "Passeio de bairro" in (d.motivo or ""), "indisponível sem dizer qual atividade falta localizar"
             esquecer_falhas()
 

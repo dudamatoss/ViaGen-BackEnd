@@ -197,9 +197,9 @@ Leitura `200`, criação `201`, alteração parcial `200`, substituição pontua
 | `POST` | `.../trajetos/calculo` | `PedidoDoDia` | `CalculoDoDia` |
 | `GET`, `PATCH`, `DELETE` | `.../trajetos/{trajeto}` | `AtualizacaoDeTrajeto` | `TrajetoSaida` |
 | `GET` | `.../paradas/{parada}/trajeto-de-saida` e `.../trajeto-de-chegada` | — | lista de no máximo um `TrajetoSaida` |
-| `POST` | `.../dias/{dia}/otimizacao` | `PedidoDoDia` | `PropostaDeOrdem`. Não grava. Otimiza por segmento: chegada/livre/deslocamento são transparentes e ficam fixos; `parcial` e `paradas_fixas` (Tarefa 11) |
+| ~~`POST`~~ | ~~`.../dias/{dia}/otimizacao`~~ | — | **Removida na Etapa 3 da Tarefa 12** (responde `404`). O botão "Propor ordem do dia" saiu |
 | `GET` | `/viagens/{viagem}/propostas/{proposta}/roteiro-completo` | — | `RoteiroCompleto` (Tarefa 11, B12): viagem resumida, destinos, dias, paradas com `lugar` (endereço, coordenada, `id_google`) e `deslocamento` gravado, numa resposta. Só leitura, sem Google. Para o PDF |
-| `GET` | `.../dias/{dia}/acoes-de-deslocamento` | — | `DisponibilidadeDoDia` (Tarefa 11): só leitura, sem Google. `pode_calcular`, `pode_propor`, `parcial`, `motivo`, `paradas_a_identificar`, `paradas_sem_localizacao` |
+| `GET` | `.../dias/{dia}/acoes-de-deslocamento` | — | `DisponibilidadeDoDia` (Tarefa 11): só leitura, sem Google. `pode_calcular`, `parcial`, `codigo_calcular`, `motivo`, `trechos_possiveis`, `paradas_a_identificar`, `paradas_sem_localizacao`, `trechos_extras_previstos`. **Etapa 3 (T12): `pode_propor`, `codigo_propor` e `segmentos_otimizaveis` foram removidos** — o cliente não deve exigi-los (tratar ausente como inexistente) |
 | `GET` | `/viagens/{viagem}/propostas/{proposta}/acoes-de-deslocamento` | — | `DisponibilidadeDaProposta`: um `DisponibilidadeDoDia` por dia |
 | `POST`, `GET` | `/viagens/{viagem}/conversa` | sem corpo | `ConversaSaida` ou `null` |
 | `GET`, `DELETE` | `.../conversa/{conversa}` | — | `ConversaSaida` ou vazio |
@@ -214,7 +214,7 @@ Leitura `200`, criação `201`, alteração parcial `200`, substituição pontua
 | `GET` | `.../propostas/{proposta}/avisos` | — | lista de `AvisoRoteiroSaida`. Só leitura |
 | `GET` | `.../avisos/{aviso}` | — | `AvisoRoteiroSaida`. Não há `PATCH` nem `DELETE` |
 
-Os caminhos de dia, parada, trajeto e otimização começam em `/viagens/{viagem}/propostas/{proposta}/dias/{dia}`.
+Os caminhos de dia, parada e trajeto começam em `/viagens/{viagem}/propostas/{proposta}/dias/{dia}`.
 
 ## 6. Mapeamento tela e endpoint
 
@@ -242,8 +242,7 @@ Os nomes da coluna “Tela” são os do frontend. A coluna “Estado” descrev
 | Paradas | — | `.../paradas` | `POST`, `GET`, `PATCH`, `DELETE` | ordem, nome, cidade, país, lugar, horários | `ParadaSaida` | Sem tela | Não há reordenação própria. A ordem vai em `ordem_no_dia` |
 | Pesquisa de lugares | — | `/lugares/pesquisa` e `/lugares/selecao` | `POST` | texto, destino, categoria, coordenadas opcionais; depois `id_google` | resultado e lugar gravado ou reutilizado | Sem tela. `Mapa` só desenha | A chave pública do mapa não pesquisa nem calcula rota |
 | Sugestão de ponto turístico | — | `/pontos-turisticos/pesquisa` | `POST` | `termo`, país, cidade e o Place ID da cidade | lista com nome, Place ID e localização, só dentro dessa cidade | Sem tela. O frontend não foi alterado | Não chama `/lugares/selecao`. `id_google` não é `lugares.id` |
-| Trajetos | `ControlesDeslocamentoDoDia` | `.../trajetos/calculo` e `.../otimizacao` | `POST` | corpo vazio | trechos ou proposta de ordem | O dia não mostra nem pede modalidade | O deslocamento é sempre de carro (Tarefa 9). `viagens.meio_de_locomocao` não é lido. Quem quiser outro meio muda no Google Maps, ao abrir a rota do dia |
-| Otimização | — | `.../otimizacao` | `POST` | `PedidoDoDia` | `PropostaDeOrdem` | Sem tela | A resposta não grava a nova ordem |
+| Trajetos | `ControlesDeslocamentoDoDia` | `.../trajetos/calculo` | `POST` | corpo vazio | trechos | O dia não mostra nem pede modalidade | O deslocamento é sempre de carro (Tarefa 9). `viagens.meio_de_locomocao` não é lido. Quem quiser outro meio muda no Google Maps, ao abrir a rota do dia |
 | Assistente | `ConversaAssistenteRoteiro` | `/viagens/{id}/assistente` | `POST` | `texto` | turno com mensagens, geração, chamada, sugestões e plano | Frase fixa no estado do chat | Plano executável volta com `id_da_confirmacao`. A execução é outra rota |
 | Confirmação | `CartaoPlanoDoAssistente` | `/viagens/{id}/confirmacoes/{id}/execucao` | `POST` | vazio | plano executado e estado dos deslocamentos | Botões desabilitados durante o pedido | O corpo não escolhe a operação. Cancelar usa `.../cancelamento` |
 | Histórico | o mesmo modal, estado inicial local | `.../conversa` e `.../mensagens` | `GET` | página | conversa e mensagens | Não lê o banco. A conversa nasce no turno | `quem_escreveu` e `texto_da_mensagem`. Página de 20 |
@@ -318,9 +317,9 @@ O turno do assistente devolve `conversa`, `mensagem_do_usuario`, `mensagem_do_as
 7. O formulário junta destinos separados por vírgula. Cada destino é um `POST` com um `nome_destino`.
 8. “Gerar meu roteiro” ainda não grava viagem nem destino. `POST .../geracoes/roteiro` não recebe o formulário e não consulta o Google. A proposta gravada fica `rascunho` e `atual` falso.
 9. “Meus roteiros” é uma viagem com capa. A listagem não inclui destino, país nem dias. O detalhe publicado não desenha o dia a dia.
-10. Não há tela de dia, parada, lugar, trajeto nem otimização, embora as rotas existam.
+10. Não há tela de dia, parada, lugar nem trajeto, embora as rotas existam.
 11. O assistente responde com turno e plano. O plano não executa alteração. Não há rota de confirmação.
-12. A otimização devolve uma comparação e não reordena as paradas.
+12. (Removido na Etapa 3 da Tarefa 12: não há mais otimização de ordem por endpoint.)
 13. Preferência, configuração e notificação podem não existir depois do cadastro. A tela mockada sempre mostra uma linha preenchida.
 14. O tema vive no `localStorage`. A aparência da conta vive em `configuracoes`. Os dois podem divergir: o padrão visual é `sistema` e o mock da conta é `claro`.
 15. Recurso de outra conta responde `404`, o mesmo código de recurso ausente. A interface não recebe `403`.
@@ -342,9 +341,9 @@ A ordem segue a dependência. Um módulo só começa depois que o anterior já o
 8. **Lugares.** Pesquisa e seleção atrás do servidor, com a chave privada no backend. O componente `Mapa` continua só com a chave pública e coordenadas já conhecidas.
 9. **Trajetos.** Depois de paradas com coordenadas. O cálculo é rota do backend, não da Maps JavaScript API.
 10. **Assistente e histórico.** `POST .../assistente` no chat e `GET` das mensagens para reabrir a conversa. Plano com `pode_executar` mostra Confirmar e Cancelar. A execução não recarrega a página inteira: a tela pede de novo a viagem gravada.
-11. **Otimização.** `POST .../otimizacao` como comparação. Gravar a ordem sugerida continua sem rota e sem aprovação.
+11. (Removido) **Otimização.** O `POST .../otimizacao` saiu na Etapa 3 da Tarefa 12.
 
-Notificações entram no passo 4 porque usam o mesmo prefixo da conta e não dependem de viagem. Otimização fica por último porque depende de dia, parada, coordenada e Google, e o resultado não é persistido.
+Notificações entram no passo 4 porque usam o mesmo prefixo da conta e não dependem de viagem. 
 
 ## 10. Pendências que precisam de decisão
 
@@ -551,7 +550,7 @@ A requisição de geração permanece aberta até o modelo responder. As questõ
 
 O formulário envia o que coleta. O rascunho `viagen-rascunho-planejamento` continua na sessão para a navegação e para uma falha de comunicação. Ele deixa de ser o único lugar dos pontos e do meio de locomoção depois que o cadastro termina.
 
-**Obsoleto desde 18 de novembro de 2026 (Tarefa 9).** `meio_de_locomocao` e `evitar_pedagios` deixaram de ser configuração da viagem. `POST` e `PATCH /viagens` ainda os aceitam, com qualquer valor, para não devolver `422` a cliente antigo, mas **ignoram** os dois: não gravam, não validam e não devolvem. `ViagemSaida` (`GET /viagens/{id}`, lista, `POST`, `PATCH`) não traz mais os dois campos. O front não deve enviá-los nem exibi-los, e deve aceitar registros antigos sem eles. As colunas continuam no banco, sem uso, e não há migration. O corpo de `.../trajetos/calculo`, `.../trajetos/trecho` e `.../otimizacao` também aceita e ignora `transporte`, `evitar_pedagios` e `partida`. O deslocamento é **sempre de carro**; viagem antiga com meio nulo, `indeciso`, `moto` ou qualquer outro código passa a calcular em carro (antes respondia `422 calculo_recusado`). O assistente também só mede em carro.
+**Obsoleto desde 18 de novembro de 2026 (Tarefa 9).** `meio_de_locomocao` e `evitar_pedagios` deixaram de ser configuração da viagem. `POST` e `PATCH /viagens` ainda os aceitam, com qualquer valor, para não devolver `422` a cliente antigo, mas **ignoram** os dois: não gravam, não validam e não devolvem. `ViagemSaida` (`GET /viagens/{id}`, lista, `POST`, `PATCH`) não traz mais os dois campos. O front não deve enviá-los nem exibi-los, e deve aceitar registros antigos sem eles. As colunas continuam no banco, sem uso, e não há migration. O corpo de `.../trajetos/calculo` e `.../trajetos/trecho` também aceita e ignora `transporte`, `evitar_pedagios` e `partida`. O deslocamento é **sempre de carro**; viagem antiga com meio nulo, `indeciso`, `moto` ou qualquer outro código passa a calcular em carro (antes respondia `422 calculo_recusado`). O assistente também só mede em carro.
 
 Cada `POST /viagens/{id}/destinos` envia, além de `nome_destino`:
 
@@ -835,3 +834,11 @@ Contrato completo e decisões: `tarefa12-hospedagem-rotas-2026-11-23/etapas/e2-c
 - **Menos perguntas**: pedido completo e válido vira cartão direto; uma só folga no dia vira o horário da inclusão (aviso no cartão);
   "chego às Xh" com o dia já começando depois da chegada só registra a hora do voo (aviso no cartão). Continuam perguntando: hora do
   voo ausente, atividade que não cabe, cidade fora da viagem (`inviavel_geografico`), várias folgas, "sim" digitado (a confirmação é o botão).
+
+
+## Remoção de "Propor ordem do dia" (Tarefa 12, etapa 3)
+
+- **Removidos no BE:** `POST /viagens/{id}/propostas/{id}/dias/{id}/otimizacao` (agora `404`), `OtimizacaoServico` e o esquema `PropostaDeOrdem`.
+- **`GET .../acoes-de-deslocamento` e `GET .../dias/{id}/acoes-de-deslocamento`:** `DisponibilidadeDoDia` **perdeu** `pode_propor`, `codigo_propor` e `segmentos_otimizaveis`. `motivo` agora só fala do cálculo de deslocamentos; `parcial` só vale quando `pode_calcular`. O FE que ainda exige `pode_propor` booleano rejeita a resposta: **o FE deve parar de ler esses campos antes/junto do deploy do BE** (decisão da Etapa 3).
+- **Mantidos:** `POST .../trajetos/calculo` (e a recusa `422 acao_indisponivel` dele), `avaliar_dia`, a consulta `propor_ordem` do assistente (só leitura), `mapas/ordem.py` e `mapas/matriz.py`.
+- **`GET .../roteiro-completo` (D20):** `DiaDoRoteiro.avisos` ganha, sem campo novo, "Os horários de algumas atividades deste dia se sobrepõem." quando o fim de uma atividade marcada passa do início da seguinte (aviso neutro, sem botão; recupera o que o "Propor ordem do dia" mostrava). Soma com os avisos de hospedagem/aeroporto sem duplicar.

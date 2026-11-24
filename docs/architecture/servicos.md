@@ -200,13 +200,9 @@ A busca pelo id percorre as paradas do dia e a listagem de saída, para não ler
 
 A atualização grava só `campos_informados`. Campo ausente conserva o valor. Ponta omitida permanece a já gravada; as duas são conferidas de novo como paradas seguidas do mesmo dia. As rotas passam o id do token e os UUIDs do caminho. O corpo não escolhe a conta, a viagem, a proposta nem o dia.
 
-## Serviço de proposta de ordem
+## Serviço de proposta de ordem (removido)
 
-`OtimizacaoServico` está em `app/servicos/otimizacao.py`. Os contratos estão em `app/esquemas/otimizacao.py`. O corpo de entrada é `PedidoDoDia`.
-
-O serviço lê um dia da viagem de quem pede. A proposta devolve a ordem atual, a ordem sugerida, os totais medidos e a diferença. `concluir` não é chamado. Parada, trajeto e preferência permanecem como estavam. A preferência é lida e nenhum campo estruturado vira restrição de sequência.
-
-Até 8 paradas, a comparação percorre as permutações válidas. Acima disso, a sugestão sai de inserção e 2-opt. O menor tempo decide. No empate de tempo, decide a menor distância. Sem melhora, `adequada` fica verdadeiro e a ordem sugerida repete a atual. Horário de início marcado conserva a ordem cronológica. A matriz vem de uma chamada a `computeRouteMatrix`, depois da leitura e antes de qualquer resposta com totais. Dia com menos de duas paradas não chama o Google.
+`OtimizacaoServico` e `app/esquemas/otimizacao.py` saíram na Etapa 3 da Tarefa 12. A ordem sugerida só existe como consulta de leitura do assistente (`app/ia/consulta.py`, `propor_ordem`), sobre `app/mapas/ordem.py` e `app/mapas/matriz.py`.
 
 ## Serviço de conversas
 

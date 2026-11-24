@@ -72,15 +72,12 @@ def _avaliar(linha):
 def test_linha_da_matriz(linha):
     d = _avaliar(linha)
     assert d.pode_calcular is linha.calcular, (linha.id, d.codigo_calcular)
-    assert d.pode_propor is linha.propor, (linha.id, d.codigo_propor)
-    assert d.codigo_calcular == linha.codigo_calcular and d.codigo_propor == linha.codigo_propor
+    assert d.codigo_calcular == linha.codigo_calcular
     assert d.parcial is linha.parcial
     if linha.calcular:
         assert d.trechos_possiveis == linha.trechos
-    if linha.propor:
-        assert d.segmentos_otimizaveis == linha.segmentos
     # só mostra botão com condição; indisponível sempre explica (frase discreta não vazia) — exceto dia vazio/1 parada
-    if not (d.pode_calcular or d.pode_propor):
+    if not d.pode_calcular:
         assert (d.motivo or "").strip(), f"{linha.id}: indisponível sem motivo para mostrar"
     for esperado in ("falha",):
         nomes = [p.nome for p in d.paradas_sem_localizacao]
@@ -120,8 +117,5 @@ def test_a_matriz_e_a_lista_de_propriedades_estao_completas():
     assert len({l.id for l in MATRIZ}) == len(MATRIZ) >= 18
     assert len(PROPRIEDADES_DE_DESLOCAMENTO) >= 10 and len(TABELA_DO_FRONTEND) >= 8
     for l in MATRIZ:
-        assert not (l.propor and not (l.calcular or l.segmentos >= 1))
         if not l.calcular:
             assert l.codigo_calcular
-        if not l.propor:
-            assert l.codigo_propor

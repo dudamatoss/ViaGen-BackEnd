@@ -1426,7 +1426,7 @@ def test_G1_dia_que_pode_calcular_so_pelos_trechos_extras_nao_traz_o_motivo_de_d
 
     assert disponibilidade.pode_calcular is True
     assert disponibilidade.motivo is None or "duas paradas" not in disponibilidade.motivo
-    assert disponibilidade.codigo_propor == "dia_com_menos_de_duas_paradas"  # a otimização continua indisponível (campo próprio)
+    assert not hasattr(disponibilidade, "codigo_propor")  # Etapa 3: a ação "propor ordem" saiu do contrato
 
     sem_hotel, _i, (hotel, _a, c2, _d2), id2 = _cenario_do_calculo()
     hotel.id_lugar = None
@@ -2867,3 +2867,70 @@ def test_E2_cancelar_usa_a_frase_curta():
     from app.servicos.execucao_de_alteracao import MENSAGEM_DE_CANCELAMENTO
 
     assert MENSAGEM_DE_CANCELAMENTO == "Tudo bem, não alterei o seu roteiro."
+
+
+# ---------- D20 (Etapa 3): aviso neutro de horários sobrepostos no roteiro-completo ----------
+
+_AVISO_DE_HORARIOS = "Os horários de algumas atividades deste dia se sobrepõem."
+
+
+def test_D20_roteiro_completo_avisa_horarios_sobrepostos_so_no_dia_que_tem_e_sem_campo_novo():
+    servico, _dias, _ids, (_hotel, a, b) = _servico_do_roteiro()
+    a.hora_de_inicio, a.hora_de_fim = time(9, 0), time(11, 0)
+    b.hora_de_inicio, b.hora_de_fim = time(10, 0), time(12, 0)  # começa antes de a terminar
+    roteiro = asyncio.run(servico.buscar(_CONTA, _VIAGEM, _PROPOSTA))
+
+    dia1, dia2 = roteiro.dias
+    assert dia2.avisos == [_AVISO_DE_HORARIOS] and dia1.avisos == []
+    assert set(roteiro.para_json()["dias"][1]) == set(roteiro.para_json()["dias"][0])  # nenhum campo novo no contrato
+
+
+def test_D20_horarios_em_sequencia_ou_sem_horario_nao_geram_aviso():
+    servico, _dias, _ids, (_hotel, a, b) = _servico_do_roteiro()
+    a.hora_de_inicio, a.hora_de_fim = time(9, 0), time(10, 0)
+    b.hora_de_inicio, b.hora_de_fim = time(10, 0), time(11, 0)  # encosta, não cruza
+    assert asyncio.run(servico.buscar(_CONTA, _VIAGEM, _PROPOSTA)).dias[1].avisos == []
+    a.hora_de_inicio = a.hora_de_fim = b.hora_de_inicio = b.hora_de_fim = None
+    assert asyncio.run(servico.buscar(_CONTA, _VIAGEM, _PROPOSTA)).dias[1].avisos == []
+
+
+def test_D20_o_aviso_soma_com_os_outros_avisos_do_dia_sem_duplicar():
+    servico, _dias, _ids, (_hotel, a, b) = _servico_do_roteiro()
+    longe = _lugar_orm(uuid.uuid4(), "-23.55", "-46.63", "Ibirapuera")
+    servico._lugares.buscar_por_ids.return_value = [*servico._lugares.buscar_por_ids.return_value, longe]
+    a.id_lugar = b.id_lugar = longe.id  # dia 2 em São Paulo, hotel no Rio: aviso de hospedagem
+    a.hora_de_inicio, a.hora_de_fim = time(9, 0), time(11, 0)
+    b.hora_de_inicio, b.hora_de_fim = time(10, 30), time(12, 0)
+
+    avisos = asyncio.run(servico.buscar(_CONTA, _VIAGEM, _PROPOSTA)).dias[1].avisos
+
+    assert avisos == ["Sem hospedagem definida nesta cidade; peça ao assistente para incluir o hotel.", _AVISO_DE_HORARIOS]
+    assert len(avisos) == len(set(avisos))
+
+
+def test_D20_o_calculo_tambem_leva_o_aviso_de_horarios_sobrepostos_sem_duplicar(monkeypatch):
+    """O cliente SUBSTITUI os avisos do dia pelos do cálculo: o aviso do roteiro-completo não pode sumir depois de "Calcular"."""
+
+    servico, _ids, (_hotel, _a1, c, d), id_do_dia = _cenario_do_calculo()
+    c.hora_de_inicio, c.hora_de_fim = time(9, 0), time(11, 0)
+    d.hora_de_inicio, d.hora_de_fim = time(10, 0), time(12, 0)  # cruza com C
+    _medir_com(monkeypatch, [TrechoMedido(6400, 1080, "ida"), TrechoMedido(2000, 600, "meio"), TrechoMedido(7100, 1200, "volta")])
+
+    resultado = asyncio.run(servico.calcular_dia(_CONTA, _VIAGEM, _PROPOSTA, id_do_dia, PedidoDoDia(), _configuracao()))
+
+    assert resultado.avisos.count(_AVISO_DE_HORARIOS) == 1
+    # a mesma frase e a mesma regra do roteiro-completo (uma só função)
+    from app.servicos.disponibilidade_de_deslocamento import AVISO_HORARIOS_SOBREPOSTOS, aviso_de_horarios_sobrepostos
+
+    assert AVISO_HORARIOS_SOBREPOSTOS == _AVISO_DE_HORARIOS and aviso_de_horarios_sobrepostos([c, d]) == _AVISO_DE_HORARIOS
+
+
+def test_D20_o_calculo_sem_cruzamento_nao_traz_o_aviso(monkeypatch):
+    servico, _ids, (_hotel, _a1, c, d), id_do_dia = _cenario_do_calculo()
+    c.hora_de_inicio, c.hora_de_fim = time(9, 0), time(10, 0)
+    d.hora_de_inicio, d.hora_de_fim = time(10, 0), time(11, 0)
+    _medir_com(monkeypatch, [TrechoMedido(6400, 1080, "ida"), TrechoMedido(2000, 600, "meio"), TrechoMedido(7100, 1200, "volta")])
+
+    resultado = asyncio.run(servico.calcular_dia(_CONTA, _VIAGEM, _PROPOSTA, id_do_dia, PedidoDoDia(), _configuracao()))
+
+    assert _AVISO_DE_HORARIOS not in resultado.avisos

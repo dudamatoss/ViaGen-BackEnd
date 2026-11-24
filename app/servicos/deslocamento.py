@@ -33,6 +33,7 @@ from app.repositorios.viagem import ViagemRepository
 from app.servicos.base import Servico
 from app.servicos.disponibilidade_de_deslocamento import (
     avaliar_dia,
+    aviso_de_horarios_sobrepostos,
     limpar_falha_de_identificacao,
     mensagem_da_recusa,
     registrar_falha_de_identificacao,
@@ -149,6 +150,9 @@ class DeslocamentoServico(Servico):
                 ],
             )
         avisos: list[str] = list(contexto.avisos_do_dia(plano))
+        sobrepostos = aviso_de_horarios_sobrepostos(sorted(paradas, key=lambda p: (p.ordem_no_dia, str(p.id))))
+        if sobrepostos is not None:
+            avisos.append(sobrepostos)  # D20: o cliente substitui os avisos do dia pelos do cálculo; o aviso não pode sumir
         pares: list[tuple[Parada, Parada, TrechoMedido]] = []
         extras: list[tuple[str, PontoDoPlano, Parada, TrechoMedido]] = []
         for indice, cadeia in enumerate(cadeias):
@@ -448,11 +452,11 @@ def _ids_de_lugar(paradas: list[Parada]) -> list[uuid.UUID]:
     return [parada.id_lugar for parada in paradas if parada.id_lugar is not None]
 
 
-def _recusa(avaliacao, acao: str) -> AcaoIndisponivel:
+def _recusa(avaliacao, acao: str = "calcular") -> AcaoIndisponivel:
     disponibilidade = avaliacao.disponibilidade
-    codigo = disponibilidade.codigo_calcular if acao == "calcular" else disponibilidade.codigo_propor
+    codigo = disponibilidade.codigo_calcular
     return AcaoIndisponivel(
-        mensagem_da_recusa(acao, avaliacao),  # type: ignore[arg-type]
+        mensagem_da_recusa(avaliacao),
         codigo or "acao_indisponivel",
         [item.model_dump(mode="json") for item in disponibilidade.paradas_sem_localizacao],
     )

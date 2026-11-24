@@ -129,12 +129,9 @@ class LinhaDaMatriz:
     descricao: str
     paradas: tuple[str, ...]                    # estados na ordem do dia
     calcular: bool
-    propor: bool
     parcial: bool = False
     codigo_calcular: str | None = None
-    codigo_propor: str | None = None
     trechos: int = 0
-    segmentos: int = 0
     cruzam_horarios: bool = False               # os dois primeiros horários se sobrepõem
 
 
@@ -142,45 +139,46 @@ def _n(estado: str, n: int) -> tuple[str, ...]:
     return tuple([estado] * n)
 
 
+# Etapa 3 (Tarefa 12): a ação "propor ordem do dia" saiu; a matriz descreve só o cálculo de deslocamentos (e o motivo/parcial).
 MATRIZ: tuple[LinhaDaMatriz, ...] = (
-    LinhaDaMatriz("M01", "dia vazio", (), False, False, codigo_calcular="dia_com_menos_de_duas_paradas", codigo_propor="dia_com_menos_de_duas_paradas"),
-    LinhaDaMatriz("M02", "uma parada só", ("loc",), False, False, codigo_calcular="dia_com_menos_de_duas_paradas", codigo_propor="dia_com_menos_de_duas_paradas"),
-    LinhaDaMatriz("M03", "duas com local", ("loc", "loc"), True, True, trechos=1, segmentos=1),
-    LinhaDaMatriz("M04", "cinco com local", _n("loc", 5), True, True, trechos=4, segmentos=1),
-    LinhaDaMatriz("M05", "chegada no início + 3 com local (chegada não bloqueia)", ("sem", "loc", "loc", "loc"), True, True, trechos=2, segmentos=1),
-    # M06/M07 atualizadas por D10/D11(d): chegada/livre/deslocamento são TRANSPARENTES (não quebram trechos nem segmentos).
+    LinhaDaMatriz("M01", "dia vazio", (), False, codigo_calcular="dia_com_menos_de_duas_paradas"),
+    LinhaDaMatriz("M02", "uma parada só", ("loc",), False, codigo_calcular="dia_com_menos_de_duas_paradas"),
+    LinhaDaMatriz("M03", "duas com local", ("loc", "loc"), True, trechos=1),
+    LinhaDaMatriz("M04", "cinco com local", _n("loc", 5), True, trechos=4),
+    LinhaDaMatriz("M05", "chegada no início + 3 com local (chegada não bloqueia)", ("sem", "loc", "loc", "loc"), True, trechos=2),
+    # M06/M07 atualizadas por D10/D11(d): chegada/livre/deslocamento são TRANSPARENTES (não quebram trechos).
     # Antes (T11 fase 2): "isolam as paradas" → M06 indisponível sem motivo (achado). Agora o trecho é medido entre as atrações vizinhas.
-    LinhaDaMatriz("M06", "D10: chegada, livre e deslocamento são transparentes: as 3 atrações formam um bloco", ("sem", "loc", "sem", "loc", "sem", "loc"), True, True, trechos=2, segmentos=1),
-    LinhaDaMatriz("M07", "D10: livre no meio não quebra: um bloco de 4 atrações", ("loc", "loc", "sem", "loc", "loc"), True, True, trechos=3, segmentos=1),
-    LinhaDaMatriz("M08", "atividade ainda não identificada (D9): botões visíveis, parcial", ("loc", "ident", "loc"), True, True, parcial=True, trechos=2, segmentos=1),
-    LinhaDaMatriz("M09", "atividade cuja identificação já falhou, no meio: bloqueia (sem par)", ("loc", "falha", "loc"), False, False, parcial=False,
-                  codigo_calcular="sem_trecho_localizavel", codigo_propor="sem_segmento_localizavel"),
-    LinhaDaMatriz("M10", "falha entre dois blocos: dois segmentos com âncora, parcial", ("loc", "loc", "falha", "loc", "loc"), True, True, parcial=True, trechos=2, segmentos=2),
-    LinhaDaMatriz("M11", "falha na ponta: um trecho/segmento, parcial", ("loc", "loc", "falha"), True, True, parcial=True, trechos=1, segmentos=1),
-    LinhaDaMatriz("M12", "três atividades com identificação já falhada", _n("falha", 3), False, False,
-                  codigo_calcular="sem_trecho_localizavel", codigo_propor="sem_segmento_localizavel"),
-    LinhaDaMatriz("M13", "três atividades ainda não identificadas (D9)", _n("ident", 3), True, True, parcial=True, trechos=2, segmentos=1),
-    LinhaDaMatriz("M14", "coordenada inválida (fora da faixa), ainda não falhou: potencialmente localizável", ("coordinv", "coordinv"), True, True, parcial=True, trechos=1, segmentos=1),
-    LinhaDaMatriz("M15", "coordenada inválida com identificação já falhada: bloqueia", ("coordinv", "coordinv", "falha"), False, False,
-                  codigo_calcular="sem_trecho_localizavel", codigo_propor="sem_segmento_localizavel"),
-    LinhaDaMatriz("M16", "28 paradas: acima do limite de 27 do cálculo e de 25 pontos do segmento", _n("loc", 28), False, False,
-                  codigo_calcular="mais_paradas_que_o_limite", codigo_propor="mais_paradas_que_o_limite"),
-    LinhaDaMatriz("M17", "26 paradas: calcula; propor excede 25 pontos no segmento", _n("loc", 26), True, False, codigo_propor="mais_paradas_que_o_limite", trechos=25, segmentos=0),
-    LinhaDaMatriz("M19", "D10: só chegada/livre/deslocamento (nenhuma atração): indisponível, SEMPRE com motivo legível", ("sem", "sem", "sem"), False, False,
-                  codigo_calcular="sem_trecho_localizavel", codigo_propor="sem_segmento_localizavel"),
-    LinhaDaMatriz("M18", "horários que se cruzam: calcula, não propõe", ("loc", "loc", "loc"), True, False, codigo_propor="horarios_se_cruzam", trechos=2, cruzam_horarios=True),
+    LinhaDaMatriz("M06", "D10: chegada, livre e deslocamento são transparentes: as 3 atrações formam um bloco", ("sem", "loc", "sem", "loc", "sem", "loc"), True, trechos=2),
+    LinhaDaMatriz("M07", "D10: livre no meio não quebra: um bloco de 4 atrações", ("loc", "loc", "sem", "loc", "loc"), True, trechos=3),
+    LinhaDaMatriz("M08", "atividade ainda não identificada (D9): botão visível, parcial", ("loc", "ident", "loc"), True, parcial=True, trechos=2),
+    LinhaDaMatriz("M09", "atividade cuja identificação já falhou, no meio: bloqueia (sem par)", ("loc", "falha", "loc"), False, parcial=False,
+                  codigo_calcular="sem_trecho_localizavel"),
+    LinhaDaMatriz("M10", "falha entre dois blocos: dois blocos com âncora, parcial", ("loc", "loc", "falha", "loc", "loc"), True, parcial=True, trechos=2),
+    LinhaDaMatriz("M11", "falha na ponta: um trecho, parcial", ("loc", "loc", "falha"), True, parcial=True, trechos=1),
+    LinhaDaMatriz("M12", "três atividades com identificação já falhada", _n("falha", 3), False,
+                  codigo_calcular="sem_trecho_localizavel"),
+    LinhaDaMatriz("M13", "três atividades ainda não identificadas (D9)", _n("ident", 3), True, parcial=True, trechos=2),
+    LinhaDaMatriz("M14", "coordenada inválida (fora da faixa), ainda não falhou: potencialmente localizável", ("coordinv", "coordinv"), True, parcial=True, trechos=1),
+    LinhaDaMatriz("M15", "coordenada inválida com identificação já falhada: bloqueia", ("coordinv", "coordinv", "falha"), False,
+                  codigo_calcular="sem_trecho_localizavel"),
+    LinhaDaMatriz("M16", "28 paradas: acima do limite de 27 do cálculo", _n("loc", 28), False,
+                  codigo_calcular="mais_paradas_que_o_limite"),
+    LinhaDaMatriz("M17", "26 paradas: ainda calcula (limite é 27)", _n("loc", 26), True, trechos=25),
+    LinhaDaMatriz("M19", "D10: só chegada/livre/deslocamento (nenhuma atração): indisponível, SEMPRE com motivo legível", ("sem", "sem", "sem"), False,
+                  codigo_calcular="sem_trecho_localizavel"),
+    LinhaDaMatriz("M18", "horários que se cruzam: ainda calcula", ("loc", "loc", "loc"), True, trechos=2, cruzam_horarios=True),
 )
 
 # Propriedades que a matriz sozinha não expressa (cada uma é um teste em tests/assistente_bateria/test_matriz_deslocamento_c.py
 # ou, quando exige banco/HTTP, em tests/test_disponibilidade_deslocamento.py do Backend — conferir o que falta):
 PROPRIEDADES_DE_DESLOCAMENTO = (
     "P1 `avaliar_dia` é pura: sem rede, sem sessão, sem gravação (identificação paga NÃO é disparada na consulta)",
-    "P2 POST de cálculo/otimização com ação indisponível → 422 `acao_indisponivel` com `motivo` = código e `paradas_sem_localizacao`; 0 chamadas ao Google; 0 linhas gravadas",
-    "P3 função ÚNICA: GET e POSTs usam `avaliar_dia` (nenhuma regra duplicada no FE)",
+    "P2 POST de cálculo com ação indisponível → 422 `acao_indisponivel` com `motivo` = código e `paradas_sem_localizacao`; 0 chamadas ao Google; 0 linhas gravadas",
+    "P3 função ÚNICA: GET e POST do cálculo usam `avaliar_dia` (nenhuma regra duplicada no FE)",
     "P4 conta alheia/sem token → 404/401 nos GETs, sem vazar disponibilidade",
     "P5 parada removida entre a consulta e o POST → recusa limpa (sem 500)",
     "P6 chegada/livre/deslocamento com `id_lugar` herdado nunca viram ponto",
-    "P7 `parcial` só é true quando a ação é possível (pode_calcular ou pode_propor) e há paradas a identificar/sem local",
+    "P7 `parcial` só é true quando o cálculo é possível (pode_calcular) e há paradas a identificar/sem local",
     "P8 `motivo` (frase discreta) nunca vazio quando há parada sem localização; cita os nomes",
     "P9 rota agregada devolve 1 item por dia, na ordem do dia; viagens legadas (tipo nulo) não quebram",
     "P10 identificação que falhou (memória do processo) bloqueia; ao reiniciar volta a `a_identificar` (limite conhecido, sem migration)",
@@ -188,9 +186,9 @@ PROPRIEDADES_DE_DESLOCAMENTO = (
 
 # Tabela do FE (função pura de decisão): contrato do BE → o que a tela mostra.
 TABELA_DO_FRONTEND = (
-    ("pode_calcular=true, pode_propor=true, parcial=false", "dois botões; sem aviso"),
-    ("pode_calcular=true, pode_propor=false, parcial=true", "só 'Calcular deslocamentos' + `motivo` discreto"),
-    ("pode_calcular=false e pode_propor=false", "nenhum botão + `motivo` discreto (não role=alert); nomes de `paradas_sem_localizacao`"),
+    ("pode_calcular=true, parcial=false", "botão 'Calcular deslocamentos'; sem aviso"),
+    ("pode_calcular=true, parcial=true", "botão 'Calcular deslocamentos' + `motivo` discreto"),
+    ("pode_calcular=false", "nenhum botão + `motivo` discreto (não role=alert); nomes de `paradas_sem_localizacao`"),
     ("parcial=true com botão visível", "avisa que a ação cobre só parte do dia (usa `motivo`)"),
     ("dia com 0/1 parada", "mensagem atual de um ponto; nenhum botão"),
     ("POST devolve 422 acao_indisponivel mesmo assim", "mostra `mensagem` do BE e recarrega a disponibilidade; não repete a tentativa"),

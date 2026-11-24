@@ -1,6 +1,6 @@
 """Disponibilidade das ações de deslocamento de um dia: função única, sem rede (Tarefa 11, D5'/D9).
 
-O GET de disponibilidade e os POSTs de "calcular deslocamentos" e "propor ordem do dia" usam `avaliar_dia`.
+O GET de disponibilidade e o POST de "calcular deslocamentos" usam `avaliar_dia`. (A ação "propor ordem do dia" saiu na Etapa 3 da Tarefa 12; o algoritmo de ordem segue em `mapas/ordem.py`, usado pelo assistente.)
 Ela só lê o que já está gravado (parada e lugar com coordenada). Não chama o Google e não identifica lugar.
 
 Cada parada cai em um destes estados:
@@ -8,7 +8,7 @@ Cada parada cai em um destes estados:
 - `localizada`: lugar gravado com latitude e longitude válidas;
 - `transparente`: chegada, livre, deslocamento (`TIPOS_SEM_LUGAR`): não tem lugar por natureza, nunca bloqueia,
   não é ponto e NÃO quebra trechos nem segmentos (M06). O trecho é medido entre as paradas localizáveis vizinhas,
-  ignorando-a; na otimização ela fica fixa na posição (âncora de horário);
+  ignorando-a;
 - `sem_estabelecimento`: atividade genérica de parada antiga sem tipo ("Almoço"): não bloqueia, não é ponto e,
   como hoje, quebra a sequência;
 - `a_identificar`: exige estabelecimento, sem local gravado, e a identificação ainda não falhou. É
@@ -38,7 +38,6 @@ from app.modelos.lugar import Lugar
 from app.modelos.parada import Parada
 
 PARADAS_NO_MAXIMO_DO_CALCULO = 27
-PONTOS_NO_MAXIMO_DE_UM_SEGMENTO = 25
 
 Estado = Literal["localizada", "transparente", "sem_estabelecimento", "a_identificar", "sem_local"]
 
@@ -122,7 +121,7 @@ def _sem_estabelecimento(parada: Parada) -> bool:
 def estado_com_ponto(parada: Parada, tem_ponto: bool) -> Estado:
     """Estado da parada DEPOIS da identificação (M4): a mesma regra do GET, com o ponto já resolvido.
 
-    O GET e o POST da otimização usam as mesmas categorias: transparente, sem_estabelecimento (genérica antiga
+    O GET e o POST do cálculo usam as mesmas categorias: transparente, sem_estabelecimento (genérica antiga
     sem lugar), localizada, e `sem_local` para a que exige lugar e não o obteve.
     """
 
@@ -206,36 +205,19 @@ def avaliar_dia(
     elif pares == 0 and not so_extras:
         codigo_calcular = "sem_trecho_localizavel"
 
-    codigo_propor: str | None = None
-    atividades = [Atividade(parada.hora_de_inicio, parada.hora_de_fim) for parada in paradas]
-    if len(paradas) < 2:
-        codigo_propor = "dia_com_menos_de_duas_paradas"
-    elif horarios_se_cruzam(atividades):
-        codigo_propor = "horarios_se_cruzam"
-    elif not blocos:
-        codigo_propor = "sem_segmento_localizavel"
-    elif any(len(bloco) > PONTOS_NO_MAXIMO_DE_UM_SEGMENTO for bloco in blocos):
-        codigo_propor = "mais_paradas_que_o_limite"
-
     parcial = bool(a_identificar or sem_local)
     nomes_sem_local = [p.nome_da_parada for p in sem_local]
     nomes_a_identificar = [p.nome_da_parada for p in a_identificar]
-    # G1: dia que só tem ida/retorno a medir pode calcular: a frase de "duas paradas" (da otimização) não se aplica.
-    propor_para_o_motivo = None if (so_extras and codigo_calcular is None and codigo_propor == "dia_com_menos_de_duas_paradas") else codigo_propor
-    motivo = _motivo(codigo_calcular, propor_para_o_motivo, nomes_sem_local, nomes_a_identificar)
+    motivo = _motivo(codigo_calcular, nomes_sem_local, nomes_a_identificar)
     pode_calcular = codigo_calcular is None
-    pode_propor = codigo_propor is None
     disponibilidade = DisponibilidadeDoDia(
         id_do_dia=id_do_dia,
         numero_do_dia=numero_do_dia,
         pode_calcular=pode_calcular,
-        pode_propor=pode_propor,
-        parcial=parcial and (pode_calcular or pode_propor),
+        parcial=parcial and pode_calcular,
         codigo_calcular=codigo_calcular,
-        codigo_propor=codigo_propor,
         motivo=motivo,
         trechos_possiveis=pares if codigo_calcular is None else 0,
-        segmentos_otimizaveis=len(blocos) if codigo_propor is None else 0,
         paradas_a_identificar=[
             ParadaAIdentificar(id=p.id, nome=p.nome_da_parada, ordem_no_dia=p.ordem_no_dia) for p in a_identificar
         ],
@@ -251,26 +233,32 @@ def avaliar_dia(
     return ResultadoDaDisponibilidade(disponibilidade, estados, a_identificar, sem_local, nao_localizadas)
 
 
+AVISO_HORARIOS_SOBREPOSTOS = "Os horários de algumas atividades deste dia se sobrepõem."
+
+
+def aviso_de_horarios_sobrepostos(paradas_ordenadas: Sequence[Parada]) -> str | None:
+    """D20: aviso neutro (sem botão) quando o fim de uma atividade marcada passa do início da seguinte; senão None.
+
+    Mesma regra no `roteiro-completo` e na resposta do cálculo (o cliente substitui os avisos do dia pelos do cálculo).
+    """
+
+    atividades = [Atividade(p.hora_de_inicio, p.hora_de_fim) for p in paradas_ordenadas]
+    return AVISO_HORARIOS_SOBREPOSTOS if horarios_se_cruzam(atividades) else None
+
+
 _FRASES_DO_CODIGO = {
     "dia_com_menos_de_duas_paradas": "O dia precisa de pelo menos duas paradas.",
     "mais_paradas_que_o_limite": "O dia tem mais paradas do que o cálculo de rotas aceita.",
-    "horarios_se_cruzam": "Os horários definidos não cabem numa sequência.",
 }
 _SEM_LOCAL_CALCULAR = "Para calcular os deslocamentos são necessárias ao menos duas paradas com local confirmado."
-_SEM_LOCAL_PROPOR = "Para propor a ordem do dia são necessárias ao menos duas paradas com local confirmado."
-_SEM_LOCAL_AMBAS = (
-    "São necessárias ao menos duas paradas com local confirmado para calcular os deslocamentos e propor a ordem do dia."
-)
-_LOCALIZACAO = ("sem_trecho_localizavel", "sem_segmento_localizavel")
 
 
 def _motivo(
     codigo_calcular: str | None,
-    codigo_propor: str | None,
     sem_local: list[str],
     a_identificar: list[str],
 ) -> str | None:
-    """Frase legível para o cliente. Sempre existe quando alguma ação está indisponível (M06)."""
+    """Frase legível para o cliente. Sempre existe quando o cálculo está indisponível (M06)."""
 
     partes: list[str] = []
     if sem_local:
@@ -280,32 +268,24 @@ def _motivo(
             f"Vamos localizar {_lista_de_nomes(a_identificar)} ao executar a ação; "
             "o resultado pode ficar parcial se algum local não for encontrado."
         )
-    if codigo_calcular in _LOCALIZACAO and codigo_propor in _LOCALIZACAO:
-        partes.append(_SEM_LOCAL_AMBAS)
-    else:
-        frases: list[str] = []
-        if codigo_calcular is not None:
-            frases.append(_SEM_LOCAL_CALCULAR if codigo_calcular in _LOCALIZACAO else _FRASES_DO_CODIGO[codigo_calcular])
-        if codigo_propor is not None:
-            frases.append(_SEM_LOCAL_PROPOR if codigo_propor in _LOCALIZACAO else _FRASES_DO_CODIGO[codigo_propor])
-        partes.extend(dict.fromkeys(frases))
+    if codigo_calcular is not None:
+        partes.append(_SEM_LOCAL_CALCULAR if codigo_calcular == "sem_trecho_localizavel" else _FRASES_DO_CODIGO[codigo_calcular])
     return " ".join(partes) or None
 
 
-def mensagem_da_recusa(acao: Literal["calcular", "propor"], resultado: ResultadoDaDisponibilidade) -> str:
-    """Mensagem do 422 `acao_indisponivel`. A frase do código quando houver; senão o que falta confirmar."""
+def mensagem_da_recusa(resultado: ResultadoDaDisponibilidade) -> str:
+    """Mensagem do 422 `acao_indisponivel` do cálculo. A frase do código quando houver; senão o que falta confirmar."""
 
     disponibilidade = resultado.disponibilidade
-    codigo = disponibilidade.codigo_calcular if acao == "calcular" else disponibilidade.codigo_propor
+    codigo = disponibilidade.codigo_calcular
     frase = _FRASES_DO_CODIGO.get(codigo or "")
-    if codigo == "mais_paradas_que_o_limite" and acao == "calcular":
+    if codigo == "mais_paradas_que_o_limite":
         frase = "O dia excede o limite de 27 paradas do cálculo."
     if frase:
         return frase
-    if codigo in ("sem_trecho_localizavel", "sem_segmento_localizavel"):
+    if codigo == "sem_trecho_localizavel":
         return mensagem_de_paradas_sem_lugar(resultado.nao_localizadas)
     faltam = [p.nome for p in disponibilidade.paradas_sem_localizacao]
-    verbo = "calcular os deslocamentos" if acao == "calcular" else "propor a ordem do dia"
     if faltam:
-        return f"Para {verbo}, falta confirmar o local de: {_lista_de_nomes(faltam)}."
-    return f"Não há paradas consecutivas com local confirmado para {verbo}."
+        return f"Para calcular os deslocamentos, falta confirmar o local de: {_lista_de_nomes(faltam)}."
+    return "Não há paradas consecutivas com local confirmado para calcular os deslocamentos."

@@ -154,13 +154,10 @@ def test_catalogo_cobre_10_tipos_em_3_niveis_e_tem_criticos():
 def test_matriz_de_disponibilidade_e_coerente():
     assert len({m.id for m in MATRIZ}) == len(MATRIZ)
     for m in MATRIZ:
-        assert not (m.propor and not m.calcular and m.segmentos < 1 and m.trechos < 1 and False)
         if not m.calcular:
             assert m.codigo_calcular, m.id
-        if not m.propor:
-            assert m.codigo_propor, m.id
         if len(m.paradas) < 2:
-            assert not m.calcular and not m.propor, m.id
+            assert not m.calcular, m.id
 
 
 def test_avaliador_alinhado_a_B11_negacao_so_com_lista_fechada():

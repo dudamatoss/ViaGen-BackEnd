@@ -22,7 +22,6 @@ from app.ia.cliente import UsoDoAssistente
 from app.ia.prompts.saida import ConsultaGeografica, SaidaDoAssistente
 from app.main import criar_aplicacao
 from app.mapas.erros import PrazoDoGoogleMapsEsgotado, RespostaDoGoogleMapsInesperada
-from app.mapas.matriz import Matriz
 from app.persistencia import Base, registrar_modelos
 from app.rotas.assistente import obter_assistente
 
@@ -97,17 +96,6 @@ def _contar_trajetos(id_do_dia: str) -> int:
                 (id_do_dia,),
             )
             return cursor.fetchone()[0]
-
-
-def _matriz_mais_curta() -> Matriz:
-    matriz = Matriz(3)
-    for origem in range(3):
-        for destino in range(3):
-            if origem != destino:
-                matriz.preencher(origem, destino, 5000, 500)
-    matriz.preencher(0, 2, 100, 10)
-    matriz.preencher(2, 1, 100, 10)
-    return matriz
 
 
 @pytest.fixture
@@ -230,7 +218,7 @@ def test_cadastro_login_e_rotas_privadas(cliente: TestClient):
     assert ausente.json()["codigo"] == "nao_encontrado"
 
 
-def test_planejamento_assistente_otimizacao_e_isolamento(cliente: TestClient, monkeypatch):
+def test_planejamento_assistente_e_isolamento(cliente: TestClient, monkeypatch):
     conta = _conta(cliente, "Dona da viagem")
     cabecalho = _cabecalho(conta)
     lugares = []
@@ -468,20 +456,6 @@ def test_planejamento_assistente_otimizacao_e_isolamento(cliente: TestClient, mo
     assert "O caminho leva 0 segundos." not in texto_do_deslocamento
     assert medicoes["total"] == 0
 
-    async def matriz(*_args, **_kwargs):
-        return _matriz_mais_curta()
-
-    monkeypatch.setattr("app.servicos.otimizacao.calcular_matriz_no_google", matriz)
-    ordem = cliente.post(f"{base}/otimizacao", headers=cabecalho, json={"transporte": "caminhada"})
-    assert ordem.status_code == 200, ordem.text
-    corpo = ordem.json()
-    assert corpo["adequada"] is False
-    assert [item["nome_da_parada"] for item in corpo["ordem_atual"]] == ["Farol", "Igreja", "Mercado"]
-    assert [item["nome_da_parada"] for item in corpo["ordem_sugerida"]] == ["Farol", "Mercado", "Igreja"]
-    assert corpo["diferenca_tempo_em_segundos"] == 980
-    assert corpo["diferenca_distancia_em_metros"] == 9800
-    assert _CHAVE_MAPAS not in ordem.text
-
     persistidas = cliente.get(f"{base}/paradas", headers=cabecalho)
     assert persistidas.status_code == 200
     assert [item["ordem_no_dia"] for item in persistidas.json()] == ordens_gravadas
@@ -503,11 +477,5 @@ def test_planejamento_assistente_otimizacao_e_isolamento(cliente: TestClient, mo
         },
     )
     assert parada_alheia.status_code == 404
-    otimizacao_alheia = cliente.post(
-        f"{base}/otimizacao",
-        headers=_cabecalho(outra),
-        json={"transporte": "caminhada"},
-    )
-    assert otimizacao_alheia.status_code == 404
     ainda = cliente.get(f"{base}/paradas", headers=cabecalho)
     assert [item["nome_da_parada"] for item in ainda.json()] == ["Farol", "Igreja", "Mercado"]

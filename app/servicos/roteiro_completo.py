@@ -34,6 +34,7 @@ from app.repositorios.trecho_da_hospedagem import TrechoDaHospedagemRepository
 from app.repositorios.viagem import ViagemRepository
 from app.mapas.identificacao import AMBIGUO, destino_da_parada
 from app.servicos.base import Servico
+from app.servicos.disponibilidade_de_deslocamento import aviso_de_horarios_sobrepostos
 from app.servicos.hospedagem_do_dia import (
     DiaDoPlano,
     aeroporto_para_esquema,
@@ -151,9 +152,23 @@ def _parada(parada, lugar, trajeto) -> ParadaDoRoteiro:
     )
 
 
+def _avisos_do_dia(contexto, plano, paradas_ordenadas) -> list[str]:
+    """Avisos do dia: os da hospedagem/aeroporto e, D20, o aviso neutro de horários sobrepostos (sem botão, sem campo novo).
+
+    Recupera o aviso que existia só com "Propor ordem do dia" (removida na Etapa 3). Não repete nenhum aviso já presente.
+    """
+
+    avisos = list(contexto.avisos_do_dia(plano))
+    sobrepostos = aviso_de_horarios_sobrepostos(paradas_ordenadas)
+    if sobrepostos is not None and sobrepostos not in avisos:
+        avisos.append(sobrepostos)
+    return avisos
+
+
 def _dia(dia, paradas, lugares, trajetos, plano, gravados, contexto) -> DiaDoRoteiro:
     ida = gravados.get((dia.id, "ida"))
     retorno = gravados.get((dia.id, "retorno"))
+    ordenadas = sorted(paradas, key=lambda item: (item.ordem_no_dia, str(item.id)))
     return DiaDoRoteiro(
         id=dia.id,
         numero_do_dia=dia.numero_do_dia,
@@ -161,7 +176,7 @@ def _dia(dia, paradas, lugares, trajetos, plano, gravados, contexto) -> DiaDoRot
         titulo_do_dia=dia.titulo_do_dia,
         paradas=[
             _parada(p, lugares.get(p.id_lugar) if p.id_lugar else None, trajetos.get(p.id))
-            for p in sorted(paradas, key=lambda item: (item.ordem_no_dia, str(item.id)))
+            for p in ordenadas
         ],
         hospedagem_do_dia=hospedagem_para_esquema(plano.hospedagem),
         origem_do_dia=ponto_para_esquema(plano.origem),
@@ -170,7 +185,7 @@ def _dia(dia, paradas, lugares, trajetos, plano, gravados, contexto) -> DiaDoRot
         fim_do_dia_motivo=plano.fim_motivo,
         trecho_de_ida=_trecho_gravado("ida", ida, plano),
         trecho_de_retorno=_trecho_gravado("retorno", retorno, plano),
-        avisos=contexto.avisos_do_dia(plano),
+        avisos=_avisos_do_dia(contexto, plano, ordenadas),
     )
 
 
