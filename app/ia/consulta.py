@@ -166,16 +166,22 @@ def pedido_de_pesquisa(
     contexto: ContextoDaViagem,
     consulta: ConsultaGeografica,
     cidade: str | None = None,
+    cidade_externa_aceita: bool = False,
 ) -> PedidoDePesquisa | str:
-    """Monta a busca. `cidade`, quando é da viagem, vale mais que o texto, o dia e o primeiro destino."""
+    """Monta a busca. `cidade`, quando é da viagem, vale mais que o texto, o dia e o primeiro destino.
 
-    return _pedido_de_pesquisa(contexto, consulta, cidade)
+    `cidade_externa_aceita` (Tarefa 12, D3): hospedagem/aeroporto em município vizinho — a busca vai à cidade pedida mesmo
+    fora do roteiro; os resultados são conferidos depois pela regra de vizinhança.
+    """
+
+    return _pedido_de_pesquisa(contexto, consulta, cidade, cidade_externa_aceita)
 
 
 def _pedido_de_pesquisa(
     contexto: ContextoDaViagem,
     consulta: ConsultaGeografica,
     cidade: str | None = None,
+    cidade_externa_aceita: bool = False,
 ) -> PedidoDePesquisa | str:
     texto = consulta.texto if consulta.texto else None
     if consulta.numero_do_dia is not None:
@@ -189,7 +195,7 @@ def _pedido_de_pesquisa(
         return parada
     dia_da_pesquisa = _dia_da_pesquisa(contexto, consulta)
     destino = _destino_da_pesquisa(contexto, texto, dia_da_pesquisa)
-    if cidade and cidade_da_viagem(contexto, cidade):
+    if cidade and (cidade_externa_aceita or cidade_da_viagem(contexto, cidade)):
         destino = cidade.strip()[:120]
     if isinstance(parada, ParadaDoContexto) and parada.lugar is not None:
         lugar = parada.lugar

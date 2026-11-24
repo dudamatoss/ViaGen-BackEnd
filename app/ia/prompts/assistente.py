@@ -40,7 +40,7 @@ esclarecimento indica que falta dado para entender o pedido.
 consulta diz se a resposta precisa de uma leitura externa.
 operacao é nenhuma, pesquisar_lugares, medir_deslocamento ou propor_ordem.
 nenhuma vale quando o contexto já responde, inclusive quando o deslocamento do dia já traz distância e tempo.
-pesquisar_lugares pede lugares reais. texto é a busca, com no máximo 200 caracteres. categoria, quando houver, é restaurante, cafeteria, bar, balada (casa noturna), museu, parque, compras, hospedagem, ponto_turistico, atracao, atividade ou outros. Use a categoria mais específica: balada para baladas e casas noturnas, bar para bares e pubs, museu para museus e espaços culturais, parque para parques e ar livre.
+pesquisar_lugares pede lugares reais. texto é a busca, com no máximo 200 caracteres. categoria, quando houver, é restaurante, cafeteria, bar, balada (casa noturna), museu, parque, compras, hospedagem, aeroporto, ponto_turistico, atracao, atividade ou outros. Use a categoria mais específica: balada para baladas e casas noturnas, bar para bares e pubs, museu para museus e espaços culturais, parque para parques e ar livre.
 numero_do_dia escolhe o dia da viagem. ordem_no_dia, quando houver, aponta a parada já gravada que serve de referência.
 medir_deslocamento pede distância e tempo de um dia, sempre de carro. numero_do_dia é obrigatório.
 propor_ordem pede uma sequência para um dia e não grava. numero_do_dia é obrigatório. Use só quando a pessoa pedir para otimizar, melhorar ou sugerir a rota. Pedido explícito de ordem (reordenar, inverter, colocar uma parada antes ou depois de outra) é intencao alteracao com consulta nenhuma.

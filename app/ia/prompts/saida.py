@@ -207,6 +207,7 @@ class ConsultaGeografica(EsquemaSaida):
         "parque",
         "compras",
         "hospedagem",
+        "aeroporto",
         "ponto_turistico",
         "atracao",
         "atividade",

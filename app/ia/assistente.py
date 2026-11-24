@@ -23,7 +23,10 @@ from app.esquemas.conversa import ConversaSaida
 from app.esquemas.geracao import GeracaoSaida
 from app.esquemas.mensagem import MensagemSaida
 from app.esquemas.alteracao import PlanoDeAlteracao
-from app.ia.destino_citado import destino_inviavel_citado, dica_de_destino_inviavel
+from app.ia.destino_citado import destino_inviavel_citado, dica_de_destino_inviavel, hospedagem_fora_da_viagem, municipio_vizinho_pedido
+from app.ia.voo_citado import dica_de_voo, voo_citado
+from app.ia.composto import hotel_escolhido_da_lista, lista_de_hotel_imediata
+from app.ia.destino_citado import dica_de_municipio_vizinho
 from app.ia.alteracao import (
     NOMES_INTERNOS,
     confirmacao_solta,
@@ -45,6 +48,7 @@ from app.ia.cliente import (
     solicitar_assistente,
     solicitar_turno,
 )
+from app.ia.composto import plano_inviavel_por_cidade
 from app.ia.ferramentas import FERRAMENTAS, ExecutorDeFerramentas
 from app.ia.prompts.saida import SaidaDoTurno
 from app.ia.prompts.turno import montar_turno
@@ -261,12 +265,32 @@ FECHO_DA_ALTERACAO_PREPARADA = "Nada foi aplicado ainda."
 LIMITE_DE_ALTERACOES_NO_ESTADO = 5
 
 
-def texto_de_alteracao_preparada(resumo: str) -> str:
-    """Fala com cartão: frase fixa, o que foi proposto e o aviso de que nada foi aplicado."""
+def _pergunta_do_voo(plano) -> str:
+    """Uma pergunta só, na fala, quando o aeroporto foi registrado sem a hora do voo (nunca inventada)."""
+
+    if plano is None or "hora_do_voo" not in (plano.informacoes_ausentes or []):
+        return ""
+    sem_hora = {
+        o.tipo for o in plano.operacoes if o.tipo.startswith("definir_aeroporto") and o.nome_novo and o.hora_do_voo is None
+    }
+    chegada, saida = "definir_aeroporto_chegada" in sem_hora, "definir_aeroporto_saida" in sem_hora
+    if chegada and saida:
+        return "A que horas são os seus voos de chegada e de saída?"
+    if chegada:
+        return "A que horas é o seu voo de chegada?"
+    if saida:
+        return "A que horas é o seu voo de saída?"
+    return ""
+
+
+def texto_de_alteracao_preparada(resumo: str, plano=None) -> str:
+    """Fala com cartão: frase fixa, o que foi proposto, a pergunta da hora do voo (se faltar) e o aviso de que nada foi aplicado."""
 
     resumo = " ".join((resumo or "").split())
     meio = f" {resumo}" if resumo else ""
-    return f"{TEXTO_DE_ALTERACAO_PREPARADA}{meio} {FECHO_DA_ALTERACAO_PREPARADA}"
+    pergunta = _pergunta_do_voo(plano)
+    pergunta = f" {pergunta}" if pergunta else ""
+    return f"{TEXTO_DE_ALTERACAO_PREPARADA}{meio}{pergunta} {FECHO_DA_ALTERACAO_PREPARADA}"
 AVISO_DE_ROTA_NAO_CALCULADA = (
     "A sugestão de rota pedida junto não foi calculada. "
     "Peça a otimização do dia separadamente, depois desta alteração."
@@ -487,6 +511,48 @@ class AssistenteServico:
                 await self._encerrar_orfa(id_da_viagem, geracao)
                 raise
 
+    def _reaplicar_encaixe(self, pendente, executor, contexto, mensagem, historico):
+        """Resposta à pergunta `saida/chegada_atividade_nao_cabe`: refaz o plano com a escolha da pessoa, sem o modelo.
+
+        Só quando a mensagem escolhe sem ambiguidade (retirar ou manter, ou passar de dia na chegada) e o plano refeito sai
+        validado (cartão). Qualquer outra coisa devolve None e o turno segue normal.
+        """
+
+        from app.ia.composto import ItemDeOperacao, _ESCOLHA_MANTER, _ESCOLHA_PASSAR, _ESCOLHA_RETIRAR, _apoio, _normal
+        from app.ia.ferramentas import ArgumentosDeProposta
+
+        if pendente is None or pendente.codigo not in ("saida_atividade_nao_cabe", "chegada_atividade_nao_cabe") or not pendente.itens:
+            return None
+        texto = _normal(mensagem)
+        escolhas = [
+            nome
+            for nome, padrao in (("retirar", _ESCOLHA_RETIRAR), ("manter", _ESCOLHA_MANTER), ("passar_para_dia", _ESCOLHA_PASSAR))
+            if _apoio(texto, padrao) and (nome != "passar_para_dia" or pendente.codigo == "chegada_atividade_nao_cabe")
+        ]
+        if len(escolhas) != 1:
+            return None
+        try:
+            itens = []
+            for dados in pendente.itens:
+                item = ItemDeOperacao(**dados)
+                if item.operacao in ("ajustar_chegada", "ajustar_saida", "definir_aeroporto_chegada", "definir_aeroporto_saida"):
+                    item = item.model_copy(update={"se_nao_couber": escolhas[0]})
+                itens.append(item)
+            tentativa = ExecutorDeFerramentas(
+                configuracao=self._configuracao,
+                contexto=contexto,
+                mensagem=mensagem,
+                recentes=executor._recentes,
+                pesquisar=self._pesquisar,
+                anteriores=executor._anteriores,
+            )
+            tentativa.semear(pendente)
+            tentativa._propor(ArgumentosDeProposta(operacoes=itens))
+        except Exception:  # item antigo que não valida mais: o modelo cuida
+            _registro.warning("reaplicacao do encaixe nao foi possivel")
+            return None
+        return tentativa if tentativa.plano is not None else None
+
     async def _turno_com_ferramentas(
         self,
         id_do_solicitante: uuid.UUID,
@@ -517,7 +583,9 @@ class AssistenteServico:
         # D-F1: "Sim", "Pode", "Isso mesmo" só são confirmação solta quando NÃO há pergunta pendente. Havendo (por
         # exemplo, a da guarda de escopo: "Você não pediu para retirar X…"), a resposta é dessa pergunta e vai ao
         # modelo, que reaproveita o pedido (`pedido_aguardando_resposta`); a guarda lê o consentimento.
-        pergunta_pendente = recomendacoes.pedido_pendente(id_da_viagem, id_do_solicitante) is not None
+        pedido_pendente = recomendacoes.pedido_pendente(id_da_viagem, id_do_solicitante)
+        pergunta_pendente = pedido_pendente is not None
+        executor.semear(pedido_pendente)  # D8: o aeroporto/hotel achado no turno anterior sobrevive à pergunta
         # B12: a pergunta pendente é SEMPRE mais recente que qualquer cartão que exista: preparar um cartão apaga o pedido
         # pendente (`_responder_turno`) e uma pergunta nova só nasce de uma proposta recusada. Portanto "sim" digitado
         # responde à pergunta, e o "use o botão" de um cartão anterior não é dado no lugar dela.
@@ -533,40 +601,91 @@ class AssistenteServico:
                 estado = {**(estado or {}), "dica_do_servidor": dica}
                 # B10: o modelo vai citar a cidade ao explicar a limitação; o verificador não pode trocá-la pela resposta genérica
                 executor.nomes_extras = (cidade_inviavel, *dica["destinos_da_viagem"])  # type: ignore[arg-type]
-            pedido = montar_turno(contexto, mensagem, historico, estado)
-            try:
-                extras = {"revisar": executor.revisar} if self._turno is solicitar_turno else {}
-                uso = await self._turno(
-                    self._configuracao,
-                    instrucoes=pedido.instrucoes,
-                    entrada=_entrada(pedido),
-                    ferramentas=FERRAMENTAS,
-                    executar=executor.executar,
-                    **extras,
+            # D2: hora de voo sem dia ("meu voo sai às 21h"): dica determinística + rodada forçada de proposta.
+            voo = voo_citado(contexto, mensagem)
+            if voo is not None:
+                estado = {**(estado or {}), "dica_de_voo": dica_de_voo(voo)}
+                executor.voo_esperado = voo
+            # S10 turno 2: a pessoa escolhe (nome, "o segundo", "opção 2") um hotel da lista de área já mostrada → cartão direto.
+            previas = list(historico)
+            if previas and previas[-1].quem_escreveu == "usuario" and previas[-1].texto == mensagem:
+                previas = previas[:-1]  # a própria mensagem atual, se o histórico a trouxe
+            ultima_do_assistente = previas[-1].texto if previas and previas[-1].quem_escreveu != "usuario" else None
+            ultima_e_do_assistente = ultima_do_assistente is not None
+            escolhido = hotel_escolhido_da_lista(
+                candidatos,
+                mensagem,
+                imediato=ultima_e_do_assistente and lista_de_hotel_imediata(candidatos, ultima_do_assistente),
+            )
+            if escolhido is not None and not confirmacao_solta(mensagem):
+                estado = {**(estado or {}), "dica_de_escolha_de_hotel": {
+                    "ref": f"r{escolhido.numero}", "nome": escolhido.nome,
+                    "orientacao": (
+                        f"A pessoa escolheu o hotel {escolhido.nome} da lista que você mostrou. Chame propor_alteracao com "
+                        f"definir_hospedagem e lugar_ref=r{escolhido.numero}. Não pergunte se quer incluir nem ver detalhes."
+                    ),
+                }}
+                executor.escolha_de_hotel = escolhido
+            # Pedido de hotel/aeroporto numa cidade distante: a resposta estruturada (`inviavel_geografico` com opções)
+            # fica pronta; se o modelo preparar um cartão com outra parte do pedido, o cartão prevalece.
+            cidade_da_hospedagem = hospedagem_fora_da_viagem(contexto, mensagem)
+            if cidade_da_hospedagem is None:
+                municipio = municipio_vizinho_pedido(contexto, mensagem)
+                if municipio is not None:
+                    executor.municipio_pedido = municipio
+                    estado = {**(estado or {}), "dica_de_hospedagem": dica_de_municipio_vizinho(municipio)}
+            if cidade_da_hospedagem is not None and not confirmacao_solta(mensagem):
+                executor.hospedagem_distante = cidade_da_hospedagem
+                executor.plano_recusado = plano_inviavel_por_cidade(
+                    contexto,
+                    cidade_da_hospedagem,
+                    "aeroporto" if "aeroporto" in mensagem.casefold() else "hospedagem",
                 )
-            except PrazoDaOpenAIEsgotado as erro:
-                if executor.plano is None and executor.plano_recusado is None:
-                    return await self._encerrar_por_prazo(id_da_viagem, conversa, geracao, fala_do_usuario, erro)
-                # O prazo estourou depois de a ferramenta já ter preparado (ou recusado) a alteração: o cartão
-                # e a pergunta são do servidor e não dependem do texto final do modelo. Responde com eles.
-                _registro.warning("prazo do turno esgotado com plano ja decidido")
+                executor.nomes_extras = (*executor.nomes_extras, cidade_da_hospedagem)
+            reaplicado = None if confirmacao_solta(mensagem) else self._reaplicar_encaixe(
+                pedido_pendente, executor, contexto, mensagem, historico
+            )
+            if reaplicado is not None:
+                # D8: a resposta à pergunta de encaixe ("Retirar do roteiro") reaplica o MESMO pedido (mesmo aeroporto e hora) no
+                # servidor, sem nova chamada ao modelo: o cartão sai ou, se ainda faltar algo, o fluxo normal segue com o modelo.
+                executor = reaplicado
                 uso = None
-                resposta = montar_resposta_do_turno(
-                    SaidaDoTurno(intencao="alteracao", texto="Prazo esgotado."), executor, contexto
-                )
-            except ErroDaOpenAI as erro:
-                return await self._encerrar_provedor(id_da_viagem, conversa, geracao, fala_do_usuario, erro)
-            except RespostaEstruturadaInvalida:
-                return await self._encerrar(
-                    id_da_viagem, conversa, geracao, fala_do_usuario,
-                    "bloqueada", "resposta_invalida", "recusada", None, "resposta_invalida",
-                )
+                resposta = montar_resposta_do_turno(SaidaDoTurno(intencao="alteracao", texto="Preparei a alteração."), executor, contexto)
             else:
-                _registro.info(
-                    "turno rodadas=%s ferramentas=%s pesquisas=%s",
-                    uso.rodadas, len(uso.ferramentas), executor.pesquisas,
-                )
-                resposta = montar_resposta_do_turno(uso.saida, executor, contexto)
+                pedido = montar_turno(contexto, mensagem, historico, estado)
+                try:
+                    extras = {"revisar": executor.revisar} if self._turno is solicitar_turno else {}
+                    uso = await self._turno(
+                        self._configuracao,
+                        instrucoes=pedido.instrucoes,
+                        entrada=_entrada(pedido),
+                        ferramentas=FERRAMENTAS,
+                        executar=executor.executar,
+                        **extras,
+                    )
+                except PrazoDaOpenAIEsgotado as erro:
+                    if executor.plano is None and executor.plano_recusado is None:
+                        return await self._encerrar_por_prazo(id_da_viagem, conversa, geracao, fala_do_usuario, erro)
+                    # O prazo estourou depois de a ferramenta já ter preparado (ou recusado) a alteração: o cartão
+                    # e a pergunta são do servidor e não dependem do texto final do modelo. Responde com eles.
+                    _registro.warning("prazo do turno esgotado com plano ja decidido")
+                    uso = None
+                    resposta = montar_resposta_do_turno(
+                        SaidaDoTurno(intencao="alteracao", texto="Prazo esgotado."), executor, contexto
+                    )
+                except ErroDaOpenAI as erro:
+                    return await self._encerrar_provedor(id_da_viagem, conversa, geracao, fala_do_usuario, erro)
+                except RespostaEstruturadaInvalida:
+                    return await self._encerrar(
+                        id_da_viagem, conversa, geracao, fala_do_usuario,
+                        "bloqueada", "resposta_invalida", "recusada", None, "resposta_invalida",
+                    )
+                else:
+                    _registro.info(
+                        "turno rodadas=%s ferramentas=%s pesquisas=%s",
+                        uso.rodadas, len(uso.ferramentas), executor.pesquisas,
+                    )
+                    resposta = montar_resposta_do_turno(uso.saida, executor, contexto)
         try:
             return await self._responder_turno(
                 id_do_solicitante, id_da_viagem, conversa, geracao, fala_do_usuario, uso, resposta, executor
@@ -643,7 +762,7 @@ class AssistenteServico:
             texto = resposta.texto
             if resposta.com_cartao and plano is not None:
                 # Com cartão a fala é a frase fixa com o resumo: nunca texto livre do modelo.
-                texto = texto_de_alteracao_preparada(plano.resumo)
+                texto = texto_de_alteracao_preparada(plano.resumo, plano)
             elif NOMES_INTERNOS.search(texto):
                 texto = ""
             texto = texto.strip() or _SEM_TEXTO_SEGURO
@@ -683,7 +802,7 @@ class AssistenteServico:
                     ),
                     candidatos_das_operacoes=executor.candidatos_do_plano,
                 )
-                fala_do_cartao = texto_de_alteracao_preparada(plano.resumo)
+                fala_do_cartao = texto_de_alteracao_preparada(plano.resumo, plano)
                 if plano.pode_executar and fala.texto_da_mensagem != fala_do_cartao:
                     fala.texto_da_mensagem = fala_do_cartao
             elif plano is None:
@@ -988,7 +1107,7 @@ class AssistenteServico:
                 # poderia pedir confirmação, prometer horário ou chamar de proposta o que foi recusado.
                 # Com cartão, a fala é só a frase fixa: o resumo da alteração já está no cartão.
                 if executavel:
-                    texto = texto_de_alteracao_preparada(leitura.plano.resumo)
+                    texto = texto_de_alteracao_preparada(leitura.plano.resumo, leitura.plano)
                 else:
                     partes = [texto_verificado or "", leitura.plano.resumo]
                     if rota_suprimida:
@@ -1051,7 +1170,7 @@ class AssistenteServico:
                 if plano.pode_executar:
                     # Invariante: com cartão válido a fala é sempre a frase fixa com o resumo do plano
                     # (nunca texto livre do modelo), qualquer que seja o caminho.
-                    fala_do_cartao = texto_de_alteracao_preparada(plano.resumo)
+                    fala_do_cartao = texto_de_alteracao_preparada(plano.resumo, plano)
                     if resposta.texto_da_mensagem != fala_do_cartao:
                         resposta.texto_da_mensagem = fala_do_cartao
             await sessao.commit()

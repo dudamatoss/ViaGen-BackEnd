@@ -186,7 +186,11 @@ async def chegada_retirando(c, texto1, hora, texto2, nao_citar):
     antes, s, p = await preparar(
         c, texto2, propor(item(operacao="ajustar_chegada", numero_do_dia=1, hora_de_chegada=hora, se_nao_couber="retirar")),
         final("alteracao", "Entendi: o que não cabe depois da chegada sai do dia 1."), esc=esc, nao_citar=nao_citar)
-    assert {o.tipo for o in p.operacoes} <= {"remover_atividade", "alterar_horarios"}, [o.tipo for o in p.operacoes]
+    # T12/D10: "Chego às Xh no dia 1" também REGISTRA a hora do voo (`definir_aeroporto_chegada` sem lugar, só com a hora), por
+    # decisão da Tarefa 12; o resto continua igual (só retira/ajusta horários do dia 1).
+    assert {o.tipo for o in p.operacoes} <= {"remover_atividade", "alterar_horarios", "definir_aeroporto_chegada"}, [o.tipo for o in p.operacoes]
+    registro = [o for o in p.operacoes if o.tipo == "definir_aeroporto_chegada"]
+    assert len(registro) == 1 and registro[0].hora_do_voo is not None and registro[0].hora_do_voo.strftime("%H:%M") == hora, "a hora do voo deve ser registrada uma vez"
     depois = await confirmar(c, p, antes, esc)
     assert nomes(depois, 2) == nomes(antes, 2) and nomes(depois, 3) == nomes(antes, 3)
     return s, antes, depois
@@ -835,7 +839,7 @@ def _servico_de_deslocamento(c):
 
 async def _calcular_dia2_e_disponibilidade(c, google):
     """Chama os serviços REAIS de deslocamento no dia 2 (Castelo, Passeio de bairro SEM local, Jantar) com o Google simulado."""
-    from app.erros import AcaoIndisponivel
+    from app.erros import AcaoIndisponivel, CalculoDeRotaRecusado
     from app.esquemas.deslocamento import PedidoDoDia
     from app.servicos.deslocamento import DeslocamentoServico
     m = c.mundo
@@ -843,7 +847,7 @@ async def _calcular_dia2_e_disponibilidade(c, google):
         servico = DeslocamentoServico(sessao)
         try:
             await servico.calcular_dia(m.dona, m.viagem, m.proposta, m.dias[2], PedidoDoDia(), c.config)
-        except AcaoIndisponivel:
+        except (AcaoIndisponivel, CalculoDeRotaRecusado):
             pass
         return await servico.disponibilidade_do_dia(m.dona, m.viagem, m.proposta, m.dias[2])
 
@@ -856,8 +860,13 @@ def test_B3_A5_erro_de_cota_do_google_nao_vira_local_nao_encontrado_e_falha_defi
         async with cena_c() as c:
             esquecer_falhas()
 
+            from app.erros import CalculoDeRotaRecusado
+
             async def proibido(*_a, **_k):
-                raise AssertionError("não podia chamar a matriz de rotas")
+                # T12/D10-R2: a hospedagem do dia fecha o trecho de uma atividade localizada (hotel → Castelo), então o Routes PODE
+                # ser chamado para essa cadeia. O que este cenário garante é a disponibilidade depois da cota/falha definitiva
+                # (não a ausência de rota); a chamada é recusada de propósito para não depender de medidas simuladas.
+                raise CalculoDeRotaRecusado("rotas simuladas indisponíveis")
 
             async def cota(*_a, **_k):
                 raise CotaDoGoogleExcedida()
@@ -872,7 +881,11 @@ def test_B3_A5_erro_de_cota_do_google_nao_vira_local_nao_encontrado_e_falha_defi
                 "oscilação/cota do Google fez os botões sumirem"
             monkeypatch.setattr("app.servicos.identificacao_de_parada.pesquisar_no_google", sem_resultado)
             d = await _calcular_dia2_e_disponibilidade(c, None)
-            assert [p.nome for p in d.paradas_sem_localizacao] == ["Passeio de bairro"] and d.pode_calcular is False
+            # T12/D10: com a hospedagem fechando o dia (trechos extras ida/retorno) o cálculo PARCIAL é possível (hotel → Castelo),
+            # então `pode_calcular` é True; o que não pode é sumir o aviso de qual atividade falta localizar e a otimização
+            # (propor a ordem) continua indisponível por falta de duas paradas localizadas seguidas.
+            assert [p.nome for p in d.paradas_sem_localizacao] == ["Passeio de bairro"]
+            assert d.pode_calcular is True and d.parcial is True and d.pode_propor is False and d.trechos_extras_previstos == ["ida", "retorno"]
             assert "Passeio de bairro" in (d.motivo or ""), "indisponível sem dizer qual atividade falta localizar"
             esquecer_falhas()
 

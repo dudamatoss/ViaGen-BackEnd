@@ -447,10 +447,10 @@ def _conferir_destinos(contexto: ContextoDaViagem, dias: list[DiaCandidato]) -> 
             raise CandidatoRejeitado("destino_ausente")
 
 
-def _cidades_permitidas(contexto: ContextoDaViagem) -> set[str]:
-    nomes = {_normalizar(contexto.viagem.local_de_partida)}
+def _cidades_permitidas(contexto: ContextoDaViagem, *, com_partida: bool = True) -> set[str]:
+    nomes = {_normalizar(contexto.viagem.local_de_partida)} if com_partida else set()
     partida = contexto.viagem.lugar_de_partida
-    if partida is not None:
+    if partida is not None and com_partida:
         if partida.cidade:
             nomes.add(_normalizar(partida.cidade))
         nomes.add(_normalizar(partida.nome_do_lugar))
@@ -569,15 +569,19 @@ def lugar_homonimo_distante(
 
 
 def lugar_verificado_aceito(
-    contexto: ContextoDaViagem, cidade: str | None, pais: str | None, latitude, longitude, sigla: str | None = None
+    contexto: ContextoDaViagem, cidade: str | None, pais: str | None, latitude, longitude, sigla: str | None = None,
+    *, com_partida: bool = True,
 ) -> bool:
     """D12/D14/R3-M2: regra única do plano e da execução para lugar de candidato verificado.
 
     Vale a cidade do Google (nunca a declarada pelo modelo) se for da viagem e o lugar não for um homônimo distante;
     senão, o lugar a até 100 km das paradas da viagem.
+
+    Q3: para hotel e aeroporto (`com_partida=False`) a cidade de PARTIDA não conta: só os destinos e os 100 km (hotel na cidade de
+    onde a pessoa sai viraria a origem dos dias no destino).
     """
 
-    if cidade and cidade_da_viagem(contexto, cidade):
+    if cidade and cidade_da_viagem(contexto, cidade, com_partida=com_partida):
         return not lugar_homonimo_distante(contexto, pais, latitude, longitude, sigla)
     return lugar_proximo_da_viagem(contexto, latitude, longitude)
 
@@ -589,11 +593,11 @@ def lugar_proximo_da_viagem(contexto: ContextoDaViagem, latitude, longitude) -> 
     return km is not None and km <= LIMITE_DE_VIZINHANCA_EM_KM
 
 
-def cidade_da_viagem(contexto: ContextoDaViagem, cidade: str) -> bool:
+def cidade_da_viagem(contexto: ContextoDaViagem, cidade: str, *, com_partida: bool = True) -> bool:
     """A cidade pertence à viagem. Regra única do plano do assistente e da execução confirmada."""
 
     alvo = _normalizar(cidade)
-    return any(_compativel(alvo, permitida) for permitida in _cidades_permitidas(contexto))
+    return any(_compativel(alvo, permitida) for permitida in _cidades_permitidas(contexto, com_partida=com_partida))
 
 
 def _normalizar(texto: str) -> str:

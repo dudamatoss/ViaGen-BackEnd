@@ -1474,3 +1474,1354 @@ def test_G3_a_ida_do_aeroporto_ao_primeiro_compromisso_sobrevive_a_troca_do_hote
     assert depois.dias[0].hospedagem_do_dia.latitude == Decimal("-22.99") and depois.dias[0].hospedagem_do_dia.origem == "informada"
     assert depois.dias[0].trecho_de_ida is not None and depois.dias[0].trecho_de_ida.origem.tipo == "aeroporto_de_chegada"
     assert depois.dias[0].trecho_de_ida.destino.nome == "A" and depois.dias[0].trecho_de_ida.distancia_em_metros == 21000  # continua válida
+
+
+# ---------- defeito da bateria real: esquemas da ferramenta de ponta a ponta (sem mockar a validação) ----------
+
+
+def test_categorias_de_busca_sao_as_mesmas_em_todos_os_esquemas_do_caminho():
+    """ferramenta (enum enviado ao modelo) = argumentos = consulta geográfica = pedido de pesquisa = famílias do Google."""
+
+    from typing import get_args
+
+    from app.esquemas.pesquisa_lugar import CategoriaDeLugar
+    from app.ia.ferramentas import CATEGORIAS, FERRAMENTAS, NOME_PESQUISAR, ArgumentosDePesquisa
+    from app.ia.prompts.saida import ConsultaGeografica
+    from app.mapas.pesquisa import _ROTULOS
+
+    ferramenta = next(f for f in FERRAMENTAS if f["name"] == NOME_PESQUISAR)
+    no_modelo = {c for c in ferramenta["parameters"]["properties"]["categoria"]["enum"] if c is not None}
+    esquemas = {
+        "ArgumentosDePesquisa": set(get_args(ArgumentosDePesquisa.model_fields["categoria"].annotation)[0].__args__),
+        "ConsultaGeografica": set(get_args(ConsultaGeografica.model_fields["categoria"].annotation)[0].__args__),
+        "CategoriaDeLugar": set(get_args(CategoriaDeLugar)),
+        "rotulos": set(_ROTULOS),
+    }
+    assert no_modelo == set(CATEGORIAS) and "aeroporto" in no_modelo
+    for nome, valores in esquemas.items():
+        assert valores == no_modelo, f"{nome} diverge do que a ferramenta oferece ao modelo: {valores ^ no_modelo}"
+
+
+@pytest.mark.parametrize("categoria", ["restaurante", "cafeteria", "bar", "balada", "museu", "parque", "compras", "hospedagem", "aeroporto", "ponto_turistico", "atracao", "atividade", "outros"])
+def test_pesquisar_lugares_aceita_cada_categoria_oferecida_ao_modelo(categoria):
+    """Os argumentos EXATOS que o modelo envia (todos os campos do esquema strict) passam pela validação real e chegam à busca."""
+
+    import json
+
+    from app.ia.ferramentas import FERRAMENTAS, NOME_PESQUISAR, ExecutorDeFerramentas
+
+    ferramenta = next(f for f in FERRAMENTAS if f["name"] == NOME_PESQUISAR)
+    argumentos = {campo: None for campo in ferramenta["parameters"]["required"]} | {"categoria": categoria, "texto": "Galeão" if categoria == "aeroporto" else None, "cidade": "Rio de Janeiro"}
+    buscas = []
+
+    async def pesquisar(_configuracao, pedido):
+        buscas.append(pedido)
+        return []
+
+    executor = ExecutorDeFerramentas(configuracao=None, contexto=_contexto_do_rio(), mensagem="chego pelo Galeão", recentes=(), pesquisar=pesquisar)
+    resposta = json.loads(asyncio.run(executor.executar(NOME_PESQUISAR, json.dumps(argumentos))))
+
+    assert "Argumentos inválidos" not in json.dumps(resposta, ensure_ascii=False), resposta
+    assert len(buscas) >= 1 and buscas[0].categoria == categoria  # a busca chegou ao Google (mockado) com a categoria pedida
+
+
+def test_propor_alteracao_aceita_os_itens_exatos_do_modelo_para_cada_operacao_nova():
+    """Cada operação nova, com TODOS os campos do esquema strict, passa por `ArgumentosDeProposta` e chega ao planejador."""
+
+    import json
+
+    from app.ia.composto import OPERACOES_DO_PEDIDO
+    from app.ia.ferramentas import FERRAMENTAS, NOME_PROPOR, ArgumentosDeProposta, ExecutorDeFerramentas
+
+    ferramenta = next(f for f in FERRAMENTAS if f["name"] == NOME_PROPOR)
+    item = ferramenta["parameters"]["properties"]["operacoes"]["items"]
+    assert set(item["properties"]["operacao"]["enum"]) == set(OPERACOES_DO_PEDIDO)
+    base = {campo: None for campo in item["required"]}
+    pedidos = [
+        base | dict(operacao="definir_hospedagem", lugar_ref="b1"),
+        base | dict(operacao="definir_aeroporto_chegada", lugar_ref="b1", hora_de_chegada="15:00"),
+        base | dict(operacao="definir_aeroporto_saida", lugar_ref="b1", hora_de_saida="20:00", margem_minutos=120),
+        base | dict(operacao="ajustar_saida", hora_de_saida="20:00", se_nao_couber="retirar"),
+        base | dict(operacao="ajustar_chegada", numero_do_dia=1, hora_de_chegada="15:00", se_nao_couber="adaptar"),
+    ]
+    for pedido in pedidos:
+        ArgumentosDeProposta.model_validate({"operacoes": [pedido]})  # validação real, sem mock
+
+    galeao = _galeao()
+    executor = ExecutorDeFerramentas(configuracao=None, contexto=_contexto_do_rio(), mensagem="chego pelo Galeão às 15h", recentes=(galeao,), pesquisar=None)
+    resposta = json.loads(asyncio.run(executor.executar(NOME_PROPOR, json.dumps({"operacoes": [pedidos[1]]}))))
+    assert "Argumentos inválidos" not in json.dumps(resposta, ensure_ascii=False) and "Falha interna" not in json.dumps(resposta, ensure_ascii=False), resposta
+    assert resposta.get("preparada") in (True, False)  # chegou ao planejador (pergunta ou cartão), nunca ao erro de esquema
+
+
+def test_operacao_com_registra_voo_atravessa_json_do_plano_e_volta():
+    """`registra_voo` (e os tipos novos) sobrevivem ao ciclo plano → JSON da confirmação → operação lida pela execução."""
+
+    from app.servicos.confirmacao_de_alteracao import operacao_para_json
+
+    for tipo in ("definir_hospedagem", "definir_aeroporto_chegada", "definir_aeroporto_saida"):
+        operacao = OperacaoPlanejada(referencia=tipo, tipo=tipo, entidade="dia", id_do_dia=uuid.uuid4(), explicacao="e", valida=True,
+                                     hora_do_voo=time(9, 0), registra_voo="chegada" if tipo.endswith("chegada") else None)
+        lida = OperacaoPlanejada.model_validate({**operacao_para_json(operacao), "valida": True})
+        assert lida.tipo == tipo and lida.hora_do_voo == time(9, 0) and lida.registra_voo == operacao.registra_voo
+
+
+# ---------- defeitos D2 e D3 da bateria real ----------
+
+
+@pytest.mark.parametrize(
+    ("mensagem", "esperado"),
+    [
+        ("Meu voo sai às 21h.", {"sentido": "saida", "hora": "21:00"}),
+        ("meu voo de volta é às 20h30", {"sentido": "saida", "hora": "20:30"}),
+        ("Meu voo de saída é 19:45", {"sentido": "saida", "hora": "19:45"}),
+        ("Meu voo chega às 15h", {"sentido": "chegada", "hora": "15:00"}),
+        ("o avião pousa às 9h", {"sentido": "chegada", "hora": "09:00"}),
+        ("Meu voo sai às 21h no último dia.", None),  # já traz o dia: o fluxo normal serve
+        ("meu voo sai às 21h do dia 3", None),
+        ("saio do hotel às 8h", None),  # sem palavra de voo
+        ("meu voo chega às 15h e sai às 21h", None),  # duas horas: o modelo decide
+        ("meu voo sai às 21h e chega às 21h", None),
+        ("Qual a previsão do tempo?", None),
+    ],
+)
+def test_D2_voo_citado_detecta_hora_de_voo_sem_dia(mensagem, esperado):
+    from app.ia.voo_citado import voo_citado
+
+    assert voo_citado(_contexto_do_rio(), mensagem) == esperado
+
+
+def test_D2_a_dica_manda_chamar_ajustar_saida_no_ultimo_dia_sem_perguntar_a_antecedencia():
+    from app.ia.voo_citado import dica_de_voo, voo_citado
+
+    dica = dica_de_voo(voo_citado(_contexto_do_rio(), "Meu voo sai às 21h"))
+    assert dica["voo_informado_pela_pessoa"] == "saida" and dica["hora_do_voo"] == "21:00"
+    assert "ÚLTIMO dia" in dica["orientacao"] and "ajustar_saida" in dica["orientacao"] and "NUNCA pergunte a antecedência" in dica["orientacao"]
+    assert "numero_do_dia" in dica["orientacao"]  # diz para NÃO passar o dia
+    chegada = dica_de_voo({"sentido": "chegada", "hora": "15:00"})
+    assert "dia 1" in chegada["orientacao"] and "ajustar_chegada" in chegada["orientacao"]
+
+
+def test_D2_sem_proposta_a_rodada_e_forcada_uma_vez_e_so_quando_o_modelo_nao_propos():
+    from app.ia.ferramentas import NOME_PROPOR, ExecutorDeFerramentas
+
+    executor = ExecutorDeFerramentas(configuracao=None, contexto=_contexto_do_rio(), mensagem="Meu voo sai às 21h", recentes=(), pesquisar=None)
+    executor.voo_esperado = {"sentido": "saida", "hora": "21:00"}
+    saida = SimpleNamespace(intencao="esclarecimento", texto="Certo — vou ajustar a saída no último dia. Qual a antecedência?")
+
+    primeira = executor.revisar(saida)
+    assert primeira is not None and primeira[1] == NOME_PROPOR
+    assert "ajustar_saida com hora_de_saida=21:00" in primeira[0] and "Não pergunte a antecedência" in primeira[0]
+    assert executor.revisar(saida) is None  # só uma vez por turno
+
+    outro = ExecutorDeFerramentas(configuracao=None, contexto=_contexto_do_rio(), mensagem="Meu voo sai às 21h", recentes=(), pesquisar=None)
+    outro.voo_esperado = {"sentido": "saida", "hora": "21:00"}
+    outro.houve_proposta = True  # o modelo já chamou propor_alteracao
+    assert outro.revisar(saida) is None
+
+
+def test_D2_turno_completo_a_dica_chega_ao_modelo_e_o_plano_sai_com_antecedencia_padrao(monkeypatch):
+    import json
+
+    from app.ia.ferramentas import NOME_PROPOR
+    from tests.test_assistente_b2 import _Modelo, _plano_de, _saida, _servico
+    from tests.test_assistente_b3 import _cenario, _falar
+
+    contexto = _contexto_do_rio()
+    memoria = _cenario(monkeypatch, contexto)
+    vistos = []
+
+    async def roteiro(executar):
+        # o "modelo" segue a dica: chama a ferramenta com o item exato do esquema (sem numero_do_dia, sem margem)
+        await executar(NOME_PROPOR, _plano_de(_item(operacao="ajustar_saida", numero_do_dia=None, hora_de_saida="21:00")))
+        return _saida("Preparado.", "alteracao")
+
+    modelo = _Modelo(roteiro)
+    resultado = _falar(_servico(memoria, modelo), "Meu voo sai às 21h.")
+    entrada = json.dumps(modelo.chamadas[0]["entrada"], ensure_ascii=False)
+    assert "dica_de_voo" in entrada and "voo_informado_pela_pessoa" in entrada and "21:00" in entrada
+    assert resultado.plano.pode_executar is True and resultado.plano.tipo_do_plano == "ajustar_saida"
+    assert any("3 h de antecedência" in aviso for aviso in resultado.plano.avisos)
+    assert not vistos
+
+
+def _resultado_de_hotel(nome, cidade, lat, lon, tipos=("lodging", "hotel"), endereco=None):
+    item = ResultadoDePesquisa(id_google=f"g-{nome}", nome_do_lugar=nome, cidade=cidade, pais="Brasil", sigla_do_pais="BR",
+                               latitude=Decimal(lat), longitude=Decimal(lon), endereco_completo=endereco)
+    item._tipos, item._tipo_principal = list(tipos), tipos[0]
+    return item
+
+
+def _executor_de_pesquisa(contexto, resultados, mensagem="quero um hotel"):
+    from app.ia.ferramentas import ExecutorDeFerramentas
+
+    buscas = []
+
+    async def pesquisar(_configuracao, pedido):
+        buscas.append(pedido)
+        return list(resultados)
+
+    return ExecutorDeFerramentas(configuracao=None, contexto=contexto, mensagem=mensagem, recentes=(), pesquisar=pesquisar), buscas
+
+
+def _chamar_pesquisa(executor, **campos):
+    import json
+
+    from app.ia.ferramentas import FERRAMENTAS, NOME_PESQUISAR
+
+    ferramenta = next(f for f in FERRAMENTAS if f["name"] == NOME_PESQUISAR)
+    argumentos = {campo: None for campo in ferramenta["parameters"]["required"]} | campos  # os argumentos exatos do esquema strict
+    return json.loads(asyncio.run(executor.executar(NOME_PESQUISAR, json.dumps(argumentos))))
+
+
+def test_D3_hotel_em_municipio_vizinho_e_pesquisado_e_vira_candidato():
+    contexto = _contexto_rio_e_sp_com_hotel_so_no_rio()
+    niteroi = _resultado_de_hotel("Hotel Niterói", "Niterói", "-22.88", "-43.10")
+    executor, buscas = _executor_de_pesquisa(contexto, [niteroi])
+
+    resposta = _chamar_pesquisa(executor, categoria="hospedagem", texto="hotel", cidade="Niterói")
+
+    assert "erro" not in resposta and len(buscas) == 1  # antes: "A cidade não pertence à viagem", 0 buscas
+    assert [c["nome"] for c in resposta["candidatos"]] == ["Hotel Niterói"]
+    assert executor.plano_recusado is None
+    # e o plano com esse candidato passa pela viabilidade (≤ 100 km das paradas localizadas do Rio)
+    executor_do_plano = executor.resolver("b1")
+    assert executor_do_plano is not None and executor_do_plano.cidade == "Niterói"
+    plano = _planejar(contexto, executor_do_plano, dict(operacao="definir_hospedagem", lugar_ref="b1", numero_do_dia=None)).plano
+    assert plano.situacao == "validada" and plano.operacoes[0].cidade == "Niterói"
+
+
+def test_D3_resultado_longe_da_viagem_e_descartado_e_a_resposta_e_estruturada():
+    contexto = _contexto_rio_e_sp_com_hotel_so_no_rio()
+    longe = _resultado_de_hotel("Hotel Longe", "Manaus", "-3.10", "-60.02")  # a busca por "Niterói" devolveu um homônimo distante
+    executor, buscas = _executor_de_pesquisa(contexto, [longe])
+
+    resposta = _chamar_pesquisa(executor, categoria="hospedagem", texto="hotel", cidade="Niterói")
+
+    assert len(buscas) == 1 and "erro" in resposta and "perto desta viagem" in resposta["erro"]
+    assert executor.plano_recusado.codigo == "inviavel_geografico" and executor.plano_recusado.opcoes[-1] == "Manter como está"
+
+
+def test_D3_cidade_distante_conhecida_continua_barrada_antes_de_gastar_busca_e_sai_estruturada():
+    contexto = _contexto_rio_e_sp_com_hotel_so_no_rio()
+    executor, buscas = _executor_de_pesquisa(contexto, [_resultado_de_hotel("Hotel Roma", "Roma", "41.9", "12.5")])
+
+    resposta = _chamar_pesquisa(executor, categoria="hospedagem", texto="hotel", cidade="Roma")
+
+    assert buscas == [] and "não pertence à viagem" in resposta["erro"]
+    assert executor.plano_recusado.codigo == "inviavel_geografico" and "Roma" in executor.plano_recusado.pergunta
+    assert executor.plano_recusado.opcoes  # alternativa estruturada, não só texto livre do modelo
+
+
+def test_D3_aeroporto_em_municipio_vizinho_e_aceito_e_atracao_em_cidade_fora_do_roteiro_continua_barrada():
+    contexto = _contexto_rio_e_sp_com_hotel_so_no_rio()
+    aeroporto = _resultado_de_hotel("Aeroporto de Jacarepaguá", "Rio de Janeiro", "-22.99", "-43.37", ("airport",))
+    executor, buscas = _executor_de_pesquisa(contexto, [aeroporto])
+    ok = _chamar_pesquisa(executor, categoria="aeroporto", texto="aeroporto", cidade="Duque de Caxias")
+    assert "erro" not in ok and len(buscas) == 1 and ok["candidatos"][0]["nome"] == "Aeroporto de Jacarepaguá"
+
+    # T11: atração/restaurante/bar etc. seguem com a regra estrita (a mudança é só para hospedagem e aeroporto)
+    executor2, buscas2 = _executor_de_pesquisa(contexto, [])
+    barrada = _chamar_pesquisa(executor2, categoria="restaurante", texto="restaurante", cidade="Niterói")
+    assert buscas2 == [] and "não pertence à viagem" in barrada["erro"] and executor2.plano_recusado is None
+
+
+def test_D3_hotel_em_roma_vira_resposta_estruturada_mesmo_se_o_modelo_responder_so_com_texto(monkeypatch):
+    from tests.test_assistente_b2 import _Modelo, _saida, _servico
+    from tests.test_assistente_b3 import _cenario, _falar
+
+    contexto = _contexto_do_rio()
+    memoria = _cenario(monkeypatch, contexto)
+
+    async def roteiro(_executar):
+        return _saida("Roma não faz parte desta viagem. Posso ajudar com o hotel no Rio.", "esclarecimento")  # texto livre, sem ferramenta
+
+    resultado = _falar(_servico(memoria, _Modelo(roteiro)), "Quero ficar num hotel em Roma.")
+
+    assert resultado.plano.codigo == "inviavel_geografico" and resultado.plano.situacao != "validada"
+    assert "Roma" in resultado.plano.pergunta and resultado.plano.opcoes == ["Procurar em Rio de Janeiro", "Manter como está"]
+    assert resultado.plano.pode_executar is False
+
+
+def test_D3_deteccao_de_hospedagem_fora_da_viagem_nao_confunde_nome_de_lugar_nem_pedido_comum():
+    from app.ia.destino_citado import hospedagem_fora_da_viagem
+
+    contexto = _contexto_do_rio()
+    assert hospedagem_fora_da_viagem(contexto, "Quero ficar num hotel em Roma") == "Roma"
+    assert hospedagem_fora_da_viagem(contexto, "quero um aeroporto de saída em Lisboa") == "Lisboa"
+    assert hospedagem_fora_da_viagem(contexto, "Troque meu hotel para o Hotel Roma Plaza") is None  # nome de lugar
+    assert hospedagem_fora_da_viagem(contexto, "quero um hotel em Niterói") is None  # vizinho: não é cidade distante conhecida
+    assert hospedagem_fora_da_viagem(contexto, "o que fazer em Roma?") is None  # sem pedido de hotel/aeroporto
+    assert hospedagem_fora_da_viagem(contexto, "troque meu hotel no Rio") is None
+
+
+# ---------- correções finais do assistente (revisão + reteste da bateria real) ----------
+
+
+@pytest.mark.parametrize(
+    ("mensagem", "esperado"),
+    [
+        # I1: período por extenso
+        ("meu voo sai às 9h da noite", {"sentido": "saida", "hora": "21:00"}),
+        ("meu voo sai às 9 horas da noite", {"sentido": "saida", "hora": "21:00"}),
+        ("meu voo sai às 9 da noite", {"sentido": "saida", "hora": "21:00"}),
+        ("meu voo sai às 9 e meia da noite", {"sentido": "saida", "hora": "21:30"}),
+        ("meu voo de volta é às 3 da tarde", {"sentido": "saida", "hora": "15:00"}),
+        ("meu voo de volta sai às 8 da manhã", {"sentido": "saida", "hora": "08:00"}),
+        ("meu voo sai às 12 da noite", None),  # meia-noite ou meio-dia? o modelo pergunta
+        # I2: voo de ida = chegada; ida com volta = sem sentido
+        ("meu voo de ida sai às 10h", {"sentido": "chegada", "hora": "10:00"}),
+        ("o voo de ida decola às 7h", {"sentido": "chegada", "hora": "07:00"}),
+        ("meu voo de ida e volta sai às 10h", None),
+        ("a passagem de ida e volta, o voo sai às 10h", None),
+        # I3: o sentido só se liga a palavra de voo; duração/atraso não é horário de voo
+        ("Saio do hotel às 8h para o aeroporto", None),
+        ("quero dar uma volta perto do aeroporto às 15h", None),
+        ("o voo de volta atrasou 2h", None),
+        ("o voo dura 2h e sai às 20h", {"sentido": "saida", "hora": "20:00"}),
+        ("o voo leva 3h, chega às 15h", {"sentido": "chegada", "hora": "15:00"}),
+        ("chego no aeroporto às 15h", None),  # "aeroporto" sozinho não basta
+        ("chego às 10h e volto às 20h", None),
+        ("saio do hotel às 8h e meu voo sai às 11h", None),  # duas horas na mesma oração
+    ],
+)
+def test_I1_I2_I3_voo_citado_periodo_ida_e_contexto(mensagem, esperado):
+    from app.ia.voo_citado import voo_citado
+
+    assert voo_citado(_contexto_do_rio(), mensagem) == esperado
+
+
+@pytest.mark.parametrize(
+    ("mensagem", "esperado"),
+    [
+        ("Quero ficar num hotel em Roma", "Roma"),
+        ("quero um aeroporto de saída em Lisboa", "Lisboa"),
+        ("troque a hospedagem para um hotel em Paris", "Paris"),
+        # I4: a cidade distante é ORIGEM, comparação ou lembrança: não é o lugar do hotel/aeroporto pedido
+        ("Chego ao aeroporto do Galeão vindo de Paris às 10h", None),
+        ("Meu voo sai de Lisboa e chego no aeroporto às 15h", None),
+        ("Fiquei num hotel em Paris ano passado, quero algo parecido aqui", None),
+        ("hotel no estilo de Paris", None),
+        ("Troque meu hotel para o Hotel Roma Plaza", None),
+        ("o que fazer em Roma?", None),
+    ],
+)
+def test_I4_hospedagem_fora_da_viagem_so_quando_a_cidade_e_o_lugar_pedido(mensagem, esperado):
+    from app.ia.destino_citado import hospedagem_fora_da_viagem
+
+    assert hospedagem_fora_da_viagem(_contexto_do_rio(), mensagem) == esperado
+
+
+def test_M_a_a_rodada_do_voo_tem_flag_propria_e_nao_mexe_na_rodada_forcada_da_afirmacao():
+    from app.ia.ferramentas import ExecutorDeFerramentas
+
+    executor = ExecutorDeFerramentas(configuracao=None, contexto=_contexto_do_rio(), mensagem="Meu voo sai às 21h", recentes=(), pesquisar=None)
+    executor.voo_esperado = {"sentido": "saida", "hora": "21:00"}
+    assert executor.revisar(SimpleNamespace(intencao="esclarecimento", texto="Vou ajustar.")) is not None
+    assert executor.voo_forcado is True and executor.rodada_forcada is False  # a flag da rodada de afirmação segue intacta
+    # outra rodada forçada (afirmação) ainda pode ocorrer no mesmo turno: a do voo não a consome
+    outro = ExecutorDeFerramentas(configuracao=None, contexto=_contexto_do_rio(), mensagem="x", recentes=(), pesquisar=None)
+    outro.rodada_forcada = True
+    outro.voo_esperado = {"sentido": "saida", "hora": "21:00"}
+    assert outro.revisar(SimpleNamespace(intencao="esclarecimento", texto="ok")) is not None  # antes: bloqueada pela flag compartilhada
+
+
+def test_D3b_municipio_pedido_substitui_a_cidade_que_o_modelo_trocou_e_a_busca_vai_a_ele():
+    from app.ia.destino_citado import municipio_vizinho_pedido
+    from app.ia.ferramentas import ExecutorDeFerramentas
+
+    contexto = _contexto_rio_e_sp_com_hotel_so_no_rio()
+    assert municipio_vizinho_pedido(contexto, "Quero ficar num hotel em Niterói, troque a hospedagem.") == "Niterói"
+    assert municipio_vizinho_pedido(contexto, "troque meu hotel no Rio") is None  # apelido da cidade do roteiro
+    assert municipio_vizinho_pedido(contexto, "hotel em Roma") is None  # distante: outro caminho
+
+    niteroi = _resultado_de_hotel("Hotel Niterói", "Niterói", "-22.88", "-43.10")
+    executor, buscas = _executor_de_pesquisa(contexto, [niteroi], "Quero ficar num hotel em Niterói")
+    executor.municipio_pedido = "Niterói"
+    # o modelo real pesquisou cidade='Rio de Janeiro' (o que a bateria viu)
+    resposta = _chamar_pesquisa(executor, categoria="hospedagem", texto="hotel", cidade="Rio de Janeiro")
+
+    assert "erro" not in resposta and len(buscas) == 1
+    assert "Niterói" in buscas[0].destino  # a busca foi ao município pedido, não ao Rio
+    assert resposta["candidatos"][0]["nome"] == "Hotel Niterói"
+    # categoria que não é hospedagem/aeroporto não é redirecionada
+    outro, buscas2 = _executor_de_pesquisa(contexto, [], "restaurante em Niterói")
+    outro.municipio_pedido = "Niterói"
+    _chamar_pesquisa(outro, categoria="restaurante", texto="restaurante", cidade="Rio de Janeiro")
+    assert "Niterói" not in (buscas2[0].destino or "") if buscas2 else True
+
+
+def test_D3b_turno_completo_a_dica_chega_ao_modelo_e_a_busca_do_municipio_gera_candidato(monkeypatch):
+    import json
+
+    from app.ia.ferramentas import FERRAMENTAS, NOME_PESQUISAR
+    from tests.test_assistente_b2 import _Modelo, _saida, _servico
+    from tests.test_assistente_b3 import _cenario, _falar
+
+    contexto = _contexto_rio_e_sp_com_hotel_so_no_rio()
+    memoria = _cenario(monkeypatch, contexto)
+    vistos = []
+    niteroi = _resultado_de_hotel("Hotel Niterói", "Niterói", "-22.88", "-43.10")
+    ferramenta = next(f for f in FERRAMENTAS if f["name"] == NOME_PESQUISAR)
+
+    async def roteiro(executar):
+        args = {campo: None for campo in ferramenta["parameters"]["required"]} | {"categoria": "hospedagem", "texto": "hotel", "cidade": "Rio de Janeiro"}
+        await executar(NOME_PESQUISAR, json.dumps(args))
+        return _saida("Encontrei opções.", "recomendacao", lugares=[{"ref": "b1", "motivo": "Perto do centro.", "mostrar_horarios": False}])
+
+    modelo = _Modelo(roteiro)
+    resultado = _falar(_servico(memoria, modelo, resultados=[niteroi], vistos=vistos), "Quero ficar num hotel em Niterói, troque a hospedagem.")
+
+    assert "dica_de_hospedagem" in json.dumps(modelo.chamadas[0]["entrada"], ensure_ascii=False)
+    assert len(vistos) == 1 and "Niterói" in vistos[0].destino
+    assert [lugar.nome for lugar in resultado.lugares] == ["Hotel Niterói"]
+
+
+def test_fala_do_modelo_nao_e_trocada_pela_generica_quando_houve_busca_com_resultado(monkeypatch):
+    """Reteste S6 (execução 2): a busca trouxe hotéis, o texto do modelo nomeou algo desconhecido → mostra as opções verificadas."""
+
+    import json
+
+    from app.ia.ferramentas import FERRAMENTAS, NOME_PESQUISAR
+    from tests.test_assistente_b2 import _Modelo, _saida, _servico
+    from tests.test_assistente_b3 import _cenario, _falar
+
+    contexto = _contexto_do_rio()
+    memoria = _cenario(monkeypatch, contexto)
+    hoteis = [_resultado_de_hotel(n, "Rio de Janeiro", "-22.95", "-43.20") for n in ("Hotel Alfa", "Hotel Beta")]
+    ferramenta = next(f for f in FERRAMENTAS if f["name"] == NOME_PESQUISAR)
+
+    async def roteiro(executar):
+        args = {campo: None for campo in ferramenta["parameters"]["required"]} | {"categoria": "hospedagem", "texto": "hotel", "cidade": "Rio de Janeiro"}
+        await executar(NOME_PESQUISAR, json.dumps(args))
+        return _saida("Recomendo o Pousada Fantasma Real, que fica ótima.", "recomendacao")  # nome que o servidor não conhece, sem refs
+
+    resultado = _falar(_servico(memoria, _Modelo(roteiro), resultados=hoteis), "quero ver hotéis")
+
+    assert "Não posso citar estabelecimentos" not in resultado.mensagem_do_assistente.texto_da_mensagem
+    assert [lugar.nome for lugar in resultado.lugares] == ["Hotel Alfa", "Hotel Beta"] and resultado.intencao == "recomendacao"
+    assert "Pousada Fantasma" not in resultado.mensagem_do_assistente.texto_da_mensagem
+
+
+def test_S1_a_fala_pergunta_o_horario_do_voo_uma_vez_e_os_avisos_do_cartao_nao_repetem_a_frase(monkeypatch):
+    import json
+
+    from app.ia.ferramentas import NOME_PROPOR
+    from tests.test_assistente_b2 import _Modelo, _plano_de, _saida, _servico
+    from tests.test_assistente_b3 import _cenario, _falar
+
+    contexto = _contexto_do_rio()
+    memoria = _cenario(monkeypatch, contexto)
+    galeao = _galeao()
+
+    async def roteiro(executar):
+        corpo = json.loads(_plano_de(_item(operacao="definir_aeroporto_chegada", numero_do_dia=None, lugar_ref="r1")))
+        saida = _item(operacao="definir_aeroporto_saida", numero_do_dia=None, lugar_ref="r1")
+        await executar(NOME_PROPOR, json.dumps({"operacoes": [*corpo["operacoes"], saida]}))
+        return _saida("Preparado.", "alteracao")
+
+    from app.ia import recomendacoes
+    from tests.test_ia_assistente import _CONTA as _CONTA_DA_FALA, _VIAGEM as _VIAGEM_DA_FALA
+
+    recomendacoes.guardar(_VIAGEM_DA_FALA, _CONTA_DA_FALA, (galeao.com_numero(1),))
+    resultado = _falar(_servico(memoria, _Modelo(roteiro)), "Chego e saio pelo Galeão.")
+
+    fala = resultado.mensagem_do_assistente.texto_da_mensagem
+    assert resultado.plano.pode_executar and resultado.plano.informacoes_ausentes == ["hora_do_voo"]
+    assert fala.count("A que horas") == 1 and "voos de chegada e de saída?" in fala and fala.endswith("Nada foi aplicado ainda.")
+    avisos = [a for a in resultado.plano.avisos if "horário" in a and "voo" in a]
+    assert len(avisos) == 1 and "me diga a que horas" not in avisos[0]  # um aviso só, sem repetir a pergunta da fala
+
+
+def test_S5_com_pedido_de_hotel_em_cidade_distante_o_modelo_nao_gasta_busca_no_roteiro(monkeypatch):
+    import json
+
+    from app.ia.ferramentas import FERRAMENTAS, NOME_PESQUISAR
+    from tests.test_assistente_b2 import _Modelo, _saida, _servico
+    from tests.test_assistente_b3 import _cenario, _falar
+
+    contexto = _contexto_do_rio()
+    memoria = _cenario(monkeypatch, contexto)
+    vistos = []
+    ferramenta = next(f for f in FERRAMENTAS if f["name"] == NOME_PESQUISAR)
+
+    async def roteiro(executar):
+        # o modelo real pesquisava "hotel em Rio de Janeiro" (cidade do roteiro) antes de recusar Roma: a barreira por
+        # cidade não atuava porque a cidade pesquisada era a do roteiro
+        args = {campo: None for campo in ferramenta["parameters"]["required"]} | {"categoria": "hospedagem", "texto": "hotel", "cidade": "Rio de Janeiro"}
+        await executar(NOME_PESQUISAR, json.dumps(args))
+        return _saida("Roma não faz parte da viagem.", "esclarecimento")
+
+    resultado = _falar(_servico(memoria, _Modelo(roteiro), resultados=[_resultado_de_hotel("Hotel X", "Rio de Janeiro", "-22.9", "-43.2")], vistos=vistos),
+                       "Quero ficar num hotel em Roma.")
+
+    assert vistos == []  # zero busca paga
+    assert resultado.plano.codigo == "inviavel_geografico" and resultado.plano.opcoes == ["Procurar em Rio de Janeiro", "Manter como está"]
+
+
+# ---------- últimos ajustes: J1, J2, J3 (revisão) e D4 (bateria real) ----------
+
+
+@pytest.mark.parametrize(
+    "mensagem",
+    [
+        "hotel em Copacabana", "quero um hotel no Leblon", "hotel na Barra da Tijuca", "hotel em Santa Teresa",
+        "quero ficar no Copacabana Palace",  # J1: bairro e nome de hotel não são município
+        "quero ficar mais tempo no Museu do Amanhã", "prefiro ficar na Praia de Ipanema à tarde",
+        "Quero ficar no Jardim Botânico até as 16h", "o hotel fica no Centro?", "chego no aeroporto no Domingo",  # J2: atividade
+    ],
+)
+def test_J1_J2_so_municipio_vizinho_conhecido_dispara_a_dica_de_hospedagem(mensagem):
+    from app.ia.destino_citado import hospedagem_fora_da_viagem, municipio_vizinho_pedido
+
+    contexto = _contexto_rio_e_sp_com_hotel_so_no_rio()
+    assert municipio_vizinho_pedido(contexto, mensagem) is None
+    assert hospedagem_fora_da_viagem(contexto, mensagem) is None
+
+
+@pytest.mark.parametrize(("mensagem", "esperado"), [
+    ("Quero ficar num hotel em Niterói, troque a hospedagem.", "Niterói"),
+    ("quero um hotel em São Gonçalo", "São Gonçalo"),
+    ("hotel em Niterói à noite", "Niterói"),  # captura com palavra sobrando ("à") não atrapalha
+])
+def test_J1_municipio_conhecido_continua_sendo_detectado(mensagem, esperado):
+    from app.ia.destino_citado import municipio_vizinho_pedido
+
+    assert municipio_vizinho_pedido(_contexto_rio_e_sp_com_hotel_so_no_rio(), mensagem) == esperado
+
+
+@pytest.mark.parametrize("cidade", ["Leblon", "Santa Teresa", "Copacabana Palace", "Barra da Tijuca"])
+def test_J1_se_o_modelo_passa_bairro_como_cidade_a_busca_fica_na_cidade_do_roteiro_e_nao_vira_inviavel(cidade):
+    contexto = _contexto_rio_e_sp_com_hotel_so_no_rio()
+    resultado = _resultado_de_hotel("Hotel Teste", "Rio de Janeiro", "-22.95", "-43.20", endereco=f"Rua A, 10 - {cidade}, Rio de Janeiro - RJ")
+    executor, buscas = _executor_de_pesquisa(contexto, [resultado], "quero um hotel no " + cidade)
+
+    resposta = _chamar_pesquisa(executor, categoria="hospedagem", texto="hotel", cidade=cidade)
+
+    assert "erro" not in resposta and len(buscas) == 1
+    assert buscas[0].destino in ("Rio de Janeiro", "São Paulo") and cidade in (buscas[0].texto or "")  # o bairro entra no texto
+    assert executor.plano_recusado is None  # Santa Teresa não vira inviavel_geografico
+
+
+def test_J1_municipio_desconhecido_que_o_modelo_passa_como_cidade_so_vale_se_o_resultado_cita_o_lugar():
+    contexto = _contexto_rio_e_sp_com_hotel_so_no_rio()
+    longe_do_nome = _resultado_de_hotel("Hotel X", "Rio de Janeiro", "-22.95", "-43.2", endereco="Rua B, Rio de Janeiro - RJ")
+    executor, buscas = _executor_de_pesquisa(contexto, [longe_do_nome])
+    resposta = _chamar_pesquisa(executor, categoria="hospedagem", texto="hotel", cidade="Itaboraí do Mato")
+    assert len(buscas) == 1 and "erro" in resposta  # D17(b): nenhum resultado cita o lugar pedido → não lista "outro lugar"
+    assert executor.plano_recusado.codigo == "inviavel_geografico" and "Não encontrei hospedagem em Itaboraí do Mato" in executor.plano_recusado.pergunta
+
+
+@pytest.mark.parametrize(
+    "mensagem",
+    [
+        "não quero hotel em Roma, quero um no Leblon",
+        "Vou ficar em Roma depois, mas aqui quero um hotel no Leblon",
+        "sem hotel em Paris, quero um hotel em Copacabana",
+    ],
+)
+def test_J3_pedido_misto_ou_negado_nao_bloqueia_a_busca_do_lugar_da_viagem(mensagem):
+    from app.ia.destino_citado import hospedagem_fora_da_viagem
+
+    contexto = _contexto_do_rio()
+    assert hospedagem_fora_da_viagem(contexto, mensagem) is None
+    executor, buscas = _executor_de_pesquisa(
+        _contexto_rio_e_sp_com_hotel_so_no_rio(), [_resultado_de_hotel("Hotel Leblon", "Rio de Janeiro", "-22.95", "-43.20")], mensagem
+    )
+    resposta = _chamar_pesquisa(executor, categoria="hospedagem", texto="hotel Leblon", cidade="Rio de Janeiro")
+    assert "erro" not in resposta and len(buscas) == 1  # a busca do Leblon acontece
+
+
+def test_J3_o_pedido_so_de_roma_continua_bloqueando_a_busca():
+    from app.ia.destino_citado import hospedagem_fora_da_viagem
+
+    assert hospedagem_fora_da_viagem(_contexto_do_rio(), "Quero ficar num hotel em Roma") == "Roma"
+    assert hospedagem_fora_da_viagem(_contexto_do_rio(), "Quero hotel em Roma e depois em Paris") in ("Roma", "Paris")
+
+
+def _resultado_so_com_tipo_principal(nome, principal, tipos=("point_of_interest",), cidade="Rio de Janeiro"):
+    item = ResultadoDePesquisa(id_google=f"g-{nome}", nome_do_lugar=nome, cidade=cidade, pais="Brasil", sigla_do_pais="BR",
+                               latitude=Decimal("-22.81"), longitude=Decimal("-43.25"))
+    item._tipos, item._tipo_principal = list(tipos), principal
+    return item
+
+
+def test_D4_a_busca_e_o_plano_usam_a_mesma_regra_de_categoria():
+    from app.ia.recomendacoes import candidatos_da_pesquisa
+    from app.mapas.pesquisa import categoria_aceita, filtrar_por_categoria
+
+    # tipo PRINCIPAL é aeroporto mas `types` não o repete: o filtro da busca aceitava e a validação do plano recusava
+    aeroporto = _resultado_so_com_tipo_principal("Aeroporto Internacional do Galeão", "international_airport")
+    shopping = _resultado_so_com_tipo_principal("Galeão Shopping", "shopping_mall", ("shopping_mall", "point_of_interest"))
+    sem_tipo = _resultado_so_com_tipo_principal("Galeão", None, ())  # o Google não disse: não se descarta nos dois lugares
+    pedido = PedidoDePesquisa(categoria="aeroporto", texto="Galeão", destino="Rio de Janeiro")  # busca por NOME
+
+    achados = filtrar_por_categoria([aeroporto, shopping, sem_tipo], pedido)
+    assert [r.nome_do_lugar for r in achados] == ["Aeroporto Internacional do Galeão", "Galeão"]  # o shopping não passa mais
+    for candidato in candidatos_da_pesquisa(achados):
+        from app.ia.composto import _eh_aeroporto
+
+        assert _eh_aeroporto(candidato) is True  # tudo o que a busca deixa passar, o plano aceita
+        assert categoria_aceita("aeroporto", candidato.tipo_principal, list(candidato.tipos)) is True
+    assert _eh_aeroporto(candidatos_da_pesquisa([shopping])[0]) is False  # e o que o plano recusa, a busca já filtrou
+
+
+def test_D4_busca_de_aeroporto_nao_usa_a_proximidade_do_dia():
+    contexto = _contexto_rio_e_sp_com_hotel_so_no_rio()  # paradas localizadas: com dia, a busca iria por proximidade
+    executor, buscas = _executor_de_pesquisa(contexto, [_resultado_so_com_tipo_principal("Aeroporto do Galeão", "international_airport")])
+    resposta = _chamar_pesquisa(executor, categoria="aeroporto", texto="Galeão", cidade="Rio de Janeiro", numero_do_dia=1)
+
+    assert "erro" not in resposta and len(buscas) == 1
+    assert buscas[0].latitude is None and buscas[0].raio_metros is None  # cidade/região, não o centro do dia
+    # outra categoria continua com a proximidade do dia (T10/T11 intactas)
+    executor2, buscas2 = _executor_de_pesquisa(contexto, [])
+    _chamar_pesquisa(executor2, categoria="bar", texto="jazz", cidade="Rio de Janeiro", numero_do_dia=1)
+    assert buscas2[0].latitude is not None
+
+
+def test_D4_s9_chego_ao_galeao_vindo_de_paris_prepara_a_chegada(monkeypatch):
+    import json
+
+    from app.ia.ferramentas import FERRAMENTAS, NOME_PESQUISAR, NOME_PROPOR
+    from tests.test_assistente_b2 import _Modelo, _plano_de, _saida, _servico
+    from tests.test_assistente_b3 import _cenario, _falar
+
+    contexto = _contexto_do_rio()
+    memoria = _cenario(monkeypatch, contexto)
+    ferramenta = next(f for f in FERRAMENTAS if f["name"] == NOME_PESQUISAR)
+    vistos = []
+
+    async def roteiro(executar):
+        args = {campo: None for campo in ferramenta["parameters"]["required"]} | {"categoria": "aeroporto", "texto": "Galeão", "cidade": "Rio de Janeiro", "numero_do_dia": 1}
+        await executar(NOME_PESQUISAR, json.dumps(args))
+        await executar(NOME_PROPOR, _plano_de(_item(operacao="definir_aeroporto_chegada", numero_do_dia=None, lugar_ref="b1", hora_de_chegada="10:00")))
+        return _saida("Preparado.", "alteracao")
+
+    galeao = _resultado_so_com_tipo_principal("Aeroporto Internacional do Galeão", "international_airport")
+    resultado = _falar(_servico(memoria, _Modelo(roteiro), resultados=[galeao], vistos=vistos), "Chego ao Galeão vindo de Paris às 10h.")
+
+    assert resultado.plano.codigo != "aeroporto_invalido" and resultado.plano.pode_executar is True
+    assert resultado.plano.operacoes[0].tipo == "definir_aeroporto_chegada" and resultado.plano.operacoes[0].hora_do_voo == time(10, 0)
+    assert len(vistos) == 1 and vistos[0].latitude is None
+
+
+# ---------- D5 (reteste 3) e L1/L2 (revisão) ----------
+
+
+@pytest.mark.parametrize(
+    ("categoria", "texto", "esperado"),
+    [
+        # os 4 textos do log da bateria real
+        ("hospedagem", "Leblon", "hotel Leblon em Rio de Janeiro"),
+        ("hospedagem", "Santa Teresa", "hotel Santa Teresa em Rio de Janeiro"),
+        ("aeroporto", "Galeão", "aeroporto Galeão em Rio de Janeiro"),
+        ("hospedagem", "hotel Leblon", "hotel Leblon em Rio de Janeiro"),
+        # nome específico: já cita a categoria → o texto segue como está
+        ("hospedagem", "Hotel Fasano Rio", "Hotel Fasano Rio em Rio de Janeiro"),
+        ("aeroporto", "Aeroporto Internacional do Galeão", "Aeroporto Internacional do Galeão em Rio de Janeiro"),
+        ("hospedagem", "Pousada Estrela", "Pousada Estrela em Rio de Janeiro"),
+        # estabelecimento sem a palavra da categoria: o NOME continua na busca (a categoria só se soma)
+        ("hospedagem", "Copacabana Palace", "hotel Copacabana Palace em Rio de Janeiro"),
+        # busca sem texto e outras categorias: como antes
+        ("hospedagem", None, "hospedagem em Rio de Janeiro"),
+        ("bar", "Bar do Zé", "Bar do Zé em Rio de Janeiro"),
+        ("museu", "Museu do Amanhã", "Museu do Amanhã em Rio de Janeiro"),
+    ],
+)
+def test_D5_textquery_da_busca_por_nome_leva_a_categoria_sem_quebrar_nome_de_estabelecimento(categoria, texto, esperado):
+    from app.mapas.pesquisa import montar_consulta
+
+    corpo = montar_consulta(PedidoDePesquisa(categoria=categoria, texto=texto, destino="Rio de Janeiro"))
+    assert corpo["textQuery"] == esperado
+
+
+def test_D5_os_resultados_do_google_para_a_consulta_composta_passam_no_filtro_de_tipo():
+    """O que o Google devolve para 'hotel Leblon' (hotéis) passa; o que devolvia para 'Leblon' (a localidade) é descartado."""
+
+    from app.mapas.pesquisa import filtrar_por_categoria
+
+    pedido = PedidoDePesquisa(categoria="hospedagem", texto="Leblon", destino="Rio de Janeiro")
+    localidade = _resultado_so_com_tipo_principal("Leblon", "sublocality", ("sublocality", "political"))
+    hotel = _resultado_so_com_tipo_principal("Hotel Marina All Suites", "hotel", ("hotel", "lodging"))
+    assert [r.nome_do_lugar for r in filtrar_por_categoria([localidade], pedido)] == []  # era o que esvaziava a busca
+    assert [r.nome_do_lugar for r in filtrar_por_categoria([hotel], pedido)] == ["Hotel Marina All Suites"]
+
+
+@pytest.mark.parametrize(("categoria", "texto", "consulta"), [
+    ("hospedagem", "Leblon", "hotel Leblon em Rio de Janeiro"),
+    ("hospedagem", "Santa Teresa", "hotel Santa Teresa em Rio de Janeiro"),
+    ("aeroporto", "Galeão", "aeroporto Galeão em Rio de Janeiro"),
+])
+def test_D5_pela_ferramenta_a_busca_enviada_ao_google_leva_a_categoria_e_vira_candidato(categoria, texto, consulta):
+    from app.mapas.pesquisa import montar_consulta
+
+    contexto = _contexto_rio_e_sp_com_hotel_so_no_rio()
+    resultado = (
+        _resultado_so_com_tipo_principal("Aeroporto do Galeão", "international_airport")
+        if categoria == "aeroporto"
+        else _resultado_de_hotel("Hotel Leblon Teste", "Rio de Janeiro", "-22.95", "-43.20")
+    )
+    executor, buscas = _executor_de_pesquisa(contexto, [resultado], "quero ficar no Hotel Leblon Teste")  # nomeado: sem a lista de área
+    resposta = _chamar_pesquisa(executor, categoria=categoria, texto=texto, cidade="Rio de Janeiro")
+
+    assert "erro" not in resposta and len(buscas) == 1 and resposta["candidatos"]
+    assert montar_consulta(buscas[0])["textQuery"] == consulta
+
+
+def test_L1_hotel_em_cidade_desconhecida_longe_do_roteiro_nao_lista_hoteis_de_outro_lugar():
+    contexto = _contexto_rio_e_sp_com_hotel_so_no_rio()
+    longe = _resultado_de_hotel("Hotel Gaspar", "Gaspar", "-26.93", "-48.96", endereco="Rua C, Gaspar - SC")  # fora das listas
+    executor, buscas = _executor_de_pesquisa(contexto, [longe], "quero um hotel em Gaspar")
+
+    resposta = _chamar_pesquisa(executor, categoria="hospedagem", texto="hotel", cidade="Gaspar")
+
+    assert len(buscas) == 1 and "erro" in resposta and "candidatos" not in resposta
+    assert executor.plano_recusado.codigo == "inviavel_geografico" and "Gaspar" in executor.plano_recusado.pergunta
+    assert executor.plano_recusado.opcoes == ["Procurar em Rio de Janeiro", "Manter como está"]
+
+
+def test_L1_o_filtro_pos_busca_nao_atrapalha_bairro_que_de_fato_fica_no_roteiro():
+    contexto = _contexto_rio_e_sp_com_hotel_so_no_rio()
+    hotel = _resultado_de_hotel("Hotel Leblon Teste", "Rio de Janeiro", "-22.95", "-43.22", endereco="Av. Ataulfo, Leblon, Rio de Janeiro")
+    longe = _resultado_de_hotel("Hotel Ceará", "Fortaleza", "-3.73", "-38.52", endereco="Leblon Beach Rd, Fortaleza")
+    executor, buscas = _executor_de_pesquisa(contexto, [hotel, longe], "hotel no Leblon")
+
+    resposta = _chamar_pesquisa(executor, categoria="hospedagem", texto="hotel", cidade="Leblon")
+
+    assert [c["nome"] for c in resposta["candidatos"]] == ["Hotel Leblon Teste"]  # o de Fortaleza sai; o do bairro fica
+    assert executor.plano_recusado is None
+
+
+@pytest.mark.parametrize(
+    ("mensagem", "esperado"),
+    [
+        ("sem dúvida, quero hotel em Paris", "Paris"),
+        ("não sei, quero hotel em Paris", "Paris"),
+        ("sem dúvida quero hotel em Paris", "Paris"),  # sem vírgula: "sem dúvida" não nega o pedido
+        ("evite hotéis caros; quero hotel em Roma", "Roma"),
+        ("evite hotéis caros quero hotel em Roma", "Roma"),  # sem pontuação: a negação é de OUTRO hotel
+        ("não quero hotel em Roma", None),
+        ("sem hotel em Paris", None),
+        ("nem pensar em hotel em Roma", None),
+        ("não quero ficar em Roma", None),
+    ],
+)
+def test_L2_negacao_so_conta_quando_ligada_ao_pedido_de_hotel_na_cidade(mensagem, esperado):
+    from app.ia.destino_citado import hospedagem_fora_da_viagem
+
+    assert hospedagem_fora_da_viagem(_contexto_do_rio(), mensagem) == esperado
+
+
+# ---------- D6/D17, D18, P3, P4 (reteste 4 e revisão) ----------
+
+
+def _hotel_do_rio(nome, endereco, lat="-22.95", lon="-43.20"):
+    return _resultado_de_hotel(nome, "Rio de Janeiro", lat, lon, endereco=endereco)
+
+
+@pytest.mark.parametrize("cidade", ["Recife", "Fortaleza", "Búzios", "Paraty", "Gramado", "Fernando de Noronha", "Sevilha", "Orlando"])
+def test_D17a_cidade_distante_da_lista_ampliada_e_recusada_sem_gastar_busca(cidade):
+    contexto = _contexto_rio_e_sp_com_hotel_so_no_rio()
+    executor, buscas = _executor_de_pesquisa(contexto, [_hotel_do_rio("Hotel Y", "Rua, Rio de Janeiro")], f"quero um hotel em {cidade}")
+
+    resposta = _chamar_pesquisa(executor, categoria="hospedagem", texto="hotel", cidade=cidade)
+
+    assert "erro" in resposta and buscas == []  # 0 busca paga
+    assert executor.plano_recusado.codigo == "inviavel_geografico" and cidade in executor.plano_recusado.pergunta
+    assert executor.plano_recusado.opcoes == ["Procurar em Rio de Janeiro", "Manter como está"]
+
+
+def test_D17a_a_lista_ampliada_nao_muda_a_deteccao_de_destino_em_frases_de_atividade():
+    from app.ia.destino_citado import cidade_distante_conhecida, hospedagem_fora_da_viagem
+
+    assert hospedagem_fora_da_viagem(_contexto_do_rio(), "quero um hotel em Recife") == "Recife"
+    assert hospedagem_fora_da_viagem(_contexto_do_rio(), "quero um hotel em Búzios") == "Búzios"
+    assert cidade_distante_conhecida("Búzios") and not cidade_distante_conhecida("Niterói") and not cidade_distante_conhecida("Leblon")
+
+
+def test_D17b_cidade_distante_dita_so_no_texto_e_cidade_do_roteiro_nao_lista_hoteis_do_rio_como_se_atendessem():
+    """S14 do reteste 4: o modelo mandou texto='hotel Salvador', cidade='Rio de Janeiro' (ou sem cidade)."""
+
+    contexto = _contexto_rio_e_sp_com_hotel_so_no_rio()
+    do_rio = _hotel_do_rio("Windsor Guanabara", "Av. Presidente Vargas, Centro, Rio de Janeiro")
+    # a mensagem cita a cidade distante como lugar do hotel: o pré-bloqueio (hospedagem_distante) corta a busca
+    from app.ia.destino_citado import hospedagem_fora_da_viagem
+
+    assert hospedagem_fora_da_viagem(contexto, "Quero um hotel em Recife.") == "Recife"
+    executor, buscas = _executor_de_pesquisa(contexto, [do_rio], "Quero um hotel em Recife.")
+    executor.hospedagem_distante = "Recife"
+    resposta = _chamar_pesquisa(executor, categoria="hospedagem", texto="hotel Recife", cidade="Rio de Janeiro")
+    assert "erro" in resposta and buscas == []
+
+
+@pytest.mark.parametrize(
+    ("lugar", "nome", "endereco"),
+    [
+        ("Leblon", "Ritz Leblon Hotel", "Av. Ataulfo de Paiva, 1100 - Leblon, Rio de Janeiro - RJ"),
+        ("Santa Teresa", "Hotel Santa Teresa MGallery", "Rua Almirante Alexandrino, 660 - Santa Teresa, Rio de Janeiro - RJ"),
+        ("Copacabana Palace", "Belmond Copacabana Palace", "Av. Atlântica, 1702 - Copacabana, Rio de Janeiro - RJ"),
+        ("Barra da Tijuca", "Hotel Windsor Barra", "Av. Lúcio Costa, 2630 - Barra da Tijuca, Rio de Janeiro - RJ"),
+    ],
+)
+def test_D17b_bairro_real_continua_funcionando_o_endereco_ou_o_nome_cita_o_lugar(lugar, nome, endereco):
+    contexto = _contexto_rio_e_sp_com_hotel_so_no_rio()
+    executor, buscas = _executor_de_pesquisa(contexto, [_hotel_do_rio(nome, endereco)], f"quero ficar no {nome}")
+
+    resposta = _chamar_pesquisa(executor, categoria="hospedagem", texto="hotel", cidade=lugar)
+
+    assert "erro" not in resposta and [c["nome"] for c in resposta["candidatos"]] == [nome] and executor.plano_recusado is None
+
+
+def test_D17b_resultado_de_outro_lugar_nao_passa_como_se_atendesse_o_pedido():
+    contexto = _contexto_rio_e_sp_com_hotel_so_no_rio()
+    executor, _ = _executor_de_pesquisa(contexto, [_hotel_do_rio("Hotel Lapa", "Rua Joaquim Silva, Lapa, Rio de Janeiro")])
+    resposta = _chamar_pesquisa(executor, categoria="hospedagem", texto="hotel", cidade="Gaspar")
+    assert "erro" in resposta and executor.plano_recusado.codigo == "inviavel_geografico"
+
+
+def test_P3_resultado_distante_e_filtrado_mesmo_com_a_cidade_do_roteiro_no_argumento():
+    contexto = _contexto_rio_e_sp_com_hotel_so_no_rio()
+    perto = _hotel_do_rio("Hotel Perto", "Rua A, Rio de Janeiro")
+    bahia = _resultado_de_hotel("Hotel Boa Viagem", "Recife", "-8.12", "-34.90", endereco="Boa Viagem, Recife - PE")
+    executor, _ = _executor_de_pesquisa(contexto, [bahia, perto], "quero um hotel perto da praia")
+    resposta = _chamar_pesquisa(executor, categoria="hospedagem", texto="hotel em Recife", cidade="Rio de Janeiro")
+    assert [c["nome"] for c in resposta["candidatos"]] == ["Hotel Perto"]
+
+    executor, _ = _executor_de_pesquisa(contexto, [bahia], "quero um hotel perto da praia")
+    resposta = _chamar_pesquisa(executor, categoria="hospedagem", texto="hotel em Recife", cidade="Rio de Janeiro")
+    assert "erro" in resposta and executor.plano_recusado.codigo == "inviavel_geografico"
+
+
+def test_P3_aeroporto_distante_e_filtrado():
+    contexto = _contexto_rio_e_sp_com_hotel_so_no_rio()
+    longe = _resultado_so_com_tipo_principal("Aeroporto do Recife", "international_airport", cidade="Recife")
+    longe.latitude, longe.longitude = Decimal("-8.13"), Decimal("-34.92")
+    executor, _ = _executor_de_pesquisa(contexto, [longe], "chego ao aeroporto")
+    resposta = _chamar_pesquisa(executor, categoria="aeroporto", texto="aeroporto", cidade="Rio de Janeiro")
+    assert "erro" in resposta
+
+
+def test_P3_santos_dumont_e_galeao_continuam_passando():
+    contexto = _contexto_rio_e_sp_com_hotel_so_no_rio()
+    sdu = _resultado_so_com_tipo_principal("Aeroporto Santos Dumont", "airport", ("airport", "point_of_interest"))
+    executor, buscas = _executor_de_pesquisa(contexto, [sdu], "saio pelo Santos Dumont")
+    resposta = _chamar_pesquisa(executor, categoria="aeroporto", texto="Santos Dumont", cidade="Rio de Janeiro")
+    assert [c["nome"] for c in resposta["candidatos"]] == ["Aeroporto Santos Dumont"]
+    from app.mapas.pesquisa import montar_consulta
+
+    assert montar_consulta(buscas[0])["textQuery"] == "aeroporto Santos Dumont em Rio de Janeiro"
+
+
+@pytest.mark.parametrize(
+    ("mensagem", "area"),
+    [
+        ("Quero um hotel no Leblon", {"leblon"}),
+        ("Quero trocar o hotel por um em Santa Teresa", {"santa", "teresa"}),
+        ("hotel na Barra da Tijuca", {"barra", "tijuca"}),
+        ("quero uma pousada em Copacabana", {"copacabana"}),
+        ("Quero ficar no Copacabana Palace", None),
+        ("trocar o hotel para o Hotel Fasano em Ipanema", None),
+        ("Quero o Ritz Leblon Hotel", None),
+    ],
+)
+def test_D18_distingue_pedido_de_area_de_hotel_especifico(mensagem, area):
+    from app.ia.destino_citado import area_pedida
+
+    obtido = area_pedida(mensagem)
+    assert (set(obtido) if obtido is not None else None) == (set(area) if area is not None else None) or (
+        area is not None and obtido is not None and set(area) <= set(obtido)
+    )
+
+
+def test_D18_pedido_de_area_devolve_ate_4_opcoes_marcadas_e_sem_escolher_pela_pessoa():
+    contexto = _contexto_rio_e_sp_com_hotel_so_no_rio()
+    hoteis = [_hotel_do_rio(f"Hotel Leblon {i}", "Av. Delfim Moreira, Leblon, Rio de Janeiro") for i in range(1, 6)]
+    executor, _ = _executor_de_pesquisa(contexto, hoteis, "Quero um hotel no Leblon")
+
+    resposta = _chamar_pesquisa(executor, categoria="hospedagem", texto="hotel", cidade="Leblon")
+
+    assert len(resposta["candidatos"]) == 4 and "NÃO escolha" in resposta["instrucao"]
+    assert executor.resolver("b1").por_area is True and len(executor.resolver("b1").opcoes_da_area) == 4
+
+
+def test_D18_modelo_que_escolhe_o_hotel_sozinho_num_pedido_de_area_recebe_a_pergunta_com_opcoes():
+    contexto = _contexto_rio_e_sp_com_hotel_so_no_rio()
+    hoteis = [_hotel_do_rio("Ritz Leblon Hotel", "Av. Delfim Moreira, Leblon, Rio de Janeiro"),
+              _hotel_do_rio("Janeiro Hotel", "Av. Delfim Moreira, Leblon, Rio de Janeiro")]
+    executor, _ = _executor_de_pesquisa(contexto, hoteis, "Quero um hotel no Leblon")
+    _chamar_pesquisa(executor, categoria="hospedagem", texto="hotel", cidade="Leblon")
+
+    candidato = executor.resolver("b1")
+    resultado = _planejar(contexto, candidato, dict(operacao="definir_hospedagem", lugar_ref="b1"), mensagem="Quero um hotel no Leblon")
+
+    assert resultado.plano.codigo == "hospedagem_escolha" and resultado.plano.pode_executar is False
+    assert resultado.plano.opcoes == ["Ritz Leblon Hotel", "Janeiro Hotel"]
+
+
+def test_D18_hotel_nomeado_ou_escolhido_pela_pessoa_vai_direto_ao_cartao():
+    contexto = _contexto_rio_e_sp_com_hotel_so_no_rio()
+    from dataclasses import replace
+
+    ritz = replace(_candidato("Ritz Leblon Hotel", "Rio de Janeiro", "Brasil", "-22.95", "-43.22", ["lodging", "hotel"]), por_area=True,
+                   opcoes_da_area=("Ritz Leblon Hotel", "Janeiro Hotel"))
+    # a pessoa clicou/escreveu o nome: o hotel está nomeado (mesmo citando a área)
+    for mensagem in ("Ritz Leblon Hotel", "Quero o Ritz Leblon Hotel no Leblon"):
+        resultado = _planejar(contexto, ritz, dict(operacao="definir_hospedagem", lugar_ref="b1"), mensagem=mensagem)
+        assert resultado.plano.situacao == "validada" and resultado.plano.codigo != "hospedagem_escolha", mensagem
+    # hotel batizado só com o nome da área nunca é "nomeado" por um pedido de área (S11)
+    santa = replace(_candidato("Santa Teresa Hotel", "Rio de Janeiro", "Brasil", "-22.92", "-43.19", ["lodging", "hotel"]), por_area=True,
+                    opcoes_da_area=("Santa Teresa Hotel",))
+    resultado = _planejar(contexto, santa, dict(operacao="definir_hospedagem", lugar_ref="b1"), mensagem="Quero trocar o hotel por um em Santa Teresa")
+    assert resultado.plano.codigo == "hospedagem_escolha"
+
+
+def test_D18_hotel_especifico_na_busca_nao_e_marcado_como_area():
+    contexto = _contexto_rio_e_sp_com_hotel_so_no_rio()
+    executor, _ = _executor_de_pesquisa(contexto, [_hotel_do_rio("Belmond Copacabana Palace", "Av. Atlântica, Copacabana, Rio de Janeiro")],
+                                        "Quero ficar no Copacabana Palace")
+    resposta = _chamar_pesquisa(executor, categoria="hospedagem", texto="Copacabana Palace", cidade="Rio de Janeiro")
+    assert "instrucao" not in resposta and executor.resolver("b1").por_area is False
+
+
+@pytest.mark.parametrize(
+    ("mensagem", "esperado"),
+    [
+        ("Não quero de jeito nenhum um hotel em Roma, prefiro o Leblon", None),
+        ("Não quero de forma alguma ficar em Paris", None),
+        ("Nunca em hipótese alguma um hotel em Roma", None),
+        ("Quero de jeito nenhum... não, quero um hotel em Roma", "Roma"),
+        ("de jeito nenhum perco isso, quero um hotel em Roma", "Roma"),
+        ("Quero um hotel em Roma", "Roma"),
+        ("Não sei se vale, mas quero hotel em Roma", "Roma"),
+    ],
+)
+def test_P4_negacao_com_enfase_ligada_ao_pedido_sem_abrir_brecha_para_hotel_em_roma(mensagem, esperado):
+    from app.ia.destino_citado import hospedagem_fora_da_viagem
+
+    assert hospedagem_fora_da_viagem(_contexto_do_rio(), mensagem) == esperado
+
+
+def test_D17_S14_salvador_com_viagem_so_ao_rio_e_recusado_sem_busca():
+    contexto = _contexto_do_rio()
+    contexto = contexto.model_copy(update={"viagem": contexto.viagem.model_copy(update={"local_de_partida": "Curitiba"})})
+    contexto = contexto.model_copy(update={"proposta": contexto.proposta.model_copy(update={"dias": [
+        d.model_copy(update={"paradas": [p.model_copy(update={"cidade": "Rio de Janeiro"}) for p in d.paradas]}) for d in contexto.proposta.dias]})})
+    from app.ia.destino_citado import hospedagem_fora_da_viagem
+
+    assert hospedagem_fora_da_viagem(contexto, "Quero um hotel em Salvador.") == "Salvador"
+    executor, buscas = _executor_de_pesquisa(contexto, [_hotel_do_rio("Windsor Guanabara", "Centro, Rio de Janeiro")], "Quero um hotel em Salvador.")
+    resposta = _chamar_pesquisa(executor, categoria="hospedagem", texto="hotel", cidade="Salvador")
+    assert "erro" in resposta and buscas == [] and executor.plano_recusado.codigo == "inviavel_geografico"
+
+
+# ---------- Q1–Q6 (revisão), D7 e S10 turno 2 (reteste 5) ----------
+
+
+def _por_area(nome, opcoes, cidade="Rio de Janeiro", numero=1):
+    from dataclasses import replace
+
+    return replace(_candidato(nome, cidade, "Brasil", "-22.95", "-43.22", ["lodging", "hotel"]), por_area=True, opcoes_da_area=tuple(opcoes), numero=numero)
+
+
+@pytest.mark.parametrize(
+    ("nome", "mensagem"),
+    [
+        ("Ritz Leblon Hotel", "o primeiro"), ("Janeiro Hotel", "o segundo"), ("Sheraton Grand", "opção 3"),
+        ("Janeiro Hotel", "Inclua a opção 2 no roteiro"), ("Janeiro Hotel", "pode ser a 2"), ("Ritz Leblon Hotel", "1º"),
+        ("Janeiro Hotel", "Janeiro Hotel"), ("Rio Hotel", "Rio Hotel"), ("Pousada Rio", "Pousada Rio"),
+        ("Hotel Rio de Janeiro", "Hotel Rio de Janeiro"), ("Ritz Leblon Hotel", "Quero o Ritz Leblon Hotel no Leblon"),
+    ],
+)
+def test_Q1_resposta_a_propria_pergunta_vai_ao_cartao_sem_laco(nome, mensagem):
+    from app.ia.composto import _hotel_nomeado
+
+    opcoes = ["Ritz Leblon Hotel", "Janeiro Hotel", "Sheraton Grand", "Rio Hotel", "Pousada Rio", "Hotel Rio de Janeiro"]
+    assert _hotel_nomeado(_por_area(nome, opcoes), mensagem) is True
+
+
+@pytest.mark.parametrize(("nome", "mensagem"), [
+    ("Janeiro Hotel", "o primeiro"),  # outra posição
+    ("Ritz Leblon Hotel", "um hotel no Leblon"), ("Rio Hotel", "um hotel no Rio"), ("Janeiro Hotel", "quero um quarto no Leblon"),
+])
+def test_Q1_pedido_de_area_ou_outra_posicao_nao_escolhe_o_hotel(nome, mensagem):
+    from app.ia.composto import _hotel_nomeado
+
+    assert _hotel_nomeado(_por_area(nome, ["Ritz Leblon Hotel", "Janeiro Hotel", "Rio Hotel", "x", "y"]), mensagem) is False
+
+
+def test_Q1_planejar_com_resposta_ordinal_e_com_clique_em_nome_generico_prepara_o_cartao():
+    contexto = _contexto_rio_e_sp_com_hotel_so_no_rio()
+    rio = _por_area("Rio Hotel", ["Rio Hotel", "Janeiro Hotel"])
+    for mensagem in ("Rio Hotel", "o primeiro", "opção 1"):
+        plano = _planejar(contexto, rio, dict(operacao="definir_hospedagem", lugar_ref="b1"), mensagem=mensagem).plano
+        assert plano.situacao == "validada" and plano.codigo != "hospedagem_escolha", mensagem
+
+
+@pytest.mark.parametrize("mensagem", [
+    "quero um hotel bom no Leblon", "um hotel barato em Santa Teresa", "quero um bom hotel no Leblon", "uma pousada charmosa em Copacabana",
+    "um hotel legal e barato na Barra da Tijuca", "um hotel de luxo no Leblon", "um hotel com piscina em Ipanema", "um hotel bom perto da praia no Leblon",
+])
+def test_Q2_qualificadores_nao_escondem_o_pedido_de_area(mensagem):
+    from app.ia.destino_citado import area_pedida
+
+    assert area_pedida(mensagem) is not None
+
+
+@pytest.mark.parametrize("mensagem", ["Quero ficar no Copacabana Palace", "Hotel Fasano em Ipanema", "trocar para o Hotel Fasano Rio"])
+def test_Q2_hotel_com_nome_proprio_continua_nao_sendo_area(mensagem):
+    from app.ia.destino_citado import area_pedida
+
+    assert area_pedida(mensagem) is None
+
+
+def test_Q6_conjuncao_nao_entra_na_area():
+    from app.ia.destino_citado import area_pedida
+
+    assert area_pedida("um hotel em Ipanema ou Leblon") == frozenset({"ipanema", "leblon"})
+
+
+def test_Q3_cidade_de_partida_nao_e_cidade_permitida_para_hotel_nem_aeroporto():
+    from app.ia.destino_citado import hospedagem_fora_da_viagem
+    from app.ia.validacao import cidade_da_viagem, lugar_verificado_aceito
+
+    contexto = _contexto_do_rio()
+    contexto = contexto.model_copy(update={"viagem": contexto.viagem.model_copy(update={"local_de_partida": "Salvador"})})
+    assert cidade_da_viagem(contexto, "Salvador") is True  # atrações da T11: a partida continua valendo
+    assert cidade_da_viagem(contexto, "Salvador", com_partida=False) is False
+    assert lugar_verificado_aceito(contexto, "Salvador", "Brasil", "-12.97", "-38.50", "BR") is True
+    assert lugar_verificado_aceito(contexto, "Salvador", "Brasil", "-12.97", "-38.50", "BR", com_partida=False) is False
+    assert hospedagem_fora_da_viagem(contexto, "Quero um hotel em Salvador") == "Salvador"
+    assert hospedagem_fora_da_viagem(contexto, "Quero o aeroporto de Salvador") == "Salvador"
+    # hotel no Rio com partida em Salvador segue normal
+    assert hospedagem_fora_da_viagem(contexto, "Quero um hotel em Copacabana") is None
+
+
+def test_Q3_plano_e_execucao_recusam_hotel_e_aeroporto_na_cidade_de_partida():
+    from types import SimpleNamespace
+
+    from app.servicos.execucao_de_alteracao import _cidade_aceita
+
+    contexto = _contexto_do_rio()
+    contexto = contexto.model_copy(update={"viagem": contexto.viagem.model_copy(update={"local_de_partida": "Salvador"})})
+    hotel = _candidato("Hotel Pelourinho", "Salvador", "Brasil", "-12.97", "-38.50", ["lodging", "hotel"])
+    plano = _planejar(contexto, hotel, dict(operacao="definir_hospedagem", lugar_ref="b1")).plano
+    assert plano.codigo == "inviavel_geografico"
+    aeroporto = _candidato("Aeroporto de Salvador", "Salvador", "Brasil", "-12.91", "-38.33", ["international_airport", "airport"])
+    plano = _planejar(contexto, aeroporto, dict(operacao="definir_aeroporto_chegada", lugar_ref="b1")).plano
+    assert plano.codigo == "inviavel_geografico"
+    verificado = SimpleNamespace(cidade="Salvador", pais="Brasil", latitude="-12.97", longitude="-38.50", sigla_do_pais="BR")
+    for tipo, esperado in (("definir_hospedagem", False), ("definir_aeroporto_saida", False), ("incluir_atividade", True)):
+        assert _cidade_aceita(contexto, SimpleNamespace(tipo=tipo, lugar_verificado=verificado, cidade="Salvador")) is esperado, tipo
+
+
+@pytest.mark.parametrize(("pedido", "endereco"), [
+    ("Copa", "Av. Atlântica, 1702 - Copacabana, Rio de Janeiro"), ("Arpoador", "Rua Francisco Otaviano - Ipanema, Rio de Janeiro"),
+    ("Lapa", "Rua Joaquim Silva - Centro, Rio de Janeiro"), ("Zona Sul", "Av. Delfim Moreira - Leblon, Rio de Janeiro"),
+])
+def test_Q4_apelido_ou_subbairro_fora_do_endereco_ainda_lista(pedido, endereco):
+    contexto = _contexto_rio_e_sp_com_hotel_so_no_rio()
+    executor, _ = _executor_de_pesquisa(contexto, [_hotel_do_rio("Hotel Teste", endereco)], "quero ficar no Hotel Teste")
+    resposta = _chamar_pesquisa(executor, categoria="hospedagem", texto="hotel", cidade=pedido)
+    assert "erro" not in resposta and resposta["candidatos"]
+
+
+@pytest.mark.parametrize(("mensagem", "esperado"), [
+    ("Não quero, de forma alguma, hotel em Paris; quero no Leblon", None),
+    ("Não quero, de jeito nenhum, um hotel em Roma, prefiro o Leblon", None),
+    ("Quero, de jeito nenhum perder isso, um hotel em Roma", "Roma"),
+])
+def test_Q5_enfase_entre_virgulas_faz_parte_da_mesma_oracao(mensagem, esperado):
+    from app.ia.destino_citado import hospedagem_fora_da_viagem
+
+    assert hospedagem_fora_da_viagem(_contexto_do_rio(), mensagem) == esperado
+
+
+def _aeroporto_so_via(nome="Aeroporto Santos Dumont"):
+    return _resultado_so_com_tipo_principal(nome, None, ("route",))  # o que o Google devolveu no reteste 5
+
+
+def test_D7_santos_dumont_primeira_busca_so_traz_a_via_segunda_tentativa_acha_o_aeroporto():
+    from app.mapas.pesquisa import montar_consulta
+
+    contexto = _contexto_rio_e_sp_com_hotel_so_no_rio()
+    sdu = _resultado_so_com_tipo_principal("Aeroporto Santos Dumont", "airport", ("airport", "point_of_interest"))
+    chamadas = []
+
+    async def pesquisar(_configuracao, pedido):
+        chamadas.append(pedido)
+        return [_aeroporto_so_via()] if len(chamadas) == 1 else [sdu]
+
+    from app.ia.ferramentas import ExecutorDeFerramentas
+
+    executor = ExecutorDeFerramentas(configuracao=None, contexto=contexto, mensagem="Meu voo de volta sai do Santos Dumont às 18h", recentes=(), pesquisar=pesquisar)
+    resposta = _chamar_pesquisa(executor, categoria="aeroporto", texto="Santos Dumont", cidade="Rio de Janeiro")
+
+    assert [c["nome"] for c in resposta["candidatos"]] == ["Aeroporto Santos Dumont"] and len(chamadas) == 2  # teto do turno: 2
+    assert montar_consulta(chamadas[0])["textQuery"] == "aeroporto Santos Dumont em Rio de Janeiro"
+    assert montar_consulta(chamadas[1])["textQuery"] == "Santos Dumont Airport em Rio de Janeiro"
+
+
+def test_D7_se_as_duas_tentativas_falham_diz_que_nao_encontrou_nunca_que_nao_foi_pesquisado():
+    contexto = _contexto_rio_e_sp_com_hotel_so_no_rio()
+    chamadas = []
+
+    async def pesquisar(_configuracao, pedido):
+        chamadas.append(pedido)
+        return [_aeroporto_so_via()]
+
+    from app.ia.ferramentas import ExecutorDeFerramentas
+
+    executor = ExecutorDeFerramentas(configuracao=None, contexto=contexto, mensagem="saio do Santos Dumont às 18h", recentes=(), pesquisar=pesquisar)
+    resposta = _chamar_pesquisa(executor, categoria="aeroporto", texto="Santos Dumont", cidade="Rio de Janeiro")
+    assert resposta["candidatos"] == [] and len(chamadas) == 2 and executor.sem_resultado is True
+
+    import json
+
+    from app.ia.ferramentas import NOME_PROPOR
+
+    from tests.test_assistente_b2 import _plano_de
+
+    proposta = json.loads(asyncio.run(executor.executar(NOME_PROPOR, _plano_de(_item(operacao="definir_aeroporto_saida", numero_do_dia=None, lugar_ref="b1", hora_de_saida="18:00")))))
+    plano = executor.plano_recusado
+    assert plano is not None and plano.codigo == "lugar_desconhecido"
+    assert "ainda não foi pesquisado" not in plano.pergunta and "Não encontrei esse lugar" in plano.pergunta
+
+
+def test_D7_busca_de_galeao_que_acha_de_primeira_nao_gasta_a_segunda():
+    contexto = _contexto_rio_e_sp_com_hotel_so_no_rio()
+    executor, buscas = _executor_de_pesquisa(contexto, [_resultado_so_com_tipo_principal("Aeroporto do Galeão", "international_airport")])
+    resposta = _chamar_pesquisa(executor, categoria="aeroporto", texto="Galeão", cidade="Rio de Janeiro")
+    assert resposta["candidatos"] and len(buscas) == 1
+
+
+def test_S10_turno2_escolha_pelo_nome_ou_posicao_da_lista_vira_cartao_direto():
+    from app.ia.composto import hotel_escolhido_da_lista
+    from app.ia.ferramentas import NOME_PROPOR
+
+    ritz = _por_area("Ritz Leblon Hotel", ["Ritz Leblon Hotel", "Janeiro Hotel", "Sheraton Grand"], numero=1)
+    janeiro = _por_area("Janeiro Hotel", ["Ritz Leblon Hotel", "Janeiro Hotel", "Sheraton Grand"], numero=2)
+    recentes = (ritz, janeiro)
+    assert hotel_escolhido_da_lista(recentes, "Ritz Leblon Hotel") is ritz
+    assert hotel_escolhido_da_lista(recentes, "Inclua a opção 2 no roteiro", imediato=True) is janeiro
+    assert hotel_escolhido_da_lista(recentes, "o segundo", imediato=True) is janeiro
+    assert hotel_escolhido_da_lista(recentes, "Quero um hotel no Leblon") is None
+
+    contexto = _contexto_rio_e_sp_com_hotel_so_no_rio()
+    executor, _ = _executor_de_pesquisa(contexto, [], "Ritz Leblon Hotel")
+    executor.escolha_de_hotel = ritz
+    from app.ia.turno import SaidaDoTurno
+
+    forca = executor.revisar(SaidaDoTurno(intencao="recomendacao", texto="Você quer que eu inclua esse hotel no roteiro ou ver mais detalhes?"))
+    assert forca is not None and forca[1] == NOME_PROPOR and "lugar_ref=r1" in forca[0]
+    assert executor.revisar(SaidaDoTurno(intencao="recomendacao", texto="x")) is None or executor.escolha_forcada  # só uma vez por turno
+
+
+# ---------- R1 (revisão): escolha por posição só logo depois da lista e sem substantivo ----------
+
+_LISTA = ["Ritz Leblon Hotel", "Janeiro Hotel", "Rio Hotel", "Hotel Ipanema Inn"]
+
+
+def _recentes_de_hotel():
+    return tuple(_por_area(nome, _LISTA, numero=i) for i, nome in enumerate(_LISTA, start=1))
+
+
+@pytest.mark.parametrize("mensagem", [
+    "quero o segundo dia livre", "no segundo dia quero ir à praia", "remova a primeira atividade do dia 3",
+    "o primeiro restaurante não, prefiro outro", "item 3 do dia 1", "a 3 noite eu quero jantar fora", "o terceiro passeio sai muito cedo",
+    "a primeira parada do dia 2 pode ser mais tarde", "opção 2 do almoço",
+])
+def test_R1_pedido_que_nao_e_sobre_hotel_nunca_escolhe_hotel_mesmo_logo_depois_da_lista(mensagem):
+    from app.ia.composto import hotel_escolhido_da_lista
+
+    assert hotel_escolhido_da_lista(_recentes_de_hotel(), mensagem, imediato=True) is None
+    assert hotel_escolhido_da_lista(_recentes_de_hotel(), mensagem, imediato=False) is None
+
+
+@pytest.mark.parametrize("mensagem", ["o segundo", "opção 2", "Inclua a opção 2 no roteiro", "pode ser a 2", "o segundo, por favor", "2º"])
+def test_R1_escolhas_legitimas_por_posicao_logo_depois_da_lista_continuam_funcionando(mensagem):
+    from app.ia.composto import hotel_escolhido_da_lista
+
+    escolhido = hotel_escolhido_da_lista(_recentes_de_hotel(), mensagem, imediato=True)
+    assert escolhido is not None and escolhido.nome == "Janeiro Hotel"
+
+
+def test_R1_posicao_fora_do_turno_imediato_nao_escolhe_mas_o_nome_do_hotel_sim():
+    from app.ia.composto import hotel_escolhido_da_lista
+
+    assert hotel_escolhido_da_lista(_recentes_de_hotel(), "o segundo", imediato=False) is None
+    assert hotel_escolhido_da_lista(_recentes_de_hotel(), "opção 2", imediato=False) is None
+    assert hotel_escolhido_da_lista(_recentes_de_hotel(), "Hotel Ipanema Inn", imediato=False).nome == "Hotel Ipanema Inn"
+
+
+def test_R1_imediato_so_quando_a_fala_anterior_do_assistente_e_a_lista_ou_a_pergunta():
+    from app.ia.composto import lista_de_hotel_imediata
+
+    recentes = _recentes_de_hotel()
+    assert lista_de_hotel_imediata(recentes, "Posso trocar. Opções: 1. Ritz Leblon Hotel 2. Janeiro Hotel. Qual prefere?") is True
+    assert lista_de_hotel_imediata(recentes, "Qual destes hotéis prefere? Escolha um e eu preparo a alteração.") is True
+    assert lista_de_hotel_imediata(recentes, "Preparei a alteração do dia 2. Confirme pelo botão.") is False
+    assert lista_de_hotel_imediata(recentes, None) is False
+    assert lista_de_hotel_imediata((), "Ritz Leblon Hotel") is False  # sem lista de área em memória
+
+
+def test_R1_turno_completo_dia_livre_depois_da_lista_nao_forca_hospedagem(monkeypatch):
+    """A lista de hotéis continua nos recentes, mas a fala anterior do assistente foi outra coisa e a mensagem fala de dias."""
+
+    from app.ia.composto import hotel_escolhido_da_lista, lista_de_hotel_imediata
+
+    recentes = _recentes_de_hotel()
+    mensagem = "quero o segundo dia livre"
+    imediato = lista_de_hotel_imediata(recentes, "Pronto, ajustei o dia 1.")
+    assert hotel_escolhido_da_lista(recentes, mensagem, imediato=imediato) is None
+
+
+def test_R2_preposicao_nao_entra_na_area():
+    from app.ia.destino_citado import area_pedida
+
+    assert area_pedida("um hotel perto da praia no Leblon") is not None
+    assert "no" not in area_pedida("um hotel perto da praia no Leblon") and "perto" not in area_pedida("um hotel perto da praia no Leblon")
+
+
+# ---------- D8: o aeroporto achado sobrevive à pergunta de encaixe ----------
+
+
+def test_D8_pedido_pendente_guarda_o_candidato_e_o_codigo_da_pergunta(monkeypatch):
+    """O que sobrevive à pergunta: o PedidoPendente leva o código da recusa e o aeroporto verificado citado pelos itens."""
+
+    import json
+
+    from app.ia.ferramentas import ExecutorDeFerramentas, FERRAMENTAS, NOME_PESQUISAR, NOME_PROPOR
+    from tests.test_assistente_b2 import _plano_de
+
+    contexto = _contexto_do_rio()
+    sdu = _resultado_so_com_tipo_principal("Aeroporto Santos Dumont", "airport", ("airport", "point_of_interest"))
+    executor, _ = _executor_de_pesquisa(contexto, [sdu], "Meu voo de volta sai do Santos Dumont às 18h")
+    _chamar_pesquisa(executor, categoria="aeroporto", texto="Santos Dumont", cidade="Rio de Janeiro")
+    asyncio.run(executor.executar(NOME_PROPOR, _plano_de(_item(operacao="definir_aeroporto_saida", numero_do_dia=None, lugar_ref="b1", hora_de_saida="18:00"))))
+
+    pendente = executor.pedido_recusado
+    assert pendente is not None and pendente.codigo == "saida_atividade_nao_cabe"
+    assert [ref for ref, _c in pendente.candidatos] == ["b1"] and pendente.candidatos[0][1].nome == "Aeroporto Santos Dumont"
+
+
+def test_D8_resposta_retirar_do_roteiro_reaplica_o_mesmo_aeroporto_e_hora_sem_novo_modelo_nem_busca(monkeypatch):
+    import json
+
+    from app.ia import recomendacoes
+    from app.ia.ferramentas import ExecutorDeFerramentas, NOME_PROPOR
+    from app.ia.assistente import AssistenteServico
+    from tests.test_assistente_b2 import _plano_de
+
+    contexto = _contexto_do_rio()
+    sdu = _resultado_so_com_tipo_principal("Aeroporto Santos Dumont", "airport", ("airport", "point_of_interest"))
+    # turno 1 (como no reteste real): a busca acha o aeroporto e o plano pergunta o encaixe
+    executor, _ = _executor_de_pesquisa(contexto, [sdu], "Meu voo de volta sai do Santos Dumont às 18h")
+    _chamar_pesquisa(executor, categoria="aeroporto", texto="Santos Dumont", cidade="Rio de Janeiro")
+    asyncio.run(executor.executar(NOME_PROPOR, _plano_de(_item(operacao="definir_aeroporto_saida", numero_do_dia=None, lugar_ref="b1", hora_de_saida="18:00"))))
+    pendente = executor.pedido_recusado
+    assert pendente.codigo == "saida_atividade_nao_cabe" and executor.plano is None
+
+    # turno 2: só o servidor — sem modelo e sem busca
+    servico = AssistenteServico.__new__(AssistenteServico)
+    servico._configuracao = None
+    servico._pesquisar = lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("nova busca"))
+    turno2 = ExecutorDeFerramentas(configuracao=None, contexto=contexto, mensagem="Retirar do roteiro", recentes=(), pesquisar=servico._pesquisar)
+    turno2.semear(pendente)
+    refeito = servico._reaplicar_encaixe(pendente, turno2, contexto, "Retirar do roteiro", [])
+
+    assert refeito is not None and refeito.plano is not None and refeito.pesquisas == 0
+    tipos = [o.tipo for o in refeito.plano.operacoes]
+    assert "definir_aeroporto_saida" in tipos and "remover_atividade" in tipos
+    saida = next(o for o in refeito.plano.operacoes if o.tipo == "definir_aeroporto_saida")
+    assert saida.hora_do_voo == time(18, 0) and "Santos Dumont" in saida.explicacao
+    assert refeito.plano.situacao == "validada"
+
+
+def test_D8_resposta_manter_tambem_reaplica_e_resposta_ambigua_cai_no_fluxo_normal():
+    import json
+
+    from app.ia.assistente import AssistenteServico
+    from app.ia.ferramentas import ExecutorDeFerramentas, NOME_PROPOR
+    from tests.test_assistente_b2 import _plano_de
+
+    contexto = _contexto_do_rio()
+    sdu = _resultado_so_com_tipo_principal("Aeroporto Santos Dumont", "airport", ("airport", "point_of_interest"))
+    executor, _ = _executor_de_pesquisa(contexto, [sdu], "saio do Santos Dumont às 18h")
+    _chamar_pesquisa(executor, categoria="aeroporto", texto="Santos Dumont", cidade="Rio de Janeiro")
+    asyncio.run(executor.executar(NOME_PROPOR, _plano_de(_item(operacao="definir_aeroporto_saida", numero_do_dia=None, lugar_ref="b1", hora_de_saida="18:00"))))
+    pendente = executor.pedido_recusado
+
+    servico = AssistenteServico.__new__(AssistenteServico)
+    servico._configuracao = None
+    servico._pesquisar = None
+
+    def novo(mensagem):
+        e = ExecutorDeFerramentas(configuracao=None, contexto=contexto, mensagem=mensagem, recentes=(), pesquisar=None)
+        e.semear(pendente)
+        return e
+
+    manter = servico._reaplicar_encaixe(pendente, novo("Manter e mudar o horário do voo"), contexto, "Manter e mudar o horário do voo", [])
+    assert manter is None or manter.plano is not None  # manter pede outro horário: o fluxo normal (modelo) segue se não houver cartão
+    assert servico._reaplicar_encaixe(pendente, novo("não sei"), contexto, "não sei", []) is None
+    assert servico._reaplicar_encaixe(pendente, novo("retirar ou manter"), contexto, "retirar ou manter", []) is None  # ambígua
+    assert servico._reaplicar_encaixe(None, novo("Retirar do roteiro"), contexto, "Retirar do roteiro", []) is None
+
+
+def test_D8_lugar_de_busca_anterior_nunca_e_dito_como_nao_pesquisado():
+    from app.ia.recomendacoes import PedidoPendente
+
+    contexto = _contexto_do_rio()
+    pendente = PedidoPendente(pergunta="x", itens=({"operacao": "definir_aeroporto_saida", "lugar_ref": "b1", "hora_de_saida": "18:00"},), posicao=1, total=1,
+                              codigo="saida_atividade_nao_cabe", candidatos=())  # o candidato se perdeu (cenário do reteste)
+    executor, _ = _executor_de_pesquisa(contexto, [], "Retirar do roteiro")
+    executor.semear(pendente)
+    assert executor.busca_anterior is True
+    import json
+
+    from app.ia.ferramentas import NOME_PROPOR
+    from tests.test_assistente_b2 import _plano_de
+
+    asyncio.run(executor.executar(NOME_PROPOR, _plano_de(_item(operacao="definir_aeroporto_saida", numero_do_dia=None, lugar_ref="b1", hora_de_saida="18:00"))))
+    plano = executor.plano_recusado
+    assert plano.codigo == "lugar_desconhecido" and "ainda não foi pesquisado" not in plano.pergunta
+    assert "Não encontrei esse lugar" in plano.pergunta
+
+
+def test_D8_fluxo_de_2_turnos_pelo_servico_o_segundo_turno_nao_chama_o_modelo_nem_busca(monkeypatch):
+    import json
+
+    from app.ia import recomendacoes
+    from app.ia.assistente import AssistenteServico
+    from app.ia.ferramentas import FERRAMENTAS, NOME_PESQUISAR, NOME_PROPOR
+    from tests.test_assistente_b2 import _Modelo, _configuracao, _fabrica, _plano_de, _saida
+    from tests.test_assistente_b3 import _cenario, _falar
+
+    contexto = _contexto_do_rio()
+    memoria = _cenario(monkeypatch, contexto)
+    ferramenta = next(f for f in FERRAMENTAS if f["name"] == NOME_PESQUISAR)
+    chamadas = []
+
+    async def pesquisar(_configuracao, pedido):
+        chamadas.append(pedido)
+        if len(chamadas) == 1:
+            return [_aeroporto_so_via()]  # 1ª tentativa: só a via
+        return [_resultado_so_com_tipo_principal("Aeroporto Santos Dumont", "airport", ("airport", "point_of_interest"))]
+
+    async def turno1(executar):
+        args = {campo: None for campo in ferramenta["parameters"]["required"]} | {"categoria": "aeroporto", "texto": "Santos Dumont", "cidade": "Rio de Janeiro"}
+        await executar(NOME_PESQUISAR, json.dumps(args))
+        await executar(NOME_PROPOR, _plano_de(_item(operacao="definir_aeroporto_saida", numero_do_dia=None, lugar_ref="b1", hora_de_saida="18:00")))
+        return _saida("O jantar não cabe. O que prefere?", "esclarecimento")
+
+    async def sem_modelo(_configuracao, **_k):
+        raise AssertionError("o turno 2 não deve chamar o modelo")
+
+    primeiro = _falar(AssistenteServico(_fabrica(memoria), _configuracao(), turno=_Modelo(turno1), pesquisar=pesquisar), "Meu voo de volta sai do Santos Dumont às 18h.")
+    assert primeiro.plano.codigo == "saida_atividade_nao_cabe" and len(chamadas) == 2  # 2ª tentativa achou o aeroporto
+
+    segundo = _falar(AssistenteServico(_fabrica(memoria), _configuracao(), turno=sem_modelo, pesquisar=pesquisar), "Retirar do roteiro")
+
+    assert len(chamadas) == 2  # nenhuma busca nova
+    assert segundo.plano.pode_executar is True and segundo.plano.codigo != "lugar_desconhecido"
+    assert {"definir_aeroporto_saida", "remover_atividade"} <= {o.tipo for o in segundo.plano.operacoes}
+    assert recomendacoes.pedido_pendente is not None

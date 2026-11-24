@@ -85,8 +85,11 @@ def _cidade_aceita(contexto, item) -> bool:
     verificado = item.lugar_verificado
     if verificado is None:
         return cidade_da_viagem(contexto, item.cidade or "")
+    # Q3: hotel e aeroporto não aceitam a cidade de partida como "da viagem" (a mesma regra do plano).
+    com_partida = item.tipo not in ("definir_hospedagem", "definir_aeroporto_chegada", "definir_aeroporto_saida")
     return lugar_verificado_aceito(
-        contexto, verificado.cidade, verificado.pais, verificado.latitude, verificado.longitude, verificado.sigla_do_pais
+        contexto, verificado.cidade, verificado.pais, verificado.latitude, verificado.longitude, verificado.sigla_do_pais,
+        com_partida=com_partida,
     )
 
 

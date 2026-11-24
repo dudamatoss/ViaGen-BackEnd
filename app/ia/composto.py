@@ -44,7 +44,7 @@ from app.ia.resumo import montar_resumo_estruturado, resumo_curto
 from app.ia.validacao import _compativel as _cidade_compativel
 from app.ia.validacao import _normalizar as _normalizar_cidade
 from app.ia.validacao import LIMITE_DE_VIZINHANCA_EM_KM, graus_em_km, lugar_verificado_aceito, pontos_localizados
-from app.mapas.identificacao import tipo_do_google_compativel
+from app.mapas.pesquisa import categoria_aceita
 from app.servicos.aplicar_alteracao import DiaAlvo, ParadaAlvo, _exigir_dia_coerente, aplicar, ordem_cronologica
 from app.servicos.confirmacao_de_alteracao import MAXIMO_DE_OPERACOES, operacao_executavel
 
@@ -1132,7 +1132,7 @@ def planejar_operacoes(
         elif item.operacao == "ajustar_saida":
             expansao = _expandir_saida(estado, item, resolver)
         elif item.operacao in OPERACOES_NOVAS:
-            expansao = _expandir_nova(estado, item, resolver)
+            expansao = _expandir_nova(estado, item, resolver, mensagem)
         else:
             expansao = _expandir_ritmo(estado, item, resolver)
         if isinstance(expansao, PlanoDeAlteracao):
@@ -1241,6 +1241,12 @@ def planejar_operacoes(
                     total=len(itens),
                 )
 
+    # Dois aeroportos sem hora: um aviso só (a pergunta do horário é da fala, uma vez).
+    sem_hora = [a for a in avisos if a.startswith("Ainda não sei o horário do voo")]
+    if len(sem_hora) > 1:
+        avisos = [a for a in avisos if a not in sem_hora] + [
+            "Ainda não sei o horário dos voos de chegada e de saída; o primeiro e o último dia não foram reorganizados."
+        ]
     # N4: o registro da hora do voo não conta no teto de 8: se passar, a hora vai junto de outra operação do plano.
     while len(operacoes) > MAXIMO_DE_OPERACOES and any(_eh_registro(o) for o in operacoes):
         indice = next(i for i, o in enumerate(operacoes) if _eh_registro(o))
@@ -1982,8 +1988,9 @@ def _saida_neutra() -> SaidaDeAlteracao:
 
 
 def _eh_aeroporto(candidato: Candidato) -> bool:
-    tipos = set(candidato.tipos)
-    return bool(tipos & _TIPOS_DE_AEROPORTO) or any(t.endswith("_airport") for t in tipos)
+    """A mesma regra da busca (`mapas.pesquisa.categoria_aceita`): tipo principal e tipos do Google; sem tipo, não se recusa."""
+
+    return categoria_aceita("aeroporto", candidato.tipo_principal, list(candidato.tipos))
 
 
 def _dias_ordenados(estado: ContextoDaViagem) -> list[DiaDoContexto]:
@@ -1999,12 +2006,32 @@ def _destinos_do_estado(estado: ContextoDaViagem) -> list[str]:
     return nomes
 
 
-def _da_viagem(estado: ContextoDaViagem, candidato: Candidato) -> bool:
+def _da_viagem(estado: ContextoDaViagem, candidato: Candidato, *, com_partida: bool = True) -> bool:
     """Mesma regra do plano e da execução: cidade da viagem (sem homônimo distante) ou a até 100 km das paradas."""
 
     return lugar_verificado_aceito(
-        estado, candidato.cidade, candidato.pais, candidato.latitude, candidato.longitude, candidato.sigla_do_pais
+        estado, candidato.cidade, candidato.pais, candidato.latitude, candidato.longitude, candidato.sigla_do_pais,
+        com_partida=com_partida,
     )
+
+
+def plano_inviavel_por_cidade(estado: ContextoDaViagem, cidade: str, o_que: str, *, nao_encontrado: bool = False) -> PlanoDeAlteracao:
+    """Mesma recusa estruturada de `_fora_da_viagem`, para quando só se sabe o NOME da cidade (antes de pesquisar)."""
+
+    destinos = _destinos_do_estado(estado)
+    da_viagem = f" (destinos: {', '.join(destinos)})" if destinos else ""
+    if nao_encontrado:  # D17(b): a busca voltou, mas nenhum resultado é do lugar pedido
+        pergunta = (
+            f"Não encontrei {o_que} em {cidade} perto desta viagem{da_viagem}. "
+            "Posso procurar uma opção perto dos destinos ou manter como está. O que prefere?"
+        )
+    else:
+        pergunta = (
+            f"Não consigo definir {o_que} em {cidade}: ela não faz parte desta viagem{da_viagem}. "
+            "Posso procurar uma opção perto dos destinos ou manter como está. O que prefere?"
+        )
+    primeira = destinos[0] if destinos else "a viagem"
+    return _pergunta("inviavel_geografico", pergunta, [f"Procurar em {primeira}", "Manter como está"])
 
 
 def _fora_da_viagem(estado: ContextoDaViagem, candidato: Candidato, o_que: str) -> PlanoDeAlteracao:
@@ -2021,10 +2048,107 @@ def _fora_da_viagem(estado: ContextoDaViagem, candidato: Candidato, o_que: str) 
     return _pergunta("inviavel_geografico", pergunta, [f"Procurar em {primeira}", "Manter como está"])
 
 
+_GENERICAS_DE_NOME = frozenset({"hotel", "hoteis", "pousada", "hostel", "resort", "rio", "janeiro", "in", "de", "da", "do", "dos", "das", "e", "the", "by", "a", "o", "em", "no", "na"})
+
+
+_ORDINAIS = {"primeiro": 1, "primeira": 1, "segundo": 2, "segunda": 2, "terceiro": 3, "terceira": 3, "quarto": 4, "quarta": 4}
+
+
+# Substantivo depois do ordinal/número: "o segundo DIA livre", "a primeira ATIVIDADE", "item 3 do dia 1" não escolhem hotel.
+_SUBSTANTIVO_DEPOIS = (
+    r"(?!\s+(?:dia|dias|noite|noites|atividade|atividades|restaurante|restaurantes|passeio|passeios|almoco|jantar|cafe|parada|"
+    r"paradas|manha|tarde|vez|lugar|lugares|museu|bar|praia|parque|viagem|trecho|voo|etapa|compromisso|evento|programa|do\s+dia|da\s+noite|"
+    r"do\s+roteiro|no\s+dia|na\s+noite|(?:do|da|de)\s+(?:almoco|jantar|cafe|dia|noite|manha|tarde|roteiro|viagem))\b)"
+)
+
+
+def ordinal_escolhido(mensagem: str | None) -> int | None:
+    """"o segundo", "opção 2", "a 3", "inclua a opção 1 no roteiro", "2º": a posição escolhida na lista (base 1), se houver.
+
+    R1: com substantivo depois ("o segundo dia livre", "a primeira atividade", "item 3 do dia 1") não é escolha de hotel.
+    """
+
+    texto = _normal(mensagem)
+    achado = re.search(r"\b(?:opcao|alternativa|numero|item|n)\s*(?:o\s*)?(\d)\b" + _SUBSTANTIVO_DEPOIS, texto)
+    if achado:
+        return int(achado.group(1))
+    achado = re.search(r"\b(\d)\s*[ºo°]\b" + _SUBSTANTIVO_DEPOIS, texto) or re.search(
+        r"\b(?:a|o|pelo|pela)\s+(\d)\b" + _SUBSTANTIVO_DEPOIS, texto
+    )
+    if achado:
+        return int(achado.group(1))
+    for palavra, numero in _ORDINAIS.items():
+        # com artigo ("o segundo", "pela terceira"): "um quarto no Leblon" não é a 4ª opção
+        if re.search(rf"\b(?:o|a|pelo|pela|no|na)\s+{palavra}\b" + _SUBSTANTIVO_DEPOIS, texto) or texto == palavra:
+            return numero
+    return None
+
+
+def _hotel_nomeado(candidato: Candidato, mensagem: str | None, *, por_posicao: bool = True) -> bool:
+    """A mensagem ESCOLHE este hotel: o nomeia, repete uma opção da lista ou a indica pela posição ("o segundo", "opção 2").
+
+    Nomear: as palavras do nome que não são genéricas nem a própria área pedida estão na mensagem ("Ritz Leblon Hotel" não é
+    nomeado por "um hotel no Leblon"; falta "ritz"). Sem nenhuma palavra distintiva ("Rio Hotel", "Janeiro Hotel") vale o nome
+    inteiro. Hotel batizado só com o nome da área ("Santa Teresa Hotel") nunca é nomeado por um pedido de área.
+    """
+
+    from app.ia.destino_citado import area_pedida
+
+    texto = _normal(mensagem)
+    if not texto:
+        return False
+    posicao = ordinal_escolhido(mensagem) if por_posicao else None
+    opcoes = candidato.opcoes_da_area
+    if posicao is not None and opcoes and 1 <= posicao <= len(opcoes):
+        return _normal(opcoes[posicao - 1]) == _normal(candidato.nome)
+    nome_inteiro = _normal(candidato.nome)
+    if nome_inteiro and (nome_inteiro == texto or f" {nome_inteiro} " in f" {texto} "):
+        return True  # o clique na opção (texto igual) ou o nome completo dentro da frase
+    palavras_da_mensagem = set(texto.replace(",", " ").split())
+    area = area_pedida(mensagem) or frozenset()
+    primeiro_trecho = re.split(r"\s[-–—|]\s|,", candidato.nome)[0]
+    distintivas = [
+        p for p in _normal(primeiro_trecho).replace("-", " ").split() if len(p) >= 3 and p not in _GENERICAS_DE_NOME and p not in area
+    ]
+    if not distintivas:
+        # só palavras genéricas ou da área: o nome inteiro (sem a área pedida) precisa estar na mensagem
+        todas = [p for p in _normal(primeiro_trecho).split() if p not in area]
+        return bool(todas) and not area and all(p in palavras_da_mensagem for p in todas)
+    return all(p in palavras_da_mensagem for p in distintivas)
+
+
+def lista_de_hotel_imediata(candidatos: tuple[Candidato, ...], ultima_fala_do_assistente: str | None) -> bool:
+    """R1: a fala IMEDIATAMENTE anterior do assistente é a lista de área (cita algum hotel da lista) ou a pergunta `hospedagem_escolha`."""
+
+    texto = _normal(ultima_fala_do_assistente)
+    if not texto:
+        return False
+    if "qual destes hoteis prefere" in texto:
+        return True
+    return any(
+        _normal(nome) and _normal(nome) in texto for c in candidatos if c.por_area for nome in (c.nome, *c.opcoes_da_area)
+    )
+
+
+def hotel_escolhido_da_lista(
+    candidatos: tuple[Candidato, ...], mensagem: str | None, *, imediato: bool = False
+) -> Candidato | None:
+    """O hotel que a mensagem ESCOLHE entre os da última lista de área mostrada, se for um só.
+
+    Por nome (nome inteiro/palavras distintivas) vale sempre; por POSIÇÃO ("o segundo", "opção 2") só no turno imediatamente
+    seguinte à lista (`imediato`) e sem substantivo depois do ordinal (R1).
+    """
+
+    da_area = [c for c in candidatos if c.por_area]
+    achados = [c for c in da_area if _hotel_nomeado(c, mensagem, por_posicao=imediato)]
+    return achados[0] if len(achados) == 1 else None
+
+
 def _expandir_nova(
     estado: ContextoDaViagem,
     item: ItemDeOperacao,
     resolver: Callable[[str | None], Candidato | None],
+    mensagem: str | None = None,
 ) -> Expansao | PlanoDeAlteracao:
     if estado.proposta is None or not estado.proposta.dias:
         return _pergunta("proposta_ausente", "Não há roteiro vigente para alterar.")
@@ -2040,14 +2164,18 @@ def _expandir_nova(
     if item.operacao == "definir_hospedagem":
         if candidato is None:
             return _pergunta("hospedagem_sem_lugar", "Qual é o hotel? Diga o nome para eu conferir no mapa.")
-        if not tipo_do_google_compativel("hospedagem", list(candidato.tipos)):
+        if not categoria_aceita("hospedagem", candidato.tipo_principal, list(candidato.tipos)):
             return _pergunta(
                 "hospedagem_invalida",
                 f"{candidato.nome} não aparece no mapa como hospedagem. Quer que eu procure outro hotel?",
                 ["Procurar outro hotel", "Manter a hospedagem atual"],
             )
-        if not _da_viagem(estado, candidato):
+        if not _da_viagem(estado, candidato, com_partida=False):
             return _fora_da_viagem(estado, candidato, "hospedagem")
+        if candidato.por_area and not _hotel_nomeado(candidato, mensagem):
+            # D18: a pessoa pediu uma ÁREA, não um hotel: o assistente não escolhe por ela; mostra as opções verificadas.
+            opcoes = list(candidato.opcoes_da_area) or [candidato.nome]
+            return _pergunta("hospedagem_escolha", "Qual destes hotéis prefere? Escolha um e eu preparo a alteração.", opcoes[:4])
         return Expansao([Primitiva(_saida_neutra(), candidato, item_novo=item)], "", item.operacao)
     chegada = item.operacao == "definir_aeroporto_chegada"
     texto_da_hora = item.hora_de_chegada if chegada else item.hora_de_saida
@@ -2063,7 +2191,7 @@ def _expandir_nova(
             f"{candidato.nome} não aparece no mapa como aeroporto. Quer que eu procure o aeroporto certo?",
             ["Procurar o aeroporto", "Cancelar"],
         )
-    if candidato is not None and not _da_viagem(estado, candidato):
+    if candidato is not None and not _da_viagem(estado, candidato, com_partida=False):
         return _fora_da_viagem(estado, candidato, "aeroporto")
     primitivas = [Primitiva(_saida_neutra(), candidato, item_novo=item)]
     avisos: list[str] = []
@@ -2073,7 +2201,7 @@ def _expandir_nova(
         quando = "chegada" if chegada else "saída"
         avisos.append(
             f"Ainda não sei o horário do voo de {quando}; o dia {dias[0].numero_do_dia if chegada else dias[-1].numero_do_dia} "
-            f"não foi reorganizado. Se quiser, me diga a que horas é o voo."
+            f"não foi reorganizado."
         )
         return Expansao(primitivas, "", item.operacao, avisos=avisos)
     if chegada:
@@ -2259,7 +2387,7 @@ def _planejar_nova(estado: ContextoDaViagem, primitiva: Primitiva):
     candidato = primitiva.candidato
     if item is None or estado.proposta is None or not estado.proposta.dias:
         return _pergunta("proposta_ausente", "Não há roteiro vigente para alterar.")
-    if candidato is not None and not _da_viagem(estado, candidato):
+    if candidato is not None and not _da_viagem(estado, candidato, com_partida=False):
         return _fora_da_viagem(estado, candidato, "hospedagem" if item.operacao == "definir_hospedagem" else "aeroporto")
     if item.operacao == "definir_hospedagem":
         planejada = _planejar_hospedagem(estado, item, candidato)

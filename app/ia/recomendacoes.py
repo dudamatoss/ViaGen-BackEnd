@@ -78,6 +78,9 @@ class Candidato:
     # Tarefa 12: tipos do Google, só para conferir que o lugar escolhido é mesmo hospedagem ou aeroporto.
     tipos: tuple[str, ...] = ()
     tipo_principal: str | None = None
+    # D18: veio de pesquisa por ÁREA ("um hotel no Leblon"); `opcoes_da_area` são os nomes da lista mostrada à pessoa.
+    por_area: bool = False
+    opcoes_da_area: tuple[str, ...] = ()
 
     def com_numero(self, numero: int) -> "Candidato":
         return Candidato(**{**self.__dict__, "numero": numero})
@@ -165,6 +168,10 @@ class PedidoPendente:
     itens: tuple[dict, ...]
     posicao: int
     total: int
+    # D8: código da recusa (ex.: "saida_atividade_nao_cabe") e os lugares verificados (b1…) que os itens citam: o candidato do
+    # aeroporto achado na busca do turno anterior precisa sobreviver à pergunta, senão a resposta cai em `lugar_desconhecido`.
+    codigo: str | None = None
+    candidatos: tuple[tuple[str, "Candidato"], ...] = ()
 
 
 _pedidos: "OrderedDict[tuple[uuid.UUID, uuid.UUID], tuple[float, PedidoPendente]]" = OrderedDict()

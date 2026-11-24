@@ -375,6 +375,14 @@ def montar_resposta(
     if nomes_proprios_nao_verificados(texto, contexto, conhecidos, executor.mensagem, executor.nomes_extras):
         texto = RESPOSTA_SEM_NOMES
         avisos.append(AVISO_NOMES_NAO_VERIFICADOS)
+        if not lugares and executor.lugares_do_turno:
+            # Houve busca com resultado: a fala genérica "não posso citar…" desinforma. Mostra as opções VERIFICADAS da
+            # busca (o texto do modelo é que citou nome que o servidor não conhece).
+            lugares = [
+                LugarExibido(numero=i, candidato=candidato)
+                for i, candidato in enumerate(list(executor.lugares_do_turno.values())[:MAXIMO_DE_LUGARES], start=1)
+            ]
+            texto = RESPOSTA_SO_RECOMENDACAO
     elif afirma_preparo(texto) or (saida.intencao in INTENCOES_DE_ALTERACAO and afirma_execucao(texto)):
         # Sem plano preparado, qualquer "preparei/removi/já está no roteiro" é falso. Com lugares pesquisados, a
         # fala honesta é só a da recomendação.
@@ -402,7 +410,7 @@ def montar_resposta(
     elif intencao == "alteracao":
         intencao = "esclarecimento"  # nada foi preparado
     # "A terceira" reexibida mantém o número 3 e não substitui a lista vigente; resultado de busca nova é renumerado.
-    manter = bool(lugares) and all(
+    manter = bool(lugares) and bool(saida.lugares) and all(
         item.ref.strip().casefold()[:1] == "r" for item in saida.lugares if executor.resolver(item.ref) is not None
     )
     return RespostaDoTurno(

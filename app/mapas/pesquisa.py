@@ -159,7 +159,7 @@ _PALAVRAS_DA_CATEGORIA = {
     "parque": {"parque", "parques", "jardim", "jardins"},
     "compras": {"compras", "shopping", "shoppings", "loja", "lojas"},
     "hospedagem": {"hospedagem", "hotel", "hoteis", "hostel", "hostels", "pousada", "pousadas"},
-    "aeroporto": {"aeroporto", "aeroportos"},
+    "aeroporto": {"aeroporto", "aeroportos", "airport"},
     "ponto_turistico": {"turismo", "turistico", "turisticos"},
     "atracao": {"atracao", "atracoes"},
     "atividade": {"atividade", "atividades", "passeio", "passeios"},
@@ -201,6 +201,10 @@ _FOTOS_NO_MAXIMO = 5
 _PRECISAO = Decimal("0.000001")
 
 
+# Palavra que entra no texto da busca por NOME com categoria forte (hospedagem vira "hotel", que o Google entende melhor).
+_ROTULO_DA_BUSCA_POR_NOME = {"hospedagem": "hotel", "aeroporto": "aeroporto"}
+
+
 def montar_consulta(pedido: PedidoDePesquisa) -> dict[str, object]:
     """Monta o corpo da busca textual. A chave não entra neste dicionário."""
 
@@ -212,6 +216,11 @@ def montar_consulta(pedido: PedidoDePesquisa) -> dict[str, object]:
         # Texto genérico + categoria ("bar" + "jazz"): o rótulo da categoria entra no texto, porque o tipo não é
         # mais enviado e sem ele a busca gastaria os resultados em outras categorias.
         texto = f"{_ROTULOS[pedido.categoria]} {texto}"
+    elif texto and pedido.categoria in _ROTULO_DA_BUSCA_POR_NOME and not _cita_a_categoria(texto, pedido.categoria):
+        # D5: busca por NOME com categoria forte ("Leblon", "Santa Teresa", "Galeão", "Copacabana Palace"): o Google devolvia só
+        # o próprio bairro/localidade e o filtro de tipo esvaziava tudo. A categoria entra no texto ("hotel Leblon em Rio de
+        # Janeiro"); nome que já a cita ("Hotel Fasano Rio", "Aeroporto Internacional do Galeão") segue como está.
+        texto = f"{_ROTULO_DA_BUSCA_POR_NOME[pedido.categoria]} {texto}"
     if destino and destino.casefold() not in texto.casefold():
         texto = f"{texto} em {destino}".strip() if texto else destino
     corpo: dict[str, object] = {
@@ -272,8 +281,14 @@ def _na_familia(tipo: str, familia: tuple[frozenset[str], tuple[str, ...]]) -> b
 
 
 def _aceito(resultado: ResultadoDePesquisa, categoria: str) -> bool:
-    principal = resultado.tipo_principal
-    tipos = list(resultado.tipos)
+    return categoria_aceita(categoria, resultado.tipo_principal, list(resultado.tipos))
+
+
+def categoria_aceita(categoria: str, principal: str | None, tipos: list[str]) -> bool:
+    """O lugar (tipo principal e tipos do Google) é da categoria? A MESMA regra do filtro da busca e da validação do plano
+    (hotel/aeroporto): duas regras diferentes deixavam passar na busca o que o plano depois recusava (reteste da bateria real).
+    Sem tipo nenhum: o Google não disse, não há como julgar e não se descarta."""
+
     if principal is None and not tipos:
         return True  # o Google não disse o tipo: não há como julgar, não se descarta
     todos = [principal, *tipos] if principal else tipos
@@ -301,6 +316,10 @@ def filtrar_por_categoria(resultados: list[ResultadoDePesquisa], pedido: PedidoD
     """
 
     if not busca_por_categoria(pedido):
+        if pedido.categoria in ("aeroporto", "hospedagem"):
+            # Busca por NOME ("Galeão") com categoria forte: o plano só aceita hotel/aeroporto de verdade, então o filtro
+            # de tipo vale também aqui (senão um "Galeão" qualquer passava na busca e o plano o recusava depois).
+            return [resultado for resultado in resultados if _aceito(resultado, pedido.categoria)]
         if pedido.categoria is not None and pedido.categoria != "hospedagem":
             # Busca por nome com outra categoria: sem filtro de família (o nome manda), mas um lugar cujo tipo
             # principal é de hospedagem não responde a "bar", "museu"… ("bar perto do Hotel X" não lista o hotel).

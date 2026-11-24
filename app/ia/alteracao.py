@@ -172,7 +172,7 @@ _CAMPOS_INTERNOS = (
     "nome_da_parada", "nome_novo", "hora_de_inicio", "hora_de_fim", "nova_ordem",
     "informacoes_ausentes", "operacao", "parametros",
     # B10: chaves da dica do servidor (D18) e o próprio bloco: nunca aparecem no texto para a pessoa
-    "dica_do_servidor", "cidade_citada_fora_da_viagem", "destinos_da_viagem",
+    "dica_do_servidor", "cidade_citada_fora_da_viagem", "destinos_da_viagem", "dica_de_voo", "voo_informado_pela_pessoa", "hora_do_voo", "dica_de_hospedagem", "municipio_pedido_para_hospedagem",
 )
 # Nome de operação, de consulta ou de campo do contrato: interno, nunca exibido à pessoa.
 NOMES_INTERNOS = re.compile(

@@ -684,7 +684,11 @@ def test_texto_pode_citar_candidato_pesquisado_mas_nao_um_nome_so_parecido(monke
         return _saida("A Casa Azul Premium parece melhor.")
 
     barrado = _falar(_servico(memoria, _Modelo(inventa), [_balada("Casa Azul", "g1")]), "E outro?")
-    assert barrado.mensagem_do_assistente.texto_da_mensagem == RESPOSTA_SEM_NOMES
+    # O nome inventado não é publicado. Como houve busca com resultado, a fala não é a genérica "Não posso citar…":
+    # mostra as opções verificadas da pesquisa (reteste da bateria real da Tarefa 12).
+    fala = barrado.mensagem_do_assistente.texto_da_mensagem
+    assert fala != RESPOSTA_SEM_NOMES and "Premium" not in fala and "Casa Azul" in fala
+    assert [lugar.nome for lugar in barrado.lugares] == ["Casa Azul"]
 
 
 def test_motivo_com_nome_desconhecido_e_descartado_mas_o_lugar_fica(monkeypatch):
