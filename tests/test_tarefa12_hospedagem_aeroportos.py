@@ -324,6 +324,11 @@ def _servico_do_roteiro(viagem_extra=None, lugares_extra=(), gravados=()):
     servico = RoteiroCompletoServico(AsyncMock())
     for nome in ("_viagens", "_propostas", "_dias", "_paradas", "_lugares", "_destinos", "_trajetos", "_trechos"):
         setattr(servico, nome, AsyncMock())
+    # E3: o roteiro lê as paradas de todos os dias numa consulta; o mock a deriva do `listar` por dia (que cada teste configura)
+    async def _paradas_dos_dias(ids):
+        return [p for i in ids for p in await servico._paradas.listar(i)]
+
+    servico._paradas.listar_dos_dias.side_effect = _paradas_dos_dias
     dia1, dia2 = SimpleNamespace(id=uuid.uuid4(), numero_do_dia=1, data_dia=date(2026, 12, 1), titulo_do_dia=None), SimpleNamespace(
         id=uuid.uuid4(), numero_do_dia=2, data_dia=date(2026, 12, 2), titulo_do_dia=None)
     ids = {n: uuid.uuid4() for n in ("hotel", "a", "b")}

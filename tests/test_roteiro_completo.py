@@ -34,6 +34,11 @@ def _servico():
     servico = RoteiroCompletoServico(AsyncMock())
     for nome in ("_viagens", "_propostas", "_dias", "_paradas", "_lugares", "_destinos", "_trajetos", "_trechos"):
         setattr(servico, nome, AsyncMock())
+    # E3: o roteiro lê as paradas de todos os dias numa consulta; o mock a deriva do `listar` por dia (que cada teste configura)
+    async def _paradas_dos_dias(ids):
+        return [p for i in ids for p in await servico._paradas.listar(i)]
+
+    servico._paradas.listar_dos_dias.side_effect = _paradas_dos_dias
     return servico
 
 

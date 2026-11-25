@@ -14,6 +14,7 @@ from app.mapas.cliente import encerrar_cliente
 from app.persistencia import criar_fabrica_de_sessoes, criar_motor, registrar_modelos
 from app.registro import configurar_registro
 from app.rotas import incluir_rotas
+from app.senhas import encerrar_executor_de_senhas
 
 _METODOS_PUBLICADOS = ["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"]
 _CABECALHOS_ACEITOS = ["Authorization", "Content-Type", "Accept"]
@@ -39,6 +40,7 @@ async def ciclo_de_vida(aplicacao: FastAPI) -> AsyncIterator[None]:
     finally:
         await motor.dispose()
         await encerrar_cliente()
+        encerrar_executor_de_senhas()
 
 
 def criar_aplicacao(configuracao: Configuracao | None = None) -> FastAPI:

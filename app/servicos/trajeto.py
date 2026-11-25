@@ -166,14 +166,13 @@ class TrajetoServico(Servico):
                 limite=limite,
                 deslocamento=deslocamento,
             )
-            for parada in pagina:
-                for trajeto in await self._trajetos.listar_por_saida(parada.id):
-                    if trajeto.id != id_do_trajeto:
-                        continue
-                    chegada = await self._paradas.buscar_do_dia(trajeto.id_chegada, id_do_dia)
-                    if chegada is None:
-                        raise RecursoNaoEncontrado()
-                    return trajeto
+            for trajeto in await self._trajetos.listar_por_saidas([parada.id for parada in pagina]):  # uma consulta por página
+                if trajeto.id != id_do_trajeto:
+                    continue
+                chegada = await self._paradas.buscar_do_dia(trajeto.id_chegada, id_do_dia)
+                if chegada is None:
+                    raise RecursoNaoEncontrado()
+                return trajeto
             if len(pagina) < limite:
                 raise RecursoNaoEncontrado()
             deslocamento += limite

@@ -289,3 +289,18 @@ def test_tamanho_da_fonte_padrao_no_cadastro_e_conservado_ou_trocado_na_atualiza
         assert atual.tamanho_da_fonte == "pequeno"
 
     asyncio.run(executar())
+
+
+def test_buscar_com_id_de_outra_conta_nao_consulta_o_registro():
+    async def executar() -> None:
+        servico, sessao, usuarios, configuracoes = _servico()
+
+        for operacao in (servico.buscar, servico.buscar_do_usuario):
+            with pytest.raises(RecursoNaoEncontrado):
+                await operacao(uuid.uuid4(), uuid.uuid4())
+
+        usuarios.existe.assert_not_called()
+        configuracoes.buscar_por_usuario.assert_not_called()
+        sessao.commit.assert_not_called()
+
+    asyncio.run(executar())

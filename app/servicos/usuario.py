@@ -25,7 +25,7 @@ from app.esquemas.usuario import (
 from app.modelos.usuario import Usuario
 from app.repositorios.usuario import UsuarioRepository
 from app.seguranca import registrar_evento
-from app.senhas import conferir_senha, proteger_senha
+from app.senhas import conferir_senha, em_executor_de_senhas, proteger_senha
 from app.senhas_comuns import senha_aceita_no_cadastro
 from app.servicos.base import Servico, dependencia_do_servico
 from app.tokens import criar_token_de_acesso
@@ -63,7 +63,7 @@ class UsuarioServico(Servico):
             telefone=dados.telefone,
             pais_onde_mora=dados.pais_onde_mora,
             caminho_da_foto=dados.caminho_da_foto,
-            senha_protegida=proteger_senha(dados.senha),
+            senha_protegida=await em_executor_de_senhas(proteger_senha, dados.senha),  # Argon2 é CPU: fora do laço
             data_aceite_termos=datetime.now(timezone.utc),
             versao_dos_termos=vigente,
         )
@@ -81,9 +81,9 @@ class UsuarioServico(Servico):
         _exigir_emissao_de_token(configuracao)
         usuario = await self._usuarios.buscar_por_email(dados.email)
         if usuario is None:
-            _ocupar_conferencia(dados.senha)
+            await _ocupar_conferencia(dados.senha)
             raise CredenciaisInvalidas()
-        if not conferir_senha(dados.senha, usuario.senha_protegida):
+        if not await em_executor_de_senhas(conferir_senha, dados.senha, usuario.senha_protegida):
             raise CredenciaisInvalidas()
         token = criar_token_de_acesso(usuario.id, configuracao, versao=usuario.versao_do_token)
         return AcessoSaida(
@@ -140,7 +140,7 @@ class UsuarioServico(Servico):
             # R5: a senha vem antes da unicidade; quem só tem o token não descobre e-mails em uso.
             if not dados.senha_atual:
                 raise DadosInvalidos("senha_atual", "Informe a senha atual para trocar o e-mail.")
-            _exigir_a_senha_atual(dados.senha_atual, usuario)
+            await _exigir_a_senha_atual(dados.senha_atual, usuario)
         if dados.foi_informado("email"):
             ocupante = await self._usuarios.buscar_id_por_email(dados.email)
             if ocupante is not None and ocupante != usuario.id:
@@ -173,14 +173,14 @@ class UsuarioServico(Servico):
         usuario = await self._usuarios.buscar_por_id(id_da_conta)
         if usuario is None:
             raise NaoAutenticado()
-        _exigir_a_senha_atual(dados.senha_atual, usuario)
+        await _exigir_a_senha_atual(dados.senha_atual, usuario)
         if not senha_aceita_no_cadastro(dados.senha_nova, usuario.email, usuario.nome_completo):
             raise DadosInvalidos("senha_nova", "senha muito comum ou previsível")
         if dados.senha_nova == dados.senha_atual:
             raise DadosInvalidos("senha_nova", "A senha nova precisa ser diferente da atual.")
         versao = await self._usuarios.incrementar_versao_do_token(
             usuario.id,
-            senha_protegida=proteger_senha(dados.senha_nova),
+            senha_protegida=await em_executor_de_senhas(proteger_senha, dados.senha_nova),
             data_atualizacao=datetime.now(timezone.utc),
         )
         await self.concluir()
@@ -213,7 +213,7 @@ class UsuarioServico(Servico):
         usuario = await self._usuarios.buscar_por_id(identificador)
         if usuario is None:
             raise RecursoNaoEncontrado()
-        _exigir_a_senha_atual(senha_atual, usuario)
+        await _exigir_a_senha_atual(senha_atual, usuario)
         await self._usuarios.excluir(identificador)
         await self.concluir()
         registrar_evento("conta_excluida")
@@ -234,17 +234,17 @@ def _exigir_emissao_de_token(configuracao: Configuracao) -> None:
     criar_token_de_acesso(uuid.UUID(int=0), configuracao)
 
 
-def _ocupar_conferencia(senha: str) -> None:
+async def _ocupar_conferencia(senha: str) -> None:
     """Confere um hash descartável quando a conta não existe. O resultado não autentica."""
 
     global _hash_de_ausencia
     if _hash_de_ausencia is None:
-        _hash_de_ausencia = proteger_senha("ausencia-de-conta")
-    conferir_senha(senha, _hash_de_ausencia)
+        _hash_de_ausencia = await em_executor_de_senhas(proteger_senha, "ausencia-de-conta")
+    await em_executor_de_senhas(conferir_senha, senha, _hash_de_ausencia)
 
 
-def _exigir_a_senha_atual(senha: str, usuario: Usuario) -> None:
-    if not conferir_senha(senha, usuario.senha_protegida):
+async def _exigir_a_senha_atual(senha: str, usuario: Usuario) -> None:
+    if not await em_executor_de_senhas(conferir_senha, senha, usuario.senha_protegida):
         raise SenhaAtualIncorreta()
 
 

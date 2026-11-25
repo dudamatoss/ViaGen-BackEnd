@@ -81,6 +81,12 @@ def _servico() -> tuple[
     trajetos.listar_por_saida.return_value = []
     trajetos.listar_por_chegada.return_value = []
     paradas.listar.return_value = []
+    # E3: `_do_dia` pede os trajetos da página de paradas numa consulta; o mock a deriva do `listar_por_saida` de cada teste
+
+    async def _trajetos_das_saidas(ids):
+        return [t for i in ids for t in await trajetos.listar_por_saida(i)]
+
+    trajetos.listar_por_saidas.side_effect = _trajetos_das_saidas
     servico._viagens = viagens
     servico._propostas = propostas
     servico._dias = dias

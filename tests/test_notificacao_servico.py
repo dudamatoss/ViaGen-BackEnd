@@ -276,3 +276,18 @@ def test_existe_so_confirma_a_propria_conta():
         notificacoes.existe.assert_awaited_once_with(pessoa)
 
     asyncio.run(executar())
+
+
+def test_listar_e_buscar_com_id_de_outra_conta_nao_consultam_o_registro():
+    async def executar() -> None:
+        servico, sessao, usuarios, notificacoes = _servico()
+
+        for operacao in (servico.listar, servico.buscar):
+            with pytest.raises(RecursoNaoEncontrado):
+                await operacao(uuid.uuid4(), uuid.uuid4())
+
+        usuarios.existe.assert_not_called()
+        notificacoes.buscar_por_usuario.assert_not_called()
+        sessao.commit.assert_not_called()
+
+    asyncio.run(executar())

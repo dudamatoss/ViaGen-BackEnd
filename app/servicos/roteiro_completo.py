@@ -74,8 +74,10 @@ class RoteiroCompletoServico(Servico):
             raise RecursoNaoEncontrado()
         destinos = await self._todos(self._destinos.listar, id_da_viagem, DestinoRepository.LIMITE_MAXIMO)
         dias = await self._todos(self._dias.listar, id_da_proposta, DiaRoteiroRepository.LIMITE_MAXIMO)
-        paradas_por_dia = {dia.id: await self._todos(self._paradas.listar, dia.id, ParadaRepository.LIMITE_MAXIMO) for dia in dias}
-        todas = [parada for lista in paradas_por_dia.values() for parada in lista]
+        todas = await self._paradas.listar_dos_dias([dia.id for dia in dias])  # uma consulta, em vez de uma por dia
+        paradas_por_dia: dict[uuid.UUID, list] = {dia.id: [] for dia in dias}
+        for parada in todas:
+            paradas_por_dia[parada.id_do_dia].append(parada)
         ids_de_lugar = [p.id_lugar for p in todas if p.id_lugar is not None]
         ids_de_lugar += [i for i in (viagem.id_lugar_aeroporto_chegada, viagem.id_lugar_aeroporto_saida) if i is not None]
         lugares = {lugar.id: lugar for lugar in await self._lugares.buscar_por_ids(ids_de_lugar)}
