@@ -30,6 +30,12 @@ class Parada(Base):
     Cada parada tem no máximo um trajeto de saída e um de chegada.
     """
 
+    # Transitório (não é coluna, sem migration): nome do lugar no idioma local, sugerido pela IA junto com a parada.
+    # Só vive entre a criação da parada e a identificação do lugar; ajuda a busca no Google (M2).
+    nome_local = None
+    # Transitório: resultado do Google já conhecido (lista de lugares reais da 2ª rodada), para ligar sem nova busca.
+    resultado_candidato = None
+
     __tablename__ = "paradas"
     __table_args__ = (
         PrimaryKeyConstraint("id", name="paradas_pkey"),

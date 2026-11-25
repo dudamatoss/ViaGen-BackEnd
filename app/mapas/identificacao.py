@@ -5,7 +5,7 @@ o par de coordenadas. Atividade genérica não entra na busca.
 """
 
 import logging
-import unicodedata
+import re
 from decimal import Decimal
 
 from app.esquemas.lugar import CadastroDeLugar
@@ -13,6 +13,10 @@ from app.esquemas.parada import TIPOS_COM_LUGAR, TIPOS_SEM_LUGAR
 from app.esquemas.pesquisa_lugar import ResultadoDePesquisa
 from app.modelos.destino import Destino
 from app.modelos.parada import Parada
+from app.mapas.resolucao import LIMIAR_DE_NOME, Regiao, aceito_na_regiao, distancia_em_km, endereco_no_municipio
+from app.mapas.texto import pedido_inteiro_no_candidato, similaridade_de_nome
+from app.mapas.tipos import BAIRRO, BALADA, BAR, HOSPEDAGEM
+from app.mapas.texto import menciona_cidade, normalizar  # noqa: F401 - reexportados (fonte única em texto.py)
 from app.modelos.ponto_destino import PontoDestino
 
 Retangulo = tuple[float, float, float, float]
@@ -105,25 +109,8 @@ _TIPOS_DE_RESTAURANTE = frozenset(
         "sandwich_shop",
         "pizza_restaurant",
     }
-)
-_TIPOS_DE_HOSPEDAGEM = frozenset(
-    {
-        "lodging",
-        "hotel",
-        "hostel",
-        "bed_and_breakfast",
-        "guest_house",
-        "inn",
-        "motel",
-        "resort_hotel",
-        "extended_stay_hotel",
-        "cottage",
-        "campground",
-        "farmstay",
-        "private_guest_room",
-        "japanese_inn",
-    }
-)
+) | BAR | {"night_club", "dance_hall", "live_music_venue"}  # I1/n2: bar, balada e casa de show; sem salão de festas
+_TIPOS_DE_HOSPEDAGEM = HOSPEDAGEM  # fonte única em tipos.py
 _TIPOS_DE_ATRACAO = frozenset(
     {
         "tourist_attraction",
@@ -215,9 +202,14 @@ def tipo_residencial_ou_hospedagem(tipos: list[str] | None, tipo_principal: str 
         conjunto.add(tipo_principal)
     if conjunto & _TIPOS_RESIDENCIAIS or (tipo_principal in _TIPOS_DE_ENDERECO):
         return "residencial_ou_endereco"
-    if conjunto & _TIPOS_DE_HOSPEDAGEM or any(t.endswith(("_hotel", "_lodging", "_hostel")) for t in conjunto):
-        return "hospedagem"
-    return None
+    # Hospedagem vale quando o que o lugar É (tipo principal) é hospedagem. `lodging` só como tipo secundário ("Rio
+    # Sucuri Ecoturismo": `tourist_attraction` com `lodging`) não o transforma em pousada. Sem tipo principal, qualquer
+    # tipo de hospedagem vale (não há como saber).
+    if tipo_principal:
+        eh_hospedagem = tipo_principal in _TIPOS_DE_HOSPEDAGEM or tipo_principal.endswith(("_hotel", "_lodging", "_hostel"))
+    else:
+        eh_hospedagem = bool(conjunto & _TIPOS_DE_HOSPEDAGEM) or any(t.endswith(("_hotel", "_lodging", "_hostel")) for t in conjunto)
+    return "hospedagem" if eh_hospedagem else None
 
 
 def tipo_do_google_compativel(tipo: str | None, tipos: list[str] | None) -> bool:
@@ -232,7 +224,7 @@ def tipo_do_google_compativel(tipo: str | None, tipos: list[str] | None) -> bool
         return True
     conjunto = set(tipos)
     if tipo == "restaurante":
-        return bool(conjunto & _TIPOS_DE_RESTAURANTE) or any(t.endswith("_restaurant") for t in conjunto)
+        return bool(conjunto & _TIPOS_DE_RESTAURANTE) or any(t.endswith(("_restaurant", "_bar", "_pub")) for t in conjunto)
     if tipo == "hospedagem":
         return bool(conjunto & _TIPOS_DE_HOSPEDAGEM) or any(
             t.endswith(("_hotel", "_lodging", "_hostel")) for t in conjunto
@@ -247,14 +239,6 @@ def eh_atividade_generica(nome: str | None) -> bool:
     if not normal or normal in _GENERICAS:
         return True
     return any(normal == inicio or normal.startswith(f"{inicio} ") for inicio in _INICIOS_GENERICOS)
-
-
-def normalizar(texto: str | None) -> str:
-    if not texto:
-        return ""
-    decomposto = unicodedata.normalize("NFKD", texto)
-    sem_acento = "".join(letra for letra in decomposto if not unicodedata.combining(letra))
-    return " ".join(sem_acento.casefold().split())
 
 
 def compativel(esquerda: str | None, direita: str | None) -> bool:
@@ -274,17 +258,27 @@ def compativel(esquerda: str | None, direita: str | None) -> bool:
     return bool(tokens_menores) and all(len(token) >= 4 and token in tokens_maiores for token in tokens_menores)
 
 
-def menciona_cidade(texto: str | None, cidade: str) -> bool:
-    """Reconhece a cidade num trecho do endereço, sem pegar outro município."""
+def nome_confere(
+    nome: str,
+    nome_da_parada: str,
+    alvos: tuple[str, ...] = (),
+    limiar: float = LIMIAR_DE_NOME,
+    ignorar: tuple[str, ...] = (),
+    brando: bool = False,
+    tipos: list[str] | None = None,
+) -> bool:
+    """O nome devolvido pelo Google é o da parada (ou de um alvo: nome local, variante limpa)?
 
-    if not texto:
-        return False
-    esperada = normalizar(cidade)
-    if not esperada:
-        return False
-    for parte in texto.split(","):
-        trecho = normalizar(parte)
-        if trecho == esperada or trecho.startswith(f"{esperada} - "):
+    Cobertura BIDIRECIONAL dos tokens distintivos (ver `texto.similaridade_de_nome`): o "nome contido" da regra
+    lexical antiga (menor dentro do maior) deixou de bastar, porque confirmava "Zia Restaurant" para "Trattoria
+    da Zia Bellatrix". `ignorar` leva a cidade da parada: "Estância Mimosa - Bonito MS" = "Estância Mimosa".
+    `brando` (candidato único, passada final) aceita também o nome popular de um título longo.
+    """
+
+    for referencia in (nome_da_parada, *alvos):
+        if similaridade_de_nome(referencia, nome, ignorar) >= limiar:
+            return True
+        if brando and pedido_inteiro_no_candidato(referencia, nome, ignorar, tipos):
             return True
     return False
 
@@ -417,8 +411,17 @@ def motivo_da_recusa(
     tipos: list[str] | None = None,
     tipo_principal: str | None = None,
     checar_tipo: bool = True,
+    regiao: Regiao | None = None,
+    alvos: tuple[str, ...] = (),
+    limiar_nome: float = LIMIAR_DE_NOME,
+    ponto_da_pessoa: bool = False,
+    brando: bool = False,
 ) -> str | None:
     """Por que o lugar não vale para a parada, ou `None` se vale. O motivo é só um código curto (log).
+
+    `alvos` são nomes alternativos da parada (nome local da IA, variantes limpas): o nome do Google vale se bater
+    com qualquer um. `limiar_nome` é a similaridade mínima entre idiomas (0,8 na regra normal). `regiao` habilita o
+    aceite fora do município até o raio regional, só para atração natural/turística (M4).
 
     `checar_tipo=False` serve à contagem de candidatos da ambiguidade: lá o tipo não pode esconder um
     homônimo, senão o único "aceito" seria escolhido por exclusão dos outros (o caso do Lago Negro).
@@ -435,19 +438,52 @@ def motivo_da_recusa(
         ):
             return motivo
         if not tipo_do_google_compativel(tipo, tipos):
-            return "tipo_incompativel"
-    if exigir_nome and not compativel(nome, parada.nome_da_parada):
+            # M8: bairro vale como lugar de passeio quando o nome confere de forma ESTRITA (e está na cidade, abaixo).
+            estrito = nome_confere(nome, parada.nome_da_parada, alvos, 0.95, (parada.cidade or "",))
+            if not (tipo == "atracao" and set(tipos or []) & BAIRRO and estrito):
+                return "tipo_incompativel"
+    if exigir_nome and not nome_confere(
+        nome, parada.nome_da_parada, alvos, limiar_nome, (parada.cidade or "",), brando=brando, tipos=tipos
+    ):
         return "nome"
     if pais and parada.pais and not compativel(pais, parada.pais):
         return "pais"
     if retangulo is not None:
-        return None if dentro_do_retangulo(latitude, longitude, retangulo) else "fora_da_cidade"
-    dentro = (
-        menciona_cidade(endereco, parada.cidade)
-        or menciona_cidade(cidade, parada.cidade)
-        or compativel(cidade, parada.cidade)
-    )
-    return None if dentro else "fora_da_cidade"
+        dentro = dentro_do_retangulo(latitude, longitude, retangulo)
+    else:
+        dentro = (
+            menciona_cidade(endereco, parada.cidade)
+            or menciona_cidade(cidade, parada.cidade)
+            or compativel(cidade, parada.cidade)
+        )
+    if dentro:
+        return None
+    if aceito_na_regiao(
+        regiao, float(latitude), float(longitude), tipo, tipos, ponto_da_pessoa=ponto_da_pessoa,
+        nomes=(nome, parada.nome_da_parada),
+    ):
+        return None  # natureza/ecoturismo no raio regional (outro município): o endereço do Google a rotula
+    if _endereco_do_municipio(regiao, endereco, parada, latitude, longitude):
+        return None  # M9: o próprio endereço do Google traz o município e a UF da parada, fora do viewport urbano
+    return "fora_da_cidade"
+
+
+def _endereco_do_municipio(
+    regiao: Regiao | None, endereco: str | None, parada: Parada, latitude: Decimal, longitude: Decimal
+) -> bool:
+    """M7/M9: fora do viewport urbano, o lugar ainda vale se o endereço cita o município e a UF da parada.
+
+    Restaurante e hospedagem rurais de Bonito (Zagaia, Olho d'Água) entram por aqui, sem raio. Mesmo município e
+    UF, não 60 km: "Jardim - MS" ou "São João del Rei - MG" não valem para Bonito nem Tiradentes. Teto de 100 km
+    do centro como segurança contra endereço malformado.
+    """
+
+    if regiao is None or not regiao.estado_sigla:
+        return False
+    if not endereco_no_municipio(endereco, parada.cidade, regiao.estado_sigla):
+        return False
+    centro = regiao.centro_efetivo
+    return centro is None or distancia_em_km(centro, (float(latitude), float(longitude))) <= 100.0
 
 
 def lugar_aceito(**dados) -> bool:
@@ -456,10 +492,117 @@ def lugar_aceito(**dados) -> bool:
     return motivo_da_recusa(**dados) is None
 
 
+_PREFERIDOS = {"cultural_landmark": 0, "historical_landmark": 0, "natural_feature": 0, "historical_place": 1, "tourist_attraction": 2}
+RAIO_DO_MESMO_LUGAR_KM = {"comercio": 0.3, "atracao": 2.0}
+
+
+def endereco_generico(endereco: str | None) -> bool:
+    """Endereço que é só "Município - UF[, CEP]" (cadastro genérico: o Google põe um pino padrão). Sem rua, sem bairro."""
+
+    base = _CEP_GENERICO.sub("", normalizar(endereco)).strip(" ,-–")
+    partes = [parte for parte in re.split(r"\s*[,]\s*|\s+[-–]\s+", base) if parte]
+    return 0 < len(partes) <= 2 and not any(char.isdigit() for char in base)
+
+
+_CEP_GENERICO = re.compile(r"[\s,\-–]*\b\d{5}-?\d{3}\s*$")
+
+
+def chave_da_coordenada(latitude, longitude) -> tuple[str, str]:
+    """Coordenada com 4 casas (~11 m): o pino padrão da Gruta (-21,144546) e o do Rio Sucuri (-21,144495) diferem na 5ª."""
+
+    return f"{float(latitude):.4f}", f"{float(longitude):.4f}"
+
+
+def _pino_padrao(
+    resultado: ResultadoDePesquisa,
+    candidatos: list[ResultadoDePesquisa],
+    coordenadas: dict[tuple[str, str], str] | None,
+    regiao: Regiao | None,
+) -> bool:
+    """Cadastro genérico cuja coordenada coincide com a de outro lugar (já aceito ou candidato da mesma busca) ou com
+    o centro da cidade. Só vale para endereço genérico: lugar com endereço de rua nunca é descartado por isto."""
+
+    if resultado.latitude is None or resultado.longitude is None or not endereco_generico(resultado.endereco_completo):
+        return False
+    chave = chave_da_coordenada(resultado.latitude, resultado.longitude)
+    dono = (coordenadas or {}).get(chave)
+    if dono is not None and dono != resultado.id_google:
+        return True
+    if any(
+        outro.id_google != resultado.id_google
+        and outro.latitude is not None
+        and not endereco_generico(outro.endereco_completo)  # o pino caiu em cima de um lugar com endereço de verdade
+        and chave_da_coordenada(outro.latitude, outro.longitude) == chave
+        for outro in candidatos
+    ):
+        return True
+    # Centro da cidade: o `location` do Place ID da cidade, em IGUALDADE (4 casas). Um endereço genérico "perto" do
+    # centro (Largo das Forras a ~50 m) é lugar de verdade; só o pino idêntico ao da cidade é o padrão do Google.
+    centro = regiao.centro if regiao is not None else None
+    return centro is not None and chave == chave_da_coordenada(centro[0], centro[1])
+
+
+def _melhor_cadastro(grupo: list[ResultadoDePesquisa]) -> ResultadoDePesquisa:
+    """Entre cadastros do mesmo lugar, o mais adequado: tipo principal mais específico (marco, natureza), depois
+    o que traz mais tipos; empate fica com o primeiro que o Google devolveu (a máscara de identificação não traz
+    avaliações para desempatar). Só age DENTRO de um grupo de duplicatas (mesmo lugar, <= 2 km): nunca decide entre
+    lugares distintos."""
+
+    return min(
+        enumerate(grupo),
+        key=lambda par: (
+            _PREFERIDOS.get(par[1].tipo_principal or "", 3),
+            endereco_generico(par[1].endereco_completo),  # no MESMO lugar, o cadastro com endereço de rua é o melhor
+            -len(par[1].tipos),
+            par[0],
+        ),
+    )[1]
+
+
+def _agrupar_duplicatas(
+    candidatos: list[ResultadoDePesquisa], tipo_da_parada: str | None, elegivel
+) -> list[list[ResultadoDePesquisa]]:
+    """C1: cadastros do MESMO lugar (Cristo Redentor estátua e estação do trem, Largo das Forras duplicado,
+    Estância Mimosa x Estância Mimosa Ecoturismo) não são ambiguidade. Agrupa por proximidade (<= 300 m para
+    restaurante/hospedagem, <= 2 km para atração). Só junta o que passou em TODOS os testes (tipo, residencial,
+    nome, cidade): o condomínio homônimo do lago (residencial) fica fora de qualquer grupo e continua tornando
+    o caso ambíguo. Homônimos reais distantes continuam em grupos separados."""
+
+    limite = RAIO_DO_MESMO_LUGAR_KM["comercio" if tipo_da_parada in ("restaurante", "hospedagem") else "atracao"]
+    grupos: list[list[ResultadoDePesquisa]] = []
+    for candidato in candidatos:
+        destino = None
+        if elegivel(candidato):
+            for grupo in grupos:
+                if all(elegivel(outro) for outro in grupo) and all(
+                    distancia_em_km(
+                        (float(candidato.latitude), float(candidato.longitude)),
+                        (float(outro.latitude), float(outro.longitude)),
+                    )
+                    <= limite
+                    for outro in grupo
+                ):
+                    destino = grupo
+                    break
+        if destino is None:
+            grupos.append([candidato])
+        else:
+            destino.append(candidato)
+    return grupos
+
+
 def resultado_unico(
     resultados: list[ResultadoDePesquisa],
     parada: Parada,
     retangulo: Retangulo | None,
+    *,
+    regiao: Regiao | None = None,
+    alvos: tuple[str, ...] = (),
+    limiar_nome: float = LIMIAR_DE_NOME,
+    exigir_tipos: bool = False,
+    brando: bool = False,
+    motivos: list[str] | None = None,
+    coordenadas: dict[tuple[str, str], str] | None = None,
 ) -> ResultadoDePesquisa | None:
     """Um único Place ID para o nome, dentro da cidade, e do tipo certo. Vários ou nenhum não viram escolha.
 
@@ -483,6 +626,10 @@ def resultado_unico(
             tipos=resultado.tipos,
             tipo_principal=resultado.tipo_principal,
             checar_tipo=checar_tipo,
+            regiao=regiao,
+            alvos=alvos,
+            limiar_nome=limiar_nome,
+            brando=brando,
         )
 
     nome_da_parada = normalizar(parada.nome_da_parada)
@@ -493,6 +640,15 @@ def resultado_unico(
             tipo_do_google_compativel(tipo_da_parada, resultado.tipos)
             or tipo_residencial_ou_hospedagem(resultado.tipos, resultado.tipo_principal) is not None
         )
+
+    def elegivel(resultado: ResultadoDePesquisa) -> bool:
+        return motivo_da_recusa(**dados(resultado, checar_tipo=True)) is None
+
+    # Pino padrão do Google (Rio Sucuri): cadastro de endereço genérico ("Bonito - MS, CEP") cuja coordenada é a de OUTRO
+    # lugar (já aceito na viagem ou candidato desta mesma busca) ou o centro da cidade não é o lugar. É descarte de
+    # um dado sabidamente falso, não escolha entre lugares: o resto da contagem de homônimos segue igual. Nunca
+    # descarta por "ter endereço pior" nem muda quem é homônimo exato.
+    resultados = [r for r in resultados if not _pino_padrao(r, resultados, coordenadas, regiao)]
 
     # Homônimo de verdade (G1): nome normalizado IGUAL ao da parada, na cidade, e que seja do tipo da parada
     # OU residência/hospedagem (o condomínio "Lago Negro"). "Pousada/Estacionamento/Café do Lago Negro" só
@@ -506,16 +662,38 @@ def resultado_unico(
     ]
     identificadores = {r.id_google for r in homonimos}
     if len(identificadores) > 1:
-        _registro.info(
-            "identificacao recusada motivo=ambiguo homonimos=%s tipo_da_parada=%s", len(identificadores), tipo_da_parada
+        grupos = _agrupar_duplicatas(
+            [r for i, r in enumerate(homonimos) if r.id_google not in {x.id_google for x in homonimos[:i]}],
+            tipo_da_parada,
+            elegivel,
         )
-        return None
+        if len(grupos) > 1:
+            if motivos is not None:
+                motivos.append("ambiguo")
+            _registro.info(
+                "identificacao recusada motivo=ambiguo homonimos=%s tipo_da_parada=%s", len(identificadores), tipo_da_parada
+            )
+            return None
+        homonimos = [_melhor_cadastro(grupos[0])]
+        _registro.info("identificacao agrupou cadastros do mesmo lugar duplicatas=%s", len(identificadores))
     if not identificadores:
         # Sem homônimo exato: vale o único lugar que passa em TUDO (nome compatível, cidade, tipo, sem
         # residência). Vários aceitos = ambíguo.
         aceitos = [r for r in resultados if motivo_da_recusa(**dados(r, checar_tipo=True)) is None]
         distintos = {r.id_google for r in aceitos}
+        if len(distintos) > 1:
+            grupos = _agrupar_duplicatas(
+                [r for i, r in enumerate(aceitos) if r.id_google not in {x.id_google for x in aceitos[:i]}],
+                tipo_da_parada,
+                elegivel,
+            )
+            if len(grupos) == 1:
+                aceitos = [_melhor_cadastro(grupos[0])]
+                distintos = {aceitos[0].id_google}
+                _registro.info("identificacao agrupou cadastros do mesmo lugar duplicatas=%s", len(grupos[0]))
         if len(distintos) != 1:
+            if motivos is not None:
+                motivos.append("ambiguo" if distintos else "sem_candidato")
             _registro.info(
                 "identificacao recusada motivo=%s candidatos=%s tipo_da_parada=%s",
                 "ambiguo" if distintos else "sem_candidato",
@@ -525,6 +703,10 @@ def resultado_unico(
             return None
         homonimos = aceitos
     escolhido = homonimos[0]
+    if exigir_tipos and not escolhido.tipos:
+        if motivos is not None:
+            motivos.append("sem_tipos")
+        return None  # m4: a exigência vale para o ESCOLHIDO; a contagem de homônimos já considerou todos
     motivo = motivo_da_recusa(**dados(escolhido, checar_tipo=True))
     if motivo is not None:
         _registro.info(
@@ -550,6 +732,7 @@ def cadastro_aceito(
     retangulo: Retangulo | None,
     *,
     ponto_da_pessoa: bool = False,
+    regiao: Regiao | None = None,
 ) -> bool:
     """O Place Details já traz o identificador. O nome não precisa repetir o da parada.
 
@@ -570,6 +753,8 @@ def cadastro_aceito(
         tipos=dados.tipos,
         tipo_principal=dados.tipo_principal,
         checar_tipo=not ponto_da_pessoa,
+        regiao=regiao,
+        ponto_da_pessoa=ponto_da_pessoa,
     )
 
 

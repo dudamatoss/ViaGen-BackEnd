@@ -3,6 +3,7 @@
 import logging
 import time
 import uuid
+from decimal import Decimal
 from dataclasses import dataclass, field
 from typing import TypeGuard
 
@@ -18,7 +19,7 @@ from app.esquemas.lugar import (
     aparar,
 )
 from app.esquemas.parada import TIPOS_SEM_LUGAR
-from app.esquemas.pesquisa_lugar import PedidoDePesquisa, ResultadoDePesquisa
+from app.esquemas.pesquisa_lugar import ResultadoDePesquisa
 from app.mapas.cliente import obter_cliente
 from app.mapas.deslocamento import Ponto, ponto_de
 from app.mapas.erros import (
@@ -28,6 +29,8 @@ from app.mapas.erros import (
     ErroDoGoogleMaps,
 )
 from app.mapas.identificacao import (
+    chave_da_coordenada,
+    endereco_generico,
     AMBIGUO,
     Retangulo,
     cadastro_aceito,
@@ -39,8 +42,16 @@ from app.mapas.identificacao import (
     ponto_da_parada,
     resultado_unico,
 )
-from app.mapas.pesquisa import detalhar_lugar, pesquisar_no_google
-from app.mapas.pontos import retangulo_da_cidade
+from app.mapas.pesquisa import PedidoDeIdentificacao, autocompletar_lugar, detalhar_lugar, pesquisar_no_google
+from app.mapas.pontos import contexto_em_cache, retangulo_da_cidade
+from app.mapas.resolucao import (
+    LIMIAR_DE_NOME_BRANDO,
+    RAIO_DO_VIES_EM_METROS,
+    Regiao,
+    alvos_do_nome,
+    plano_de_consultas,
+)
+from app.mapas.texto import similaridade_de_nome
 from app.modelos.destino import Destino
 from app.modelos.lugar import Lugar
 from app.modelos.parada import Parada
@@ -110,7 +121,16 @@ class IdentificacaoDeParada:
         self._alterou = False
         self._detalhes: dict[str, CadastroDeLugar | None] = {}
         self._buscas: dict[tuple[str, str, str], ResultadoDePesquisa | None] = {}
-        self._viewports: dict[str, Retangulo | None] = {}
+        self._regioes: dict[str, Regiao | None] = {}
+        # Que tentativa confirmou cada nome (original, variante, nome_local, autocomplete, branda, candidato): log e auditoria.
+        self.origens: dict[tuple[str, str, str], str] = {}
+        # Coordenada (4 casas) -> Place ID já aceito nesta associação: cadastro genérico com o pino de outro lugar é recusado.
+        self._coordenadas: dict[tuple[str, str], str] = {}
+        self._ligadas_agora: set[uuid.UUID] = set()  # paradas ligadas NESTA associação (só estas podem ser desligadas)
+        # D-f: falha ao ler o contexto da cidade vale para a associação inteira. Sem este guarda, cada parada
+        # repetia a chamada que já tinha falhado (gastava cota e dinheiro) e nenhuma chegava a ser buscada.
+        self._falhas_de_regiao: dict[str, ErroDoGoogleMaps] = {}
+        self._fundo_de_extras = 10_000  # `pontos()`/`locais()` (sem `associar`) calculam o seu em `_prontos`
         self._cota_esgotada = False
         self._falhas_do_google = 0
         self._ate: float | None = None
@@ -150,6 +170,10 @@ class IdentificacaoDeParada:
         """
 
         self._ate = ate
+        # Orçamento de buscas: a 1ª tentativa de cada parada é sempre feita; as tentativas extras (variante, nome
+        # local, autocomplete) saem de um fundo de 2 consultas por parada que exige lugar (mínimo 6).
+        com_lugar = sum(1 for p in paradas if exige_lugar(p.tipo_da_parada, p.nome_da_parada))
+        self._fundo_de_extras = max(6, 2 * com_lugar)
         for parada in paradas:
             if parada.tipo_da_parada in TIPOS_SEM_LUGAR and parada.id_lugar is not None:
                 parada.id_lugar = None
@@ -173,6 +197,33 @@ class IdentificacaoDeParada:
         limpar_falha_de_identificacao(resultado.confirmadas)
         return resultado
 
+    async def _desligar_pinos_repetidos(self, prontos: dict[uuid.UUID, Lugar], paradas: list[Parada]) -> None:
+        """Sucuri antes da Gruta: duas paradas aceitas com lugares DISTINTOS na mesma coordenada (4 casas) e uma delas
+        com endereço genérico ("Cidade - UF, CEP"): o genérico é o pino padrão do Google, não o lugar. Desliga o
+        genérico (a parada fica pendente e vira vaga da 2ª rodada). Só mexe em parada ligada NESTA associação: lugar
+        que já estava gravado nunca é desfeito."""
+
+        por_coordenada: dict[tuple[str, str], list[uuid.UUID]] = {}
+        for identificador, lugar in prontos.items():
+            por_coordenada.setdefault(_chave_da_coordenada(lugar.latitude, lugar.longitude), []).append(identificador)
+        por_id = {parada.id: parada for parada in paradas}
+        for identificadores in por_coordenada.values():
+            if len({prontos[i].id_google for i in identificadores}) < 2:
+                continue
+            genericos = [i for i in identificadores if endereco_generico(prontos[i].endereco_completo)]
+            if not genericos or len(genericos) == len(identificadores):
+                continue  # nenhum genérico, ou todos (nada prova qual é o pino): nada a desligar
+            for identificador in genericos:
+                parada = por_id.get(identificador)
+                if parada is None or identificador not in self._ligadas_agora:
+                    continue
+                _registro.warning("identificacao desligou cadastro generico na coordenada de outro lugar da viagem")
+                parada.id_lugar = None
+                await self._paradas.atualizar(parada)
+                self._alterou = True
+                prontos.pop(identificador, None)
+
+
     async def _prontos(
         self,
         id_da_viagem: uuid.UUID,
@@ -192,10 +243,13 @@ class IdentificacaoDeParada:
             lugar = lugares.get(parada.id_lugar) if parada.id_lugar is not None else None
             if _tem_par(lugar):
                 prontos[parada.id] = lugar
+                self._coordenadas.setdefault(_chave_da_coordenada(lugar.latitude, lugar.longitude), lugar.id_google)
             else:
                 pendentes.append((parada, lugar))
         if pendentes:
             await self._completar(id_da_viagem, pendentes, prontos)
+        # z1: vale também para `pontos()`/`locais()` (cálculo de deslocamento), que não passam por `associar()`.
+        await self._desligar_pinos_repetidos(prontos, paradas)
         return prontos
 
     async def _completar(
@@ -204,6 +258,7 @@ class IdentificacaoDeParada:
         pendentes: list[tuple[Parada, Lugar | None]],
         prontos: dict[uuid.UUID, Lugar],
     ) -> None:
+        self._fundo_de_extras = min(self._fundo_de_extras, max(6, 2 * len(pendentes)))  # m5: também em pontos()/locais()
         destinos = await self._destinos_da_viagem(id_da_viagem)
         por_id = {destino.id: destino for destino in destinos}
         selecionados = await self._pontos.listar_dos_destinos(list(por_id))
@@ -257,24 +312,24 @@ class IdentificacaoDeParada:
             return None
         if destinos and destino is None:
             return None
-        retangulo = await self._retangulo(destino)
+        regiao = await self._regiao(destino)
         if ligado is not None:
-            return await self._completar_ligado(parada, ligado, retangulo)
+            return await self._completar_ligado(parada, ligado, regiao)
         ponto = ponto_da_parada(parada, selecionados, por_id)
         if ponto is AMBIGUO:
             return None
         if isinstance(ponto, PontoDestino):
-            return await self._por_place_id(parada, ponto.id_google, retangulo)
-        return await self._por_busca(parada, retangulo)
+            return await self._por_place_id(parada, ponto.id_google, regiao)
+        return await self._por_busca(parada, regiao)
 
     async def _completar_ligado(
         self,
         parada: Parada,
         lugar: Lugar,
-        retangulo: Retangulo | None,
+        regiao: Regiao | None,
     ) -> Lugar | None:
         dados = await self._detalhe(lugar.id_google)
-        if dados is None or not cadastro_aceito(dados, parada, retangulo):
+        if dados is None or not cadastro_aceito(dados, parada, _retangulo_de(regiao), regiao=regiao):
             return None
         _preencher(lugar, dados)
         await self._lugares.atualizar(lugar)
@@ -285,30 +340,49 @@ class IdentificacaoDeParada:
         self,
         parada: Parada,
         id_google: str,
-        retangulo: Retangulo | None,
+        regiao: Regiao | None,
     ) -> Lugar | None:
+        retangulo = _retangulo_de(regiao)
         existente = await self._lugares.buscar_por_id_google(id_google)
         if existente is not None and _tem_par(existente):
-            if not _coordenada_aceita(existente, parada, retangulo):
+            if not _coordenada_aceita(existente, parada, retangulo, regiao=regiao, ponto_da_pessoa=True):
                 return None
-            return await self._ligar(parada, existente)
+            return await self._ligar(parada, existente, da_pessoa=True)
         dados = await self._detalhe(id_google)
-        if dados is None or not cadastro_aceito(dados, parada, retangulo, ponto_da_pessoa=True):
+        if dados is None or not cadastro_aceito(dados, parada, retangulo, ponto_da_pessoa=True, regiao=regiao):
             return None
-        return await self._gravar(parada, dados, existente)
+        return await self._gravar(parada, dados, existente, da_pessoa=True)
 
-    async def _por_busca(self, parada: Parada, retangulo: Retangulo | None) -> Lugar | None:
-        resultado = await self._busca(parada, retangulo)
+    async def _por_busca(self, parada: Parada, regiao: Regiao | None) -> Lugar | None:
+        retangulo = _retangulo_de(regiao)
+        resultado = await self._busca(parada, regiao)
         if resultado is None or resultado.latitude is None or resultado.longitude is None:
             return None
+        chave_da_coordenada = _chave_da_coordenada(resultado.latitude, resultado.longitude)
+        dono = self._coordenadas.get(chave_da_coordenada)
+        if dono is not None and dono != resultado.id_google and endereco_generico(resultado.endereco_completo):
+            # Rio Sucuri: cadastro genérico ("Bonito - MS, CEP") na MESMA coordenada de outro lugar já aceito é o pino
+            # padrão do Google, não o lugar. Recusa em vez de pôr o marcador no lugar errado.
+            _registro.warning("identificacao recusada motivo=coordenada_repetida_em_cadastro_generico")
+            return None
+        lugar = await self._por_busca_aceita(parada, regiao, resultado, retangulo)
+        if lugar is not None:
+            self._coordenadas.setdefault(chave_da_coordenada, resultado.id_google)
+        return lugar
+
+    async def _por_busca_aceita(
+        self, parada: Parada, regiao: Regiao | None, resultado: ResultadoDePesquisa, retangulo: Retangulo | None
+    ) -> Lugar | None:
         existente = await self._lugares.buscar_por_id_google(resultado.id_google)
         if existente is not None and _tem_par(existente):
             # O lugar gravado não guarda tipos; vale o que a busca atual trouxe.
-            if not _coordenada_aceita(existente, parada, retangulo, resultado.tipos, resultado.tipo_principal):
+            if not _coordenada_aceita(
+                existente, parada, retangulo, resultado.tipos, resultado.tipo_principal, regiao=regiao
+            ):
                 return None
             return await self._ligar(parada, existente)
         dados = _cadastro_da_busca(resultado)
-        if not cadastro_aceito(dados, parada, retangulo):
+        if not cadastro_aceito(dados, parada, retangulo, regiao=regiao):
             return None
         return await self._gravar(parada, dados, existente)
 
@@ -317,6 +391,8 @@ class IdentificacaoDeParada:
         parada: Parada,
         dados: CadastroDeLugar,
         existente: Lugar | None,
+        *,
+        da_pessoa: bool = False,
     ) -> Lugar:
         if existente is None:
             existente = Lugar(
@@ -330,13 +406,17 @@ class IdentificacaoDeParada:
             _preencher(existente, dados)
             await self._lugares.atualizar(existente)
         self._alterou = True
-        return await self._ligar(parada, existente)
+        return await self._ligar(parada, existente, da_pessoa=da_pessoa)
 
-    async def _ligar(self, parada: Parada, lugar: Lugar) -> Lugar:
+    async def _ligar(self, parada: Parada, lugar: Lugar, *, da_pessoa: bool = False) -> Lugar:
+        """`da_pessoa`: o Place ID que a PESSOA escolheu vale por escolha explícita e nunca é desfeito como pino (z2)."""
+
         if parada.id_lugar != lugar.id:
             parada.id_lugar = lugar.id
             await self._paradas.atualizar(parada)
             self._alterou = True
+            if not da_pessoa:
+                self._ligadas_agora.add(parada.id)
         return lugar
 
     async def _detalhe(self, id_google: str) -> CadastroDeLugar | None:
@@ -349,37 +429,171 @@ class IdentificacaoDeParada:
         self._detalhes[id_google] = dados
         return dados
 
-    async def _busca(
-        self,
-        parada: Parada,
-        retangulo: Retangulo | None,
-    ) -> ResultadoDePesquisa | None:
+    async def _busca(self, parada: Parada, regiao: Regiao | None) -> ResultadoDePesquisa | None:
+        """Resolve o nome da parada em um lugar do Google por tentativas progressivas (ver `mapas/resolucao.py`).
+
+        Cada tentativa só roda se a anterior não confirmou e nenhuma roda depois de um empate entre lugares
+        distintos com o mesmo nome (ambíguo: nunca se escolhe). Ao fim, uma passada com limiar de nome mais
+        brando considera tudo o que as tentativas trouxeram, mas só aceita candidato único, de tipo conhecido,
+        dentro da cidade ou do raio regional. Nunca vale "o primeiro resultado".
+        """
+
         chave = (parada.nome_da_parada, parada.cidade, parada.pais)
         if chave in self._buscas:
             return self._buscas[chave]
-        destino = ", ".join(parte for parte in (parada.cidade, parada.pais) if parte)
-        pedido = PedidoDePesquisa(
-            texto=parada.nome_da_parada[:200],
-            destino=destino[:120] or None,
-            limite=5,
-        )
-        resultados = await pesquisar_no_google(self._configuracao, pedido, para_identificacao=True)
-        escolhido = resultado_unico(resultados, parada, retangulo)
+        retangulo = _retangulo_de(regiao)
+        nome_local = getattr(parada, "nome_local", None)
+        estrangeiro = bool(regiao and regiao.sigla_do_pais and regiao.sigla_do_pais.upper() != "BR")
+        alvos = alvos_do_nome(parada.nome_da_parada, nome_local, estrangeiro=estrangeiro, ignorar=(parada.cidade,))
+        # I2: nome escolhido da lista de lugares reais da 2ª rodada traz o resultado do Google junto. Passa pelas
+        # mesmas validações (nome, tipo, cidade), sem nova busca e sem depender de reencontrá-lo pelo nome.
+        candidato = getattr(parada, "resultado_candidato", None)
+        if candidato is not None:
+            escolhido = resultado_unico([candidato], parada, retangulo, regiao=regiao, alvos=alvos, coordenadas=self._coordenadas)
+            if escolhido is not None:
+                self._buscas[chave] = escolhido
+                self.origens[chave] = "candidato"
+                return escolhido
+        coletados: dict[str, ResultadoDePesquisa] = {}
+        escolhido: ResultadoDePesquisa | None = None
+        ambiguo = False
+        for indice, consulta in enumerate(plano_de_consultas(parada.nome_da_parada, nome_local, regiao)):
+            if indice > 0 and not self._pode_tentar_mais():
+                break
+            resultados = await self._consultar(parada, consulta, regiao, alvos)
+            for resultado in resultados:
+                coletados.setdefault(resultado.id_google, resultado)
+            motivos: list[str] = []
+            escolhido = resultado_unico(
+                resultados, parada, retangulo, regiao=regiao, alvos=alvos, motivos=motivos, coordenadas=self._coordenadas
+            )
+            if escolhido is not None:
+                self.origens[chave] = consulta.origem
+                break
+            if "ambiguo" in motivos:
+                ambiguo = True  # lugares distintos com o mesmo nome: nenhuma outra tentativa os desempata
+                break
+        if escolhido is None and coletados and not ambiguo:
+            # Passada branda só quando não houve ambiguidade (m4): desfazer um empate por um filtro seria escolher.
+            escolhido = resultado_unico(
+                list(coletados.values()),
+                parada,
+                retangulo,
+                regiao=regiao,
+                alvos=alvos,
+                limiar_nome=LIMIAR_DE_NOME_BRANDO,
+                exigir_tipos=True,
+                brando=True,
+                motivos=[],
+                coordenadas=self._coordenadas,
+            )
+            if escolhido is not None:
+                self.origens[chave] = "branda"
+        if escolhido is not None:
+            _registro.info("identificacao confirmou por tentativa=%s", self.origens.get(chave))
         self._buscas[chave] = escolhido
         return escolhido
 
-    async def _retangulo(self, destino: Destino | None) -> Retangulo | None:
+    def _pode_tentar_mais(self) -> bool:
+        if self._cota_esgotada:
+            return False
+        if self._ate is not None and time.monotonic() >= self._ate:
+            return False
+        if self._fundo_de_extras <= 0:
+            return False
+        self._fundo_de_extras -= 1
+        return True
+
+    async def _consultar(
+        self,
+        parada: Parada,
+        consulta,
+        regiao: Regiao | None,
+        alvos: tuple[str, ...],
+    ) -> list[ResultadoDePesquisa]:
+        destino = ", ".join(
+            parte for parte in (parada.cidade, regiao.estado if regiao else None, parada.pais) if parte
+        )
+        if consulta.autocomplete:
+            return await self._por_autocomplete(parada, consulta, regiao, alvos)
+        return await pesquisar_no_google(
+            self._configuracao, _pedido_de_identificacao(consulta, destino, regiao), para_identificacao=True
+        )
+
+    async def _por_autocomplete(
+        self,
+        parada: Parada,
+        consulta,
+        regiao: Regiao | None,
+        alvos: tuple[str, ...],
+    ) -> list[ResultadoDePesquisa]:
+        """Última tentativa: o autocomplete tolera digitação errada. Só vira candidato o que se parece com o nome
+        e só o melhor deles passa pelo detalhe (1 requisição a mais); a coordenada e a validação são as de sempre."""
+
+        centro = regiao.centro_efetivo if regiao else None
+        sugestoes = await autocompletar_lugar(
+            self._configuracao,
+            f"{consulta.texto} {parada.cidade}",
+            idioma=consulta.idioma,
+            sigla_do_pais=regiao.sigla_do_pais if regiao else None,
+            latitude=centro[0] if centro else None,
+            longitude=centro[1] if centro else None,
+            raio_metros=RAIO_DO_VIES_EM_METROS,
+        )
+        referencias = (parada.nome_da_parada, *alvos)
+        pontuadas = sorted(
+            ((max(similaridade_de_nome(r, s.nome, (parada.cidade,)) for r in referencias), s) for s in sugestoes),
+            key=lambda par: par[0],
+            reverse=True,
+        )
+        if not pontuadas or pontuadas[0][0] < LIMIAR_DE_NOME_BRANDO:
+            return []
+        dados = await self._detalhe(pontuadas[0][1].id_google)
+        if dados is None or dados.latitude is None or dados.longitude is None:
+            return []
+        resultado = ResultadoDePesquisa(
+            id_google=dados.id_google,
+            nome_do_lugar=dados.nome_do_lugar,
+            endereco_completo=dados.endereco_completo,
+            cidade=dados.cidade,
+            pais=dados.pais,
+            sigla_do_pais=dados.sigla_do_pais,
+            latitude=dados.latitude,
+            longitude=dados.longitude,
+        )
+        resultado._tipos = list(dados.tipos)
+        resultado._tipo_principal = dados.tipo_principal
+        return [resultado]
+
+    async def _regiao(self, destino: Destino | None) -> Regiao | None:
+        """Contexto geográfico do destino (viewport, centro, estado, país). Uma leitura por cidade, com cache de
+        sucesso (no processo) e de falha (na associação): D-f."""
+
         if destino is None or not destino.id_google_cidade:
             return None
         codigo = destino.id_google_cidade
-        if codigo in self._viewports:
-            return self._viewports[codigo]
+        if codigo in self._regioes:
+            return self._regioes[codigo]
+        if codigo in self._falhas_de_regiao:
+            raise self._falhas_de_regiao[codigo]
         try:
             retangulo = await retangulo_da_cidade(obter_cliente(self._configuracao), codigo)
         except RecursoNaoEncontrado:
-            retangulo = None
-        self._viewports[codigo] = retangulo
-        return retangulo
+            self._regioes[codigo] = None
+            return None
+        except ErroDoGoogleMaps as erro:
+            self._falhas_de_regiao[codigo] = erro
+            raise
+        contexto = contexto_em_cache(codigo)
+        regiao = Regiao(
+            centro=contexto.centro if contexto else None,
+            retangulo=retangulo,
+            estado=contexto.estado if contexto else None,
+            estado_sigla=contexto.estado_sigla if contexto else None,
+            sigla_do_pais=(contexto.sigla_do_pais if contexto else None) or getattr(destino, "sigla_do_pais", None),
+        )
+        self._regioes[codigo] = regiao
+        return regiao
 
     async def _destinos_da_viagem(self, id_da_viagem: uuid.UUID) -> list[Destino]:
         acumulado: list[Destino] = []
@@ -445,6 +659,27 @@ class IdentificacaoDeParada:
         self._alterou = False
 
 
+_chave_da_coordenada = chave_da_coordenada  # nome histórico (testes)
+
+
+def _retangulo_de(regiao: Regiao | None) -> Retangulo | None:
+    return regiao.retangulo if regiao is not None else None
+
+
+def _pedido_de_identificacao(consulta, destino: str, regiao: Regiao | None) -> PedidoDeIdentificacao:
+    centro = regiao.centro_efetivo if regiao else None
+    return PedidoDeIdentificacao(
+        texto=consulta.texto[:200],
+        destino=destino[:120] or None,
+        limite=5,
+        idioma=consulta.idioma,
+        codigo_de_regiao=(regiao.sigla_do_pais if regiao else None),
+        latitude=Decimal(str(round(centro[0], 6))) if centro else None,
+        longitude=Decimal(str(round(centro[1], 6))) if centro else None,
+        raio_metros=RAIO_DO_VIES_EM_METROS if centro else None,
+    )
+
+
 def _tem_par(lugar: Lugar | None) -> TypeGuard[Lugar]:
     return lugar is not None and lugar.latitude is not None and lugar.longitude is not None
 
@@ -471,6 +706,9 @@ def _coordenada_aceita(
     retangulo: Retangulo | None,
     tipos: list[str] | None = None,
     tipo_principal: str | None = None,
+    *,
+    regiao: Regiao | None = None,
+    ponto_da_pessoa: bool = False,
 ) -> bool:
     return lugar_aceito(
         nome=lugar.nome_do_lugar,
@@ -484,6 +722,8 @@ def _coordenada_aceita(
         exigir_nome=False,
         tipos=tipos,
         tipo_principal=tipo_principal,
+        regiao=regiao,
+        ponto_da_pessoa=ponto_da_pessoa,
     )
 
 

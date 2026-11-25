@@ -76,6 +76,8 @@ from app.repositorios.proposta import PropostaRepository
 from app.repositorios.viagem import ViagemRepository
 from app.esquemas.parada import TIPOS_SEM_LUGAR
 from app.mapas.identificacao import exige_lugar
+from app.mapas.resolucao import tipo_corrigido
+from app.servicos.alternativas_reais import candidatos_reais
 from app.servicos.identificacao_de_parada import IdentificacaoDeParada, ResultadoDaAssociacao
 
 _registro = logging.getLogger("viagen.ia")
@@ -448,25 +450,41 @@ class GeracaoDeRoteiroServico:
             return saida.model_copy(update={"avisos": [_AVISO_SEM_TEMPO, *saida.avisos]})
         vagas = vagas[:_VAGAS_NO_MAXIMO]
         usados = [parada.nome_da_parada for dia in saida.dias for parada in dia.paradas]
-        pedido = montar_substituicao(
-            contexto,
-            [
-                {
-                    "numero_do_dia": vaga.numero_do_dia,
-                    "ordem_no_dia": vaga.ordem_no_dia,
-                    "tipo_da_parada": vaga.tipo_da_parada,
-                    "cidade": vaga.cidade,
-                    "pais": vaga.pais,
-                    "hora_de_inicio": vaga.inicio.isoformat() if vaga.inicio else None,
-                    "hora_de_fim": vaga.fim.isoformat() if vaga.fim else None,
-                    "nome_recusado": vaga.nome_recusado,
-                    # Vaga nova: o nome anterior era de outra cidade, não de um lugar não confirmado.
-                    "motivo": "cidade_fora_do_destino" if vaga.id_da_parada is None else "local_nao_confirmado",
-                }
-                for vaga in vagas
-            ],
-            usados,
-        )
+        itens_das_vagas = [
+            {
+                "numero_do_dia": vaga.numero_do_dia,
+                "ordem_no_dia": vaga.ordem_no_dia,
+                "tipo_da_parada": vaga.tipo_da_parada,
+                "cidade": vaga.cidade,
+                "pais": vaga.pais,
+                "hora_de_inicio": vaga.inicio.isoformat() if vaga.inicio else None,
+                "hora_de_fim": vaga.fim.isoformat() if vaga.fim else None,
+                "nome_recusado": vaga.nome_recusado,
+                # Vaga nova: o nome anterior era de outra cidade, não de um lugar não confirmado.
+                "motivo": "cidade_fora_do_destino" if vaga.id_da_parada is None else "local_nao_confirmado",
+            }
+            for vaga in vagas
+        ]
+        # M3 (Tarefa 13, opção A): lugares que o Google confirma na cidade da vaga viram uma lista permitida para a
+        # IA. Falha do mapa não impede a rodada: segue sem lista, como antes.
+        destinos_do_contexto = [
+            (destino.cidade or destino.nome_destino, destino.place_id_da_cidade, destino.sigla_do_pais)
+            for destino in contexto.destinos
+        ]
+        try:
+            reais = await candidatos_reais(self._configuracao, itens_das_vagas, usados, destinos_do_contexto)
+        except ErroDoGoogleMaps as erro:
+            _registro.warning("candidatos reais indisponiveis tipo=%s", type(erro).__name__)
+            reais = {}
+        for item in itens_das_vagas:
+            lugares = reais.get((int(item["numero_do_dia"]), int(item["ordem_no_dia"])))  # type: ignore[arg-type]
+            if lugares:
+                item["candidatos_reais"] = [lugar.nome_do_lugar for lugar in lugares]
+        # I2: nome escolhido da lista volta ligado ao resultado do Google (Place ID reaproveitado, sem nova busca).
+        candidatos = {
+            chave: {_normal(lugar.nome_do_lugar): lugar for lugar in lugares} for chave, lugares in reais.items()
+        }
+        pedido = montar_substituicao(contexto, itens_das_vagas, usados)
         inicio = _agora()
         try:
             uso = await self._solicitar_substituicao(
@@ -489,6 +507,7 @@ class GeracaoDeRoteiroServico:
                 id_do_solicitante,
                 id_da_viagem,
                 escolhidas,
+                candidatos=candidatos,
                 ate=min(
                     time.monotonic() + TETO_DA_ASSOCIACAO_EM_SEGUNDOS,
                     inicio_total + ORCAMENTO_TOTAL_DA_GERACAO_EM_SEGUNDOS,
@@ -589,6 +608,7 @@ class GeracaoDeRoteiroServico:
         id_da_viagem: uuid.UUID,
         escolhidas: list[tuple[_Vaga, ParadaSubstituta]],
         *,
+        candidatos: dict[tuple[int, int], dict[str, object]] | None = None,
         ate: float | None = None,
     ) -> dict[uuid.UUID, ParadaGerada]:
         """Troca a atividade, procura o lugar e só mantém a troca onde o Google confirmou."""
@@ -613,7 +633,7 @@ class GeracaoDeRoteiroServico:
                         horario_visita="ainda_nao_verificado",
                         nome_da_parada=nova.nome_da_parada,
                     )
-                    _aplicar_substituta(parada, nova)
+                    _aplicar_substituta(parada, nova, _candidato_da_vaga(candidatos, vaga, nova))
                     await repositorio.adicionar(parada)
                     fotos[parada.id] = None
                 else:
@@ -621,7 +641,7 @@ class GeracaoDeRoteiroServico:
                     if parada is None:
                         continue
                     fotos[parada.id] = _foto(parada)
-                    _aplicar_substituta(parada, nova)
+                    _aplicar_substituta(parada, nova, _candidato_da_vaga(candidatos, vaga, nova))
                 alvos[parada.id] = parada
             if not alvos:
                 return {}
@@ -937,6 +957,8 @@ _CAMPOS_DA_FOTO = (
     "dicas",
     "comentario",
     "id_lugar",
+    "nome_local",
+    "resultado_candidato",
 )
 
 
@@ -949,7 +971,13 @@ def _restaurar(parada: Parada, foto: dict[str, object]) -> None:
         setattr(parada, campo, valor)
 
 
-def _aplicar_substituta(parada: Parada, nova: ParadaSubstituta) -> None:
+def _candidato_da_vaga(candidatos, vaga: "_Vaga", nova: ParadaSubstituta):
+    """O resultado do Google da lista de lugares reais, quando a IA copiou o nome de um deles."""
+
+    return (candidatos or {}).get((vaga.numero_do_dia, vaga.ordem_no_dia), {}).get(_normal(nova.nome_da_parada))
+
+
+def _aplicar_substituta(parada: Parada, nova: ParadaSubstituta, candidato=None) -> None:
     """Horário, ordem, cidade e país da vaga ficam. Tudo que descreve o local é da nova sugestão."""
 
     parada.nome_da_parada = nova.nome_da_parada
@@ -960,6 +988,8 @@ def _aplicar_substituta(parada: Parada, nova: ParadaSubstituta) -> None:
     parada.dicas = nova.dicas
     parada.comentario = nova.comentario
     parada.id_lugar = None
+    parada.nome_local = nova.nome_local
+    parada.resultado_candidato = candidato
 
 
 def _parada_gerada(parada: Parada) -> ParadaGerada:
@@ -1014,7 +1044,8 @@ async def _dias_e_paradas(
                 hora_de_fim=parada.hora_de_fim,
                 horario_visita="ainda_nao_verificado",
                 comentario=parada.comentario,
-                tipo_da_parada=parada.tipo_da_parada,
+                # M1 (Tarefa 13): bar/balada que a IA ainda marcar como `livre` vira restaurante, para buscar lugar.
+                tipo_da_parada=tipo_corrigido(parada.tipo_da_parada, parada.nome_da_parada),
                 atividade_principal=parada.atividade_principal,
                 descricao=parada.descricao,
                 destaques=parada.destaques,
@@ -1022,6 +1053,7 @@ async def _dias_e_paradas(
                 # Tarefa 12: o hotel gerado é sempre uma sugestão do ViaGen (a pessoa o troca pelo assistente).
                 origem_da_hospedagem="sugerida" if parada.tipo_da_parada == "hospedagem" else None,
             )
+            atividade.nome_local = parada.nome_local  # M2: transitório, só ajuda a busca do lugar
             await paradas_repo.adicionar(atividade)
             paradas.append(atividade)
     return dias, paradas

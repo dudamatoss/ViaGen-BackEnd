@@ -6,7 +6,7 @@ import logging
 
 import httpx
 
-from app.mapas.uso import cobrar_chamada_ao_google
+from app.mapas.uso import cobrar_chamada_ao_google, e_consulta_interna
 
 from app.configuracao import Configuracao
 from app.mapas.erros import (
@@ -25,8 +25,14 @@ _marca: tuple[str, float] | None = None
 
 
 async def _contar_chamada(_requisicao: httpx.Request) -> None:
-    """Gancho de cada requisição ao Google: gasta a cota do usuário atual (R2 do Lote D)."""
+    """Gancho de cada requisição ao Google: gasta a cota do usuário atual (R2 do Lote D).
 
+    Consulta interna (contexto da cidade, autocomplete da resolução de lugares), feita dentro de
+    `consulta_interna()`, não gasta a cota da pessoa (U2, Tarefa 13).
+    """
+
+    if e_consulta_interna():
+        return
     cobrar_chamada_ao_google()
 
 

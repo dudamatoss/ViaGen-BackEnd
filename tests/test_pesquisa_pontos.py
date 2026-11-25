@@ -22,7 +22,7 @@ from app.mapas.erros import (
     PrazoDoGoogleMapsEsgotado,
     RespostaDoGoogleMapsInesperada,
 )
-from app.mapas.pontos import LIMITE_DE_PONTOS, ler_sugestoes, ler_viewport, montar_consulta, pesquisar_pontos
+from app.mapas.pontos import limpar_cache_de_contexto, LIMITE_DE_PONTOS, ler_sugestoes, ler_viewport, montar_consulta, pesquisar_pontos
 from app.servicos.usuario import UsuarioServico, obter_servico_de_usuario
 from app.tokens import criar_token_de_acesso
 
@@ -346,7 +346,7 @@ def test_falha_timeout_e_resposta_invalida_nao_repetem_a_chave(monkeypatch):
     assert "Rio de Janeiro" not in corpo["input"]
     assert "places:searchText" not in next(item[1] for item in cliente_prazo.pedidos if item[0] == "POST")
     assert "places/ChIJ-rio" in leitura[1]
-    assert leitura[2]["X-Goog-FieldMask"] == "viewport"
+    assert leitura[2]["X-Goog-FieldMask"] == "viewport,location,addressComponents"  # Tarefa 13: centro, estado e país na mesma leitura
     assert _CHAVE not in str(cliente.pedidos[0][2])
     with pytest.raises(RespostaDoGoogleMapsInesperada):
         ler_sugestoes([_CHAVE])
@@ -428,8 +428,9 @@ def test_endpoint_exige_token_e_devolve_o_contrato(monkeypatch):
     assert vazio.json() == []
     posts = [item for item in cliente_google.pedidos if item[0] == "POST"]
     gets = [item for item in cliente_google.pedidos if item[0] == "GET"]
-    assert [item[0] for item in cliente_google.pedidos] == ["GET", "POST", "GET", "POST"]
-    assert len(gets) == 2
+    # I7: a segunda tecla reaproveita o contexto da cidade lido há pouco (1 GET para as 2 pesquisas).
+    assert [item[0] for item in cliente_google.pedidos] == ["GET", "POST", "POST"]
+    assert len(gets) == 1
     assert posts[0][3]["input"] == "Pão"
     assert posts[0][3]["includedRegionCodes"] == ["br"]
     assert "Rio de Janeiro" not in posts[0][3]["input"]
@@ -459,6 +460,7 @@ def test_falha_do_google_vira_resposta_http(monkeypatch):
             detalhe=_Resposta(404, {}),
         )
         monkeypatch.setattr("app.mapas.pontos.obter_cliente", lambda _configuracao: cliente_google)
+        limpar_cache_de_contexto()  # a 1ª chamada já leu o contexto da cidade: aqui a cidade deixa de existir
         cidade = cliente.post("/pontos-turisticos/pesquisa", json=_dados())
 
     assert cidade.status_code == 404

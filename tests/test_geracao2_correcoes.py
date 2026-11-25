@@ -358,7 +358,7 @@ def test_condominio_com_o_nome_exato_conta_mesmo_sem_tipo_de_atracao():
 def test_sem_homonimo_exato_vale_o_unico_aceito_e_dois_aceitos_sao_ambiguos():
     parada = _atracao("Cascata do Caracol", "atracao")
     a = _outro("A", "Parque da Cascata do Caracol", ["park", "tourist_attraction"], "park")
-    b = _outro("B", "Cascata do Caracol Parque Estadual", ["park", "tourist_attraction"], "park", "-22.96", "-43.22")
+    b = _outro("B", "Parque Cascata do Caracol", ["park", "tourist_attraction"], "park", "-22.99", "-43.30")  # outro lugar, longe (C1)
 
     assert resultado_unico([a], parada, _RIO) is a
     assert resultado_unico([a, b], parada, _RIO) is None

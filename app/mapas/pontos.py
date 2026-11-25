@@ -12,7 +12,8 @@ praça e parque nacional continuam de fora quando o tipo primário é outro:
 a sexta entrada seria recusada pela API.
 """
 
-import unicodedata
+import time
+from dataclasses import dataclass
 from urllib.parse import quote
 
 from app.configuracao import Configuracao
@@ -21,6 +22,8 @@ from app.esquemas.localidade import PedidoDePesquisaDePontoTuristico, PontoTuris
 from app.localidades.catalogo_de_paises import CATALOGO_DE_PAISES
 from app.mapas.cliente import classificar_falha, obter_cliente
 from app.mapas.erros import RespostaDoGoogleMapsInesperada
+from app.mapas.texto import menciona_cidade, sem_acento
+from app.mapas.uso import consulta_interna
 
 _URL = "https://places.googleapis.com/v1/places:autocomplete"
 _MASCARA = ",".join(
@@ -55,9 +58,7 @@ def _coordenada(valor: object, limite: float) -> float | None:
     return float(valor)
 
 
-def _sem_acento(texto: str) -> str:
-    normalizado = unicodedata.normalize("NFD", texto.casefold())
-    return "".join(caractere for caractere in normalizado if unicodedata.category(caractere) != "Mn")
+_sem_acento = sem_acento  # fonte única em app/mapas/texto.py
 
 
 _PAISES = {_sem_acento(nome): nome for _sigla, nome in CATALOGO_DE_PAISES}
@@ -91,7 +92,9 @@ async def pesquisar_pontos(
     """Consulta sugestões do termo dentro da cidade escolhida. Não grava lugar."""
 
     cliente = obter_cliente(configuracao)
-    retangulo = await retangulo_da_cidade(cliente, pedido.id_google_cidade)
+    # I7: a busca por tecla reaproveita o contexto lido há pouco (6 h) em vez de reler a cidade a cada letra.
+    em_cache = contexto_em_cache(pedido.id_google_cidade)
+    retangulo = em_cache.retangulo if em_cache is not None else await retangulo_da_cidade(cliente, pedido.id_google_cidade)
     try:
         resposta = await cliente.post(
             _URL,
@@ -107,15 +110,54 @@ async def pesquisar_pontos(
     return ler_sugestoes(corpo, pedido.cidade)
 
 
+_VALIDADE_DO_CONTEXTO_EM_SEGUNDOS = 6 * 3600
+_TETO_DO_CACHE_DE_CONTEXTOS = 500
+_contextos: dict[str, tuple[float, "ContextoDaCidade"]] = {}
+
+
+@dataclass(frozen=True)
+class ContextoDaCidade:
+    """Viewport, centro, estado e país do Place ID da cidade. Uma única leitura (Essentials) serve aos quatro."""
+
+    retangulo: tuple[float, float, float, float]
+    centro: tuple[float, float] | None = None
+    estado: str | None = None
+    sigla_do_pais: str | None = None
+    estado_sigla: str | None = None
+
+
+def limpar_cache_de_contexto() -> None:
+    _contextos.clear()
+
+
+def contexto_em_cache(id_google_cidade: str) -> ContextoDaCidade | None:
+    """O contexto lido há pouco, sem chamar o Google. Vencido ou ausente: `None`."""
+
+    guardado = _contextos.get(id_google_cidade)
+    if guardado is None:
+        return None
+    if time.monotonic() - guardado[0] > _VALIDADE_DO_CONTEXTO_EM_SEGUNDOS:
+        _contextos.pop(id_google_cidade, None)
+        return None
+    return guardado[1]
+
+
 async def retangulo_da_cidade(
     cliente: object,
     id_google_cidade: str,
 ) -> tuple[float, float, float, float]:
-    """Lê o viewport da cidade. Sem esse retângulo a sugestão não é pedida."""
+    """Lê o viewport da cidade. Sem esse retângulo a sugestão não é pedida.
+
+    A mesma requisição traz centro, estado e país (campos Essentials, mesma faixa), guardados por até 6 h
+    (`contexto_em_cache`, lido logo após esta chamada por quem precisa de centro/estado). É consulta interna do ViaGen: não gasta a cota diária da pessoa (U2).
+    """
 
     endereco = f"https://places.googleapis.com/v1/places/{quote(id_google_cidade, safe='')}"
     try:
-        resposta = await cliente.get(endereco, headers={"X-Goog-FieldMask": "viewport"})
+        with consulta_interna():
+            resposta = await cliente.get(
+                endereco, headers={"X-Goog-FieldMask": "viewport,location,addressComponents"}
+            )
         if resposta.status_code == 404:
             raise RecursoNaoEncontrado()
         resposta.raise_for_status()
@@ -126,7 +168,45 @@ async def retangulo_da_cidade(
         raise RespostaDoGoogleMapsInesperada() from None
     except Exception as erro:
         raise classificar_falha(erro) from None
-    return ler_viewport(corpo)
+    contexto = ler_contexto(corpo)
+    agora = time.monotonic()
+    if len(_contextos) >= _TETO_DO_CACHE_DE_CONTEXTOS:  # m6: sem crescer sem limite; vencidos saem primeiro
+        for chave in [c for c, (quando, _) in _contextos.items() if agora - quando > _VALIDADE_DO_CONTEXTO_EM_SEGUNDOS]:
+            _contextos.pop(chave, None)
+        while len(_contextos) >= _TETO_DO_CACHE_DE_CONTEXTOS:
+            _contextos.pop(next(iter(_contextos)))
+    _contextos[id_google_cidade] = (agora, contexto)
+    return contexto.retangulo
+
+
+def ler_contexto(corpo: object) -> ContextoDaCidade:
+    """Viewport obrigatório; centro, estado e país são opcionais e nunca derrubam a leitura."""
+
+    retangulo = ler_viewport(corpo)
+    assert isinstance(corpo, dict)
+    localizacao = corpo.get("location")
+    centro = None
+    if isinstance(localizacao, dict):
+        latitude = _coordenada(localizacao.get("latitude"), 90)
+        longitude = _coordenada(localizacao.get("longitude"), 180)
+        if latitude is not None and longitude is not None:
+            centro = (latitude, longitude)
+    estado = sigla = uf = None
+    componentes = corpo.get("addressComponents")
+    if isinstance(componentes, list):
+        for item in componentes:
+            tipos = item.get("types") if isinstance(item, dict) else None
+            if not isinstance(tipos, list):
+                continue
+            if "administrative_area_level_1" in tipos and estado is None:
+                texto = item.get("longText")
+                estado = texto.strip() if isinstance(texto, str) and texto.strip() else None
+                curta_uf = item.get("shortText")
+                uf = curta_uf.strip().upper() if isinstance(curta_uf, str) and curta_uf.strip() else None
+            if "country" in tipos and sigla is None:
+                curta = item.get("shortText")
+                sigla = curta.strip().upper() if isinstance(curta, str) and len(curta.strip()) == 2 else None
+    return ContextoDaCidade(retangulo=retangulo, centro=centro, estado=estado, sigla_do_pais=sigla, estado_sigla=uf)
 
 
 def ler_viewport(corpo: object) -> tuple[float, float, float, float]:
@@ -165,26 +245,13 @@ def ler_sugestoes(corpo: object, cidade: str | None = None) -> list[PontoTuristi
         ponto = _ponto(item)
         if ponto is None or ponto.id_google in vistas:
             continue
-        if cidade is not None and not _menciona_cidade(ponto.local, cidade):
+        if cidade is not None and not menciona_cidade(ponto.local, cidade):
             continue
         vistas.add(ponto.id_google)
         saida.append(ponto)
         if len(saida) == LIMITE_DE_PONTOS:
             break
     return saida
-
-
-def _menciona_cidade(local: str | None, cidade: str) -> bool:
-    """Reconhece o nome da cidade num trecho do endereço, sem pegar outro município."""
-
-    if not local:
-        return False
-    esperada = _sem_acento(cidade)
-    for parte in local.split(","):
-        trecho = _sem_acento(parte.strip())
-        if trecho == esperada or trecho.startswith(f"{esperada} - "):
-            return True
-    return False
 
 
 def _ponto(item: object) -> PontoTuristicoSaida | None:

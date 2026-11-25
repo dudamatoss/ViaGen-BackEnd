@@ -1,0 +1,121 @@
+{
+ "Roma|": {
+  "place_id": "ChIJu46S-ZZhLxMROG5lkwZ3D7k",
+  "centro": [
+   41.8967068,
+   12.4822025
+  ],
+  "retangulo": [
+   41.76959604595655,
+   12.341707044081094,
+   42.05054624539585,
+   12.73028878823088
+  ],
+  "estado": "Lazio",
+  "sigla": "IT",
+  "texto": "Roma, Itália",
+  "sugestao": "Roma, Itália"
+ },
+ "Bonito|MS": {
+  "place_id": "ChIJmfM62CNffJQRCszOB5EIZfw",
+  "centro": [
+   -21.1282098,
+   -56.4878942
+  ],
+  "retangulo": [
+   -21.142571443438953,
+   -56.51224362794341,
+   -21.105269106333772,
+   -56.4694446010173
+  ],
+  "estado": "Mato Grosso do Sul",
+  "sigla": "BR",
+  "texto": "Bonito, MS, Brasil",
+  "sugestao": "Bonito, MS, Brasil"
+ },
+ "Rio de Janeiro|RJ": {
+  "place_id": "ChIJW6AIkVXemwARTtIvZ2xC3FA",
+  "centro": [
+   -22.9068467,
+   -43.1728965
+  ],
+  "retangulo": [
+   -23.082228800890896,
+   -43.79505987249639,
+   -22.74603271735971,
+   -43.096904239556864
+  ],
+  "estado": "Rio de Janeiro",
+  "sigla": "BR",
+  "texto": "Rio de Janeiro, RJ, Brasil",
+  "sugestao": "Rio de Janeiro, RJ, Brasil"
+ },
+ "Tiradentes|MG": {
+  "place_id": "ChIJW7aJhqu4oQAR98xBOpKFEvU",
+  "centro": [
+   -21.108875299999998,
+   -44.1708662
+  ],
+  "retangulo": [
+   -21.133490806819964,
+   -44.18928279999143,
+   -21.10144369789254,
+   -44.151826190245835
+  ],
+  "estado": "Minas Gerais",
+  "sigla": "BR",
+  "texto": "Tiradentes, MG, Brasil",
+  "sugestao": "Tiradentes, MG, Brasil"
+ },
+ "Bonito|PE": {
+  "place_id": "ChIJt1GReWIQqgcRP0BS80FUWhw",
+  "centro": [
+   -8.473817,
+   -35.728391699999996
+  ],
+  "retangulo": [
+   -8.60054079778245,
+   -35.83774574875703,
+   -8.373373204944825,
+   -35.54300314650464
+  ],
+  "estado": "Pernambuco",
+  "sigla": "BR",
+  "texto": "Bonito, PE, Brasil",
+  "sugestao": "Bonito, PE, Brasil"
+ },
+ "Bonito|BA": {
+  "place_id": "ChIJC2TD723VawcR8aSOCEk2Qx8",
+  "centro": [
+   -11.967206,
+   -41.2650727
+  ],
+  "retangulo": [
+   -11.968554980291504,
+   -41.2664216802915,
+   -11.9658570197085,
+   -41.2637237197085
+  ],
+  "estado": "Bahia",
+  "sigla": "BR",
+  "texto": "Bonito, BA, Brasil",
+  "sugestao": "Bonito, BA, Brasil"
+ },
+ "Bonito|PA": {
+  "place_id": "ChIJE6zJqcSCr5IRbFJl_yps4Lo",
+  "centro": [
+   -1.3628901,
+   -47.305962
+  ],
+  "retangulo": [
+   -1.3716884363200526,
+   -47.31377839831237,
+   -1.3514959775324566,
+   -47.29666638957926
+  ],
+  "estado": "Pará",
+  "sigla": "BR",
+  "texto": "Bonito, PA, Brasil",
+  "sugestao": "Bonito, PA, Brasil"
+ }
+}

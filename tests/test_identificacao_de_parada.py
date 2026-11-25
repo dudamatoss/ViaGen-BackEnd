@@ -176,7 +176,7 @@ def test_resultado_de_outra_cidade_nao_e_escolhido():
     certo = _resultado("ChIJ-pao", "Pão de Açúcar", "Rio de Janeiro", "-22.949", "-43.156")
     assert resultado_unico([outro], parada, _RETANGULO_RIO) is None
     assert resultado_unico([outro, certo], parada, _RETANGULO_RIO) is certo
-    assert resultado_unico([certo, _resultado("ChIJ-outro", "Pão de Açúcar", "Rio de Janeiro", "-22.950", "-43.157")], parada, _RETANGULO_RIO) is None
+    assert resultado_unico([certo, _resultado("ChIJ-outro", "Pão de Açúcar", "Rio de Janeiro", "-22.980", "-43.250")], parada, _RETANGULO_RIO) is None
 
 
 def test_parada_com_coordenada_gravada_nao_consulta_o_google(monkeypatch):
@@ -240,7 +240,7 @@ def test_busca_unica_na_cidade_grava_e_a_ambigua_nao(monkeypatch):
     assert pontos[0].latitude == Decimal("-22.894000")
     lugares.adicionar.assert_awaited()
 
-    ambiguo = _resultado("ChIJ-outro", "Museu do Amanhã", "Rio de Janeiro", "-22.895", "-43.180")
+    ambiguo = _resultado("ChIJ-outro", "Museu do Amanhã", "Rio de Janeiro", "-22.980", "-43.250")
 
     async def varios(*_args, **_kwargs):
         return [unico, ambiguo]

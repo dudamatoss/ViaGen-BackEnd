@@ -1,6 +1,5 @@
 """Pesquisa de lugares na Places API (New). Não calcula rota e não grava o catálogo."""
 
-import unicodedata
 from decimal import Decimal, ROUND_HALF_UP
 from urllib.parse import quote
 
@@ -17,6 +16,9 @@ from app.esquemas.pesquisa_lugar import FotoDeLugar, PedidoDePesquisa, Resultado
 from app.localidades.catalogo_de_paises import CATALOGO_DE_PAISES
 from app.mapas.cliente import classificar_falha, obter_cliente
 from app.mapas.erros import RespostaDoGoogleMapsInesperada
+from app.mapas.texto import sem_acento
+from app.mapas.tipos import BALADA, BAR, HOSPEDAGEM
+from app.mapas.uso import consulta_interna
 
 _URL_DA_BUSCA = "https://places.googleapis.com/v1/places:searchText"
 _NOMES_DE_PAIS = {sigla: nome for sigla, nome in CATALOGO_DE_PAISES}
@@ -96,17 +98,8 @@ _MASCARA_DO_DETALHE = ",".join(
 _FAMILIAS: dict[str, tuple[frozenset[str], tuple[str, ...]]] = {
     # categoria: (tipos exatos, sufixos aceitos)
     "museu": (frozenset({"museum", "art_museum", "history_museum", "art_gallery"}), ("_museum",)),
-    "bar": (
-        frozenset(
-            {"bar", "pub", "wine_bar", "cocktail_bar", "irish_pub", "sports_bar", "lounge_bar", "hookah_bar",
-             "beer_garden", "brewery", "brewpub", "gastropub", "bar_and_grill"}
-        ),
-        ("_bar", "_pub"),
-    ),
-    "balada": (
-        frozenset({"night_club", "dance_hall", "karaoke", "live_music_venue", "comedy_club", "event_venue"}),
-        (),
-    ),
+    "bar": (BAR, ("_bar", "_pub")),
+    "balada": (BALADA, ()),
     "restaurante": (
         frozenset({"restaurant", "steak_house", "bistro", "diner", "food_court", "gastropub", "buffet_restaurant"}),
         ("_restaurant",),
@@ -130,14 +123,7 @@ _FAMILIAS: dict[str, tuple[frozenset[str], tuple[str, ...]]] = {
                    "supermarket", "hypermarket", "grocery_store", "gift_shop"}),
         ("_store",),
     ),
-    "hospedagem": (
-        frozenset(
-            {"lodging", "hotel", "hostel", "motel", "inn", "resort_hotel", "guest_house", "bed_and_breakfast",
-             "cottage", "campground", "farmstay", "extended_stay_hotel", "camping_cabin", "private_guest_room",
-             "japanese_inn", "budget_japanese_inn", "mobile_home_park", "rv_park"}
-        ),
-        (),
-    ),
+    "hospedagem": (HOSPEDAGEM, ()),
     # Tarefa 12: aeroporto de chegada/saída. Tipos da Tabela A/B do Places (airport e international_airport).
     "aeroporto": (frozenset({"airport", "international_airport"}), ("_airport",)),
 }
@@ -170,9 +156,7 @@ _PLURAIS_DE_CATEGORIA = frozenset(
 )
 
 
-def _sem_acento(texto: str) -> str:
-    base = unicodedata.normalize("NFKD", texto.casefold())
-    return "".join(letra for letra in base if not unicodedata.combining(letra))
+_sem_acento = sem_acento  # fonte única em app/mapas/texto.py
 _ROTULOS = {
     "restaurante": "restaurante",
     "cafeteria": "cafeteria",
@@ -205,6 +189,17 @@ _PRECISAO = Decimal("0.000001")
 _ROTULO_DA_BUSCA_POR_NOME = {"hospedagem": "hotel", "aeroporto": "aeroporto"}
 
 
+class PedidoDeIdentificacao(PedidoDePesquisa):
+    """Busca interna de identificação de parada. Subclasse privada: não aparece na API nem no OpenAPI.
+
+    Acrescenta o idioma da resposta e o código de região (sigla do país do destino). O viés geográfico usa os
+    campos de coordenada e raio que o pedido da pesquisa já tem.
+    """
+
+    idioma: str | None = None
+    codigo_de_regiao: str | None = None
+
+
 def montar_consulta(pedido: PedidoDePesquisa) -> dict[str, object]:
     """Monta o corpo da busca textual. A chave não entra neste dicionário."""
 
@@ -226,9 +221,12 @@ def montar_consulta(pedido: PedidoDePesquisa) -> dict[str, object]:
     corpo: dict[str, object] = {
         "textQuery": texto,
         "pageSize": pedido.limite,
-        "languageCode": "pt-BR",
+        "languageCode": getattr(pedido, "idioma", None) or "pt-BR",
     }
-    # Sem `includedType` (nem `regionCode`): ver o comentário de `_FAMILIAS`. O filtro por categoria é do servidor.
+    if getattr(pedido, "codigo_de_regiao", None):
+        corpo["regionCode"] = pedido.codigo_de_regiao  # type: ignore[attr-defined]
+    # Sem `includedType`: ver o comentário de `_FAMILIAS`. O filtro por categoria é do servidor. `regionCode` só
+    # na identificação (sigla do país do destino); a pesquisa da pessoa e a do assistente seguem sem ele.
     if pedido.latitude is not None and pedido.longitude is not None and pedido.raio_metros is not None:
         corpo["locationBias"] = {
             "circle": {
@@ -380,6 +378,88 @@ async def pesquisar_no_google(
     except Exception as erro:
         raise classificar_falha(erro) from None
     return ler_busca(corpo)
+
+
+_URL_DO_AUTOCOMPLETE = "https://places.googleapis.com/v1/places:autocomplete"
+_MASCARA_DO_AUTOCOMPLETE = ",".join(
+    (
+        "suggestions.placePrediction.placeId",
+        "suggestions.placePrediction.text.text",
+        "suggestions.placePrediction.structuredFormat.mainText.text",
+        "suggestions.placePrediction.types",
+    )
+)
+
+
+class SugestaoDeLugar:
+    """Previsão do autocomplete: Place ID, nome principal e tipos. Sem coordenada (vem do detalhe)."""
+
+    __slots__ = ("id_google", "nome", "tipos")
+
+    def __init__(self, id_google: str, nome: str, tipos: list[str]) -> None:
+        self.id_google = id_google
+        self.nome = nome
+        self.tipos = tipos
+
+
+async def autocompletar_lugar(
+    configuracao: Configuracao,
+    texto: str,
+    *,
+    idioma: str,
+    sigla_do_pais: str | None,
+    latitude: float | None,
+    longitude: float | None,
+    raio_metros: int,
+    limite: int = 5,
+) -> list[SugestaoDeLugar]:
+    """Autocomplete de estabelecimento com viés geográfico: tolera erro de digitação ("Coliseo").
+
+    Consulta interna da resolução de lugares: não gasta a cota diária da pessoa (U2). Devolve só Place ID, nome
+    e tipos; a coordenada vem do detalhe, que o chamador valida como qualquer outro candidato.
+    """
+
+    corpo: dict[str, object] = {"input": texto[:200], "languageCode": idioma}
+    if sigla_do_pais:
+        corpo["includedRegionCodes"] = [sigla_do_pais.lower()]
+    if latitude is not None and longitude is not None:
+        corpo["locationBias"] = {
+            "circle": {"center": {"latitude": latitude, "longitude": longitude}, "radius": float(raio_metros)}
+        }
+    cliente = obter_cliente(configuracao)
+    try:
+        with consulta_interna():
+            resposta = await cliente.post(
+                _URL_DO_AUTOCOMPLETE, headers={"X-Goog-FieldMask": _MASCARA_DO_AUTOCOMPLETE}, json=corpo
+            )
+        resposta.raise_for_status()
+        dados = resposta.json()
+    except (TypeError, ValueError):
+        raise RespostaDoGoogleMapsInesperada() from None
+    except Exception as erro:
+        raise classificar_falha(erro) from None
+    if not isinstance(dados, dict):
+        raise RespostaDoGoogleMapsInesperada()
+    sugestoes = dados.get("suggestions")
+    if sugestoes is None:
+        return []
+    if not isinstance(sugestoes, list):
+        raise RespostaDoGoogleMapsInesperada()
+    saida: list[SugestaoDeLugar] = []
+    for item in sugestoes:
+        previsao = item.get("placePrediction") if isinstance(item, dict) else None
+        if not isinstance(previsao, dict):
+            continue
+        identificador = _texto(previsao.get("placeId"))
+        nome = _texto_nomeado((previsao.get("structuredFormat") or {}).get("mainText")) or _texto_nomeado(
+            previsao.get("text")
+        )
+        if identificador is None or nome is None:
+            continue
+        saida.append(SugestaoDeLugar(identificador, nome, _tipos_do_google(previsao.get("types"))))
+        if len(saida) == limite:
+            break
+    return saida
 
 
 async def detalhar_lugar(configuracao: Configuracao, id_google: str) -> CadastroDeLugar:

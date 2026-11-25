@@ -143,22 +143,33 @@ def test_cota_esgotada_chega_como_cota_e_nao_como_google_indisponivel(google, no
 
     assert not isinstance(erro.value, GoogleMapsIndisponivel)
     assert erro.value.espera and erro.value.espera <= 24 * 3600
-    assert google == []  # a chamada foi barrada antes de sair
+    # A chamada foi barrada antes de sair. Exceção (U2, Tarefa 13): a leitura do viewport da cidade é consulta
+    # interna e não gasta a cota; só a busca da pessoa (autocomplete) é barrada.
+    assert [r.method for r in google] == (["GET"] if nome == "pontos_turisticos" else [])
     assert "GoogleMapsIndisponivel" not in caplog.text
     assert "cota_diaria_excedida" in caplog.text  # registro de segurança (429)
 
 
-def test_cota_gasta_uma_por_requisicao_e_estoura_no_meio_do_fluxo_de_pontos(google):
-    """`pesquisar_pontos` faz 2 requisições (viewport da cidade e autocomplete): a 2ª estoura."""
+def test_viewport_da_cidade_nao_gasta_a_cota_e_o_autocomplete_da_pessoa_gasta(google):
+    """U2: `pesquisar_pontos` faz 2 requisições. O viewport da cidade é interno e não conta; só o autocomplete
+    (a busca da pessoa) gasta a cota. Com limite 1 o fluxo inteiro cabe; com 1 já usado, o viewport sai e o
+    autocomplete é barrado."""
 
     marca = _com_cobranca(limite=1)
+    try:
+        asyncio.run(CHAMADAS["pontos_turisticos"]())
+    finally:
+        restaurar_cobranca(marca)
+    assert [r.method for r in google] == ["GET", "POST"]
+
+    google.clear()
+    marca = _com_cobranca(limite=1, usado=1)
     try:
         with pytest.raises(CotaDoGoogleExcedida):
             asyncio.run(CHAMADAS["pontos_turisticos"]())
     finally:
         restaurar_cobranca(marca)
-
-    assert [r.method for r in google] == ["GET"]  # só a 1ª saiu; a 2ª foi barrada pelo gancho
+    assert [r.method for r in google] == []  # I7: o contexto da cidade já estava em cache; só o autocomplete foi barrado
 
 
 def test_com_cota_disponivel_as_chamadas_saem_e_sao_contadas(google):
@@ -207,12 +218,14 @@ def test_rota_responde_429_limite_excedido_com_retry_after_quando_a_cota_estoura
             resposta = cliente.post("/pontos-turisticos/pesquisa", headers=cabecalho, json=corpo)
             seguinte = cliente.post("/pontos-turisticos/pesquisa", headers=cabecalho, json=corpo)
 
-    assert resposta.status_code == 429
-    assert resposta.json()["codigo"] == "limite_excedido"
-    assert "limite diário" in resposta.json()["mensagem"]
-    assert 0 < int(resposta.headers["retry-after"]) <= 24 * 3600
-    assert seguinte.status_code == 429  # agora a pré-checagem da rota recusa de saída
-    assert [r.method for r in google] == ["GET"]  # nenhuma chamada além da que cabia na cota
+    # U2 (Tarefa 13): o viewport da cidade é interno e não gasta a cota; o autocomplete da pessoa gasta a única
+    # chamada do limite. A 1ª requisição cabe; a 2ª é recusada de saída pela pré-checagem da rota.
+    assert resposta.status_code == 200
+    assert seguinte.status_code == 429
+    assert seguinte.json()["codigo"] == "limite_excedido"
+    assert "limite diário" in seguinte.json()["mensagem"]
+    assert 0 < int(seguinte.headers["retry-after"]) <= 24 * 3600
+    assert [r.method for r in google] == ["GET", "POST"]  # nenhuma chamada além da que cabia na cota
     assert "cota_diaria_excedida" in caplog.text
     assert "GoogleMapsIndisponivel" not in caplog.text
 

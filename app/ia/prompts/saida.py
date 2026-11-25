@@ -108,6 +108,9 @@ class ParadaCandidata(EsquemaSaida):
     descricao: str | None = None
     destaques: list[str] | None = None
     dicas: list[str] | None = None
+    # Tarefa 13 (M2): nome oficial do lugar no idioma local ("Colosseo", "Gruta do Lago Azul"). Opcional e só
+    # interno (BE <-> OpenAI): ajuda a busca no Google; nunca é exibido nem gravado.
+    nome_local: str | None = None
 
     @field_validator("hora_de_inicio", "hora_de_fim", mode="before")
     @classmethod
@@ -317,6 +320,7 @@ class ParadaSubstituta(EsquemaSaida):
     destaques: list[str] | None = None
     dicas: list[str] | None = None
     comentario: str = Field(min_length=1)
+    nome_local: str | None = None  # M2: ver ParadaCandidata
 
 
 class SaidaDeSubstituicao(EsquemaSaida):
