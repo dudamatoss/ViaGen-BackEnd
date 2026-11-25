@@ -64,6 +64,7 @@ from app.repositorios.destino import DestinoRepository
 from app.repositorios.lugar import LugarRepository
 from app.repositorios.parada import ParadaRepository
 from app.repositorios.ponto_destino import PontoDestinoRepository
+from app.repositorios.paginacao import listar_todas
 
 
 _registro = logging.getLogger("viagen.identificacao")
@@ -596,19 +597,7 @@ class IdentificacaoDeParada:
         return regiao
 
     async def _destinos_da_viagem(self, id_da_viagem: uuid.UUID) -> list[Destino]:
-        acumulado: list[Destino] = []
-        deslocamento = 0
-        limite = DestinoRepository.LIMITE_MAXIMO
-        while True:
-            pagina = await self._destinos.listar(
-                id_da_viagem,
-                limite=limite,
-                deslocamento=deslocamento,
-            )
-            acumulado.extend(pagina)
-            if len(pagina) < limite:
-                return acumulado
-            deslocamento += limite
+        return await listar_todas(self._destinos.listar, id_da_viagem, DestinoRepository.LIMITE_MAXIMO)
 
     async def _exigir(
         self,

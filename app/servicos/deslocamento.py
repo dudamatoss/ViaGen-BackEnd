@@ -30,6 +30,7 @@ from app.repositorios.proposta import PropostaRepository
 from app.repositorios.trajeto import TrajetoRepository
 from app.repositorios.trecho_da_hospedagem import TrechoDaHospedagemRepository
 from app.repositorios.viagem import ViagemRepository
+from app.repositorios.paginacao import listar_todas
 from app.servicos.base import Servico
 from app.servicos.disponibilidade_de_deslocamento import (
     avaliar_dia,
@@ -227,15 +228,7 @@ class DeslocamentoServico(Servico):
             raise RecursoNaoEncontrado()
         if not await self._propostas.pertence_a_viagem(id_da_proposta, id_da_viagem):
             raise RecursoNaoEncontrado()
-        dias = []
-        deslocamento = 0
-        limite = DiaRoteiroRepository.LIMITE_MAXIMO
-        while True:
-            pagina = await self._dias.listar(id_da_proposta, limite=limite, deslocamento=deslocamento)
-            dias.extend(pagina)
-            if len(pagina) < limite:
-                break
-            deslocamento += limite
+        dias = await listar_todas(self._dias.listar, id_da_proposta, DiaRoteiroRepository.LIMITE_MAXIMO)
         contexto = await self._contexto_do_plano(id_do_solicitante, id_da_viagem, id_da_proposta)
         return DisponibilidadeDaProposta(
             dias=[await self._disponibilidade(dia.id, dia, contexto) for dia in dias]
@@ -306,15 +299,7 @@ class DeslocamentoServico(Servico):
         viagem = await self._viagens.buscar_do_usuario(id_da_viagem, id_do_solicitante)
         if viagem is None:
             raise RecursoNaoEncontrado()
-        dias: list = []
-        deslocamento = 0
-        limite = DiaRoteiroRepository.LIMITE_MAXIMO
-        while True:
-            pagina = await self._dias.listar(id_da_proposta, limite=limite, deslocamento=deslocamento)
-            dias.extend(pagina)
-            if len(pagina) < limite:
-                break
-            deslocamento += limite
+        dias = await listar_todas(self._dias.listar, id_da_proposta, DiaRoteiroRepository.LIMITE_MAXIMO)
         paradas_por_dia = [DiaDoPlano(dia.numero_do_dia, await self._paradas_do_dia(dia.id)) for dia in dias]
         ids = [p.id_lugar for dia in paradas_por_dia for p in dia.paradas if p.id_lugar is not None]
         ids += [i for i in (viagem.id_lugar_aeroporto_chegada, viagem.id_lugar_aeroporto_saida) if i is not None]
@@ -379,15 +364,7 @@ class DeslocamentoServico(Servico):
         return saida, chegada
 
     async def _paradas_do_dia(self, id_do_dia: uuid.UUID) -> list[Parada]:
-        paradas: list[Parada] = []
-        deslocamento = 0
-        limite = ParadaRepository.LIMITE_MAXIMO
-        while True:
-            pagina = await self._paradas.listar(id_do_dia, limite=limite, deslocamento=deslocamento)
-            paradas.extend(pagina)
-            if len(pagina) < limite:
-                return paradas
-            deslocamento += limite
+        return await listar_todas(self._paradas.listar, id_do_dia, ParadaRepository.LIMITE_MAXIMO)
 
     def _identificacao(self, configuracao: Configuracao) -> IdentificacaoDeParada:
         return IdentificacaoDeParada(

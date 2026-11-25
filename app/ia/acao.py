@@ -12,8 +12,8 @@ import uuid
 from dataclasses import dataclass
 
 from app.esquemas.assistente import AcaoEscolherOpcao, AcaoIncluirLugar
-from app.ia import recomendacoes
-from app.ia.recomendacoes import Candidato, PedidoPendente
+from app.servicos import recomendacoes
+from app.servicos.recomendacoes import Candidato, PedidoPendente
 
 TEXTO_DA_LISTA_OBSOLETA = "Essa lista já não está mais disponível. Quer que eu pesquise de novo?"
 TEXTO_DA_PERGUNTA_OBSOLETA = "Essa pergunta já foi respondida ou expirou. Pode me dizer de novo o que prefere?"

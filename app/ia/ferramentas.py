@@ -34,12 +34,12 @@ from app.ia.composto import (
     normalizar_escolha_da_chegada,
     planejar_operacoes,
 )
-from app.ia.resumo import separar_impactos
+from app.servicos.resumo_da_alteracao import separar_impactos
 from app.ia.viabilidade import checar_viabilidade
 from app.ia.consulta import pedido_de_pesquisa
-from app.ia.contexto import ContextoDaViagem
+from app.servicos.contexto_da_viagem import ContextoDaViagem
 from app.ia.prompts.saida import ConsultaGeografica
-from app.ia.recomendacoes import Candidato, PedidoPendente, candidatos_da_pesquisa, registrar_ausencia
+from app.servicos.recomendacoes import Candidato, PedidoPendente, candidatos_da_pesquisa, registrar_ausencia
 from app.ia.destino_citado import area_pedida, cidade_distante_conhecida, municipio_conhecido
 from app.ia.validacao import cidade_da_viagem, lugar_verificado_aceito
 from app.mapas.erros import ErroDoGoogleMaps, RespostaDoGoogleMapsInesperada

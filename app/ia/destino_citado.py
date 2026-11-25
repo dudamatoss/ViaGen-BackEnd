@@ -15,7 +15,7 @@ paga.
 import re
 import unicodedata
 
-from app.ia.contexto import ContextoDaViagem
+from app.servicos.contexto_da_viagem import ContextoDaViagem
 from app.ia.validacao import _cidades_permitidas, _normalizar, cidade_da_viagem, pais_canonico, paises_da_viagem
 
 # Cidades que o assistente reconhece como destino distante (normalizadas, sem acento). Lista fechada e conservadora.

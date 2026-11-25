@@ -339,3 +339,15 @@ def variantes_do_nome(nome: str) -> list[str]:
     acrescentar(sem_prefixo)
     acrescentar(sem_acento(sem_prefixo))
     return saida
+
+
+def texto_do_google(valor: object) -> str | None:
+    """Campo `{"text": ...}` da Places API: o texto sem as bordas em branco, ou `None` se ausente ou vazio."""
+
+    if not isinstance(valor, dict):
+        return None
+    texto = valor.get("text")
+    if not isinstance(texto, str):
+        return None
+    limpo = texto.strip()
+    return limpo or None

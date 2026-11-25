@@ -11,6 +11,7 @@ from app.modelos.configuracao import Configuracao
 from app.repositorios.configuracao import ConfiguracaoRepository
 from app.repositorios.usuario import UsuarioRepository
 from app.servicos.base import Servico
+from app.servicos.acesso import exigir_a_propria_conta, recusar_outra_conta
 
 _IDIOMA = "pt-BR"
 _APARENCIAS = frozenset({"claro", "escuro", "sistema"})
@@ -39,7 +40,7 @@ class ConfiguracaoServico(Servico):
         aparencia_da_tela: str = "sistema",
         tamanho_da_fonte: str = "padrao",
     ) -> ConfiguracaoSaida:
-        await self._exigir_a_propria_conta(id_do_solicitante, id_do_usuario)
+        await exigir_a_propria_conta(self._usuarios, id_do_solicitante, id_do_usuario)
         idioma_gravado = _idioma(idioma)
         aparencia_gravada = _aparencia(aparencia_da_tela)
         tamanho_gravado = _tamanho_da_fonte(tamanho_da_fonte)
@@ -60,7 +61,7 @@ class ConfiguracaoServico(Servico):
         id_do_solicitante: uuid.UUID,
         id_do_usuario: uuid.UUID,
     ) -> ConfiguracaoSaida | None:
-        await self._exigir_a_propria_conta(id_do_solicitante, id_do_usuario)
+        await exigir_a_propria_conta(self._usuarios, id_do_solicitante, id_do_usuario)
         configuracao = await self._configuracoes.buscar_por_usuario(id_do_usuario)
         if configuracao is None:
             return None
@@ -85,7 +86,7 @@ class ConfiguracaoServico(Servico):
     ) -> ConfiguracaoSaida:
         """Substitui idioma e aparência. `tamanho_da_fonte` ausente (None) conserva o gravado."""
 
-        await self._exigir_a_propria_conta(id_do_solicitante, id_do_usuario)
+        await exigir_a_propria_conta(self._usuarios, id_do_solicitante, id_do_usuario)
         configuracao = await self._configuracoes.buscar_por_usuario(id_do_usuario)
         if configuracao is None:
             raise RecursoNaoEncontrado()
@@ -103,7 +104,7 @@ class ConfiguracaoServico(Servico):
         id_do_solicitante: uuid.UUID,
         id_do_usuario: uuid.UUID,
     ) -> None:
-        _recusar_outra_conta(id_do_solicitante, id_do_usuario)
+        recusar_outra_conta(id_do_solicitante, id_do_usuario)
         removida = await self._configuracoes.excluir(id_do_usuario)
         if removida is None:
             raise RecursoNaoEncontrado()
@@ -118,16 +119,6 @@ class ConfiguracaoServico(Servico):
             return False
         return await self._configuracoes.existe(id_do_usuario)
 
-    async def _exigir_a_propria_conta(
-        self,
-        id_do_solicitante: uuid.UUID,
-        id_do_usuario: uuid.UUID,
-    ) -> None:
-        _recusar_outra_conta(id_do_solicitante, id_do_usuario)
-        if not await self._usuarios.existe(id_do_usuario):
-            raise RecursoNaoEncontrado()
-
-
 def _saida(configuracao: Configuracao) -> ConfiguracaoSaida:
     return ConfiguracaoSaida(
         id_do_usuario=configuracao.id_do_usuario,
@@ -136,11 +127,6 @@ def _saida(configuracao: Configuracao) -> ConfiguracaoSaida:
         tamanho_da_fonte=configuracao.tamanho_da_fonte,
         data_atualizacao=configuracao.data_atualizacao,
     )
-
-
-def _recusar_outra_conta(id_do_solicitante: uuid.UUID, id_do_usuario: uuid.UUID) -> None:
-    if id_do_solicitante != id_do_usuario:
-        raise RecursoNaoEncontrado()
 
 
 def _idioma(valor: object) -> str:

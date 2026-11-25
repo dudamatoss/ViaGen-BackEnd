@@ -14,6 +14,7 @@ from app.repositorios.proposta import PropostaRepository
 from app.repositorios.trajeto import TrajetoRepository
 from app.repositorios.viagem import ViagemRepository
 from app.servicos.base import Servico
+from app.servicos.acesso import exigir_dia_da_conta
 
 
 class TrajetoServico(Servico):
@@ -41,7 +42,7 @@ class TrajetoServico(Servico):
         id_do_dia: uuid.UUID,
         dados: CadastroDeTrajeto,
     ) -> TrajetoSaida:
-        await self._dia_da_conta(id_do_solicitante, id_da_viagem, id_da_proposta, id_do_dia)
+        await exigir_dia_da_conta(self._viagens, self._propostas, self._dias, id_do_solicitante, id_da_viagem, id_da_proposta, id_do_dia)
         saida, chegada = await self._pontas_seguidas(id_do_dia, dados.id_saida, dados.id_chegada)
         await self._exigir_ponta_livre(saida.id, chegada.id, None)
         trajeto = Trajeto(id_saida=saida.id, id_chegada=chegada.id)
@@ -58,7 +59,7 @@ class TrajetoServico(Servico):
         id_do_dia: uuid.UUID,
         id_do_trajeto: uuid.UUID,
     ) -> TrajetoSaida:
-        await self._dia_da_conta(id_do_solicitante, id_da_viagem, id_da_proposta, id_do_dia)
+        await exigir_dia_da_conta(self._viagens, self._propostas, self._dias, id_do_solicitante, id_da_viagem, id_da_proposta, id_do_dia)
         trajeto = await self._do_dia(id_do_dia, id_do_trajeto)
         return _saida(trajeto)
 
@@ -70,7 +71,7 @@ class TrajetoServico(Servico):
         id_do_dia: uuid.UUID,
         id_saida: uuid.UUID,
     ) -> list[TrajetoSaida]:
-        await self._dia_da_conta(id_do_solicitante, id_da_viagem, id_da_proposta, id_do_dia)
+        await exigir_dia_da_conta(self._viagens, self._propostas, self._dias, id_do_solicitante, id_da_viagem, id_da_proposta, id_do_dia)
         if await self._paradas.buscar_do_dia(id_saida, id_do_dia) is None:
             raise RecursoNaoEncontrado()
         trajetos = await self._trajetos.listar_por_saida(id_saida)
@@ -84,7 +85,7 @@ class TrajetoServico(Servico):
         id_do_dia: uuid.UUID,
         id_chegada: uuid.UUID,
     ) -> list[TrajetoSaida]:
-        await self._dia_da_conta(id_do_solicitante, id_da_viagem, id_da_proposta, id_do_dia)
+        await exigir_dia_da_conta(self._viagens, self._propostas, self._dias, id_do_solicitante, id_da_viagem, id_da_proposta, id_do_dia)
         if await self._paradas.buscar_do_dia(id_chegada, id_do_dia) is None:
             raise RecursoNaoEncontrado()
         trajetos = await self._trajetos.listar_por_chegada(id_chegada)
@@ -99,7 +100,7 @@ class TrajetoServico(Servico):
         id_do_trajeto: uuid.UUID,
         dados: AtualizacaoDeTrajeto,
     ) -> TrajetoSaida:
-        await self._dia_da_conta(id_do_solicitante, id_da_viagem, id_da_proposta, id_do_dia)
+        await exigir_dia_da_conta(self._viagens, self._propostas, self._dias, id_do_solicitante, id_da_viagem, id_da_proposta, id_do_dia)
         trajeto = await self._do_dia(id_do_dia, id_do_trajeto)
         id_saida = dados.id_saida if dados.foi_informado("id_saida") else trajeto.id_saida
         id_chegada = dados.id_chegada if dados.foi_informado("id_chegada") else trajeto.id_chegada
@@ -122,27 +123,12 @@ class TrajetoServico(Servico):
         id_do_dia: uuid.UUID,
         id_do_trajeto: uuid.UUID,
     ) -> None:
-        await self._dia_da_conta(id_do_solicitante, id_da_viagem, id_da_proposta, id_do_dia)
+        await exigir_dia_da_conta(self._viagens, self._propostas, self._dias, id_do_solicitante, id_da_viagem, id_da_proposta, id_do_dia)
         trajeto = await self._do_dia(id_do_dia, id_do_trajeto)
         removido = await self._trajetos.excluir(trajeto.id)
         if removido is None:
             raise RecursoNaoEncontrado()
         await self.concluir()
-
-    async def _dia_da_conta(
-        self,
-        id_do_solicitante: uuid.UUID,
-        id_da_viagem: uuid.UUID,
-        id_da_proposta: uuid.UUID,
-        id_do_dia: uuid.UUID,
-    ) -> None:
-        if not await self._viagens.pertence_ao_usuario(id_da_viagem, id_do_solicitante):
-            raise RecursoNaoEncontrado()
-        if not await self._propostas.pertence_a_viagem(id_da_proposta, id_da_viagem):
-            raise RecursoNaoEncontrado()
-        dia = await self._dias.buscar_da_proposta(id_do_dia, id_da_proposta)
-        if dia is None:
-            raise RecursoNaoEncontrado()
 
     async def _pontas_seguidas(
         self,

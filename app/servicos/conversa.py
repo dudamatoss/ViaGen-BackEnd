@@ -5,12 +5,13 @@ import uuid
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.erros import Conflito, RecursoNaoEncontrado
-from app.ia import recomendacoes
+from app.servicos import recomendacoes
 from app.esquemas.conversa import ConversaSaida
 from app.modelos.conversa import Conversa
 from app.repositorios.conversa import ConversaRepository
 from app.repositorios.viagem import ViagemRepository
 from app.servicos.base import Servico
+from app.servicos.acesso import exigir_viagem_da_conta
 
 
 class ConversaServico(Servico):
@@ -33,7 +34,7 @@ class ConversaServico(Servico):
         id_do_solicitante: uuid.UUID,
         id_da_viagem: uuid.UUID,
     ) -> ConversaSaida:
-        await self._viagem_da_conta(id_do_solicitante, id_da_viagem)
+        await exigir_viagem_da_conta(self._viagens, id_do_solicitante, id_da_viagem)
         if await self._conversas.existe_da_viagem(id_da_viagem):
             raise Conflito()
         conversa = Conversa(id_da_viagem=id_da_viagem)
@@ -87,20 +88,12 @@ class ConversaServico(Servico):
         # A lista de lugares recomendados vive na memória do processo: sai junto com a conversa.
         recomendacoes.esquecer_da_viagem(id_da_viagem)
 
-    async def _viagem_da_conta(
-        self,
-        id_do_solicitante: uuid.UUID,
-        id_da_viagem: uuid.UUID,
-    ) -> None:
-        if not await self._viagens.pertence_ao_usuario(id_da_viagem, id_do_solicitante):
-            raise RecursoNaoEncontrado()
-
     async def _da_viagem(
         self,
         id_do_solicitante: uuid.UUID,
         id_da_viagem: uuid.UUID,
     ) -> Conversa | None:
-        await self._viagem_da_conta(id_do_solicitante, id_da_viagem)
+        await exigir_viagem_da_conta(self._viagens, id_do_solicitante, id_da_viagem)
         return await self._conversas.buscar_por_viagem(id_da_viagem)
 
 

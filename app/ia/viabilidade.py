@@ -10,8 +10,8 @@ from typing import Callable
 
 from app.esquemas.parada import TIPOS_SEM_LUGAR
 from app.ia.composto import ItemDeOperacao, ResultadoDoPlano, _dia_ou_pergunta, _pergunta
-from app.ia.contexto import ContextoDaViagem, DiaDoContexto
-from app.ia.recomendacoes import Candidato
+from app.servicos.contexto_da_viagem import ContextoDaViagem, DiaDoContexto
+from app.servicos.recomendacoes import Candidato
 from app.ia.validacao import (
     LIMITE_DE_VIZINHANCA_EM_KM,
     _compativel,

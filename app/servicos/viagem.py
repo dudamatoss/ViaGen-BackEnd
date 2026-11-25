@@ -9,7 +9,7 @@ from app.erros import RecursoNaoEncontrado
 from app.esquemas.viagem import AtualizacaoDeViagem, CadastroDeViagem, ViagemSaida
 from app.modelos.viagem import Viagem
 from app.repositorios.lugar import LugarRepository
-from app.ia import recomendacoes
+from app.servicos import recomendacoes
 from app.repositorios.usuario import UsuarioRepository
 from app.repositorios.viagem import ViagemRepository
 from app.servicos.base import Servico

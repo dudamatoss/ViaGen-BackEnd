@@ -1,6 +1,6 @@
 """Pedido do assistente conversacional. Monta o texto e não chama o modelo."""
 
-from app.ia.contexto import ContextoDaViagem
+from app.servicos.contexto_da_viagem import ContextoDaViagem
 from app.ia.prompts.comum import (
     CONVERSAR,
     Fala,

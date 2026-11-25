@@ -14,6 +14,7 @@ from app.repositorios.proposta import PropostaRepository
 from app.repositorios.viagem import ViagemRepository
 from app.servicos.base import Servico
 from app.servicos.hospedagem_do_dia import origem_efetiva
+from app.servicos.acesso import exigir_dia_da_conta
 
 
 class ParadaServico(Servico):
@@ -41,7 +42,7 @@ class ParadaServico(Servico):
         id_do_dia: uuid.UUID,
         dados: CadastroDeParada,
     ) -> ParadaSaida:
-        await self._dia_da_conta(id_do_solicitante, id_da_viagem, id_da_proposta, id_do_dia)
+        await exigir_dia_da_conta(self._viagens, self._propostas, self._dias, id_do_solicitante, id_da_viagem, id_da_proposta, id_do_dia)
         await self._exigir_lugar(dados.id_lugar)
         parada = Parada(id_do_dia=id_do_dia)
         _aplicar(parada, dados)
@@ -57,7 +58,7 @@ class ParadaServico(Servico):
         id_do_dia: uuid.UUID,
         id_da_parada: uuid.UUID,
     ) -> ParadaSaida:
-        await self._dia_da_conta(id_do_solicitante, id_da_viagem, id_da_proposta, id_do_dia)
+        await exigir_dia_da_conta(self._viagens, self._propostas, self._dias, id_do_solicitante, id_da_viagem, id_da_proposta, id_do_dia)
         parada = await self._paradas.buscar_do_dia(id_da_parada, id_do_dia)
         if parada is None:
             raise RecursoNaoEncontrado()
@@ -73,7 +74,7 @@ class ParadaServico(Servico):
         limite: int,
         deslocamento: int = 0,
     ) -> list[ParadaSaida]:
-        await self._dia_da_conta(id_do_solicitante, id_da_viagem, id_da_proposta, id_do_dia)
+        await exigir_dia_da_conta(self._viagens, self._propostas, self._dias, id_do_solicitante, id_da_viagem, id_da_proposta, id_do_dia)
         paradas = await self._paradas.listar(
             id_do_dia,
             limite=limite,
@@ -90,7 +91,7 @@ class ParadaServico(Servico):
         id_da_parada: uuid.UUID,
         dados: AtualizacaoDeParada,
     ) -> ParadaSaida:
-        await self._dia_da_conta(id_do_solicitante, id_da_viagem, id_da_proposta, id_do_dia)
+        await exigir_dia_da_conta(self._viagens, self._propostas, self._dias, id_do_solicitante, id_da_viagem, id_da_proposta, id_do_dia)
         if dados.foi_informado("id_lugar"):
             await self._exigir_lugar(dados.id_lugar)
         parada = await self._paradas.buscar_do_dia(id_da_parada, id_do_dia)
@@ -131,7 +132,7 @@ class ParadaServico(Servico):
         id_do_dia: uuid.UUID,
         id_da_parada: uuid.UUID,
     ) -> None:
-        await self._dia_da_conta(id_do_solicitante, id_da_viagem, id_da_proposta, id_do_dia)
+        await exigir_dia_da_conta(self._viagens, self._propostas, self._dias, id_do_solicitante, id_da_viagem, id_da_proposta, id_do_dia)
         if not await self._paradas.pertence_ao_dia(id_da_parada, id_do_dia):
             raise RecursoNaoEncontrado()
         removida = await self._paradas.excluir(id_da_parada)
@@ -154,21 +155,6 @@ class ParadaServico(Servico):
         if not await self._dias.pertence_a_proposta(id_do_dia, id_da_proposta):
             return False
         return await self._paradas.pertence_ao_dia(id_da_parada, id_do_dia)
-
-    async def _dia_da_conta(
-        self,
-        id_do_solicitante: uuid.UUID,
-        id_da_viagem: uuid.UUID,
-        id_da_proposta: uuid.UUID,
-        id_do_dia: uuid.UUID,
-    ) -> None:
-        if not await self._viagens.pertence_ao_usuario(id_da_viagem, id_do_solicitante):
-            raise RecursoNaoEncontrado()
-        if not await self._propostas.pertence_a_viagem(id_da_proposta, id_da_viagem):
-            raise RecursoNaoEncontrado()
-        dia = await self._dias.buscar_da_proposta(id_do_dia, id_da_proposta)
-        if dia is None:
-            raise RecursoNaoEncontrado()
 
     async def _exigir_lugar(self, id_lugar: uuid.UUID | None) -> None:
         if id_lugar is None:

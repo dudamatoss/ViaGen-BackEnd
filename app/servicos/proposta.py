@@ -17,7 +17,9 @@ from app.modelos.proposta import Proposta
 from app.repositorios.dia_roteiro import DiaRoteiroRepository
 from app.repositorios.proposta import PropostaRepository
 from app.repositorios.viagem import ViagemRepository
+from app.repositorios.paginacao import listar_todas
 from app.servicos.base import Servico
+from app.servicos.acesso import exigir_viagem_da_conta
 
 _STATUS_VISIVEL = frozenset({"aprovado", "aprovado_com_ressalvas"})
 
@@ -44,7 +46,7 @@ class PropostaServico(Servico):
         id_da_viagem: uuid.UUID,
         dados: CadastroDeProposta,
     ) -> PropostaSaida:
-        await self._exigir_viagem_da_conta(id_do_solicitante, id_da_viagem)
+        await exigir_viagem_da_conta(self._viagens, id_do_solicitante, id_da_viagem)
         existentes = await self._todas(id_da_viagem)
         proxima = 1 + max((proposta.numero_da_proposta for proposta in existentes), default=0)
         proposta = Proposta(
@@ -89,7 +91,7 @@ class PropostaServico(Servico):
         limite: int,
         deslocamento: int = 0,
     ) -> list[PropostaSaida]:
-        await self._exigir_viagem_da_conta(id_do_solicitante, id_da_viagem)
+        await exigir_viagem_da_conta(self._viagens, id_do_solicitante, id_da_viagem)
         propostas = await self._propostas.listar(
             id_da_viagem,
             limite=limite,
@@ -102,7 +104,7 @@ class PropostaServico(Servico):
         id_do_solicitante: uuid.UUID,
         id_da_viagem: uuid.UUID,
     ) -> PropostaSaida | None:
-        await self._exigir_viagem_da_conta(id_do_solicitante, id_da_viagem)
+        await exigir_viagem_da_conta(self._viagens, id_do_solicitante, id_da_viagem)
         proposta = await self._propostas.buscar_atual(id_da_viagem)
         if proposta is None:
             return None
@@ -138,7 +140,7 @@ class PropostaServico(Servico):
         id_da_viagem: uuid.UUID,
         id_da_proposta: uuid.UUID,
     ) -> None:
-        await self._exigir_viagem_da_conta(id_do_solicitante, id_da_viagem)
+        await exigir_viagem_da_conta(self._viagens, id_do_solicitante, id_da_viagem)
         if not await self._propostas.pertence_a_viagem(id_da_proposta, id_da_viagem):
             raise RecursoNaoEncontrado()
         removida = await self._propostas.excluir(id_da_proposta)
@@ -176,55 +178,23 @@ class PropostaServico(Servico):
         await self.concluir()
         return _saida(proposta)
 
-    async def _exigir_viagem_da_conta(
-        self,
-        id_do_solicitante: uuid.UUID,
-        id_da_viagem: uuid.UUID,
-    ) -> None:
-        if not await self._viagens.pertence_ao_usuario(id_da_viagem, id_do_solicitante):
-            raise RecursoNaoEncontrado()
-
     async def _da_conta(
         self,
         id_do_solicitante: uuid.UUID,
         id_da_viagem: uuid.UUID,
         id_da_proposta: uuid.UUID,
     ) -> Proposta:
-        await self._exigir_viagem_da_conta(id_do_solicitante, id_da_viagem)
+        await exigir_viagem_da_conta(self._viagens, id_do_solicitante, id_da_viagem)
         proposta = await self._propostas.buscar_da_viagem(id_da_proposta, id_da_viagem)
         if proposta is None:
             raise RecursoNaoEncontrado()
         return proposta
 
     async def _todas(self, id_da_viagem: uuid.UUID) -> list[Proposta]:
-        acumulado: list[Proposta] = []
-        deslocamento = 0
-        limite = PropostaRepository.LIMITE_MAXIMO
-        while True:
-            pagina = await self._propostas.listar(
-                id_da_viagem,
-                limite=limite,
-                deslocamento=deslocamento,
-            )
-            acumulado.extend(pagina)
-            if len(pagina) < limite:
-                return acumulado
-            deslocamento += limite
+        return await listar_todas(self._propostas.listar, id_da_viagem, PropostaRepository.LIMITE_MAXIMO)
 
     async def _dias_da_proposta(self, id_da_proposta: uuid.UUID) -> list[DiaRoteiro]:
-        acumulado: list[DiaRoteiro] = []
-        deslocamento = 0
-        limite = DiaRoteiroRepository.LIMITE_MAXIMO
-        while True:
-            pagina = await self._dias.listar(
-                id_da_proposta,
-                limite=limite,
-                deslocamento=deslocamento,
-            )
-            acumulado.extend(pagina)
-            if len(pagina) < limite:
-                return acumulado
-            deslocamento += limite
+        return await listar_todas(self._dias.listar, id_da_proposta, DiaRoteiroRepository.LIMITE_MAXIMO)
 
 
 def _saida(proposta: Proposta) -> PropostaSaida:

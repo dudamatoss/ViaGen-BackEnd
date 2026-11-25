@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from app.ia.contexto import ContextoDaViagem
+from app.servicos.contexto_da_viagem import ContextoDaViagem
 from app.ia.prompts.comum import CONVERSAR, Fala, PedidoPreparado, montar_pedido, texto_de_usuario
 
 INSTRUCOES_DO_TURNO = """\

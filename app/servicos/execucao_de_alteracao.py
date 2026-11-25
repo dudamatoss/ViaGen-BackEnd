@@ -16,8 +16,8 @@ from app.erros import (
 )
 from app.esquemas.confirmacao import ResultadoDaExecucao
 from app.esquemas.deslocamento import PedidoDoDia
-from app.ia.contexto import ContextoServico
-from app.ia.validacao import cidade_da_viagem, lugar_verificado_aceito
+from app.servicos.contexto_da_viagem import ContextoServico
+from app.servicos.lugar_da_viagem import cidade_da_viagem, lugar_verificado_aceito
 from app.mapas.erros import CotaDoGoogleExcedida, ErroDoGoogleMaps
 from app.esquemas.lugar import TETO_DE_CIDADE_E_PAIS, TETO_DO_ENDERECO, TETO_DO_NOME, aparar
 from app.modelos.lugar import Lugar
@@ -49,6 +49,7 @@ from app.servicos.aplicar_alteracao import (
     aplicar_varias,
 )
 from app.repositorios.trecho_da_hospedagem import TrechoDaHospedagemRepository
+from app.repositorios.paginacao import listar_todas
 from app.servicos.confirmacao_de_alteracao import operacoes_da_linha, plano_da_linha
 from app.servicos.deslocamento import DeslocamentoServico
 from app.servicos.estado_do_roteiro import estado_do_roteiro
@@ -796,11 +797,4 @@ async def _carregar_alvos(sessao, id_da_proposta):
 
 
 async def _paginar(listar, identificador):
-    itens = []
-    deslocamento = 0
-    while True:
-        pagina = await listar(identificador, limite=100, deslocamento=deslocamento)
-        itens.extend(pagina)
-        if len(pagina) < 100:
-            return itens
-        deslocamento += 100
+    return await listar_todas(listar, identificador, 100)

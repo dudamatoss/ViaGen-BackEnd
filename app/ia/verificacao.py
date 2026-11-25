@@ -21,8 +21,8 @@ há como distinguir de uma palavra comum).
 
 import re
 
-from app.ia.contexto import ContextoDaViagem
-from app.ia.recomendacoes import Candidato
+from app.servicos.contexto_da_viagem import ContextoDaViagem
+from app.servicos.recomendacoes import Candidato
 from app.ia.validacao import _normalizar
 
 RESPOSTA_SEM_NOMES = (

@@ -8,9 +8,9 @@ from datetime import time
 from pydantic import ValidationError
 
 from app.esquemas.alteracao import OperacaoPlanejada, PlanoDeAlteracao
-from app.ia.contexto import ContextoDaViagem, DiaDoContexto, ParadaDoContexto
+from app.servicos.contexto_da_viagem import ContextoDaViagem, DiaDoContexto, ParadaDoContexto
 from app.ia.esclarecimento import pergunta_de_esclarecimento
-from app.ia.recomendacoes import Candidato
+from app.servicos.recomendacoes import Candidato
 from app.ia.prompts.saida import (
     OPERACOES,
     ParadaCandidata,

@@ -8,7 +8,7 @@ contexto do turno e a ferramenta força a rodada de proposta se o modelo respond
 import re
 import unicodedata
 
-from app.ia.contexto import ContextoDaViagem
+from app.servicos.contexto_da_viagem import ContextoDaViagem
 
 # "21h", "21h30", "21:30", "21 horas". Hora por extenso com período ("9 da noite") é tratada à parte.
 _HORA = re.compile(r"(?<![\d:])([01]?\d|2[0-3])\s*(?:h(?:oras?)?\s*([0-5]\d)?|:\s*([0-5]\d))(?![\d])")

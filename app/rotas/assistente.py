@@ -16,7 +16,6 @@ from app.rotas.cotas import cota_do_assistente
 from app.autenticacao import obter_usuario_atual
 from app.configuracao import janela_de_geracao_em_curso
 from app.limitador import CATEGORIA_GERACAO
-from app.erros import MENSAGEM_CONFLITO, MENSAGEM_NAO_AUTENTICADO, MENSAGEM_NAO_ENCONTRADO
 from app.esquemas.assistente import PedidoDoAssistente, TurnoDoAssistenteSaida
 from app.esquemas.aviso_roteiro import AvisoRoteiroSaida
 from app.esquemas.chamada_ia import ChamadaIASaida
@@ -35,6 +34,7 @@ from app.servicos.chamada_ia import ChamadaIAServico
 from app.servicos.conversa import ConversaServico
 from app.servicos.geracao import GeracaoServico
 from app.servicos.mensagem import MensagemServico
+from app.rotas.respostas import EXEMPLO_CONFLITO, RESPOSTAS_DE_AUSENCIA
 
 roteador = APIRouter(tags=["Assistente"])
 obter_servico_de_conversa = dependencia_do_servico(ConversaServico)
@@ -61,31 +61,11 @@ def obter_assistente(pedido: Request) -> AssistenteServico:
         pedido.app.state.configuracao,
     )
 
-_EXEMPLO_AUSENTE = {"codigo": "nao_encontrado", "mensagem": MENSAGEM_NAO_ENCONTRADO}
-_EXEMPLO_CONFLITO = {"codigo": "conflito", "mensagem": MENSAGEM_CONFLITO}
-_EXEMPLO_TOKEN = {"codigo": "nao_autenticado", "mensagem": MENSAGEM_NAO_AUTENTICADO}
-
-_RESPOSTAS_DE_AUSENCIA = {
-    401: {
-        "description": "Token ausente, inválido, expirado ou conta inexistente.",
-        "headers": {
-            "WWW-Authenticate": {
-                "description": "Esquema exigido no cabeçalho Authorization.",
-                "schema": {"type": "string", "example": "Bearer"},
-            }
-        },
-        "content": {"application/json": {"example": _EXEMPLO_TOKEN}},
-    },
-    404: {
-        "description": "O alvo não pertence à conta do token, ou o registro não existe.",
-        "content": {"application/json": {"example": _EXEMPLO_AUSENTE}},
-    },
-}
 _RESPOSTAS_DE_CONFLITO = {
-    **_RESPOSTAS_DE_AUSENCIA,
+    **RESPOSTAS_DE_AUSENCIA,
     409: {
         "description": "A gravação viola uma regra já existente do assistente.",
-        "content": {"application/json": {"example": _EXEMPLO_CONFLITO}},
+        "content": {"application/json": {"example": EXEMPLO_CONFLITO}},
     },
 }
 
@@ -111,7 +91,7 @@ async def cadastrar_conversa(
     "/viagens/{id_da_viagem}/conversa",
     response_model=ConversaSaida | None,
     summary="Consultar a conversa da própria viagem",
-    responses=_RESPOSTAS_DE_AUSENCIA,
+    responses=RESPOSTAS_DE_AUSENCIA,
 )
 async def consultar_conversa_da_viagem(
     id_da_viagem: Identificador,
@@ -127,7 +107,7 @@ async def consultar_conversa_da_viagem(
     "/viagens/{id_da_viagem}/conversa/{id_da_conversa}",
     response_model=ConversaSaida,
     summary="Consultar a conversa pelo identificador",
-    responses=_RESPOSTAS_DE_AUSENCIA,
+    responses=RESPOSTAS_DE_AUSENCIA,
 )
 async def consultar_conversa(
     id_da_viagem: Identificador,
@@ -144,7 +124,7 @@ async def consultar_conversa(
     "/viagens/{id_da_viagem}/conversa/{id_da_conversa}",
     status_code=204,
     summary="Excluir a conversa da própria viagem",
-    responses=_RESPOSTAS_DE_AUSENCIA,
+    responses=RESPOSTAS_DE_AUSENCIA,
 )
 async def excluir_conversa(
     id_da_viagem: Identificador,
@@ -161,7 +141,7 @@ async def excluir_conversa(
     "/viagens/{id_da_viagem}/conversa/{id_da_conversa}/mensagens",
     response_model=list[MensagemSaida],
     summary="Listar mensagens da própria conversa",
-    responses=_RESPOSTAS_DE_AUSENCIA,
+    responses=RESPOSTAS_DE_AUSENCIA,
 )
 async def listar_mensagens(
     id_da_viagem: Identificador,
@@ -185,7 +165,7 @@ async def listar_mensagens(
     "/viagens/{id_da_viagem}/conversa/{id_da_conversa}/mensagens/{id_da_mensagem}",
     response_model=MensagemSaida,
     summary="Consultar mensagem da própria conversa",
-    responses=_RESPOSTAS_DE_AUSENCIA,
+    responses=RESPOSTAS_DE_AUSENCIA,
 )
 async def consultar_mensagem(
     id_da_viagem: Identificador,
@@ -205,7 +185,7 @@ async def consultar_mensagem(
     status_code=201,
     response_model=TurnoDoAssistenteSaida,
     summary="Enviar mensagem ao assistente da própria viagem",
-    responses=_RESPOSTAS_DE_AUSENCIA,
+    responses=RESPOSTAS_DE_AUSENCIA,
 )
 async def conversar_com_assistente(
     id_da_viagem: Identificador,
@@ -231,7 +211,7 @@ async def conversar_com_assistente(
     status_code=201,
     response_model=GeracaoDeRoteiroSaida,
     summary="Gerar rascunho de roteiro da própria viagem",
-    responses=_RESPOSTAS_DE_AUSENCIA,
+    responses=RESPOSTAS_DE_AUSENCIA,
 )
 async def gerar_roteiro(
     id_da_viagem: Identificador,
@@ -258,7 +238,7 @@ async def gerar_roteiro(
     "/viagens/{id_da_viagem}/geracoes",
     response_model=list[GeracaoSaida],
     summary="Listar gerações da própria viagem",
-    responses=_RESPOSTAS_DE_AUSENCIA,
+    responses=RESPOSTAS_DE_AUSENCIA,
 )
 async def listar_geracoes(
     id_da_viagem: Identificador,
@@ -282,7 +262,7 @@ async def listar_geracoes(
     "/viagens/{id_da_viagem}/geracoes/{id_da_geracao}",
     response_model=GeracaoSaida,
     summary="Consultar geração da própria viagem",
-    responses=_RESPOSTAS_DE_AUSENCIA,
+    responses=RESPOSTAS_DE_AUSENCIA,
 )
 async def consultar_geracao(
     id_da_viagem: Identificador,
@@ -305,7 +285,7 @@ async def consultar_geracao(
     "/viagens/{id_da_viagem}/geracoes/{id_da_geracao}/chamadas-ia",
     response_model=list[ChamadaIASaida],
     summary="Listar chamadas da própria geração",
-    responses=_RESPOSTAS_DE_AUSENCIA,
+    responses=RESPOSTAS_DE_AUSENCIA,
 )
 async def listar_chamadas(
     id_da_viagem: Identificador,
@@ -329,7 +309,7 @@ async def listar_chamadas(
     "/viagens/{id_da_viagem}/geracoes/{id_da_geracao}/chamadas-ia/{id_da_chamada}",
     response_model=ChamadaIASaida,
     summary="Consultar chamada da própria geração",
-    responses=_RESPOSTAS_DE_AUSENCIA,
+    responses=RESPOSTAS_DE_AUSENCIA,
 )
 async def consultar_chamada(
     id_da_viagem: Identificador,
@@ -347,7 +327,7 @@ async def consultar_chamada(
     "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/avisos",
     response_model=list[AvisoRoteiroSaida],
     summary="Listar avisos da própria proposta",
-    responses=_RESPOSTAS_DE_AUSENCIA,
+    responses=RESPOSTAS_DE_AUSENCIA,
 )
 async def listar_avisos(
     id_da_viagem: Identificador,
@@ -371,7 +351,7 @@ async def listar_avisos(
     "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/avisos/{id_do_aviso}",
     response_model=AvisoRoteiroSaida,
     summary="Consultar aviso da própria proposta",
-    responses=_RESPOSTAS_DE_AUSENCIA,
+    responses=RESPOSTAS_DE_AUSENCIA,
 )
 async def consultar_aviso(
     id_da_viagem: Identificador,

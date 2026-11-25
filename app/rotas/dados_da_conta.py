@@ -9,7 +9,6 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.exceptions import RequestValidationError
 
 from app.autenticacao import obter_usuario_atual
-from app.erros import MENSAGEM_CONFLITO, MENSAGEM_NAO_AUTENTICADO, MENSAGEM_NAO_ENCONTRADO
 from app.esquemas.configuracao import AtualizacaoDeConfiguracao, CadastroDeConfiguracao, ConfiguracaoSaida
 from app.esquemas.notificacao import (
     AtualizacaoDeNotificacao,
@@ -30,40 +29,25 @@ from app.servicos.configuracao import ConfiguracaoServico
 from app.servicos.notificacao import NotificacaoServico
 from app.servicos.preferencia import PreferenciaServico
 from app.servicos.usuario import UsuarioServico, obter_servico_de_usuario
+from app.rotas.respostas import EXEMPLO_AUSENTE, EXEMPLO_CONFLITO, RESPOSTAS_DO_TOKEN
 
 roteador = APIRouter(tags=["Conta"])
 obter_servico_de_preferencia = dependencia_do_servico(PreferenciaServico)
 obter_servico_de_notificacao = dependencia_do_servico(NotificacaoServico)
 obter_servico_de_configuracao = dependencia_do_servico(ConfiguracaoServico)
 
-_EXEMPLO_AUSENTE = {"codigo": "nao_encontrado", "mensagem": MENSAGEM_NAO_ENCONTRADO}
-_EXEMPLO_CONFLITO = {"codigo": "conflito", "mensagem": MENSAGEM_CONFLITO}
-_EXEMPLO_TOKEN = {"codigo": "nao_autenticado", "mensagem": MENSAGEM_NAO_AUTENTICADO}
-
-_RESPOSTAS_DO_TOKEN = {
-    401: {
-        "description": "Token ausente, inválido, expirado ou conta inexistente.",
-        "headers": {
-            "WWW-Authenticate": {
-                "description": "Esquema exigido no cabeçalho Authorization.",
-                "schema": {"type": "string", "example": "Bearer"},
-            }
-        },
-        "content": {"application/json": {"example": _EXEMPLO_TOKEN}},
-    },
-}
 _RESPOSTAS_DE_AUSENCIA = {
-    **_RESPOSTAS_DO_TOKEN,
+    **RESPOSTAS_DO_TOKEN,
     404: {
         "description": "O alvo não é a conta do token, ou o registro não existe.",
-        "content": {"application/json": {"example": _EXEMPLO_AUSENTE}},
+        "content": {"application/json": {"example": EXEMPLO_AUSENTE}},
     },
 }
 _RESPOSTAS_DE_GRAVACAO = {
     **_RESPOSTAS_DE_AUSENCIA,
     409: {
         "description": "A linha já existe ou a gravação viola uma regra já existente.",
-        "content": {"application/json": {"example": _EXEMPLO_CONFLITO}},
+        "content": {"application/json": {"example": EXEMPLO_CONFLITO}},
     },
 }
 

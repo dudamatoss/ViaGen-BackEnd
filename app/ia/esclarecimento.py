@@ -5,7 +5,7 @@ pergunta nasce do código de recusa e do contexto autorizado (dias, atividades, 
 e lista as alternativas reais (atividades do dia, dias da viagem). Nada aqui grava.
 """
 
-from app.ia.contexto import ContextoDaViagem, DiaDoContexto, ParadaDoContexto
+from app.servicos.contexto_da_viagem import ContextoDaViagem, DiaDoContexto, ParadaDoContexto
 from app.ia.prompts.saida import SaidaDeAlteracao
 from app.ia.validacao import _compativel, _normalizar
 

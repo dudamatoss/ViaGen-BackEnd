@@ -74,10 +74,10 @@ from app.ia.turno import montar_resposta as montar_resposta_do_turno
 from app.mapas.pesquisa import pesquisar_no_google
 from app.esquemas.assistente import LugarRecomendado
 from app.ia.ferramentas import preco_legivel
-from app.ia import recomendacoes
-from app.ia.recomendacoes import PedidoPendente
+from app.servicos import recomendacoes
+from app.servicos.recomendacoes import PedidoPendente
 from app.ia.consulta import aplicar_consulta
-from app.ia.contexto import ContextoServico
+from app.servicos.contexto_da_viagem import ContextoServico
 from app.ia.validacao import viagem_fora_dos_limites
 from app.ia.verificacao import (
     AVISO_NOMES_NAO_VERIFICADOS,

@@ -1,6 +1,6 @@
 """Pedido para interpretar uma alteração. Propõe a mudança e não grava."""
 
-from app.ia.contexto import ContextoDaViagem
+from app.servicos.contexto_da_viagem import ContextoDaViagem
 from app.ia.prompts.comum import (
     ALTERAR_ROTEIRO,
     DESCRICAO_DO_CANDIDATO,

@@ -32,6 +32,7 @@ from app.repositorios.proposta import PropostaRepository
 from app.repositorios.trajeto import TrajetoRepository
 from app.repositorios.trecho_da_hospedagem import TrechoDaHospedagemRepository
 from app.repositorios.viagem import ViagemRepository
+from app.repositorios.paginacao import listar_todas
 from app.mapas.identificacao import AMBIGUO, destino_da_parada
 from app.servicos.base import Servico
 from app.servicos.disponibilidade_de_deslocamento import aviso_de_horarios_sobrepostos
@@ -111,14 +112,7 @@ class RoteiroCompletoServico(Servico):
 
     @staticmethod
     async def _todos(listar, alvo: uuid.UUID, limite: int) -> list:
-        itens: list = []
-        deslocamento = 0
-        while True:
-            pagina = await listar(alvo, limite=limite, deslocamento=deslocamento)
-            itens.extend(pagina)
-            if len(pagina) < limite:
-                return itens
-            deslocamento += limite
+        return await listar_todas(listar, alvo, limite)
 
 
 def _parada(parada, lugar, trajeto) -> ParadaDoRoteiro:

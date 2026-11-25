@@ -17,10 +17,10 @@ import unicodedata
 from dataclasses import dataclass, field
 
 from app.esquemas.alteracao import PlanoDeAlteracao
-from app.ia.contexto import ContextoDaViagem
+from app.servicos.contexto_da_viagem import ContextoDaViagem
 from app.ia.ferramentas import ExecutorDeFerramentas, preco_legivel
 from app.ia.prompts.saida import IntencaoDoTurno, SaidaDoTurno
-from app.ia.recomendacoes import Candidato, limpar_texto
+from app.servicos.recomendacoes import Candidato, limpar_texto
 from app.ia.verificacao import (
     AVISO_NOMES_NAO_VERIFICADOS,
     RESPOSTA_SEM_NOMES,

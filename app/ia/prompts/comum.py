@@ -7,7 +7,7 @@ from pydantic import Field, ValidationError, field_validator
 from pydantic_core import PydanticCustomError
 
 from app.esquemas.base import EsquemaSaida
-from app.ia.contexto import ContextoDaViagem
+from app.servicos.contexto_da_viagem import ContextoDaViagem
 
 GERAR_ROTEIRO = "gerar_roteiro"
 CONVERSAR = "conversar"

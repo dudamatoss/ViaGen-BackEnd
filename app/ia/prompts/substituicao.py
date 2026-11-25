@@ -5,7 +5,7 @@ Monta o texto e não chama o modelo. Nada aqui grava.
 
 import json
 
-from app.ia.contexto import ContextoDaViagem
+from app.servicos.contexto_da_viagem import ContextoDaViagem
 from app.ia.prompts.comum import PedidoPreparado, REFAZER_LOCAIS, montar_pedido
 
 INSTRUCOES_DE_SUBSTITUICAO = """\

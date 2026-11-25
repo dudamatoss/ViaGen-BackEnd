@@ -11,7 +11,6 @@ from fastapi import APIRouter, Depends, Request
 
 from app.rotas.cotas import cota_google
 from app.autenticacao import obter_usuario_atual
-from app.erros import MENSAGEM_NAO_AUTENTICADO
 from app.esquemas.lugar import LugarSaida
 from app.esquemas.pesquisa_lugar import (
     PedidoDePesquisa,
@@ -24,42 +23,18 @@ from app.esquemas.usuario import UsuarioSaida
 from app.servicos.base import dependencia_do_servico
 from app.servicos.lugar import LugarServico
 from app.servicos.pesquisa_lugar import PesquisaLugarServico
+from app.rotas.respostas import EXEMPLO_AUSENTE, RESPOSTAS_DO_TOKEN
 
 roteador = APIRouter(tags=["Lugar"])
 obter_servico_de_lugar = dependencia_do_servico(LugarServico)
 obter_servico_de_pesquisa = dependencia_do_servico(PesquisaLugarServico)
-
-_EXEMPLO_AUSENTE = {
-    "codigo": "nao_encontrado",
-    "mensagem": "Recurso não encontrado.",
-}
-_RESPOSTAS_DO_TOKEN = {
-    401: {
-        "description": "Token ausente, inválido, expirado ou conta inexistente.",
-        "headers": {
-            "WWW-Authenticate": {
-                "description": "Esquema exigido no cabeçalho Authorization.",
-                "schema": {"type": "string", "example": "Bearer"},
-            }
-        },
-        "content": {
-            "application/json": {
-                "example": {
-                    "codigo": "nao_autenticado",
-                    "mensagem": MENSAGEM_NAO_AUTENTICADO,
-                }
-            }
-        },
-    },
-}
-
 
 @roteador.post(
     "/lugares/pesquisa",
     dependencies=[Depends(cota_google)],
     response_model=list[ResultadoDePesquisa],
     summary="Pesquisar lugares",
-    responses=_RESPOSTAS_DO_TOKEN,
+    responses=RESPOSTAS_DO_TOKEN,
 )
 async def pesquisar_lugares(
     dados: PedidoDePesquisa,
@@ -80,10 +55,10 @@ async def pesquisar_lugares(
     response_model=SelecaoDeLugar,
     summary="Selecionar lugar pesquisado",
     responses={
-        **_RESPOSTAS_DO_TOKEN,
+        **RESPOSTAS_DO_TOKEN,
         404: {
             "description": "O Google não reconhece o código informado.",
-            "content": {"application/json": {"example": _EXEMPLO_AUSENTE}},
+            "content": {"application/json": {"example": EXEMPLO_AUSENTE}},
         },
     },
 )
@@ -105,10 +80,10 @@ async def selecionar_lugar(
     response_model=LugarSaida,
     summary="Consultar lugar",
     responses={
-        **_RESPOSTAS_DO_TOKEN,
+        **RESPOSTAS_DO_TOKEN,
         404: {
             "description": "O lugar não está no catálogo.",
-            "content": {"application/json": {"example": _EXEMPLO_AUSENTE}},
+            "content": {"application/json": {"example": EXEMPLO_AUSENTE}},
         },
     },
 )

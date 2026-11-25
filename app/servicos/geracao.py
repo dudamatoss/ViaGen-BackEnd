@@ -14,6 +14,7 @@ from app.repositorios.mensagem import MensagemRepository
 from app.repositorios.proposta import PropostaRepository
 from app.repositorios.viagem import ViagemRepository
 from app.servicos.base import Servico
+from app.servicos.acesso import exigir_viagem_da_conta
 
 
 class GeracaoServico(Servico):
@@ -41,7 +42,7 @@ class GeracaoServico(Servico):
         id_da_viagem: uuid.UUID,
         dados: CadastroDeGeracao,
     ) -> GeracaoSaida:
-        await self._viagem_da_conta(id_do_solicitante, id_da_viagem)
+        await exigir_viagem_da_conta(self._viagens, id_do_solicitante, id_da_viagem)
         await self._exigir_mensagem_da_viagem(id_da_viagem, dados.id_mensagem)
         await self._exigir_proposta_livre(id_da_viagem, dados.id_proposta_gerada, None)
         geracao = Geracao(
@@ -75,7 +76,7 @@ class GeracaoServico(Servico):
         deslocamento: int = 0,
         janela_em_curso: float | None = None,
     ) -> list[GeracaoSaida]:
-        await self._viagem_da_conta(id_do_solicitante, id_da_viagem)
+        await exigir_viagem_da_conta(self._viagens, id_do_solicitante, id_da_viagem)
         geracoes = await self._geracoes.listar(
             id_da_viagem,
             limite=limite,
@@ -119,14 +120,6 @@ class GeracaoServico(Servico):
         if removida is None:
             raise RecursoNaoEncontrado()
         await self.concluir()
-
-    async def _viagem_da_conta(
-        self,
-        id_do_solicitante: uuid.UUID,
-        id_da_viagem: uuid.UUID,
-    ) -> None:
-        if not await self._viagens.pertence_ao_usuario(id_da_viagem, id_do_solicitante):
-            raise RecursoNaoEncontrado()
 
     async def _da_conta(
         self,

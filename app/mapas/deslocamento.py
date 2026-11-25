@@ -58,15 +58,15 @@ def montar_rota(
         raise CalculoDeRotaRecusado("O dia excede o limite de 27 paradas do cálculo.")
     modo = _MODOS[transporte]
     corpo: dict[str, object] = {
-        "origin": _waypoint(origem),
-        "destination": _waypoint(destino),
+        "origin": waypoint_do_ponto(origem),
+        "destination": waypoint_do_ponto(destino),
         "travelMode": modo,
         "computeAlternativeRoutes": False,
         "languageCode": "pt-BR",
         "units": "METRIC",
     }
     if intermediarios:
-        corpo["intermediates"] = [_waypoint(ponto) for ponto in intermediarios]
+        corpo["intermediates"] = [waypoint_do_ponto(ponto) for ponto in intermediarios]
     if modo == "DRIVE":
         corpo["routingPreference"] = "TRAFFIC_UNAWARE"
         if evitar_pedagios:
@@ -148,7 +148,7 @@ def ponto_de(latitude: Decimal | None, longitude: Decimal | None) -> Ponto:
     return Ponto(latitude, longitude)
 
 
-def _waypoint(ponto: Ponto) -> dict[str, object]:
+def waypoint_do_ponto(ponto: Ponto) -> dict[str, object]:
     return {
         "location": {
             "latLng": {
@@ -165,13 +165,13 @@ def _perna(perna: object, linha: str | None) -> TrechoMedido | None:
     distancia = perna.get("distanceMeters")
     if isinstance(distancia, bool) or not isinstance(distancia, int) or distancia < 0:
         return None
-    segundos = _segundos(perna.get("duration"))
+    segundos = segundos_da_duracao(perna.get("duration"))
     if segundos is None:
         return None
     return TrechoMedido(distancia, segundos, linha)
 
 
-def _segundos(valor: object) -> int | None:
+def segundos_da_duracao(valor: object) -> int | None:
     if not isinstance(valor, str) or not valor.endswith("s") or len(valor) < 2:
         return None
     try:

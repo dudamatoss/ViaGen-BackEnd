@@ -3,7 +3,6 @@
 from fastapi import APIRouter, Depends, Request
 
 from app.autenticacao import obter_usuario_atual
-from app.erros import MENSAGEM_NAO_AUTENTICADO, MENSAGEM_NAO_ENCONTRADO
 from app.esquemas.alteracao import PlanoDeAlteracao
 from app.esquemas.confirmacao import ResultadoDaExecucao
 from app.esquemas.tipos import Identificador
@@ -11,11 +10,10 @@ from app.esquemas.usuario import UsuarioSaida
 from app.rotas.cotas import cota_google
 from app.rotas.dependencias import Pagina, paginacao
 from app.servicos.execucao_de_alteracao import ExecucaoDeAlteracao
+from app.rotas.respostas import EXEMPLO_AUSENTE, EXEMPLO_TOKEN
 
 roteador = APIRouter(tags=["Assistente"])
 
-_EXEMPLO_AUSENTE = {"codigo": "nao_encontrado", "mensagem": MENSAGEM_NAO_ENCONTRADO}
-_EXEMPLO_TOKEN = {"codigo": "nao_autenticado", "mensagem": MENSAGEM_NAO_AUTENTICADO}
 _EXEMPLO_RECUSA = {
     "codigo": "execucao_recusada",
     "mensagem": "Esta alteração já foi executada.",
@@ -30,11 +28,11 @@ _RESPOSTAS = {
                 "schema": {"type": "string", "example": "Bearer"},
             }
         },
-        "content": {"application/json": {"example": _EXEMPLO_TOKEN}},
+        "content": {"application/json": {"example": EXEMPLO_TOKEN}},
     },
     404: {
         "description": "A viagem ou a confirmação não pertence à conta do token.",
-        "content": {"application/json": {"example": _EXEMPLO_AUSENTE}},
+        "content": {"application/json": {"example": EXEMPLO_AUSENTE}},
     },
     409: {
         "description": "A confirmação não pode ser aplicada de novo ou o roteiro mudou.",

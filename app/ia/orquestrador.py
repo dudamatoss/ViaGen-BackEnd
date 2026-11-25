@@ -27,7 +27,7 @@ from app.ia.cliente import (
 )
 from app.ia.avisos import filtrar_avisos_do_modelo
 from app.ia.orcamento import ORCAMENTO_TOTAL_DA_GERACAO_EM_SEGUNDOS, TETO_DA_ASSOCIACAO_EM_SEGUNDOS
-from app.ia.contexto import ContextoDaViagem, ContextoServico
+from app.servicos.contexto_da_viagem import ContextoDaViagem, ContextoServico
 from app.ia.erros import (
     ChaveDaOpenAIAusente,
     CredenciaisDaOpenAIInvalidas,
@@ -74,6 +74,7 @@ from app.repositorios.parada import ParadaRepository
 from app.repositorios.ponto_destino import PontoDestinoRepository
 from app.repositorios.proposta import PropostaRepository
 from app.repositorios.viagem import ViagemRepository
+from app.repositorios.paginacao import listar_todas
 from app.esquemas.parada import TIPOS_SEM_LUGAR
 from app.mapas.identificacao import exige_lugar
 from app.mapas.resolucao import tipo_corrigido
@@ -1060,19 +1061,7 @@ async def _dias_e_paradas(
 
 
 async def _todas(repositorio: PropostaRepository, id_da_viagem: uuid.UUID) -> list[Proposta]:
-    acumulado: list[Proposta] = []
-    deslocamento = 0
-    limite = PropostaRepository.LIMITE_MAXIMO
-    while True:
-        pagina = await repositorio.listar(
-            id_da_viagem,
-            limite=limite,
-            deslocamento=deslocamento,
-        )
-        acumulado.extend(pagina)
-        if len(pagina) < limite:
-            return acumulado
-        deslocamento += limite
+    return await listar_todas(repositorio.listar, id_da_viagem, PropostaRepository.LIMITE_MAXIMO)
 
 
 def _resultado(

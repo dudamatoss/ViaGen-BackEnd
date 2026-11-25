@@ -14,6 +14,7 @@ from app.repositorios.conversa import ConversaRepository
 from app.repositorios.geracao import GeracaoRepository
 from app.repositorios.mensagem import MensagemRepository
 from app.repositorios.viagem import ViagemRepository
+from app.repositorios.paginacao import listar_todas
 from app.servicos.base import Servico
 
 
@@ -153,19 +154,7 @@ class MensagemServico(Servico):
         return conversa
 
     async def _proxima_ordem(self, id_da_conversa: uuid.UUID) -> int:
-        acumulado: list[Mensagem] = []
-        deslocamento = 0
-        limite = MensagemRepository.LIMITE_MAXIMO
-        while True:
-            pagina = await self._mensagens.listar(
-                id_da_conversa,
-                limite=limite,
-                deslocamento=deslocamento,
-            )
-            acumulado.extend(pagina)
-            if len(pagina) < limite:
-                break
-            deslocamento += limite
+        acumulado = await listar_todas(self._mensagens.listar, id_da_conversa, MensagemRepository.LIMITE_MAXIMO)
         return 1 + max((mensagem.ordem_da_mensagem for mensagem in acumulado), default=0)
 
     async def _geracao_da_viagem(

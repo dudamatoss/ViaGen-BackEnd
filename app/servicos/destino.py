@@ -20,7 +20,9 @@ from app.repositorios.destino import DestinoRepository
 from app.repositorios.lugar import LugarRepository
 from app.repositorios.ponto_destino import PontoDestinoRepository
 from app.repositorios.viagem import ViagemRepository
+from app.repositorios.paginacao import listar_todas
 from app.servicos.base import Servico
+from app.servicos.acesso import exigir_viagem_da_conta
 
 
 class DestinoServico(Servico):
@@ -47,7 +49,7 @@ class DestinoServico(Servico):
         id_da_viagem: uuid.UUID,
         dados: CadastroDeDestino,
     ) -> DestinoSaida:
-        await self._exigir_viagem_da_conta(id_do_solicitante, id_da_viagem)
+        await exigir_viagem_da_conta(self._viagens, id_do_solicitante, id_da_viagem)
         await self._exigir_lugar(dados.id_lugar)
         existentes = await self._todos(id_da_viagem)
         maximo = limites().viagen_limite_destinos_por_viagem
@@ -76,7 +78,7 @@ class DestinoServico(Servico):
         id_da_viagem: uuid.UUID,
         id_do_destino: uuid.UUID,
     ) -> DestinoSaida:
-        await self._exigir_viagem_da_conta(id_do_solicitante, id_da_viagem)
+        await exigir_viagem_da_conta(self._viagens, id_do_solicitante, id_da_viagem)
         destino = await self._destinos.buscar_da_viagem(id_do_destino, id_da_viagem)
         if destino is None:
             raise RecursoNaoEncontrado()
@@ -91,7 +93,7 @@ class DestinoServico(Servico):
         limite: int,
         deslocamento: int = 0,
     ) -> list[DestinoSaida]:
-        await self._exigir_viagem_da_conta(id_do_solicitante, id_da_viagem)
+        await exigir_viagem_da_conta(self._viagens, id_do_solicitante, id_da_viagem)
         destinos = await self._destinos.listar(
             id_da_viagem,
             limite=limite,
@@ -106,7 +108,7 @@ class DestinoServico(Servico):
         id_do_destino: uuid.UUID,
         dados: AtualizacaoDeDestino,
     ) -> DestinoSaida:
-        await self._exigir_viagem_da_conta(id_do_solicitante, id_da_viagem)
+        await exigir_viagem_da_conta(self._viagens, id_do_solicitante, id_da_viagem)
         if dados.foi_informado("id_lugar"):
             await self._exigir_lugar(dados.id_lugar)
         destino = await self._destinos.buscar_da_viagem(id_do_destino, id_da_viagem)
@@ -135,7 +137,7 @@ class DestinoServico(Servico):
         id_da_viagem: uuid.UUID,
         id_do_destino: uuid.UUID,
     ) -> None:
-        await self._exigir_viagem_da_conta(id_do_solicitante, id_da_viagem)
+        await exigir_viagem_da_conta(self._viagens, id_do_solicitante, id_da_viagem)
         if not await self._destinos.pertence_a_viagem(id_do_destino, id_da_viagem):
             raise RecursoNaoEncontrado()
         removido = await self._destinos.excluir(id_do_destino)
@@ -160,7 +162,7 @@ class DestinoServico(Servico):
         id_da_viagem: uuid.UUID,
         dados: ReordenacaoDeDestinos,
     ) -> list[DestinoSaida]:
-        await self._exigir_viagem_da_conta(id_do_solicitante, id_da_viagem)
+        await exigir_viagem_da_conta(self._viagens, id_do_solicitante, id_da_viagem)
         destinos = await self._todos(id_da_viagem)
         por_id = {destino.id: destino for destino in destinos}
         if any(identificador not in por_id for identificador in dados.ids):
@@ -180,14 +182,6 @@ class DestinoServico(Servico):
         await self.concluir()
         return await self._saidas(ordenados)
 
-    async def _exigir_viagem_da_conta(
-        self,
-        id_do_solicitante: uuid.UUID,
-        id_da_viagem: uuid.UUID,
-    ) -> None:
-        if not await self._viagens.pertence_ao_usuario(id_da_viagem, id_do_solicitante):
-            raise RecursoNaoEncontrado()
-
     async def _exigir_lugar(self, id_lugar: uuid.UUID | None) -> None:
         if id_lugar is None:
             return
@@ -195,19 +189,7 @@ class DestinoServico(Servico):
             raise RecursoNaoEncontrado()
 
     async def _todos(self, id_da_viagem: uuid.UUID) -> list[Destino]:
-        acumulado: list[Destino] = []
-        deslocamento = 0
-        limite = DestinoRepository.LIMITE_MAXIMO
-        while True:
-            pagina = await self._destinos.listar(
-                id_da_viagem,
-                limite=limite,
-                deslocamento=deslocamento,
-            )
-            acumulado.extend(pagina)
-            if len(pagina) < limite:
-                return acumulado
-            deslocamento += limite
+        return await listar_todas(self._destinos.listar, id_da_viagem, DestinoRepository.LIMITE_MAXIMO)
 
     async def _gravar_pontos(
         self,

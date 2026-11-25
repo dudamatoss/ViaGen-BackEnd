@@ -1,11 +1,9 @@
 """Matriz de deslocamento na Routes API. Não grava trajeto e não reordena sozinha."""
 
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
-
 from app.configuracao import Configuracao
 from app.erros import CalculoDeRotaRecusado
 from app.mapas.cliente import classificar_falha, obter_cliente
-from app.mapas.deslocamento import Ponto
+from app.mapas.deslocamento import Ponto, segundos_da_duracao, waypoint_do_ponto
 from app.mapas.erros import RespostaDoGoogleMapsInesperada
 
 _URL = "https://routes.googleapis.com/distanceMatrix/v2:computeRouteMatrix"
@@ -135,44 +133,23 @@ def ler_matriz(corpo: object, tamanho: int) -> Matriz:
 
 
 def _origem(ponto: Ponto, modo: str, evitar_pedagios: bool) -> dict[str, object]:
-    item: dict[str, object] = {"waypoint": _waypoint(ponto)}
+    item: dict[str, object] = {"waypoint": waypoint_do_ponto(ponto)}
     if modo == "DRIVE" and evitar_pedagios:
         item["routeModifiers"] = {"avoidTolls": True}
     return item
 
 
 def _destino(ponto: Ponto) -> dict[str, object]:
-    return {"waypoint": _waypoint(ponto)}
-
-
-def _waypoint(ponto: Ponto) -> dict[str, object]:
-    return {
-        "location": {
-            "latLng": {
-                "latitude": float(ponto.latitude),
-                "longitude": float(ponto.longitude),
-            }
-        }
-    }
+    return {"waypoint": waypoint_do_ponto(ponto)}
 
 
 def _medida(item: dict[str, object]) -> tuple[int, int] | None:
     distancia = item.get("distanceMeters")
     if isinstance(distancia, bool) or not isinstance(distancia, int) or distancia < 0:
         return None
-    segundos = _segundos(item.get("duration"))
+    segundos = segundos_da_duracao(item.get("duration"))
     if segundos is None:
         return None
     return distancia, segundos
 
 
-def _segundos(valor: object) -> int | None:
-    if not isinstance(valor, str) or not valor.endswith("s") or len(valor) < 2:
-        return None
-    try:
-        numero = Decimal(valor[:-1])
-    except InvalidOperation:
-        return None
-    if numero < 0:
-        return None
-    return int(numero.to_integral_value(rounding=ROUND_HALF_UP))

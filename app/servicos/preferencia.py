@@ -15,6 +15,7 @@ from app.modelos.preferencia import Preferencia
 from app.repositorios.preferencia import PreferenciaRepository
 from app.repositorios.usuario import UsuarioRepository
 from app.servicos.base import Servico
+from app.servicos.acesso import exigir_a_propria_conta, recusar_outra_conta
 
 
 class PreferenciaServico(Servico):
@@ -35,7 +36,7 @@ class PreferenciaServico(Servico):
         id_do_solicitante: uuid.UUID,
         id_do_usuario: uuid.UUID,
     ) -> PreferenciaSaida | None:
-        await self._exigir_a_propria_conta(id_do_solicitante, id_do_usuario)
+        await exigir_a_propria_conta(self._usuarios, id_do_solicitante, id_do_usuario)
         preferencia = await self._preferencias.buscar_por_usuario(id_do_usuario)
         if preferencia is None:
             return None
@@ -47,7 +48,7 @@ class PreferenciaServico(Servico):
         id_do_usuario: uuid.UUID,
         dados: CadastroDePreferencia,
     ) -> PreferenciaSaida:
-        await self._exigir_a_propria_conta(id_do_solicitante, id_do_usuario)
+        await exigir_a_propria_conta(self._usuarios, id_do_solicitante, id_do_usuario)
         if await self._preferencias.existe(id_do_usuario):
             raise Conflito()
         preferencia = Preferencia(
@@ -67,7 +68,7 @@ class PreferenciaServico(Servico):
         id_do_usuario: uuid.UUID,
         dados: AtualizacaoDePreferencia,
     ) -> PreferenciaSaida:
-        await self._exigir_a_propria_conta(id_do_solicitante, id_do_usuario)
+        await exigir_a_propria_conta(self._usuarios, id_do_solicitante, id_do_usuario)
         preferencia = await self._preferencias.buscar_por_usuario(id_do_usuario)
         if preferencia is None:
             raise RecursoNaoEncontrado()
@@ -86,7 +87,7 @@ class PreferenciaServico(Servico):
         id_do_solicitante: uuid.UUID,
         id_do_usuario: uuid.UUID,
     ) -> None:
-        _recusar_outra_conta(id_do_solicitante, id_do_usuario)
+        recusar_outra_conta(id_do_solicitante, id_do_usuario)
         removida = await self._preferencias.excluir(id_do_usuario)
         if removida is None:
             raise RecursoNaoEncontrado()
@@ -100,21 +101,6 @@ class PreferenciaServico(Servico):
         if id_do_solicitante != id_do_usuario:
             return False
         return await self._preferencias.existe(id_do_usuario)
-
-    async def _exigir_a_propria_conta(
-        self,
-        id_do_solicitante: uuid.UUID,
-        id_do_usuario: uuid.UUID,
-    ) -> None:
-        _recusar_outra_conta(id_do_solicitante, id_do_usuario)
-        if not await self._usuarios.existe(id_do_usuario):
-            raise RecursoNaoEncontrado()
-
-
-def _recusar_outra_conta(id_do_solicitante: uuid.UUID, id_do_usuario: uuid.UUID) -> None:
-    if id_do_solicitante != id_do_usuario:
-        raise RecursoNaoEncontrado()
-
 
 def _saida(preferencia: Preferencia) -> PreferenciaSaida:
     return PreferenciaSaida(

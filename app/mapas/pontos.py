@@ -22,7 +22,7 @@ from app.esquemas.localidade import PedidoDePesquisaDePontoTuristico, PontoTuris
 from app.localidades.catalogo_de_paises import CATALOGO_DE_PAISES
 from app.mapas.cliente import classificar_falha, obter_cliente
 from app.mapas.erros import RespostaDoGoogleMapsInesperada
-from app.mapas.texto import menciona_cidade, sem_acento
+from app.mapas.texto import menciona_cidade, sem_acento, texto_do_google
 from app.mapas.uso import consulta_interna
 
 _URL = "https://places.googleapis.com/v1/places:autocomplete"
@@ -263,7 +263,7 @@ def _ponto(item: object) -> PontoTuristicoSaida | None:
     identificador = previsao.get("placeId")
     if not isinstance(identificador, str) or not identificador.strip():
         return None
-    texto = _texto(previsao.get("text"))
+    texto = texto_do_google(previsao.get("text"))
     nome = _nome_principal(previsao) or texto
     if nome is None:
         return None
@@ -283,24 +283,14 @@ def _nome_principal(previsao: dict[str, object]) -> str | None:
     formato = previsao.get("structuredFormat")
     if not isinstance(formato, dict):
         return None
-    return _texto(formato.get("mainText"))
+    return texto_do_google(formato.get("mainText"))
 
 
 def _texto_secundario(previsao: dict[str, object]) -> str | None:
     formato = previsao.get("structuredFormat")
     if not isinstance(formato, dict):
         return None
-    return _texto(formato.get("secondaryText"))
-
-
-def _texto(valor: object) -> str | None:
-    if not isinstance(valor, dict):
-        return None
-    texto = valor.get("text")
-    if not isinstance(texto, str):
-        return None
-    limpo = texto.strip()
-    return limpo or None
+    return texto_do_google(formato.get("secondaryText"))
 
 
 def _cidade_e_pais(local: str | None) -> tuple[str | None, str | None]:

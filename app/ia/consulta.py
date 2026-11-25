@@ -9,8 +9,8 @@ from decimal import Decimal
 from app.configuracao import Configuracao
 from app.erros import CalculoDeRotaRecusado, CoordenadasAusentes
 from app.esquemas.pesquisa_lugar import PedidoDePesquisa, ResultadoDePesquisa
-from app.ia.contexto import ContextoDaViagem, DiaDoContexto, ParadaDoContexto
-from app.ia.recomendacoes import Candidato, candidatos_da_pesquisa
+from app.servicos.contexto_da_viagem import ContextoDaViagem, DiaDoContexto, ParadaDoContexto
+from app.servicos.recomendacoes import Candidato, candidatos_da_pesquisa
 from app.ia.validacao import _normalizar, cidade_da_viagem
 from app.ia.prompts.saida import ConsultaGeografica
 from app.mapas.deslocamento import calcular_no_google, ponto_de

@@ -15,6 +15,7 @@ from app.modelos.notificacao import Notificacao
 from app.repositorios.notificacao import NotificacaoRepository
 from app.repositorios.usuario import UsuarioRepository
 from app.servicos.base import Servico
+from app.servicos.acesso import exigir_a_propria_conta, recusar_outra_conta
 
 
 class NotificacaoServico(Servico):
@@ -37,7 +38,7 @@ class NotificacaoServico(Servico):
         id_do_usuario: uuid.UUID,
         dados: CadastroDeNotificacao,
     ) -> NotificacaoSaida:
-        await self._exigir_a_propria_conta(id_do_solicitante, id_do_usuario)
+        await exigir_a_propria_conta(self._usuarios, id_do_solicitante, id_do_usuario)
         if await self._notificacoes.existe(id_do_usuario):
             raise Conflito()
         notificacao = Notificacao(
@@ -55,7 +56,7 @@ class NotificacaoServico(Servico):
         id_do_solicitante: uuid.UUID,
         id_do_usuario: uuid.UUID,
     ) -> NotificacaoSaida | None:
-        await self._exigir_a_propria_conta(id_do_solicitante, id_do_usuario)
+        await exigir_a_propria_conta(self._usuarios, id_do_solicitante, id_do_usuario)
         notificacao = await self._notificacoes.buscar_por_usuario(id_do_usuario)
         if notificacao is None:
             return None
@@ -66,7 +67,7 @@ class NotificacaoServico(Servico):
         id_do_solicitante: uuid.UUID,
         id_do_usuario: uuid.UUID,
     ) -> list[NotificacaoSaida]:
-        await self._exigir_a_propria_conta(id_do_solicitante, id_do_usuario)
+        await exigir_a_propria_conta(self._usuarios, id_do_solicitante, id_do_usuario)
         notificacao = await self._notificacoes.buscar_por_usuario(id_do_usuario)
         if notificacao is None:
             return []
@@ -78,7 +79,7 @@ class NotificacaoServico(Servico):
         id_do_usuario: uuid.UUID,
         dados: AtualizacaoDeNotificacao,
     ) -> NotificacaoSaida:
-        await self._exigir_a_propria_conta(id_do_solicitante, id_do_usuario)
+        await exigir_a_propria_conta(self._usuarios, id_do_solicitante, id_do_usuario)
         notificacao = await self._notificacoes.buscar_por_usuario(id_do_usuario)
         if notificacao is None:
             raise RecursoNaoEncontrado()
@@ -97,7 +98,7 @@ class NotificacaoServico(Servico):
         id_do_solicitante: uuid.UUID,
         id_do_usuario: uuid.UUID,
     ) -> None:
-        _recusar_outra_conta(id_do_solicitante, id_do_usuario)
+        recusar_outra_conta(id_do_solicitante, id_do_usuario)
         removida = await self._notificacoes.excluir(id_do_usuario)
         if removida is None:
             raise RecursoNaoEncontrado()
@@ -111,21 +112,6 @@ class NotificacaoServico(Servico):
         if id_do_solicitante != id_do_usuario:
             return False
         return await self._notificacoes.existe(id_do_usuario)
-
-    async def _exigir_a_propria_conta(
-        self,
-        id_do_solicitante: uuid.UUID,
-        id_do_usuario: uuid.UUID,
-    ) -> None:
-        _recusar_outra_conta(id_do_solicitante, id_do_usuario)
-        if not await self._usuarios.existe(id_do_usuario):
-            raise RecursoNaoEncontrado()
-
-
-def _recusar_outra_conta(id_do_solicitante: uuid.UUID, id_do_usuario: uuid.UUID) -> None:
-    if id_do_solicitante != id_do_usuario:
-        raise RecursoNaoEncontrado()
-
 
 def _saida(notificacao: Notificacao) -> NotificacaoSaida:
     return NotificacaoSaida(

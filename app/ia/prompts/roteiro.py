@@ -1,6 +1,6 @@
 """Pedido de geração de roteiro. Monta o texto e não chama o modelo."""
 
-from app.ia.contexto import ContextoDaViagem
+from app.servicos.contexto_da_viagem import ContextoDaViagem
 from app.ia.prompts.comum import DESCRICAO_DO_CANDIDATO, GERAR_ROTEIRO, PedidoPreparado, montar_pedido
 
 INSTRUCOES_DE_ROTEIRO = f"""\

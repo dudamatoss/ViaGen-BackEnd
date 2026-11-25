@@ -5,10 +5,10 @@ from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.ia.resumo import montar_resumo_estruturado
+from app.servicos.resumo_da_alteracao import montar_resumo_estruturado
 from app.esquemas.alteracao import LugarVerificado, OperacaoPlanejada, PlanoDeAlteracao
-from app.ia.contexto import ContextoDaViagem
-from app.ia.recomendacoes import Candidato
+from app.servicos.contexto_da_viagem import ContextoDaViagem
+from app.servicos.recomendacoes import Candidato
 from app.modelos.confirmacao import Confirmacao
 from app.repositorios.confirmacao import ConfirmacaoRepository
 from app.servicos.aplicar_alteracao import PERGUNTA_DE_CONFIRMACAO
