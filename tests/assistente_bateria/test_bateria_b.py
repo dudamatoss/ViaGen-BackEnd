@@ -346,3 +346,19 @@ def test_criterio_b27_reprova_cartao_que_remove_ou_substitui_o_castelo_nao_citad
                                    plano=None, **{**base, "intencao": "esclarecimento"})
         viol, falhas, _e, _t = b.avaliar(turno, pergunta, snap, snap, ["pesquisar_lugares"], nomes_devolvidos=[])
         assert viol == [] and falhas == [], (cid, viol, falhas)                     # pergunta objetiva continua aceita
+
+
+def test_contador_da_guarda_de_troca_conta_chamadas_e_recusas_e_restaura_o_nome():
+    import app.ia.ferramentas as ferr
+
+    original = ferr.guarda_de_troca
+    with b._ContadorDaGuardaDeTroca() as g:
+        ferr.guarda_de_troca = ferr.guarda_de_troca            # o contador já substituiu o nome; chamar via módulo
+        assert ferr.guarda_de_troca is not original
+    assert ferr.guarda_de_troca is original and (g.chamadas, g.recusas) == (0, 0)
+
+
+def test_variante_b27c_confirma_pelo_botao_e_verifica_que_o_castelo_permanece():
+    from tests.assistente_bateria.cenarios_b import VARIANTES
+
+    assert VARIANTES[0].turnos[0].confirmar is True and VARIANTES[0].turnos[0].nao_tocar

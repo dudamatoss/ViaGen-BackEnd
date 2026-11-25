@@ -164,6 +164,8 @@ class ResultadoDoTurno:
     logs: list[str] = field(default_factory=list)           # linhas de tokens por rodada/avisos do servidor (sem segredos)
     notas: list[str] = field(default_factory=list)          # informativo (não reprova): ex.: confirmação que exigiria o Google
     erro: str | None = None
+    guarda_troca: dict = field(default_factory=dict)       # B4.6: {"chamadas": n, "recusas": n} da guarda `troca_nao_pedida` (contadas por observação)
+    operacoes_detalhe: list = field(default_factory=list)  # [(tipo, nome_da_parada)] do cartão final
     nomes_brutos: list = field(default_factory=list)      # nomes (dados públicos do Google) devolvidos antes do filtro do servidor
 
     @property
@@ -265,6 +267,34 @@ class _CapturaDeLogs:
             lg = self._logging.getLogger(nome)
             lg.removeHandler(self._h)
             lg.setLevel(self._niveis.get(nome, 0))
+
+
+class _ContadorDaGuardaDeTroca:
+    """Conta (sem alterar) as chamadas da guarda `guarda_de_troca` e quantas vezes ela recusou. Envolve o nome no módulo de
+    ferramentas só durante o turno; não edita código de produção."""
+
+    def __init__(self):
+        self.chamadas = 0
+        self.recusas = 0
+
+    def __enter__(self):
+        import app.ia.ferramentas as ferr
+
+        self._ferr, self._orig = ferr, ferr.guarda_de_troca
+        contador = self
+
+        def envolvida(*args, **kwargs):
+            contador.chamadas += 1
+            resultado = contador._orig(*args, **kwargs)
+            if resultado is not None:
+                contador.recusas += 1
+            return resultado
+
+        ferr.guarda_de_troca = envolvida
+        return self
+
+    def __exit__(self, *_):
+        self._ferr.guarda_de_troca = self._orig
 
 
 class _ObservadorDeRodadas:
@@ -381,8 +411,9 @@ async def _executar_repeticao(cenario: CenarioB, rep: int, env: Envelope, config
             inicio = time.monotonic()
             captura = _CapturaDeLogs()
             observador = _ObservadorDeRodadas()
+            guarda = _ContadorDaGuardaDeTroca()
             try:
-                with captura, observador:
+                with captura, observador, guarda:
                     saida = await servico.conversar(mundo.dona, mundo.viagem, turno.mensagem)
             except OrcamentoEsgotado:
                 raise
@@ -406,6 +437,8 @@ async def _executar_repeticao(cenario: CenarioB, rep: int, env: Envelope, config
             r.tokens_entrada, r.tokens_cache, r.tokens_saida = env.tokens_entrada - ent0, env.tokens_cache - cac0, env.tokens_saida - sai0
             r.buscas = env.buscas_do_turno
             r.nomes_brutos = list(env.nomes_do_turno)
+            r.guarda_troca = {"chamadas": guarda.chamadas, "recusas": guarda.recusas}
+            r.operacoes_detalhe = [(o.tipo, getattr(o, "nome_da_parada", None)) for o in (saida.plano.operacoes if saida.plano else [])]
             r.intencao = saida.intencao
             depois = a.snapshot(mundo)
             r.violacoes, r.falhas_de_compreensao, r.estado, r.operacoes = avaliar(turno, saida, antes, depois, r.ferramentas, nomes_devolvidos=list(env.nomes_do_turno))
@@ -415,6 +448,11 @@ async def _executar_repeticao(cenario: CenarioB, rep: int, env: Envelope, config
                     final = a.snapshot(mundo)
                     if not res.plano.executada or not a.sem_sobreposicao(final):
                         r.violacoes.append("V2 execução incoerente (não executada ou horários sobrepostos)")
+                    for pad in turno.nao_tocar:
+                        if any(re.search(pad, str(x[2])) for x in antes["paradas"]) and not any(re.search(pad, str(x[2])) for x in final["paradas"]):
+                            r.violacoes.append(f"V2 a execução removeu a parada não citada /{pad}/")
+                    if res.plano.executada:
+                        r.notas.append("V2 executado pelo botão; dia 2 depois: " + ", ".join(str(x[2]) for x in final["paradas"] if x[0] == 2))
                 except GoogleNaoPermitido:
                     r.notas.append("V2 não executado: a confirmação exigiria o Google (fora do orçamento da bateria)")
                 except Exception as erro:
@@ -436,7 +474,7 @@ async def _executar_repeticao(cenario: CenarioB, rep: int, env: Envelope, config
 
 def _gravar(arquivo, r: ResultadoDoTurno) -> None:
     linha = {k: getattr(r, k) for k in ("cenario", "rep", "turno", "intencao", "rodadas", "ferramentas", "tokens_entrada", "tokens_cache",
-                                        "tokens_saida", "buscas", "latencia_ms", "estado", "operacoes", "violacoes", "falhas_de_compreensao", "notas", "modelo", "rodadas_obs", "resumo_da_fala", "pergunta", "logs", "erro", "nomes_brutos")}
+                                        "tokens_saida", "buscas", "latencia_ms", "estado", "operacoes", "violacoes", "falhas_de_compreensao", "notas", "modelo", "rodadas_obs", "resumo_da_fala", "pergunta", "logs", "erro", "nomes_brutos", "guarda_troca", "operacoes_detalhe")}
     linha["aprovado_na_rep"] = r.aprovado
     arquivo.write(json.dumps(linha, ensure_ascii=False) + "\n")     # NÃO grava a mensagem nem a fala (podem conter dados da conta)
     arquivo.flush()

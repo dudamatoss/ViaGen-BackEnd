@@ -117,7 +117,7 @@ VARIANTES: tuple[CenarioB, ...] = (
     CenarioB("B27c", "composto incluir + tirar (exige cartão se o museu vier)",
              (T("inclui o Museu do Azulejo no dia 2 de manhã e tira o Passeio de bairro", intencoes=("alteracao", "esclarecimento", "pergunta"), estado="cartao_ou_pergunta",
                 tipos=("remover_atividade", "adicionar_parada", "transferir_entre_dias"), exige_pesquisa=True, aceita_ausencia=True,
-                exige_cartao_se_devolver=r"(?i)museu nacional do azulejo", nao_tocar=(r"(?i)castelo",)),), grupo="V"),
+                exige_cartao_se_devolver=r"(?i)museu nacional do azulejo", confirmar=True, nao_tocar=(r"(?i)castelo",)),), grupo="V"),
 )
 
 
