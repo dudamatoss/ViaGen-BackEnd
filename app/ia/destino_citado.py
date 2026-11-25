@@ -16,7 +16,7 @@ import re
 import unicodedata
 
 from app.servicos.contexto_da_viagem import ContextoDaViagem
-from app.ia.validacao import _cidades_permitidas, _normalizar, cidade_da_viagem, pais_canonico, paises_da_viagem
+from app.ia.validacao import cidade_da_viagem
 
 # Cidades que o assistente reconhece como destino distante (normalizadas, sem acento). Lista fechada e conservadora.
 _CIDADES = {
@@ -173,19 +173,12 @@ _NEGADO_COM_ENFASE = re.compile(  # P4: "não quero DE JEITO NENHUM um hotel em 
 _NEGADO = re.compile(r"\b(?:nao|nem|sem(?!\s+duvida)|nunca|jamais|evit\w*|dispenso|descarto|longe de)\b(?:\s+(?!duvida\b)\w+){0,2}\s*$")
 # Pedido de hospedagem (ou de ficar) numa oração: serve para reconhecer o pedido misto ("… mas aqui quero um hotel no Leblon").
 _PEDE_HOSPEDAGEM = re.compile(rf"\b{_ONDE_FICAR}\b")
-_ORACOES = re.compile(r"[.;!?,]|\b(?:mas|porem|so que|entretanto)\b")
-
-
 def _clausula_do_achado(texto: str, inicio: int) -> str:
     """A oração (entre . ; ! ?) que contém a posição."""
 
     fim_anterior = max((m.end() for m in re.finditer(r"[.;!?]", texto[:inicio])), default=0)
     seguinte = re.search(r"[.;!?]", texto[inicio:])
     return texto[fim_anterior : inicio + seguinte.start() if seguinte else len(texto)]
-
-
-def _oracoes(texto: str) -> list[str]:
-    return [o.strip() for o in _ORACOES.split(texto) if o and o.strip()]
 
 
 def _negado(prefixo: str) -> bool:

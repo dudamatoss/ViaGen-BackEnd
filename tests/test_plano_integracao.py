@@ -22,9 +22,10 @@ from app.esquemas.parada import CadastroDeParada
 from app.esquemas.proposta import CadastroDeProposta
 from app.esquemas.usuario import CadastroDeUsuario
 from app.esquemas.viagem import CadastroDeViagem
-from app.ia import recomendacoes
-from app.ia.composto import ItemDeOperacao, planejar_operacoes
-from app.ia.contexto import ContextoServico
+from app.servicos import recomendacoes
+from app.ia.composto.planejamento import planejar_operacoes
+from app.ia.composto.tipos import ItemDeOperacao
+from app.servicos.contexto_da_viagem import ContextoServico
 from app.modelos.confirmacao import Confirmacao
 from app.persistencia import criar_fabrica_de_sessoes, criar_motor, registrar_modelos
 from app.repositorios.lugar import LugarRepository

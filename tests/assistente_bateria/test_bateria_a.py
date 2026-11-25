@@ -19,7 +19,7 @@ import psycopg
 import pytest
 
 from app.erros import ExecucaoRecusada, RecursoNaoEncontrado
-from app.ia import recomendacoes
+from app.servicos import recomendacoes
 from app.ia.erros import OpenAIIndisponivel, PrazoDaOpenAIEsgotado
 from app.ia.prompts.saida import RespostaEstruturadaInvalida
 from app.servicos.conversa import ConversaServico

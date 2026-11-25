@@ -6,7 +6,7 @@ from decimal import Decimal
 from unittest.mock import AsyncMock
 
 from app.erros import RecursoNaoEncontrado
-from app.ia.contexto import (
+from app.servicos.contexto_da_viagem import (
     DESLOCAMENTO_FORA_DAS_PARADAS,
     DESTINOS_AUSENTES,
     DIAS_AUSENTES,

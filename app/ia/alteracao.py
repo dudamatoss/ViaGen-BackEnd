@@ -11,27 +11,13 @@ from app.esquemas.alteracao import OperacaoPlanejada, PlanoDeAlteracao
 from app.servicos.contexto_da_viagem import ContextoDaViagem, DiaDoContexto, ParadaDoContexto
 from app.ia.esclarecimento import pergunta_de_esclarecimento
 from app.servicos.recomendacoes import Candidato
-from app.ia.prompts.saida import (
-    OPERACOES,
-    ParadaCandidata,
-    ParametrosDeAlteracao,
-    SaidaDeAlteracao,
-    SaidaDeGeracao,
-)
+from app.ia.prompts.saida import OPERACOES, ParadaCandidata, ParametrosDeAlteracao, SaidaDeAlteracao
 from app.servicos.aplicar_alteracao import (
     ordem_apos_horario,
     ordem_cronologica,
     posicao_cronologica,
 )
-from app.ia.validacao import (
-    CandidatoRejeitado,
-    _compativel,
-    cidade_da_viagem,
-    lugar_verificado_aceito,
-    _normalizar,
-    lugar_da_parada,
-    validar_candidato,
-)
+from app.ia.validacao import _compativel, cidade_da_viagem, lugar_verificado_aceito, _normalizar, lugar_da_parada
 
 _CONFIRMACOES = frozenset(
     {

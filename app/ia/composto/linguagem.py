@@ -33,12 +33,6 @@ _ESCOPO_AMPLO = re.compile(
 )
 
 
-_RITMO_OU_CHEGADA = re.compile(
-    r"\b(cheg\w*|pous\w*|voo|atras\w*|corrid\w*|cansad\w*|ritmo|tranquil\w*|leve|leves|puxad\w*|movimentad\w*|"
-    r"menos\s+coisa\w*|desembarc\w*)\b"
-)
-
-
 _ORDINAL = re.compile(
     r"\b(primeir[oa]s?|segund[oa]s?|terceir[oa]s?|quart[oa]s?|quint[oa]s?|sext[oa]s?|setim[oa]s?|oitav[oa]s?|"
     r"ultim[oa]s?|penultim[oa]s?)\b(?!\s+dia)|\b(?:parada|atividade|item|passeio|n[ºo°]|numero)\s*\d|\b\d+\s*[ºª°]"

@@ -15,7 +15,7 @@ from app.modelos.destino import Destino
 from app.modelos.parada import Parada
 from app.mapas.resolucao import LIMIAR_DE_NOME, Regiao, aceito_na_regiao, distancia_em_km, endereco_no_municipio
 from app.mapas.texto import pedido_inteiro_no_candidato, similaridade_de_nome
-from app.mapas.tipos import BAIRRO, BALADA, BAR, HOSPEDAGEM
+from app.mapas.tipos import BAIRRO, BAR, HOSPEDAGEM
 from app.mapas.texto import menciona_cidade, normalizar  # noqa: F401 - reexportados (fonte única em texto.py)
 from app.modelos.ponto_destino import PontoDestino
 

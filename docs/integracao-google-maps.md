@@ -1,5 +1,7 @@
 # Integração inicial com o Google Maps Platform
 
+> Revisado na Tarefa 14 (25/11/2026): as datas de cada seção abaixo são o registro de quando cada etapa foi escrita. O estado vigente — rotas, cotas e variáveis — está no [README](../README.md#integrações-externas) e em [limites.md](limites.md). Este arquivo mantém o que não cabe no README: APIs e chaves do Google, como obter as chaves, custo e o script operacional `scripts/re_resolver_lugares.py`.
+
 Data: **6 de novembro de 2026**. A etapa 114 preparou a chave, o cliente HTTP e o componente de mapa. A etapa 115 pesquisa lugares. A etapa 116 mede o deslocamento consecutivo. A etapa 117 propõe a ordem de um dia e não a grava. A decisão D4 continua **recomendada**. D14 continua **adiada**. As questões 12 a 17 continuam em aberto.
 
 ## APIs desta etapa
@@ -159,5 +161,21 @@ Data: **24 de novembro de 2026**. A identificação de paradas (`IdentificacaoDe
 - **Cota (U2):** o viewport da cidade e o autocomplete da resolução rodam em `consulta_interna()` (`app/mapas/uso.py`) e **não gastam** o limite diário de chamadas da pessoa. As buscas de texto da identificação **continuam contando** (cada uma é uma busca paga).
 - **Bares/baladas (M1):** o prompt orienta tipo `restaurante` para bar, pub e balada; no backend, parada `livre` com nome de bar/balada vira `restaurante` na criação (`app/mapas/resolucao.py::tipo_corrigido`). Sem novo tipo no contrato.
 - **2ª rodada da IA (M3, opção A):** `app/servicos/alternativas_reais.py` busca, uma vez por (cidade, tipo), nomes reais confirmados pelo Google e os entrega à IA como `candidatos_reais` da vaga.
-- **Viagens existentes:** `scripts/re_resolver_lugares.py` (`--simular` não chama o Google nem grava; `--executar` exige `--confirmo-custo --teto-de-paradas N`) preenche só paradas com `id_lugar` nulo. É idempotente e não apaga nada.
+- **Viagens existentes:** `scripts/re_resolver_lugares.py` preenche só paradas com `id_lugar` nulo, só na proposta atual de cada viagem. É idempotente e não apaga nada. Três modos, exatamente como o parser os exige (rode da raiz do repositório, com `PYTHONPATH=.`):
+
+| Modo | Efeito | Flags obrigatórias |
+| --- | --- | --- |
+| `--simular` | Só lê o banco e estima o custo. **Não** chama o Google e **não** grava. Com `--propostas arq.json` mostra também parada → lugar proposto | nenhuma |
+| `--propor` | **Chama o Google (custo)** e escreve as propostas em `--propostas arq.json`; a transação é desfeita, não grava no banco | `--propostas ARQ`, `--confirmo-custo`, `--teto-de-paradas N` (recusa se houver mais paradas) e `--teto-de-custo USD` (> 0; o script para antes da chamada que o ultrapassaria) |
+| `--executar` | Grava **somente** o que está no arquivo de propostas, sem chamar o Google (custo zero). Pula parada que deixou de estar pendente | `--propostas ARQ` e `--confirmo-gravacao` |
+
+Opcionais: `--banco NOME` (padrão: o do `.env`; ex.: `viagen_auditoria`) e `--viagem UUID`. Sem as flags obrigatórias o script termina com erro antes de qualquer chamada.
+
+```bash
+PYTHONPATH=. .venv/bin/python scripts/re_resolver_lugares.py --simular --banco viagen_auditoria
+PYTHONPATH=. .venv/bin/python scripts/re_resolver_lugares.py --propor --propostas p.json --confirmo-custo --teto-de-paradas 20 --teto-de-custo 1.00
+PYTHONPATH=. .venv/bin/python scripts/re_resolver_lugares.py --executar --propostas p.json --confirmo-gravacao
+```
+
+Contra o banco `viagen` (desenvolvimento), `--propor` e `--executar` só com aprovação da responsável.
 - **Normalização e tipos:** fonte única em `app/mapas/texto.py` (acento, `menciona_cidade`, similaridade) e `app/mapas/tipos.py` (hospedagem). Continuam duas tabelas de tipos por categoria (`pesquisa._FAMILIAS` para a pesquisa e `identificacao._TIPOS_DE_*` para a identificação): unificá-las muda o que a pesquisa filtra e fica para outra etapa.

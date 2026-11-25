@@ -66,12 +66,9 @@ from app.modelos.geracao import Geracao
 from app.modelos.parada import Parada
 from app.modelos.proposta import Proposta
 from app.repositorios.chamada_ia import ChamadaIARepository
-from app.repositorios.destino import DestinoRepository
 from app.repositorios.dia_roteiro import DiaRoteiroRepository
 from app.repositorios.geracao import GeracaoRepository
-from app.repositorios.lugar import LugarRepository
 from app.repositorios.parada import ParadaRepository
-from app.repositorios.ponto_destino import PontoDestinoRepository
 from app.repositorios.proposta import PropostaRepository
 from app.repositorios.viagem import ViagemRepository
 from app.repositorios.paginacao import listar_todas

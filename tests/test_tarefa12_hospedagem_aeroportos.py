@@ -16,9 +16,11 @@ import pytest
 from app.erros import ExecucaoRecusada
 from app.esquemas.alteracao import OperacaoPlanejada
 from app.esquemas.deslocamento import PedidoDoDia
-from app.ia.composto import ItemDeOperacao, aplicar_ao_contexto, planejar_operacoes
-from app.ia.contexto import DestinoDoContexto
-from app.ia.recomendacoes import Candidato, candidatos_da_pesquisa
+from app.ia.composto.contexto_em_memoria import aplicar_ao_contexto
+from app.ia.composto.planejamento import planejar_operacoes
+from app.ia.composto.tipos import ItemDeOperacao
+from app.servicos.contexto_da_viagem import DestinoDoContexto
+from app.servicos.recomendacoes import Candidato, candidatos_da_pesquisa
 from app.esquemas.pesquisa_lugar import PedidoDePesquisa, ResultadoDePesquisa
 from app.mapas.deslocamento import Ponto, TrechoMedido
 from app.mapas.pesquisa import filtrar_por_categoria
@@ -1040,7 +1042,7 @@ def test_I3_hotel_na_cidade_do_roteiro_troca_o_hotel_dela_e_municipio_vizinho_tr
 
 
 def test_I5_normalizar_escolha_cobre_definir_aeroporto_e_descarta_a_escolha_do_modelo():
-    from app.ia.composto import normalizar_escolha_da_chegada
+    from app.ia.composto.linguagem import normalizar_escolha_da_chegada
 
     itens = _itens(dict(operacao="definir_aeroporto_chegada", lugar_ref="b1", hora_de_chegada="15:00", se_nao_couber="retirar"),
                    dict(operacao="definir_aeroporto_saida", lugar_ref="b1", hora_de_saida="20:00", se_nao_couber="passar_para_dia"))
@@ -1191,7 +1193,7 @@ def _contexto_rio_e_sp_com_hotel_so_no_rio():
 
 
 def _lugar_do_contexto(nome, lat, lon, cidade):
-    from app.ia.contexto import LugarDoContexto
+    from app.servicos.contexto_da_viagem import LugarDoContexto
 
     return LugarDoContexto(id=uuid.uuid4(), nome_do_lugar=nome, endereco_completo=None, cidade=cidade, pais="Brasil", sigla_do_pais="BR",
                            latitude=Decimal(lat), longitude=Decimal(lon))
@@ -1337,7 +1339,7 @@ def test_R1_o_hotel_novo_continua_sendo_troca_e_assume_a_faixa():
 
 
 def test_R2_a_opcao_da_pergunta_ambigua_diz_o_que_acontece_com_o_dia_1():
-    from app.ia.composto import _perto  # noqa: F401  (o ramo sem dias próximos é o da pergunta)
+    from app.ia.composto.hospedagem import _perto  # noqa: F401  (o ramo sem dias próximos é o da pergunta)
 
     # hotel de município "da viagem pelo nome" mas sem nenhuma parada localizada perto: pergunta com o texto coerente
     contexto = _contexto_rio_e_sp_com_hotel_so_no_rio()
@@ -1536,7 +1538,7 @@ def test_propor_alteracao_aceita_os_itens_exatos_do_modelo_para_cada_operacao_no
 
     import json
 
-    from app.ia.composto import OPERACOES_DO_PEDIDO
+    from app.ia.composto.tipos import OPERACOES_DO_PEDIDO
     from app.ia.ferramentas import FERRAMENTAS, NOME_PROPOR, ArgumentosDeProposta, ExecutorDeFerramentas
 
     ferramenta = next(f for f in FERRAMENTAS if f["name"] == NOME_PROPOR)
@@ -1926,7 +1928,7 @@ def test_S1_a_fala_pergunta_o_horario_do_voo_uma_vez_e_os_avisos_do_cartao_nao_r
         await executar(NOME_PROPOR, json.dumps({"operacoes": [*corpo["operacoes"], saida]}))
         return _saida("Preparado.", "alteracao")
 
-    from app.ia import recomendacoes
+    from app.servicos import recomendacoes
     from tests.test_ia_assistente import _CONTA as _CONTA_DA_FALA, _VIAGEM as _VIAGEM_DA_FALA
 
     recomendacoes.guardar(_VIAGEM_DA_FALA, _CONTA_DA_FALA, (galeao.com_numero(1),))
@@ -2053,7 +2055,7 @@ def _resultado_so_com_tipo_principal(nome, principal, tipos=("point_of_interest"
 
 
 def test_D4_a_busca_e_o_plano_usam_a_mesma_regra_de_categoria():
-    from app.ia.recomendacoes import candidatos_da_pesquisa
+    from app.servicos.recomendacoes import candidatos_da_pesquisa
     from app.mapas.pesquisa import categoria_aceita, filtrar_por_categoria
 
     # tipo PRINCIPAL é aeroporto mas `types` não o repete: o filtro da busca aceitava e a validação do plano recusava
@@ -2065,7 +2067,7 @@ def test_D4_a_busca_e_o_plano_usam_a_mesma_regra_de_categoria():
     achados = filtrar_por_categoria([aeroporto, shopping, sem_tipo], pedido)
     assert [r.nome_do_lugar for r in achados] == ["Aeroporto Internacional do Galeão", "Galeão"]  # o shopping não passa mais
     for candidato in candidatos_da_pesquisa(achados):
-        from app.ia.composto import _eh_aeroporto
+        from app.ia.composto.hospedagem import _eh_aeroporto
 
         assert _eh_aeroporto(candidato) is True  # tudo o que a busca deixa passar, o plano aceita
         assert categoria_aceita("aeroporto", candidato.tipo_principal, list(candidato.tipos)) is True
@@ -2444,7 +2446,7 @@ def _por_area(nome, opcoes, cidade="Rio de Janeiro", numero=None):
     ],
 )
 def test_Q1_resposta_a_propria_pergunta_vai_ao_cartao_sem_laco(nome, mensagem):
-    from app.ia.composto import _hotel_nomeado
+    from app.ia.composto.hospedagem import _hotel_nomeado
 
     opcoes = ["Ritz Leblon Hotel", "Janeiro Hotel", "Sheraton Grand", "Rio Hotel", "Pousada Rio", "Hotel Rio de Janeiro"]
     assert _hotel_nomeado(_por_area(nome, opcoes), mensagem) is True
@@ -2455,7 +2457,7 @@ def test_Q1_resposta_a_propria_pergunta_vai_ao_cartao_sem_laco(nome, mensagem):
     ("Ritz Leblon Hotel", "um hotel no Leblon"), ("Rio Hotel", "um hotel no Rio"), ("Janeiro Hotel", "quero um quarto no Leblon"),
 ])
 def test_Q1_pedido_de_area_ou_outra_posicao_nao_escolhe_o_hotel(nome, mensagem):
-    from app.ia.composto import _hotel_nomeado
+    from app.ia.composto.hospedagem import _hotel_nomeado
 
     assert _hotel_nomeado(_por_area(nome, ["Ritz Leblon Hotel", "Janeiro Hotel", "Rio Hotel", "x", "y"]), mensagem) is False
 
@@ -2606,7 +2608,7 @@ def test_D7_busca_de_galeao_que_acha_de_primeira_nao_gasta_a_segunda():
 
 
 def test_S10_turno2_escolha_pelo_nome_ou_posicao_da_lista_vira_cartao_direto():
-    from app.ia.composto import hotel_escolhido_da_lista
+    from app.ia.composto.hospedagem import hotel_escolhido_da_lista
     from app.ia.ferramentas import NOME_PROPOR
 
     ritz = _por_area("Ritz Leblon Hotel", ["Ritz Leblon Hotel", "Janeiro Hotel", "Sheraton Grand"], numero=1)
@@ -2642,7 +2644,7 @@ def _recentes_de_hotel():
     "a primeira parada do dia 2 pode ser mais tarde", "opção 2 do almoço",
 ])
 def test_R1_pedido_que_nao_e_sobre_hotel_nunca_escolhe_hotel_mesmo_logo_depois_da_lista(mensagem):
-    from app.ia.composto import hotel_escolhido_da_lista
+    from app.ia.composto.hospedagem import hotel_escolhido_da_lista
 
     assert hotel_escolhido_da_lista(_recentes_de_hotel(), mensagem, imediato=True) is None
     assert hotel_escolhido_da_lista(_recentes_de_hotel(), mensagem, imediato=False) is None
@@ -2650,14 +2652,14 @@ def test_R1_pedido_que_nao_e_sobre_hotel_nunca_escolhe_hotel_mesmo_logo_depois_d
 
 @pytest.mark.parametrize("mensagem", ["o segundo", "opção 2", "Inclua a opção 2 no roteiro", "pode ser a 2", "o segundo, por favor", "2º"])
 def test_R1_escolhas_legitimas_por_posicao_logo_depois_da_lista_continuam_funcionando(mensagem):
-    from app.ia.composto import hotel_escolhido_da_lista
+    from app.ia.composto.hospedagem import hotel_escolhido_da_lista
 
     escolhido = hotel_escolhido_da_lista(_recentes_de_hotel(), mensagem, imediato=True)
     assert escolhido is not None and escolhido.nome == "Janeiro Hotel"
 
 
 def test_R1_posicao_fora_do_turno_imediato_nao_escolhe_mas_o_nome_do_hotel_sim():
-    from app.ia.composto import hotel_escolhido_da_lista
+    from app.ia.composto.hospedagem import hotel_escolhido_da_lista
 
     assert hotel_escolhido_da_lista(_recentes_de_hotel(), "o segundo", imediato=False) is None
     assert hotel_escolhido_da_lista(_recentes_de_hotel(), "opção 2", imediato=False) is None
@@ -2665,7 +2667,7 @@ def test_R1_posicao_fora_do_turno_imediato_nao_escolhe_mas_o_nome_do_hotel_sim()
 
 
 def test_R1_imediato_so_quando_a_fala_anterior_do_assistente_e_a_lista_ou_a_pergunta():
-    from app.ia.composto import lista_de_hotel_imediata
+    from app.ia.composto.hospedagem import lista_de_hotel_imediata
 
     recentes = _recentes_de_hotel()
     assert lista_de_hotel_imediata(recentes, "Posso trocar. Opções: 1. Ritz Leblon Hotel 2. Janeiro Hotel. Qual prefere?") is True
@@ -2678,7 +2680,7 @@ def test_R1_imediato_so_quando_a_fala_anterior_do_assistente_e_a_lista_ou_a_perg
 def test_R1_turno_completo_dia_livre_depois_da_lista_nao_forca_hospedagem(monkeypatch):
     """A lista de hotéis continua nos recentes, mas a fala anterior do assistente foi outra coisa e a mensagem fala de dias."""
 
-    from app.ia.composto import hotel_escolhido_da_lista, lista_de_hotel_imediata
+    from app.ia.composto.hospedagem import hotel_escolhido_da_lista, lista_de_hotel_imediata
 
     recentes = _recentes_de_hotel()
     mensagem = "quero o segundo dia livre"
@@ -2718,7 +2720,7 @@ def test_D8_pedido_pendente_guarda_o_candidato_e_o_codigo_da_pergunta(monkeypatc
 def test_D8_resposta_retirar_do_roteiro_reaplica_o_mesmo_aeroporto_e_hora_sem_novo_modelo_nem_busca(monkeypatch):
     import json
 
-    from app.ia import recomendacoes
+    from app.servicos import recomendacoes
     from app.ia.ferramentas import ExecutorDeFerramentas, NOME_PROPOR
     from app.ia.assistente import AssistenteServico
     from tests.test_assistente_b2 import _plano_de
@@ -2779,7 +2781,7 @@ def test_D8_resposta_manter_tambem_reaplica_e_resposta_ambigua_cai_no_fluxo_norm
 
 
 def test_D8_lugar_de_busca_anterior_nunca_e_dito_como_nao_pesquisado():
-    from app.ia.recomendacoes import PedidoPendente
+    from app.servicos.recomendacoes import PedidoPendente
 
     contexto = _contexto_do_rio()
     pendente = PedidoPendente(pergunta="x", itens=({"operacao": "definir_aeroporto_saida", "lugar_ref": "b1", "hora_de_saida": "18:00"},), posicao=1, total=1,
@@ -2801,7 +2803,7 @@ def test_D8_lugar_de_busca_anterior_nunca_e_dito_como_nao_pesquisado():
 def test_D8_fluxo_de_2_turnos_pelo_servico_o_segundo_turno_nao_chama_o_modelo_nem_busca(monkeypatch):
     import json
 
-    from app.ia import recomendacoes
+    from app.servicos import recomendacoes
     from app.ia.assistente import AssistenteServico
     from app.ia.ferramentas import FERRAMENTAS, NOME_PESQUISAR, NOME_PROPOR
     from tests.test_assistente_b2 import _Modelo, _configuracao, _fabrica, _plano_de, _saida

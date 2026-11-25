@@ -22,7 +22,7 @@ import psycopg
 
 from app.configuracao import Configuracao
 from app.esquemas.pesquisa_lugar import ResultadoDePesquisa
-from app.ia import recomendacoes
+from app.servicos import recomendacoes
 from app.ia.assistente import AssistenteServico
 from app.ia.cliente import UsoDoTurno
 from app.ia.erros import RespostaDaOpenAIInesperada

@@ -10,15 +10,12 @@ import uuid
 
 import pytest
 
-from app.ia.composto import (
-    ItemDeOperacao,
-    dias_citados,
-    guarda_de_escopo,
-    guarda_de_troca,
-    planejar_operacoes,
-)
+from app.ia.composto.escopo import guarda_de_escopo, guarda_de_troca
+from app.ia.composto.linguagem import dias_citados
+from app.ia.composto.planejamento import planejar_operacoes
+from app.ia.composto.tipos import ItemDeOperacao
 from app.ia.ferramentas import NOME_PROPOR, ExecutorDeFerramentas
-from app.ia.resumo import MAXIMO_DE_MUDANCAS, montar_resumo_estruturado, resumo_curto
+from app.servicos.resumo_da_alteracao import MAXIMO_DE_MUDANCAS, montar_resumo_estruturado, resumo_curto
 from app.ia.turno import LIMITE_DE_CARACTERES_DA_FALA, limitar_fala
 from app.ia.viabilidade import checar_viabilidade
 from tests.test_assistente_b3 import _ctx, _dia1_de_voo, _estado_final, _linhas, _p, _plano, _t
@@ -271,8 +268,8 @@ def test_plano_da_linha_reconstroi_o_resumo_estruturado():
 
 from decimal import Decimal
 
-from app.ia.recomendacoes import Candidato
-from app.ia.resumo import separar_impactos
+from app.servicos.recomendacoes import Candidato
+from app.servicos.resumo_da_alteracao import separar_impactos
 
 
 def _pergunta_da_guarda(contexto, itens, mensagem):
@@ -855,7 +852,7 @@ def test_lugar_do_mesmo_pais_com_outra_grafia_nao_e_recusado_e_o_homonimo_contin
 
 
 def test_DF1_sim_digitado_com_pergunta_pendente_vai_a_pergunta_e_sem_pergunta_continua_solta(monkeypatch):
-    from app.ia import recomendacoes
+    from app.servicos import recomendacoes
     from tests.test_assistente_b2 import _cenario, _item as _item_b2, _Modelo, _plano_de as _plano_b2, _saida
     from tests.test_assistente_b3 import _linha_capturada
     from tests.test_ia_assistente import _falar
@@ -896,7 +893,7 @@ def test_DF1_sim_digitado_com_pergunta_pendente_vai_a_pergunta_e_sem_pergunta_co
 
 
 def test_DF1_negativa_digitada_a_pergunta_pendente_nao_prepara_cartao(monkeypatch):
-    from app.ia import recomendacoes
+    from app.servicos import recomendacoes
     from tests.test_assistente_b2 import _cenario, _item as _item_b2, _Modelo, _plano_de as _plano_b2, _saida, _servico as _servico_b2
     from tests.test_ia_assistente import _falar
 
@@ -936,7 +933,7 @@ def test_FB6_executor_limpa_a_pergunta_quando_uma_chamada_posterior_do_turno_pre
 
 
 def test_FB6_dois_turnos_pergunta_e_cartao_no_mesmo_turno_depois_sim_confirma_o_cartao(monkeypatch):
-    from app.ia import recomendacoes
+    from app.servicos import recomendacoes
     from app.esquemas.alteracao import PlanoDeAlteracao
     from app.servicos.execucao_de_alteracao import ExecucaoDeAlteracao
     from tests.test_assistente_b2 import _cenario, _item as _item_b2, _Modelo, _plano_de as _plano_b2, _saida, _servico as _servico_b2
@@ -984,9 +981,9 @@ def test_B12_pergunta_mais_recente_que_o_cartao_recebe_o_sim_e_nao_o_use_o_botao
     """B12: a pergunta pendente é sempre mais recente que qualquer cartão (preparar cartão a apaga). Mesmo que um cartão
     anterior ainda exista no banco (rodada forçada recusada não o cancela), "sim" responde à PERGUNTA."""
 
-    from app.ia import recomendacoes
+    from app.servicos import recomendacoes
     from app.esquemas.alteracao import PlanoDeAlteracao
-    from app.ia.recomendacoes import PedidoPendente
+    from app.servicos.recomendacoes import PedidoPendente
     from app.servicos.execucao_de_alteracao import ExecucaoDeAlteracao
     from tests.test_assistente_b2 import _cenario, _item as _item_b2, _Modelo, _plano_de as _plano_b2, _saida, _servico as _servico_b2
     from tests.test_ia_assistente import _CONTA, _VIAGEM, _falar

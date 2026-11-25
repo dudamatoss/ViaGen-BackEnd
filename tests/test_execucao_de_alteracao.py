@@ -22,7 +22,7 @@ from app.repositorios.viagem import ViagemRepository
 from app.servicos.aplicar_alteracao import MENSAGEM_JA_EXECUTADA, MENSAGEM_LUGAR, MENSAGEM_ROTEIRO_MUDOU
 from app.servicos.estado_do_roteiro import estado_do_roteiro
 from app.persistencia import registrar_modelos
-from app.ia.contexto import ContextoDaViagem, ContextoServico, DestinoDoContexto, ViagemDoContexto
+from app.servicos.contexto_da_viagem import ContextoDaViagem, ContextoServico, DestinoDoContexto, ViagemDoContexto
 from app.servicos.execucao_de_alteracao import ExecucaoDeAlteracao
 
 registrar_modelos()
@@ -565,7 +565,7 @@ def test_nova_confirmacao_cancela_as_pendentes_anteriores_na_mesma_transacao():
     plano = PlanoDeAlteracao(
         classificacao="alteracao", situacao="validada", exige_confirmacao=True, resumo="Mudar.", operacoes=[operacao]
     )
-    from app.ia.contexto import PropostaDoContexto
+    from app.servicos.contexto_da_viagem import PropostaDoContexto
 
     proposta = PropostaDoContexto(
         id=_PROPOSTA, numero_da_proposta=1, status_exibicao="aprovado", atual=True,
@@ -659,7 +659,7 @@ def _linha_de_substituicao(mundo: _Mundo, cidade: str) -> None:
 def test_cidade_de_ponto_escolhido_nao_gera_409_na_confirmacao(monkeypatch):
     """A9: o plano aceitava a cidade de um ponto do questionário e a execução a recusava."""
 
-    from app.ia.contexto import PontoDoContexto
+    from app.servicos.contexto_da_viagem import PontoDoContexto
 
     mundo = _Mundo()
     _ligar(monkeypatch, mundo)

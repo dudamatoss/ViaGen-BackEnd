@@ -4,7 +4,6 @@ Só leitura. Não inclui identificador da conta, capa nem datas de auditoria. O 
 Google (não é o identificador interno).
 """
 
-import uuid
 from decimal import Decimal
 
 from pydantic import Field

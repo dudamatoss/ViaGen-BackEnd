@@ -10,14 +10,14 @@ Três modos, em ordem de custo:
               Com `--propostas arquivo.json`, mostra também parada -> lugar proposto (nome, endereço, distância,
               por qual tentativa foi achado). É o que a responsável aprova antes de qualquer gravação.
   --propor    CHAMA o Google (custo) e escreve as propostas em `--propostas arquivo.json`. Não grava no banco
-              (a transação é desfeita). Exige `--confirmo-custo --teto-de-paradas N`.
+              (a transação é desfeita). Exige `--confirmo-custo --teto-de-paradas N --teto-de-custo USD`.
   --executar  grava SOMENTE o que está em `--propostas arquivo.json`, sem chamar o Google (custo zero). Exige
               `--confirmo-gravacao`. Parada que deixou de estar pendente ou de pertencer à proposta atual é pulada.
 
 Uso (a partir da pasta do repositório):
 
     PYTHONPATH=. .venv/bin/python scripts/re_resolver_lugares.py --simular [--banco viagen_auditoria] [--viagem UUID]
-    PYTHONPATH=. .venv/bin/python scripts/re_resolver_lugares.py --propor --propostas p.json --confirmo-custo --teto-de-paradas 20
+    PYTHONPATH=. .venv/bin/python scripts/re_resolver_lugares.py --propor --propostas p.json --confirmo-custo --teto-de-paradas 20 --teto-de-custo 1.00
     PYTHONPATH=. .venv/bin/python scripts/re_resolver_lugares.py --simular --propostas p.json
     PYTHONPATH=. .venv/bin/python scripts/re_resolver_lugares.py --executar --propostas p.json --confirmo-gravacao
 

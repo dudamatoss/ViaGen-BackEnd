@@ -10,8 +10,8 @@ import uuid
 
 import pytest
 
-from app.ia import recomendacoes
-from app.ia.contexto import DestinoDoContexto
+from app.servicos import recomendacoes
+from app.servicos.contexto_da_viagem import DestinoDoContexto
 from app.ia.ferramentas import FERRAMENTAS, NOME_PESQUISAR, NOME_PROPOR
 from tests.test_assistente_b2 import _balada, _cenario, _item, _Modelo, _plano_de, _saida, _servico
 from tests.test_assistente_b3 import _ctx, _p, _t

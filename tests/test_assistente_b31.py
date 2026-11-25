@@ -12,7 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from app.configuracao import Configuracao
 from app.erros import ExecucaoRecusada
 from app.esquemas.alteracao import LugarVerificado, OperacaoPlanejada
-from app.ia import recomendacoes
+from app.servicos import recomendacoes
 from app.ia.assistente import AssistenteServico, TEXTO_DE_PRAZO_ESGOTADO
 from app.ia.cliente import (
     LIMITE_DE_SAIDA_DO_TURNO,

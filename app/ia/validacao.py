@@ -9,7 +9,7 @@ from app.esquemas.tipos import somar_anos
 from app.servicos.contexto_da_viagem import ContextoDaViagem, DestinoDoContexto
 from app.ia.prompts.saida import AvisoDoCandidato, DiaCandidato, ParadaCandidata, SaidaDeGeracao
 from app.mapas.identificacao import compativel as _compativel  # regra única de nome/cidade
-from app.servicos.lugar_da_viagem import (  # as regras de lugar moram em servicos; os nomes continuam importáveis daqui
+from app.servicos.lugar_da_viagem import (
     LIMITE_DE_VIZINHANCA_EM_KM,
     _cidades_permitidas,
     _nomes_do_destino,
@@ -21,7 +21,6 @@ from app.servicos.lugar_da_viagem import (  # as regras de lugar moram em servic
     lugar_proximo_da_viagem,
     lugar_verificado_aceito,
     pais_canonico,
-    paises_da_viagem,
     pontos_localizados,
 )
 

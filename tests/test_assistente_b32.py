@@ -12,7 +12,7 @@ import pytest
 
 from app.erros import ExecucaoRecusada
 from app.esquemas.alteracao import OperacaoPlanejada
-from app.ia import recomendacoes
+from app.servicos import recomendacoes
 from app.ia.ferramentas import NOME_PROPOR
 from app.repositorios.confirmacao import ConfirmacaoRepository
 from app.servicos.aplicar_alteracao import DiaAlvo, ParadaAlvo, aplicar_varias

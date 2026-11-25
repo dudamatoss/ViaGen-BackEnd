@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from app.ia import recomendacoes
+from app.servicos import recomendacoes
 from app.ia.cliente import esquecer_cliente
 from app.ia.ferramentas import NOME_DETALHES, NOME_PESQUISAR, NOME_PROPOR, ExecutorDeFerramentas
 from app.ia.prompts.saida import LugarEscolhido, SaidaDoTurno

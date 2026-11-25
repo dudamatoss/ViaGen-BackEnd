@@ -466,7 +466,7 @@ async def _executar_repeticao(cenario: CenarioB, rep: int, env: Envelope, config
         modulo_assistente.solicitar_turno = original_do_assistente
         await motor.dispose()
         a.limpar_mundo(mundo)
-        from app.ia import recomendacoes
+        from app.servicos import recomendacoes
 
         recomendacoes.esquecer_todos()
     return resultados

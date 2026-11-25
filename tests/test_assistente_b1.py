@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.esquemas.pesquisa_lugar import PedidoDePesquisa, ResultadoDePesquisa
-from app.ia import recomendacoes
+from app.servicos import recomendacoes
 from app.ia.alteracao import planejar_alteracao
 from app.ia.assistente import (
     AssistenteServico,
@@ -22,7 +22,7 @@ from app.ia.assistente import (
 )
 from app.ia.cliente import UsoDoAssistente, esquecer_cliente, solicitar_assistente
 from app.ia.consulta import ResultadoDaConsulta, aplicar_consulta
-from app.ia.contexto import LugarDoContexto, PontoDoContexto
+from app.servicos.contexto_da_viagem import LugarDoContexto, PontoDoContexto
 from app.ia.erros import OpenAIIndisponivel
 from app.ia.prompts.alteracao import INSTRUCOES_DE_ALTERACAO, montar_alteracao
 from app.ia.prompts.assistente import INSTRUCOES_DO_ASSISTENTE, montar_assistente

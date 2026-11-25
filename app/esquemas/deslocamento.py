@@ -6,7 +6,7 @@ from pydantic import Field
 
 from app.esquemas.base import EsquemaCadastro, EsquemaSaida
 from app.esquemas.hospedagem import PontoDoDia, TrechoExtra
-from app.esquemas.tipos import Identificador, Instante
+from app.esquemas.tipos import Identificador
 from app.esquemas.trajeto import TrajetoSaida
 
 _OBSOLETO = "Obsoleto. Aceito e ignorado: o deslocamento é sempre calculado em carro."

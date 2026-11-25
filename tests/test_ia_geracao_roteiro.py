@@ -22,7 +22,7 @@ from app.ia.cliente import (
     esquecer_cliente,
     solicitar_geracao,
 )
-from app.ia.contexto import (
+from app.servicos.contexto_da_viagem import (
     ContextoDaViagem,
     DestinoDoContexto,
     LugarDoContexto,
@@ -1506,7 +1506,7 @@ def test_mais_de_10_destinos_bloqueia_antes_da_openai(monkeypatch):
 
 
 def test_soma_de_dias_que_estoura_a_data_vira_rejeicao_e_nao_overflow():
-    from app.ia.contexto import _termino
+    from app.servicos.contexto_da_viagem import _termino
     from app.ia.validacao import CandidatoRejeitado, _somar_dias
 
     assert _termino(date(9999, 12, 31), 3) == date.max

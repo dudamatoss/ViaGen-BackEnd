@@ -57,7 +57,7 @@ Excesso de uso ou de tentativas responde **429**, código `limite_excedido`, men
 - Texto com o caractere NUL (`\u0000`) em qualquer campo: **422** `dados_invalidos` (campo `corpo`, mensagem `caractere inválido`). O PostgreSQL não aceita NUL.
 - Inteiros acima de `integer` (≈ 2 × 10⁹) ou pedido que o banco recuse com erro de dado: **422** (antes era 500). Nenhum parâmetro ou SQL vai à resposta nem ao log (`hide_parameters` no motor).
 - Passar de um limite de negócio dentro do serviço (como o 11º destino): **422** `limite_de_negocio` com a mensagem do limite.
-- Tetos de texto por campo: ver a seção "Contrato para o FrontEnd" do relatório do lote (`auditoria-t7-2026-11-17/planejamento/lote-d-backend.md`) e as classes `Cadastro*`/`Atualizacao*` de `app/esquemas/`. Textos de leitura (`*Saida`) não têm teto: dado já gravado acima do teto continua sendo lido; só uma nova escrita desse campo é validada.
+- Tetos de texto por campo: ver a seção 8.7. Textos de leitura (`*Saida`) não têm teto: dado já gravado acima do teto continua sendo lido; só uma nova escrita desse campo é validada.
 - Texto vindo do Google acima do teto do lugar (nome 300, endereço 600, cidade e país 200) é **cortado**, não rejeitado.
 
 ### 1.4 Viagem antiga fora dos limites
@@ -120,7 +120,7 @@ O código limita o uso **por usuário**. O gasto total só é limitado de fato n
 | NUL | `app/validacao.py` |
 | Datas, dias, URL, foto | `app/esquemas/tipos.py` e os contratos |
 | Senhas | `app/senhas_comuns.py`, `app/esquemas/usuario.py` |
-| Viagem fora dos limites, estouro de data | `app/ia/validacao.py`, `app/ia/contexto.py`, `app/ia/orquestrador.py`, `app/ia/assistente.py` |
+| Viagem fora dos limites, estouro de data | `app/ia/validacao.py`, `app/servicos/contexto_da_viagem.py`, `app/ia/orquestrador.py`, `app/ia/assistente.py` |
 | Histórico enviado à IA | `app/ia/assistente.py` (`_historico_dentro_do_orcamento`) |
 | Destinos por viagem | `app/servicos/destino.py` |
 
@@ -148,3 +148,76 @@ Os "60 s de associação" e as "8 chamadas" citados antes são **estimativas, n�
 **Leitura (R4).** A mesma janela vale para `GET /viagens/{id}/geracoes` e `GET .../geracoes/{id}`: uma geração `planejamento_inicial` aberta há mais que a janela é *apresentada* como `falhou`/`tentativa_interrompida`. Decidi **só apresentar, sem gravar**: GET não escreve (o serviço de leitura nunca grava), não corre contra a geração que ainda esteja rodando e termine depois (ela não é sobrescrita por uma leitura) e dispensa migration e trava. A linha só é encerrada de fato pela próxima `POST`. Sem isso, uma geração presa (queda do processo, exceção não prevista) deixava a tela em "gerando" para sempre, sem oferecer **Gerar**. A regra não se aplica a gerações do assistente nem às já finais.
 
 **Cota (O6).** A `POST` de geração que devolve a geração já aberta não chama a OpenAI nem grava nada, então o uso diário gasto pela dependência é devolvido. Gerações novas, bloqueadas ou com falha continuam gastando o uso.
+
+## 8. Regras de validação dos contratos
+
+Os campos, tipos e códigos de cada rota estão no OpenAPI (`/docs`) e em `app/esquemas/`. Esta seção guarda só o que o OpenAPI não diz: invariantes, semântica de ausente/nulo/vazio, legado e tetos de texto. Conferida contra o código em 25/11/2026.
+
+### 8.1 Convenções que valem para todos os contratos
+
+- **Corpo estrito.** `ModeloApi` (`app/validacao.py`) recusa campo desconhecido e tira espaços das pontas dos textos.
+- **Cadastro, atualização e saída são classes distintas** (`app/esquemas/base.py`). O cadastro não aceita chave gerada, datas do banco nem o dono (`id_do_usuario` vem do token, nunca do corpo). A saída é plana: sem relacionamento, sem senha nem hash, e o serviço a monta campo a campo (o esquema não lê o model).
+- **Atualização parcial (PATCH).** Campo **ausente** conserva o valor gravado. **`null`** entra em `campos_informados` e apaga só se a coluna aceita nulo; em campo obrigatório (nome, e-mail, datas, quantidades, status, `local_de_partida`) `null` é **recusado**. Em `TextoOpcional`, texto vazio vira `null` e portanto **apaga**. Os serviços gravam só `campos_informados`.
+- **Tipos estritos** (`app/esquemas/tipos.py`): número solto não vira data, hora nem instante; `1` e `true` não se confundem em inteiro e booleano; **float é recusado em decimal** (não guarda `numeric`), enquanto inteiro e texto numérico são aceitos; decimais trafegam como texto, com ponto. Hora é sem fuso; instante exige fuso.
+- **Erros públicos não repetem o valor recebido** (senha, e-mail, texto): `app/erros.py` traduz o tipo do erro em frases fixas (`campo obrigatório`, `tipo inválido`, `formato inválido`, `valor inválido`, `valor fora do limite`, `valor não permitido`, `tamanho inválido`, `campo não reconhecido`).
+- **Código gravado x rótulo.** Onde o dicionário tem rótulo, a entrada aceita o código ou o rótulo e a saída devolve sempre o código; qualquer outra forma é 422 e não vira outro código. Vale para `estilo_de_viagem` e `tipo_de_acomodacao` (preferência, por exemplo `Econômico` vira `economico`), `faixa_de_orcamento` (viagem) e `aparencia_da_tela` (`Claro`, `Escuro`, `Sistema`; `CLARO` não entra). `idioma` aceita só `pt-BR` (`pt-br` é recusado) e `moeda` só `BRL`; novo valor exige mudar o `CHECK` do banco. Em `status_exibicao` (proposta), `horario_visita`, `origem`/`status_geracao`, `quem_escreveu`, `conferencia`/`decisao` e `tipo_busca` não há rótulo, só o código do `CHECK`.
+- O schema confere só o **formato** dos identificadores. Existência, posse, unicidade e conflito ficam no serviço (404 para recurso alheio ou ausente, 409 para conflito).
+
+### 8.2 Conta
+
+- **Aceite dos termos.** O cadastro exige `aceitou_termos: true`; `false` é recusado. Na transição vale também a presença de `data_aceite_termos`, mas o valor é **ignorado**: a data gravada é a do servidor. `versao_dos_termos`, quando enviada, precisa ser a vigente (senão 422); ausente grava a vigente. O erro de aceite aponta o campo `aceitou_termos` (`app/esquemas/usuario.py`).
+- **Atualização de perfil.** `nome_completo` e `email` não aceitam `null`; `telefone`, `pais_onde_mora` e `caminho_da_foto` aceitam (apagam). Trocar o e-mail exige `senha_atual` (ausente: 422; errada: 403 `senha_atual_incorreta`; ver 1.6). `id`, `senha` e `data_aceite_termos` são recusados como campo desconhecido; a senha só muda em `POST /auth/senha`.
+- **Login** valida só tamanho da senha (8 a 128), sem a política de senhas comuns (ver 1.5).
+- A exclusão de conta apaga preferência, notificações e configurações por `ON DELETE CASCADE`.
+
+### 8.3 Viagem
+
+- **Orçamento.** `faixa_de_orcamento` aceita os códigos antigos (`nao_definido`, `ate_3000`, `de_3000_a_5000`, `de_5000_a_8000`, `de_8000_a_12000`, `acima_12000`) e os novos, por pessoa (`ate_1000`, `de_1000_a_2500`, `de_2500_a_5000`, `de_5000_a_10000`, `acima_10000`, `personalizado`), mais os rótulos do dicionário. `orcamento_por_pessoa` é texto decimal em reais **por pessoa** (não é multiplicado por `quantidade_de_viajantes`), maior que zero, até 2 casas e 12 dígitos (`"1999.90"`; `10.5` solto é recusado). É **obrigatório** com `personalizado` e **proibido** nas outras faixas. Na atualização, enviar o valor sem a faixa no mesmo pedido é 422, e trocar para faixa predefinida **apaga** o valor gravado se ele não vier no pedido (`app/servicos/viagem.py:92`).
+- **Datas.** Criação: de ontem até hoje + N anos; atualização: de 2000-01-01 até o mesmo teto (ver 1.1). A atualização usa o mesmo teto da criação para a IA não recusar depois o que a edição aceitou.
+- **Campos obsoletos.** `meio_de_locomocao` e `evitar_pedagios` ainda são **aceitos e ignorados** (qualquer valor; não são validados, gravados nem devolvidos) para não dar 422 em cliente antigo. O cálculo de deslocamento usa sempre carro (`app/esquemas/viagem.py:59-65`).
+- `moeda` ausente na atualização permanece `BRL`. `id_lugar_partida` ausente conserva, `null` apaga; lugar inexistente é 404 antes do `flush`.
+- **Compatibilidade.** O corpo antigo de destino, só com `nome_destino`, continua válido; campos novos omitidos ficam nulos, e registro antigo devolve nulo em país, cidade e permanência e `pontos` vazio.
+
+### 8.4 Destino e pontos
+
+- `id_lugar` é só UUID interno de `lugares`; Place ID do Google ali é 422. `id_google_cidade` e `id_google` dos pontos são **Place ID externo**: sem `/`, sem espaço e **não podem ter formato de UUID** (para não confundir com identificador interno). Não são `lugares.id`.
+- `sigla_do_pais`: duas letras ASCII do catálogo ISO local, gravadas em maiúsculas; vazio vira nulo; fora do catálogo é 422.
+- `quantidade_de_dias` do destino: de 1 até o máximo de dias (ver 1.1).
+- `pontos`: no máximo `VIAGEN_LIMITE_PONTOS_POR_DESTINO`; o **mesmo Place ID não se repete** na lista; a ordem da lista vira `ordem`. Na atualização a lista **substitui** as seleções, `[]` remove todas, ausente conserva e `null` é recusado.
+- A atualização não move o destino de viagem nem muda a ordem; `ReordenacaoDeDestinos` recebe a lista completa e a conferência (incompleta, repetida, de outra viagem) é do serviço.
+
+### 8.5 Proposta, dia, parada e trajeto
+
+- **Proposta.** `numero_da_proposta` e `atual` não são do corpo. Valem o índice de uma proposta `atual` por viagem e o `CHECK` `propostas_atual_so_se_aprovada` (a atual precisa estar `aprovado` ou `aprovado_com_ressalvas`); o serviço antecipa as duas regras. `PUT .../atual` só aceita status visível (409 senão).
+- **Dia.** `numero_do_dia` de 1 a 366 e `data_dia = data_inicio + numero_do_dia - 1` conferida no serviço. A data do dia pode passar do teto de datas em até a duração máxima (ver 1.1). `(proposta, numero)` e `(proposta, data)` são únicos no banco.
+- **Parada.** `ordem_no_dia` de 1 a 200, única no dia. `hora_de_fim` pode ser anterior a `hora_de_inicio` (o banco não compara). `horario_visita` ausente fica `ainda_nao_verificado`; `null` é recusado. `destaques` até 8 itens (200 caracteres cada) e `dicas` até 6 (300 cada).
+- **Trajeto.** `id_saida` e `id_chegada` são obrigatórios e **diferentes** (`CHECK trajetos_pontas_diferentes`); na atualização, ponta omitida permanece a gravada e as duas são conferidas de novo no mesmo dia. Cada ponta é única no banco; a chegada precisa ser a parada seguinte do mesmo dia (serviço). `servico` ausente fica `rotas_do_google`. `distancia_em_metros` e `tempo_em_segundos` são inteiros de 0 a 2.000.000.000.
+- **Lugar.** `latitude` e `longitude` vêm **juntas ou nenhuma** (o banco não tem `CHECK`; a paridade é do contrato), em `numeric(9, 6)`, entre -90 e 90 e entre -180 e 180; float é recusado. `id_google` é único.
+
+### 8.6 Geração, chamada de IA, aviso, mensagem, notificação e configuração
+
+- **Geração.** `codigo_erro` é nome curto para a equipe (`^[a-z0-9_]{1,64}$`), não a frase da pessoa. `id_proposta_gerada` é único: uma proposta entra em no máximo uma tentativa.
+- **Chamada de IA.** Guarda metadado, não o prompt nem a resposta. As contagens de texto enviado, reusado e resposta são **contagens de tokens** (inteiros de 0 a 2.000.000.000; float e booleano recusados). `custo_dolar` trafega como texto, `numeric(12, 6)`, zero ou mais, em dólar do fornecedor. `codigo_erro` segue o mesmo formato da geração, mas é o código da chamada.
+- **Aviso de roteiro.** `problema` segue o formato curto de `codigo_erro`; `mensagem` é a frase que a pessoa lê. A combinação de `nao_mostrar` com o status da proposta é regra da aplicação, não do schema.
+- **Notificação.** Três interruptores booleanos (`avisa_roteiro` e `avisa_viagem` padrão `true`, `avisa_novidades` padrão `false`); texto e número não viram interruptor.
+- **Configuração.** `tamanho_da_fonte`: `pequeno`, `padrao`, `grande`, `muito_grande`; ausente na alteração conserva.
+
+### 8.7 Tetos de texto por campo (entrada)
+
+Textos de leitura (`*Saida`) não têm teto (ver 1.3). Os tetos abaixo são de **entrada** e existem porque a coluna é `text` sem limite no PostgreSQL.
+
+| Contrato | Campo: teto |
+| --- | --- |
+| Conta | `nome_completo` 120; `email` 254; `telefone` 32; `pais_onde_mora` 80; `caminho_da_foto` 500; `senha` 8 a 128; `senha_atual` 128 |
+| Preferência | `interesses` e `destinos_que_quer_evitar` 500 |
+| Viagem | `local_de_partida` 200; `atracoes` e `observacoes` 2000; `resumo_do_roteiro` 500; `link_da_imagem_de_capa` 2048 |
+| Destino | `nome_destino`, `cidade`, `pais` 120; `id_google_cidade` 300 |
+| Ponto do destino | `nome` 200; `id_google` 300; `texto` 500; `local` 300; `cidade` e `pais` 120 |
+| Dia | `titulo_do_dia` 200 |
+| Parada | `nome_da_parada` 200; `cidade` e `pais` 120; `comentario` 1000; `atividade_principal` 200; `descricao` 2000 |
+| Trajeto | `transporte` 40; `servico` 64 |
+| Lugar | nome 300; endereço 600; cidade e país 200 (texto do Google acima disso é cortado) |
+| Mensagem | `texto_da_mensagem` 4000 |
+| Geração e aviso | `codigo_erro` e `problema` 64; `mensagem` do aviso 1000 |
+| Chamada de IA | `fornecedor` 64; `modelo` 128; `esforco` e `modo_de_raciocinio` 32; `codigo_erro` 64; `ordem_da_chamada` até 1000 |
+| Pesquisas | país 80; cidade e ponto turístico 120 (ponto: mínimo 2 e ao menos uma letra ou dígito); `sigla_do_pais` 2 letras; `id_google_cidade` 300 |

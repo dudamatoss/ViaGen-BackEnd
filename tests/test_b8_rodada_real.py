@@ -12,12 +12,13 @@ from decimal import Decimal
 
 import pytest
 
-from app.ia.composto import ItemDeOperacao, planejar_operacoes
-from app.ia.contexto import DiaDoContexto
+from app.ia.composto.planejamento import planejar_operacoes
+from app.ia.composto.tipos import ItemDeOperacao
+from app.servicos.contexto_da_viagem import DiaDoContexto
 from app.ia.destino_citado import destino_inviavel_citado
 from app.ia.ferramentas import NOME_PROPOR, ExecutorDeFerramentas
 from app.ia.prompts.saida import LugarEscolhido, SaidaDoTurno
-from app.ia.recomendacoes import Candidato
+from app.servicos.recomendacoes import Candidato
 from app.ia.turno import _lugares_exibidos
 from tests.test_assistente_b3 import _ctx, _estado_final, _linhas, _p, _t
 from tests.test_assistente_b2 import _Modelo, _cenario, _saida, _servico
@@ -534,7 +535,7 @@ def _mosteiro_e_torre():
     ["não tira o mosteiro, tira a torre", "não tira o mosteiro tira a torre", "tira a torre, não tira o mosteiro", "tira a torre e não tira o mosteiro", "não remove o mosteiro, remove a torre"],
 )
 def test_B12_retirada_negada_com_nome_citado_so_licencia_a_outra(mensagem):
-    from app.ia.composto import guarda_de_escopo
+    from app.ia.composto.escopo import guarda_de_escopo
 
     contexto = _mosteiro_e_torre()
 
@@ -548,7 +549,7 @@ def test_B12_retirada_negada_com_nome_citado_so_licencia_a_outra(mensagem):
 
 
 def test_B12_retirada_sem_negacao_continua_licenciando():
-    from app.ia.composto import guarda_de_escopo
+    from app.ia.composto.escopo import guarda_de_escopo
 
     contexto = _mosteiro_e_torre()
     ambos = [ItemDeOperacao.model_validate(_vazio() | dict(operacao="remover_atividade", numero_do_dia=1, nome_da_parada=n)) for n in ("Torre de Belém", "Mosteiro dos Jerónimos")]
@@ -605,7 +606,7 @@ def test_B12_residuo_DC2_nao_reabre_falsos_positivos(frase):
     ],
 )
 def test_B13_negacao_eliptica_so_licencia_a_torre(mensagem):
-    from app.ia.composto import guarda_de_escopo
+    from app.ia.composto.escopo import guarda_de_escopo
 
     contexto = _mosteiro_e_torre()
 
@@ -618,7 +619,7 @@ def test_B13_negacao_eliptica_so_licencia_a_torre(mensagem):
 
 
 def test_B13_sem_regressao_nos_casos_da_B12_e_nas_afirmacoes():
-    from app.ia.composto import guarda_de_escopo
+    from app.ia.composto.escopo import guarda_de_escopo
 
     contexto = _mosteiro_e_torre()
     ambos = [ItemDeOperacao.model_validate(_vazio() | dict(operacao="remover_atividade", numero_do_dia=1, nome_da_parada=n)) for n in ("Torre de Belém", "Mosteiro dos Jerónimos")]
@@ -679,7 +680,7 @@ def test_B14_D19_referencia_por_nome_resolve_no_estado_original_mesmo_depois_de_
 
 
 def test_B14_D19_a_pergunta_de_ambiguidade_sempre_inclui_a_atividade_citada():
-    from app.ia.composto import _com_a_atividade_citada
+    from app.ia.composto.planejamento import _com_a_atividade_citada
     from app.ia.esclarecimento import pergunta_de_esclarecimento
     from app.ia.prompts.saida import ParametrosDeAlteracao, SaidaDeAlteracao
 
@@ -689,7 +690,7 @@ def test_B14_D19_a_pergunta_de_ambiguidade_sempre_inclui_a_atividade_citada():
     sem_passeio = contexto.model_copy(update={"proposta": contexto.proposta.model_copy(update={"dias": [contexto.proposta.dias[0], dia2.model_copy(update={"paradas": [p for p in dia2.paradas if p.nome_da_parada != "Passeio de bairro"]}), contexto.proposta.dias[2]]})})
     saida = SaidaDeAlteracao(texto="x", operacao="remover_atividade", parametros=ParametrosDeAlteracao(numero_do_dia=2, nome_da_parada="Passeio de bairro"))
     pergunta, opcoes = pergunta_de_esclarecimento("parada_inexistente", saida, sem_passeio, sem_passeio.proposta.dias[1])
-    from app.ia.composto import _plano
+    from app.ia.alteracao import _plano
 
     plano = _plano(classificacao="esclarecimento", codigo="parada_inexistente", resumo=pergunta, pergunta=pergunta, opcoes=opcoes)
     assert not any("Passeio" in o for o in plano.opcoes)  # o defeito original
@@ -731,7 +732,7 @@ def test_B14_D20_inclusao_fora_do_periodo_e_refeita_no_horario_livre():
 
 
 def test_B14_D20_periodos_noite_tarde_e_ambiguidade():
-    from app.ia.composto import periodo_dito
+    from app.ia.composto.horarios import periodo_dito
 
     assert periodo_dito("inclui o bar à noite") == "noite" and periodo_dito("de manhã tem algo?") == "manha"
     assert periodo_dito("coloca o museu à tarde") == "tarde"
@@ -746,7 +747,7 @@ def test_B14_D20_periodos_noite_tarde_e_ambiguidade():
      ("Jantar em Alfama", "19:30", False), ("Café da manhã no hotel", "11:00", True), ("Café da manhã no hotel", "08:00", False), ("Museu", "10:00", False)],
 )
 def test_B14_D21_refeicao_em_horario_incomum_avisa(nome, inicio, avisa):
-    from app.ia.composto import aviso_de_refeicao
+    from app.ia.composto.horarios import aviso_de_refeicao
 
     hora, minuto = inicio.split(":")
     aviso = aviso_de_refeicao(nome, (int(hora) * 60 + int(minuto), 0))
@@ -847,7 +848,7 @@ def test_B15_A1_taberna_a_noite_e_museu_depois_do_almoco_sem_aviso_falso():
 
 
 def test_B15_periodo_por_item_unidades():
-    from app.ia.composto import _periodo_do_item
+    from app.ia.composto.horarios import _periodo_do_item
 
     museu = _item(operacao="adicionar_parada", numero_do_dia=1, lugar_ref="b2")
     taberna = _item(operacao="substituir_lugar", numero_do_dia=1, nome_da_parada="Jantar", lugar_ref="b1")
@@ -871,7 +872,7 @@ def test_B15_periodo_por_item_unidades():
     ],
 )
 def test_B15_D21_refeicao_pedida_fora_do_comum_nao_avisa(nome, inicio, mensagem):
-    from app.ia.composto import aviso_de_refeicao
+    from app.ia.composto.horarios import aviso_de_refeicao
 
     h, m = inicio.split(":")
     assert aviso_de_refeicao(nome, (int(h) * 60 + int(m), 0), mensagem=mensagem) is None
@@ -880,7 +881,7 @@ def test_B15_D21_refeicao_pedida_fora_do_comum_nao_avisa(nome, inicio, mensagem)
 
 
 def test_B15_D21_pedido_de_tardio_so_vale_para_a_refeicao_da_oracao():
-    from app.ia.composto import aviso_de_refeicao
+    from app.ia.composto.horarios import aviso_de_refeicao
 
     # "jantar cedo" não desliga o aviso do almoço às 16:00
     assert aviso_de_refeicao("Almoço", (16 * 60, 0), mensagem="almoço às 16h e jantar cedo") is not None
@@ -899,7 +900,7 @@ def test_B15_D21_pedido_de_tardio_so_vale_para_a_refeicao_da_oracao():
     ("Bar do Zé", "restaurante", "16:00", False),
 ])
 def test_B15_D21_reconhece_restaurante_pelo_tipo_e_exclui_lanche_brunch_cafe(nome, tipo, inicio, avisa):
-    from app.ia.composto import aviso_de_refeicao
+    from app.ia.composto.horarios import aviso_de_refeicao
 
     h, m = inicio.split(":")
     assert (aviso_de_refeicao(nome, (int(h) * 60 + int(m), 0), tipo=tipo) is not None) is avisa
@@ -1058,7 +1059,7 @@ def test_B18_M1_periodo_do_proprio_lugar_continua_valendo_com_outras_atividades_
 
 
 def test_B18_B16B1_motivo_ja_existente_nao_e_concatenado_com_o_aviso():
-    from app.ia.composto import _destacar_periodo
+    from app.ia.composto.horarios import _destacar_periodo
     from app.esquemas.alteracao import ResumoEstruturado
 
     plano = planejar_operacoes(_mundo_com_folga(), [_item(operacao="substituir_lugar", numero_do_dia=1, nome_da_parada="Passeio de bairro", lugar_ref="b1")], "Troca o Passeio de bairro pelo Museu do Azulejo.", lambda _r: _museu()).plano
@@ -1141,7 +1142,7 @@ def test_B19_dois_itens_pronome_herda_o_item_da_oracao_anterior():
 
 
 def test_B20_nome_do_item_dentro_da_referencia_nao_e_dono_do_periodo():
-    from app.ia.composto import _periodo_do_item
+    from app.ia.composto.horarios import _periodo_do_item
 
     museu = _item(operacao="adicionar_parada", numero_do_dia=1, lugar_ref="b2")
     taberna = _item(operacao="adicionar_parada", numero_do_dia=1, lugar_ref="b1")
@@ -1154,7 +1155,7 @@ def test_B20_nome_do_item_dentro_da_referencia_nao_e_dono_do_periodo():
 
 @pytest.mark.parametrize("mensagem", ["inclui o museu de manhã porém o jantar fica de noite", "inclui o museu de manhã, porém o jantar fica de noite", "inclui o museu de manhã mas o jantar fica de noite"])
 def test_B20_porem_com_ou_sem_virgula_divide_a_oracao(mensagem):
-    from app.ia.composto import _periodo_do_item
+    from app.ia.composto.horarios import _periodo_do_item
 
     contexto = _mundo_com_folga()
     museu = _item(operacao="adicionar_parada", numero_do_dia=1, lugar_ref="b1")

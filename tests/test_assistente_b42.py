@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from app.ia import recomendacoes
+from app.servicos import recomendacoes
 from app.ia.ferramentas import NOME_PESQUISAR, NOME_PROPOR, ExecutorDeFerramentas
 from app.ia.prompts.saida import LugarEscolhido
 from app.ia.turno import AVISO_SEM_RESULTADO, RESPOSTA_SEM_NOMES, RESPOSTA_SEM_RESULTADO

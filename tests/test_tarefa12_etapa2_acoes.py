@@ -11,7 +11,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.esquemas.assistente import AcaoEscolherOpcao, AcaoIncluirLugar, PedidoDoAssistente, TurnoDoAssistenteSaida
-from app.ia import recomendacoes
+from app.servicos import recomendacoes
 from app.ia.ferramentas import FERRAMENTAS, NOME_PESQUISAR, NOME_PROPOR
 from app.ia.prompts.saida import LugarEscolhido
 from tests.test_assistente_b2 import (
@@ -529,7 +529,7 @@ def test_E2_prompt_nao_manda_perguntar_consequencia_de_leitura_e_manda_escolher_
 
 
 def test_P6_dia_com_uma_so_folga_recebe_o_horario_dela_sem_perguntar(monkeypatch):
-    from app.ia.contexto import DestinoDoContexto  # noqa: F401
+    from app.servicos.contexto_da_viagem import DestinoDoContexto  # noqa: F401
     from tests.test_assistente_b3 import _ctx, _p, _t
     from tests.test_assistente_b2 import _servico as servico_de
 
@@ -691,7 +691,7 @@ def test_E2_1_escolha_pura_continua_virando_a_pergunta_fixa(monkeypatch, mensage
 def test_E2_1_funciona_mesmo_quando_a_fala_do_modelo_nao_cita_nenhum_nome(monkeypatch):
     """O modelo real não escreve nomes no texto (eles vão em `lugares`): o registro da lista exibida é que vale."""
 
-    from app.ia.composto import escolha_sem_verbo
+    from app.ia.composto.hospedagem import escolha_sem_verbo
 
     lista = recomendacoes.candidatos_da_pesquisa([_hotel_do_rio("Ritz Leblon Hotel", "Leblon, Rio de Janeiro"), _hotel_do_rio("Janeiro Hotel", "Leblon, Rio de Janeiro")])
     lista = tuple(c.com_numero(i) for i, c in enumerate(lista, start=1))
@@ -832,7 +832,7 @@ def _dia_cheio(prefixo):
 
 
 def _contexto_r1(dia1="normal", dia2="livre"):
-    from app.ia.contexto import DestinoDoContexto
+    from app.servicos.contexto_da_viagem import DestinoDoContexto
     from tests.test_assistente_b3 import _ctx
     from tests.test_tarefa12_etapa2_zero_perguntas import _contexto as base
 
@@ -893,7 +893,7 @@ def test_R1_dia_sem_folga_plausivel_cai_no_dia_de_menor_numero_que_tem(monkeypat
 def test_R1_so_folga_a_noite_nao_vira_museu_as_21h_e_a_pergunta_continua(monkeypatch):
     from tests.test_tarefa12_etapa2_zero_perguntas import _rio
     from tests.test_assistente_b3 import _ctx
-    from app.ia.contexto import DestinoDoContexto
+    from app.servicos.contexto_da_viagem import DestinoDoContexto
 
     ocupado = [_rio("A", 1, "09:00", "12:00"), _rio("B", 2, "12:00", "15:30"), _rio("C", 3, "15:30", "18:00")]
     base = _contexto_r1()

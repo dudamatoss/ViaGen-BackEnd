@@ -40,7 +40,6 @@ from app.servicos.hospedagem_do_dia import (
     DiaDoPlano,
     aeroporto_para_esquema,
     hospedagem_para_esquema,
-    hospedagens_localizadas,
     origem_efetiva,
     construir_contexto,
     ponto_para_esquema,

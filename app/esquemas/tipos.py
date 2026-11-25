@@ -18,8 +18,6 @@ from pydantic_core import PydanticCustomError
 
 from app.configuracao import limites
 
-# Maior inteiro que cabe com folga em `integer` (int4) do PostgreSQL (AUD-15).
-INT4_MAXIMO = 2_000_000_000
 _PRIMEIRO_DIA_ACEITO = date(2000, 1, 1)
 _TAMANHO_MAXIMO_DA_URL = 2048
 _CAMINHO_RELATIVO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,499}$")

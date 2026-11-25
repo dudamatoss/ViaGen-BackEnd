@@ -8,7 +8,7 @@ import logging
 import pytest
 
 from app.esquemas.pesquisa_lugar import PedidoDePesquisa, ResultadoDePesquisa
-from app.ia import recomendacoes
+from app.servicos import recomendacoes
 from app.ia.ferramentas import NOME_PESQUISAR, ExecutorDeFerramentas
 from app.mapas.pesquisa import (
     busca_por_categoria,

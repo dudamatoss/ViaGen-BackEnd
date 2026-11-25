@@ -11,7 +11,7 @@ from app.configuracao import Configuracao
 from app.esquemas.alteracao import OperacaoPlanejada, PlanoDeAlteracao
 from app.ia.alteracao import planejar_alteracao
 from app.ia.cliente import LIMITE_DE_SAIDA_DA_ALTERACAO, esquecer_cliente, solicitar_alteracao
-from app.ia.contexto import (
+from app.servicos.contexto_da_viagem import (
     ContextoDaViagem,
     DestinoDoContexto,
     DiaDoContexto,

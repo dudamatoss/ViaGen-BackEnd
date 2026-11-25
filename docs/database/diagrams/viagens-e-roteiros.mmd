@@ -1,5 +1,6 @@
 %% Diagrama C. Viagem pedida, destinos, versoes, dias e paradas.
 %% O lugar do Google aparece so como vinculo. Coordenadas e trajetos estao no diagrama D.
+%% meio_de_locomocao e evitar_pedagios sao obsoletas (sem uso, mantidas no banco).
 erDiagram
     USUARIOS ||--o{ VIAGENS : possui
     VIAGENS ||--o{ DESTINOS : inclui
@@ -10,6 +11,8 @@ erDiagram
     DESTINOS }o--o| LUGARES : reconhece
     PARADAS }o--o| LUGARES : visita
     VIAGENS }o--o| LUGARES : parte_de
+    VIAGENS }o--o| LUGARES : chega_pelo_aeroporto
+    VIAGENS }o--o| LUGARES : sai_pelo_aeroporto
 
     USUARIOS {
         uuid id PK
@@ -33,6 +36,11 @@ erDiagram
         numeric orcamento_por_pessoa
         text meio_de_locomocao
         boolean evitar_pedagios
+        uuid id_lugar_aeroporto_chegada FK
+        time hora_de_chegada
+        uuid id_lugar_aeroporto_saida FK
+        time hora_de_saida
+        integer antecedencia_da_saida_em_minutos
     }
     PONTOS_DESTINO {
         uuid id PK
@@ -86,6 +94,12 @@ erDiagram
         time hora_de_fim
         text horario_visita
         text comentario
+        text tipo_da_parada
+        text atividade_principal
+        text descricao
+        jsonb destaques
+        jsonb dicas
+        text origem_da_hospedagem
     }
     LUGARES {
         uuid id PK

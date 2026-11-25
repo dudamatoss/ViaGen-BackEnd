@@ -1,14 +1,14 @@
 # Arquitetura de integração com IA
 
-Data do plano: **4 de novembro de 2026**.
+Data do plano: **4 de novembro de 2026**. Atualizado em **25 de novembro de 2026** para refletir o código.
 
-Este documento descreve como a integração com a OpenAI se encaixa no backend. Ele não aprova as decisões D1 a D18 e não cria tabela nem assistente. As decisões D1 a D18 continuam **recomendadas**, **adiadas** ou **rejeitadas para a primeira versão** em [10-decisoes-arquiteturais.md](10-decisoes-arquiteturais.md). As pendências de [12-questoes-em-aberto.md](12-questoes-em-aberto.md) continuam abertas.
+Este documento descreve como a integração com a OpenAI se encaixa no backend: cliente, contexto, prompts, geração de rascunho, turno do assistente, plano de alteração, execução e infraestrutura. As seções numeradas de 1 a 9 são o desenho original; as seções "implementado" que as seguem são o que o código faz e prevalecem em caso de conflito. As decisões D1 a D18 não mudam de status por causa das etapas implementadas e continuam **recomendadas**, **adiadas** ou **rejeitadas para a primeira versão** em [10-decisoes-arquiteturais.md](10-decisoes-arquiteturais.md). As pendências estão em [questões em aberto](README.md#questões-em-aberto).
 
-Em 4 de novembro de 2026, a etapa 107 acrescentou a infraestrutura do cliente. A etapa 109 acrescentou a estrutura de prompts. A etapa 110 acrescentou a geração de um rascunho, descrita em Fluxo de geração implementado. A etapa 111 acrescentou o turno do assistente, descrito em Fluxo de conversa implementado. A etapa 112 interpreta um pedido de alteração e devolve um plano validado, descrito em Fluxo de interpretação de alteração implementado. Esse plano não grava parada, dia, proposta nem trajeto.
+Linha do tempo resumida: a etapa 107 trouxe o cliente; a 109, a estrutura de prompts; a 110, a geração de rascunho; a 111, o turno do assistente; a 112, o plano de alteração; a 113 e DB-16, a execução com `confirmacoes`; de 114 a 118, os mapas (cliente, pesquisa, deslocamento, proposta de ordem de um dia, leitura geográfica pelo assistente); em 18 de novembro de 2026 (Tarefa 10), o turno único com ferramentas e o plano composto, descritos em [06-assistente-contexto-historico-ferramentas.md](06-assistente-contexto-historico-ferramentas.md).
 
-Os estudos de geração, assistente, mapas, segurança e bibliotecas permanecem a fonte do desenho funcional: [05-geracao-e-validacao-de-roteiros.md](05-geracao-e-validacao-de-roteiros.md), [06-assistente-contexto-historico-ferramentas.md](06-assistente-contexto-historico-ferramentas.md), [07-integracao-fastapi-postgresql-google-maps.md](07-integracao-fastapi-postgresql-google-maps.md), [08-seguranca-privacidade-testes-observabilidade-custos.md](08-seguranca-privacidade-testes-observabilidade-custos.md) e [09-comparacao-de-bibliotecas.md](09-comparacao-de-bibliotecas.md).
+O desenho funcional de geração e validação está em [05-geracao-e-validacao-de-roteiros.md](05-geracao-e-validacao-de-roteiros.md); a política de modelos, a decisão sobre bibliotecas e os requisitos de segurança estão no [README](README.md).
 
-## 1. Arquitetura proposta
+## 1. Arquitetura
 
 A integração fica ao lado dos serviços de domínio. O roteador autentica e chama um orquestrador. O orquestrador lê o que a conta pode ver, monta um contexto mínimo, pede um candidato ao cliente da OpenAI e só então grava o resultado pelos serviços que já conferem a posse.
 
@@ -23,7 +23,7 @@ flowchart LR
         Trabalho[Geracao ChamadaIA AvisoRoteiro]
         Perfil[Preferencia]
     end
-    subgraph ia [Integração futura]
+    subgraph ia [Integração com a OpenAI]
         Orquestra[Orquestrador]
         Contexto[Montagem de contexto]
         Prompts[Instruções e contratos]
@@ -43,13 +43,13 @@ flowchart LR
     Valida --> Chat
 ```
 
-O modelo não recebe sessão de banco, repositório nem permissão de escrita. O módulo de prompts já existe e devolve um pedido pronto. A seta desse módulo até o cliente continua futura: nada em `app/ia/prompts/` chama a OpenAI. Ferramenta, se um dia existir, é função de leitura chamada pelo orquestrador, com o mesmo limite de posse da conta. A publicação do roteiro continua sendo escrita da aplicação, depois da validação de [05-geracao-e-validacao-de-roteiros.md](05-geracao-e-validacao-de-roteiros.md).
+O modelo não recebe sessão de banco, repositório nem permissão de escrita. O módulo de prompts devolve um pedido pronto e nada em `app/ia/prompts/` chama a OpenAI: quem chama é o orquestrador (`app/ia/orquestrador.py`, `app/ia/assistente.py`). As ferramentas do assistente são funções de leitura (`app/ia/ferramentas.py`), executadas pelo backend com o mesmo limite de posse da conta. A publicação do roteiro continua sendo escrita da aplicação, depois da validação de [05-geracao-e-validacao-de-roteiros.md](05-geracao-e-validacao-de-roteiros.md).
 
 ## 2. Responsabilidade de cada componente
 
 ### Cliente da OpenAI
 
-`app/ia/cliente.py` guarda um `AsyncOpenAI` do processo e expõe a verificação de comunicação. Ainda não escolhe esforço, não pede schema estrito e não lê uso de tokens. Não escolhe o que gravar e não conhece viagem.
+`app/ia/cliente.py` guarda um `AsyncOpenAI` do processo e expõe a verificação de comunicação, a geração, o turno do assistente e a leitura da alteração, com schema estrito e leitura do uso de tokens. Não escolhe esforço de raciocínio, não escolhe o que gravar e não conhece viagem.
 
 A chave entra por `Configuracao`, no mesmo padrão de `viagen_jwt_segredo`: variável `OPENAI_API_KEY`, `repr=False`, sem valor no exemplo versionado. A ausência da chave não impede a subida da aplicação, em nenhum ambiente. Quem chamar a verificação recebe a falha de chave ausente. Tornar a chave obrigatória fora de `local` continua sem decisão.
 
@@ -63,7 +63,7 @@ A ordem segura é: autorizar e carregar o recorte, registrar a `Geracao` como `p
 
 ### Montagem de contexto
 
-`ContextoServico`, em `app/ia/contexto.py`, lê a viagem de quem pede e devolve `ContextoDaViagem`. O recorte traz preferências, viagem, destinos, pontos escolhidos, a proposta vigente, dias, paradas, lugares ligados, deslocamentos e avisos dessa proposta. A janela do histórico da conversa continua na questão 26 e não entra neste objeto.
+`ContextoServico`, em `app/servicos/contexto_da_viagem.py`, lê a viagem de quem pede e devolve `ContextoDaViagem`. O recorte traz preferências, viagem, destinos, pontos escolhidos, a proposta vigente, dias, paradas, lugares ligados, deslocamentos e avisos dessa proposta. A janela do histórico da conversa continua na questão 26 e não entra neste objeto.
 
 Ficam de fora e-mail, telefone, senha, hash, foto, `id_do_usuario` e chave. Também ficam de fora a chave `id_google`, o tipo e a data da consulta do lugar, e o identificador da chamada no aviso. O Place ID escolhido no questionário entra como `place_id` ou `place_id_da_cidade`. O detalhe dos campos e das ausências está na seção Serviço de contexto.
 
@@ -75,7 +75,7 @@ O resultado da validação vira `AvisoRoteiro` na proposta: `conferencia` em `fo
 
 ### API
 
-Os roteadores atuais de conta, planejamento, catálogo e assistente autenticam com `obter_usuario_atual` e delegam a posse ao serviço. O cadastro manual de geração não chama modelo. A geração de rascunho está em `POST /viagens/{id_da_viagem}/geracoes/roteiro`. O turno do assistente está em `POST /viagens/{id_da_viagem}/assistente`. Quando o turno classifica a mensagem como alteração, a mesma rota devolve o plano. Não há rota que execute a alteração.
+Os roteadores de conta, planejamento (pacote `app/rotas/planejamento/`), catálogo, assistente e confirmação autenticam com `obter_usuario_atual` e delegam a posse ao serviço. O cadastro manual de geração não chama modelo. A geração de rascunho está em `POST /viagens/{id_da_viagem}/geracoes/roteiro`. O turno do assistente está em `POST /viagens/{id_da_viagem}/assistente`; quando o turno prepara uma alteração, a mesma rota devolve o plano e grava a confirmação pendente. A execução é `POST /viagens/{id}/confirmacoes/{id}/execucao` (`app/rotas/confirmacao.py`), descrita em Execução da alteração.
 
 ## 3. Fluxo de geração de roteiros
 
@@ -132,24 +132,11 @@ O contexto do turno pode incluir a proposta `atual`, os dias, as paradas, os tra
 
 ## 5. Fluxo de alteração de roteiros
 
-O assistente devolve um candidato completo do roteiro alterado, não um diff em texto solto. O orquestrador compara esse candidato com a proposta vigente e traduz a diferença em operações que os serviços já conhecem:
-
-| Pedido | Efeito, só depois da validação |
-| --- | --- |
-| Incluir atividade | Nova parada no dia, com lugar já resolvido pela aplicação |
-| Remover parada | Exclusão da parada; trajetos ligados saem pelo banco |
-| Reordenar | Nova `ordem_no_dia` dentro do mesmo dia |
-| Trocar local | Atualização de nome, cidade, país e `id_lugar` da parada |
-| Redistribuir dias | Paradas movidas entre dias da mesma proposta, com trajetos refeitos |
-| Adaptar preferências | Novo candidato gerado com o perfil já gravado, mesma validação |
-
-Nenhuma dessas escritas ocorre na primeira resposta do modelo. A etapa 112 para antes delas: o plano pode ficar `validada`, mas `executada` e `pode_executar` permanecem falsos. A validação do alvo, quando a execução existir, roda antes. Uma falha bloqueante grava aviso com `nao_mostrar` e deixa a proposta vigente intocada. Uma ressalva compatível com `mostrar_com_aviso` só publica se o status `aprovado_com_ressalvas` estiver aceito. A questão 5 ainda não responde se a ressalva pode ser mostrada.
-
-A ordem entre dias continua fora. A etapa 117 só devolve uma proposta dentro de um dia e não grava. D14 segue adiada e a questão 16 segue aberta. O modelo não chama `reordenar` nem apaga parada por conta própria.
+O desenho original previa que o assistente devolvesse um candidato completo do roteiro alterado e que o orquestrador comparasse com a proposta vigente. Isso não foi adotado: o modelo devolve **operações localizadas**, o backend as valida contra a proposta vigente e as grava só depois da confirmação do usuário. O que vale está em Fluxo de interpretação de alteração implementado (operações e validações) e Execução da alteração (escrita, confirmação e limites). `adaptar_preferencias`, que geraria um roteiro inteiro, não é executável (DB-03 e DB-06). A ordem entre dias continua fora: D14 está adiada e a questão 16 segue aberta.
 
 ## 6. Estratégia de persistência
 
-As tabelas atuais bastam. Não há coluna nova neste plano.
+Este plano foi escrito para as 16 tabelas iniciais. Desde então entraram `confirmacoes` (DB-16, com a coluna JSONB `operacoes` do plano composto), colunas de conteúdo e tipo em `paradas` e as tabelas de hospedagem e aeroportos; ver `db/esquema.sql` e `db/migracoes/`. O restante desta seção vale para as tabelas abaixo.
 
 | Registro | Uso na integração |
 | --- | --- |
@@ -172,7 +159,7 @@ A leitura em `app/ia/prompts/saida.py` só confere a forma do texto. Ela não ex
 
 1. O cliente pede saída estruturada. JSON que não obedece ao schema do candidato encerra a chamada como `recusada` ou entra em reparo, dentro do teto.
 2. A camada de forma confere duração, datas, destinos, viajantes, orçamento e horários do mesmo dia, sem modelo e sem mapa.
-3. A camada de lugar e a camada de deslocamento só rodam com a integração de mapas aprovada. Até lá, a proposta permanece `rascunho` ou `bloqueado`.
+3. A identificação de lugar (`app/mapas/identificacao.py`) e o cálculo de deslocamento (`app/mapas/deslocamento.py`) já existem, mas D4 continua sem aprovação e o rascunho gerado permanece `atual` falso. Ele só deixa de ser rascunho pelos serviços que exigem status aprovado.
 4. A etapa 110 executa as camadas 1 e 2 em `app/ia/prompts/saida.py` e `app/ia/validacao.py`. Ela não grava `avisos_roteiro`: sem mapas, o texto do modelo não escolhe `decisao`. A proposta aceita permanece `rascunho`.
 5. A proposta só vira `atual` pelos serviços que já exigem status aprovado. O modelo não envia esse status.
 
@@ -182,7 +169,7 @@ Recusa do provedor, prazo estourado e resposta truncada seguem o mesmo fim: nenh
 
 | Situação | Efeito |
 | --- | --- |
-| Token ausente ou inválido na rota futura | `401`, antes de carregar a viagem |
+| Token ausente ou inválido | `401`, antes de carregar a viagem |
 | Viagem ou conversa de outra conta | `404`, pelo serviço já existente |
 | Provedor indisponível ou prazo estourado | `ChamadaIA.resultado = falhou`, `Geracao.status_geracao = falhou`, sem proposta atual |
 | Recusa ou schema inválido | `ChamadaIA.resultado = recusada`; reparo se ainda houver cota; senão geração `bloqueada` |
@@ -199,29 +186,33 @@ A geração implementada abre uma sessão para registrar a tentativa, fecha essa
 - O cliente não oferece consulta livre ao banco nem ferramenta de escrita.
 - Observações e mensagens são texto do usuário. Entram no contexto daquela viagem, com tamanho limitado pela aplicação. As colunas de texto hoje não têm teto; o número do limite ainda não está decidido.
 - Contagens e `custo_dolar` são gravados em `chamadas_ia` a cada chamada. O teto diário e a escalada de modelo continuam em D8 e nas questões 8 a 11, sem número aprovado.
-- `store: false` é a recomendação de D5 e de [08-seguranca-privacidade-testes-observabilidade-custos.md](08-seguranca-privacidade-testes-observabilidade-custos.md). Zero Data Retention continua na questão 18.
+- `store: false` é a recomendação de D5 e de [segurança, testes e custos](README.md#segurança-privacidade-testes-observabilidade-e-custos). Zero Data Retention continua na questão 18.
 - Log operacional não leva prompt, roteiro integral nem chave.
 - Teste da integração usa cliente falso. Nenhum teste desta etapa chama a rede do provedor.
 
-## 10. Estrutura de diretórios sugerida
+## 10. Estrutura de diretórios
 
 ```text
-app/ia/cliente.py              existe: cliente e verificação, sem regra de viagem
-app/ia/erros.py                existe: falhas classificadas, sem detalhe do provedor
-app/ia/verificar.py            existe: execução manual, fora da suíte
-app/ia/contexto.py             existe: recorte da viagem, sem chamada a modelo
-app/ia/prompts/                existe: instruções, recorte para o modelo e contratos de saída
-app/ia/validacao.py            existe: fidelidade do candidato à viagem, sem mapa e sem gravação
-app/ia/orquestrador.py         existe: geração de rascunho
-app/ia/assistente.py           existe: turno de conversa; interpreta alteração e não a executa
-app/ia/alteracao.py            existe: plano validado, sem gravação de roteiro
-app/esquemas/geracao_roteiro.py existe: resposta de POST .../geracoes/roteiro
-app/esquemas/assistente.py     existe: pedido e resposta de POST .../assistente
-app/esquemas/alteracao.py      existe: plano e operação planejada, sem coluna nova
-app/mapas/                     existe: cliente, busca, computeRoutes e computeRouteMatrix; a matriz só propõe ordem e não grava
-app/servicos/                  posse, integridade e gravação dos cadastros manuais
-app/rotas/assistente.py        borda HTTP da geração de rascunho e do turno
-docs/ai/                       estudos, decisões e este plano
+app/ia/cliente.py               cliente único da OpenAI (verificação, geração, turno, alteração), sem regra de viagem
+app/ia/erros.py                 falhas classificadas, sem detalhe do provedor
+app/ia/verificar.py             execução manual da verificação, fora da suíte
+app/ia/prompts/                 instruções, recorte para o modelo e contratos de saída (comum, roteiro, assistente, turno, alteracao, substituicao, saida)
+app/ia/validacao.py             fidelidade do candidato à viagem, sem gravação
+app/ia/orquestrador.py          geração de rascunho
+app/ia/assistente.py            turno do assistente (ferramentas) e plano de alteração
+app/ia/ferramentas.py           function tools de leitura do turno
+app/ia/alteracao.py             plano validado de uma operação
+app/ia/composto/                plano de várias operações: tipos, contexto_em_memoria, expansoes, horarios, linguagem, escopo, hospedagem, planejamento
+app/ia/esclarecimento.py, verificacao.py, viabilidade.py, texto_gerado.py, turno.py   perguntas do servidor, checagem de nomes, viabilidade geográfica, limpeza de texto, fala
+app/servicos/contexto_da_viagem.py       recorte da viagem (ContextoServico), sem chamada a modelo
+app/servicos/recomendacoes.py            candidatos pesquisados, guardados no servidor
+app/servicos/resumo_da_alteracao.py      resumo estruturado do plano
+app/servicos/confirmacao_de_alteracao.py e execucao_de_alteracao.py   confirmação de uso único e execução
+app/esquemas/geracao_roteiro.py, assistente.py, alteracao.py, confirmacao.py   contratos HTTP
+app/mapas/                      cliente, pesquisa, autocomplete, computeRoutes, computeRouteMatrix, identificação; a matriz só propõe ordem e não grava
+app/rotas/assistente.py         borda HTTP da geração de rascunho e do turno
+app/rotas/confirmacao.py        listagem, execução e cancelamento das confirmações
+docs/ai/                        estudos, decisões e este plano
 ```
 
 As instruções do produto estão em `app/ia/prompts/`. A etapa 109 gravou esse texto como estrutura, sem executar chamada. D1 a D18 continuam sem status **aprovada**. A frase fixa do cliente de verificação não é o prompt do produto. O contrato do candidato fica em `app/ia/prompts/saida.py`, junto dos outros formatos de resposta.
@@ -337,7 +328,7 @@ A resposta `201` com `proposta.status_exibicao` `rascunho` e `atual` falso é o 
 
 ## Fluxo de conversa implementado
 
-Data: **4 de novembro de 2026**, com a consulta geográfica acrescentada em 6 de novembro de 2026. O fluxo responde um turno sobre a viagem. Não altera proposta, dia, parada nem trajeto. A etapa 118 pode ler Places, Routes ou a proposta de ordem quando o modelo pede essa leitura, e não grava o resultado. Não transmite a resposta em partes.
+Data: **4 de novembro de 2026**, com a consulta geográfica acrescentada em 6 de novembro de 2026. **Parcialmente superado:** em 18 de novembro de 2026 a classificação prévia e a consulta de uma leitura por turno (passo 10) foram substituídas por um turno único com function tools; ver [06-assistente-contexto-historico-ferramentas.md](06-assistente-contexto-historico-ferramentas.md), etapa B2. O modo anterior só existe como chave de retorno (`VIAGEN_ASSISTENTE_MODO=legado`). O fluxo responde um turno sobre a viagem. Não altera proposta, dia, parada nem trajeto. A etapa 118 pode ler Places, Routes ou a proposta de ordem quando o modelo pede essa leitura, e não grava o resultado. Não transmite a resposta em partes.
 
 ### Sequência
 
@@ -404,7 +395,7 @@ Quando a resposta traz `intencao` `alteracao`, o complemento está em Fluxo de i
 
 ## Fluxo de interpretação de alteração implementado
 
-Data: **4 de novembro de 2026**. O fluxo lê um pedido de mudança, devolve um plano e não executa a operação. Não cria parada, não apaga atividade, não altera proposta, não chama mapa e não busca lugar fora do contexto já autorizado.
+Data: **4 de novembro de 2026**. Esta seção descreve a interpretação da etapa 112, que continua valendo como planejamento: lê um pedido de mudança, valida e devolve um plano sem executar. Não altera o roteiro por si; a escrita só ocorre no endpoint de confirmação. Depois desta etapa o interpretador passou a operar dentro do turno com ferramentas (pesquisa de lugares pelo backend), com plano de várias operações; ver [06-assistente-contexto-historico-ferramentas.md](06-assistente-contexto-historico-ferramentas.md).
 
 ### Sequência
 
@@ -492,13 +483,13 @@ Conflito e ordem incompatível deixam a operação em `situacao` `interpretada`,
 
 ### Confirmação
 
-Quatro estados ficam separados no plano: sugestão (`classificacao` `sugestao`), alteração interpretada (`situacao` `interpretada`), alteração validada (`situacao` `validada`) e alteração executada (`executada`, que esta etapa não produz). Uma operação validada traz `exige_confirmacao` e `referencia_de_confirmacao`. Não há endpoint que aceite essa referência. Repetir o pedido gera outra leitura e continua sem gravar.
+Quatro estados ficam separados no plano: sugestão (`classificacao` `sugestao`), alteração interpretada (`situacao` `interpretada`), alteração validada (`situacao` `validada`) e alteração executada (`executada`, que esta etapa não produz). Uma operação validada traz `exige_confirmacao` e `referencia_de_confirmacao`. A execução é feita pelo endpoint da confirmação (ver Execução da alteração), não por essa referência. Repetir o pedido gera outra leitura e continua sem gravar.
 
 ### Registro e limites
 
 A segunda chamada, quando ocorre, usa `motivo` `extrair_dados` e `ordem_da_chamada` 2 na mesma geração. `corrigir_roteiro` continua reservado ao reparo de um roteiro recusado. A geração do turno permanece `concluida` se a fala do assistente foi gravada, mesmo quando a interpretação é recusada. `custo_dolar` fica nulo. O candidato conferido não é gravado.
 
-A questão 26 continua aberta para o tamanho da janela. A questão 4 continua aberta: destino e datas da viagem não entram nas operações. A questão 5 continua aberta: o plano não grava `avisos_roteiro`. Mapas, busca externa de lugar e a execução da alteração continuam fora. D1 a D18 não mudam de status.
+A questão 26 continua aberta para o tamanho da janela. A questão 4 continua aberta: destino e datas da viagem não entram nas operações. A questão 5 continua aberta: o plano não grava `avisos_roteiro`. A busca de lugar e a execução ficam nas ferramentas do turno e em Execução da alteração. D1 a D18 não mudam de status.
 
 ### Testes
 
@@ -510,7 +501,7 @@ A suíte usa cliente falso. Não chama a OpenAI.
 
 ## Execução da alteração
 
-Data: **15 de novembro de 2026**. A questão 30 foi respondida e DB-16 criou `confirmacoes`. Não há prazo de expiração. O plano validado e executável é gravado ao apresentar o turno. `pode_executar` fica verdadeiro e `id_da_confirmacao` volta na resposta. `POST /viagens/{id}/confirmacoes/{id}/execucao` lê a operação da linha, trava essa linha e só então grava. O corpo não escolhe a operação. `POST .../cancelamento` marca `cancelada` e não muda o roteiro.
+Data: **15 de novembro de 2026**. A questão 30 foi respondida e DB-16 criou `confirmacoes`. A validade vem de `VIAGEN_CONFIRMACAO_MINUTOS` (padrão 30), sem coluna de expiração. O plano validado e executável é gravado ao apresentar o turno. `pode_executar` fica verdadeiro e `id_da_confirmacao` volta na resposta. `POST /viagens/{id}/confirmacoes/{id}/execucao` lê a operação da linha, trava essa linha e só então grava. O corpo não escolhe a operação. `POST .../cancelamento` marca `cancelada` e não muda o roteiro.
 
 **Limitação: confirmação obsoleta.** Quando outra confirmação é executada ou uma nova proposta passa a ser exibida, as demais pendentes deixam de poder ser executadas. A listagem as oculta (compara `id_proposta` e o estado do roteiro), mas elas continuam com `situacao = 'pendente'` no banco, porque o esquema não tem o valor `obsoleta`. Chamadas diretas respondem 409 "roteiro mudou". Consulta ou relatório por `situacao = 'pendente'` precisa filtrar também a proposta exibida e o estado.
 
@@ -526,43 +517,21 @@ Data: **15 de novembro de 2026**. A questão 30 foi respondida e DB-16 criou `co
 
 Uma segunda execução encontra `executada` e não grava de novo. Confirmação cancelada também não grava. Outra conta ou outra viagem recebe `404`. Se a proposta deixou de ser a vigente, ou se o resumo `estado` do roteiro mudou, a resposta é `409` e a linha continua `pendente`. Falha no meio da escrita desfaz parada, trajeto e a mudança de situação.
 
-As operações executáveis são `adicionar_parada`, `remover_atividade`, `substituir_lugar`, `alterar_horarios`, `reorganizar_sequencia` e `transferir_entre_dias`. `adaptar_preferencias` continua fora: seria um roteiro inteiro, recusado em DB-03 e DB-06. Editar descrição, criar período livre ou ajustar o ritmo do dia não existem no plano da etapa 112 e não foram acrescentados. Lugar novo só é ligado quando o identificador já está no catálogo. Sem isso, a parada fica sem lugar. Nenhuma coordenada é inventada.
+As operações executáveis são `adicionar_parada`, `remover_atividade`, `substituir_lugar`, `alterar_horarios`, `reorganizar_sequencia` e `transferir_entre_dias`. `adaptar_preferencias` continua fora: seria um roteiro inteiro, recusado em DB-03 e DB-06. Ajustar o ritmo do dia (`ajustar_ritmo`), chegada, deslocamento em bloco, hospedagem e aeroportos entraram depois, no plano composto e nas operações `definir_hospedagem` e `definir_aeroporto_*` (ver `app/esquemas/alteracao.py` e 06). Editar a descrição de uma parada e criar período livre continuam fora. Lugar novo só é ligado quando o identificador já está no catálogo. Sem isso, a parada fica sem lugar. Nenhuma coordenada é inventada.
 
 Trajeto que deixa de ligar a ordem atual do dia afetado sai na mesma transação, exceto em `alterar_horarios`. O recálculo usa `DeslocamentoServico` depois do commit. Se o Google ou as coordenadas falharem, a alteração permanece e a resposta diz que o cálculo pode ser tentado de novo.
 
-O texto abaixo, de 4 de novembro de 2026, registra por que um token sem linha não bastava. A coluna `data_expiracao` não entrou: a decisão foi não ter prazo.
+**Por que uma linha e não um token assinado.** Um token sem linha no banco prova o conteúdo na hora da assinatura; se a viagem voltasse ao mesmo estado, o mesmo token aplicaria a operação de novo. A reexecução exige uma linha que passe de pendente a executada uma única vez, na mesma transação da escrita do roteiro. `referencia_de_confirmacao` (texto como `adicionar_parada:2:2`) não identifica usuário, proposta nem conteúdo completo e não autoriza nada sozinha. `chamadas_ia` guarda contagem de tokens, não o corpo; `mensagens.texto_da_mensagem` é a fala exibida (DB-07).
 
-O plano validado existe só na resposta HTTP e no resumo acrescentado à fala. `referencia_de_confirmacao` é um texto como `adicionar_parada:2:2`. Ele não identifica o usuário, a proposta nem o conteúdo completo da operação. `mensagens.texto_da_mensagem` é a fala exibida, por DB-07. `chamadas_ia` guarda contagem de tokens, não o corpo. `geracoes` não tem coluna para a operação nem para o estado do roteiro, e `id_proposta_gerada` é único por proposta. `avisos_roteiro` registra achado de validação, com `conferencia` e `decisao` fechados. `propostas`, `dias_roteiro` e `paradas` não têm coluna de versão: a proposta só tem `data_criacao`. DB-06 recusa JSONB de negócio, então o plano não cabe numa coluna JSON.
+**A tabela.** A proposta de 4 de novembro previa `situacao` `pendente`, `executada` ou `expirada`, `data_expiracao` e colunas só em formato fixo. Foi substituída: a tabela real está em `db/esquema.sql` (`confirmacoes`), com `situacao` `pendente`, `executada` ou `cancelada`, `data_execucao`, `data_cancelamento`, `estado` (resumo do roteiro na hora do plano) e, desde o plano composto, a coluna JSONB `operacoes` (migration `2026-11-18-confirmacoes-plano-composto.sql`, que superou a recusa de JSON de negócio em DB-06 para esse caso). A validade vem de `VIAGEN_CONFIRMACAO_MINUTOS` (padrão 30) e é calculada pelo serviço; não há coluna `data_expiracao` nem situação `expirada`.
 
-Um token assinado, sem linha no banco, também não basta. Ele prova o conteúdo na hora da assinatura. Se a viagem voltar ao mesmo estado, o mesmo token aplicaria a operação de novo. A reexecução pedida nesta etapa exige uma linha que passe de pendente a executada uma única vez, na mesma transação da escrita do roteiro.
+**Regras da execução** (reaproveitam os serviços de parada e dia): a data do dia continua `data_inicio + numero_do_dia - 1`; a ordem é única no dia; horários do mesmo dia não se cruzam; o lugar só é ligado se já existir no catálogo ou se o `place_id` do candidato estiver no plano; `horario_visita` permanece `ainda_nao_verificado`. Trajeto que deixa de ligar a ordem `n` à ordem `n + 1` sai na mesma transação.
 
-A operação `adaptar_preferencias` continua fora da execução. O candidato é conferido e descartado. Guardá-lo seria o roteiro inteiro em JSON, recusado em DB-03 e DB-06. Ajustar título ou outra informação solta do dia também não entra: o plano da etapa 112 não tem essa operação.
-
-`POST /viagens/{id_da_viagem}/assistente` continua só interpretando. “sim”, “pode fazer” e “confirmo” não escolhem operação e não gravam parada. A execução é o endpoint da confirmação, que não aceita a operação no corpo.
-
-### Proposta de 4 de novembro, substituída em 15 de novembro
-
-O desenho vigente está na seção “Execução da alteração”. A tabela abaixo era a proposta daquela data. A situação passou a aceitar `cancelada` e não inclui `expirada`. `data_expiracao` não foi criada. A tabela real está em `db/esquema.sql`.
-
-Uma linha por plano validado, no momento em que o assistente o apresenta. O cliente devolveria só o `id` dessa linha, no caminho da própria viagem. O servidor leria a operação da linha, não do corpo. A execução trancaria a linha, recusaria outra conta, outra viagem, proposta que deixou de ser a vigente, prazo vencido e estado diferente. A escrita do roteiro e a mudança para `executada` seriam o mesmo `commit`. Falha desfaz os dois. A segunda chamada encontra a linha já executada e não grava de novo.
-
-| Coluna | Papel |
-| --- | --- |
-| `id` | Identificador que o cliente devolve. Sozinho não autoriza a escrita |
-| `id_do_usuario`, `id_da_viagem`, `id_proposta` | Dono, viagem e proposta vigente no momento do plano |
-| `id_geracao` | Turno que apresentou o plano. Opcional |
-| `situacao` | `pendente`, `executada` ou `expirada` |
-| Campos da operação | Tipo e dados já resolvidos, em colunas, no formato de `OperacaoPlanejada`. Sem JSON |
-| `estado` | Resumo curto do roteiro na hora do plano, para recusar proposta desatualizada |
-| `data_criacao`, `data_expiracao`, `data_execucao` | Apresentação, prazo e execução. O prazo ainda não está decidido |
-
-A questão 30 registra essa decisão. O prazo de expiração também.
-
-Quando a execução existir, ela reutiliza as regras já aplicadas nos serviços de parada e dia. Em particular: a data do dia continua `data_inicio + numero_do_dia - 1`; a ordem é única no dia; horários do mesmo dia não se cruzam; o lugar só é ligado se já existir no catálogo; `horario_visita` permanece `ainda_nao_verificado`. Trajeto que deixe de ligar a ordem `n` à ordem `n + 1` do mesmo dia sai na mesma transação. Trajeto novo não é criado, porque a medição depende de mapa e o padrão de `trajetos.servico` é `rotas_do_google`.
+`POST /viagens/{id_da_viagem}/assistente` interpreta e prepara; "sim", "pode fazer" e "confirmo" não escolhem operação e não gravam parada. A execução é o endpoint da confirmação, que não aceita a operação no corpo.
 
 ## Serviço de contexto
 
-Data: **4 de novembro de 2026**. O serviço está em `app/ia/contexto.py`. Não há rota, cache nem chamada à OpenAI. Este serviço não monta prompt. Quem monta o texto a partir do objeto devolvido é `app/ia/prompts/`.
+Data: **4 de novembro de 2026**. O serviço está em `app/servicos/contexto_da_viagem.py`. Não há rota, cache nem chamada à OpenAI. Este serviço não monta prompt. Quem monta o texto a partir do objeto devolvido é `app/ia/prompts/`.
 
 ### Responsabilidade
 
@@ -658,7 +627,9 @@ Funções curtas, uma por funcionalidade. As instruções gerais ficam num só l
 | `roteiro.py` | Pedido de geração de roteiro |
 | `assistente.py` | Pedido do turno de conversa |
 | `alteracao.py` | Pedido para interpretar uma alteração |
-| `saida.py` | Contratos do que o modelo devolveria e leitura da forma |
+| `turno.py` | Pedido do turno único com ferramentas |
+| `substituicao.py` | Segunda tentativa de atividades sem lugar confirmado (`corrigir_roteiro`) |
+| `saida.py` | Contratos do que o modelo devolve e leitura da forma |
 
 `PedidoPreparado` tem `instrucoes` e `entrada`. `instrucoes` é o canal de sistema. `entrada` só aceita os papéis `usuario` e `assistente`. O futuro orquestrador, se for aprovado, entrega esses dois campos em canais separados. Concatenar os dois desfaz a separação.
 
@@ -746,7 +717,7 @@ A questão 28 continua aberta: este schema não foi executado contra a API no mo
 4. Recusar campo desconhecido e chave de publicação, conta ou identificador.
 5. Cobrir a montagem e a recusa em `tests/test_ia_prompts.py`, sem rede.
 6. Atualizar esta seção.
-7. Parar se a funcionalidade depender de uma questão em [12-questoes-em-aberto.md](12-questoes-em-aberto.md) ou de uma decisão ainda sem status **aprovada**. Não chamar o cliente, não gravar e não criar rota nesse passo.
+7. Parar se a funcionalidade depender de uma questão em [questões em aberto](README.md#questões-em-aberto) ou de uma decisão ainda sem status **aprovada**. Não chamar o cliente, não gravar e não criar rota nesse passo.
 
 ### Testes
 
@@ -819,11 +790,11 @@ A saída é `comunicação confirmada` ou uma das frases seguras. O comando não
 
 ## Decisões que dependem de aprovação
 
-A etapa 107 autorizou a infraestrutura do cliente. A etapa 109 autorizou a estrutura de prompts. A etapa 110 grava um rascunho de roteiro pela Responses API. A etapa 111 responde um turno de conversa, sem ferramenta e sem alterar o roteiro. A etapa 112 estrutura um plano de alteração e não o executa. Nenhuma delas aprova D1 a D18. Continua sem aceite explícito:
+As etapas implementadas (cliente, prompts, geração de rascunho, turno, alteração, execução, mapas) foram autorizadas uma a uma e nenhuma aprovou D1 a D18, que continuam como em [10-decisoes-arquiteturais.md](10-decisoes-arquiteturais.md):
 
-- D1 a D8 continuam sem status **aprovada**. A geração usa o modelo de `OPENAI_MODEL`, a Responses API e o schema já descrito em `app/ia/prompts/saida.py`. Seleção por regras, mapas, teto de custo e a publicação do roteiro continuam sem código.
+- D1 a D8 sem status **aprovada**. O código usa o modelo de `OPENAI_MODEL`, a Responses API e o schema de `app/ia/prompts/saida.py`; seleção por regras, teto de custo e orçamento diário não têm código.
 - D9 a D14, adiadas: LangGraph, Agents SDK, RAG, fila durável, tracing externo e otimização de ordem.
 - D15 a D18, rejeitadas para a primeira versão. O rascunho não é exibido como roteiro pronto: `atual` permanece falso.
-- As questões 1 a 23 e 26, 28 e 29 de [12-questoes-em-aberto.md](12-questoes-em-aberto.md). Em especial: o contrato que o frontend exibe, se a geração termina na requisição, o teto de custo, a chave e o modo do Google, a retenção na OpenAI e o tamanho do histórico. A questão 4 também continua aberta: o prompt de alteração não oferece mudar destino nem datas.
+- Questões abertas relevantes, em [questões em aberto](README.md#questões-em-aberto): contrato de ressalvas e bloqueio (5 e 6), geração síncrona ou fila (7 e 23), tetos de custo (8 a 11), Google (12, 13, 17), retenção na OpenAI (18), alteração de destino e datas (4), tamanho do histórico (26) e validação com a API real (28 e 29).
 
-E1, E2 e E3 já estão aceitas e não mudam com este plano: Python 3.12, psycopg 3 e SQLAlchemy assíncrono sem `create_all()`.
+E1, E2 e E3 estão aceitas e não mudam: Python 3.12, psycopg 3 e SQLAlchemy assíncrono sem `create_all()`.

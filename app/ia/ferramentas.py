@@ -25,15 +25,11 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from app.configuracao import Configuracao
 from app.esquemas.alteracao import PlanoDeAlteracao
-from app.ia.composto import (
-    plano_inviavel_por_cidade,
-    OPERACOES_DO_PEDIDO,
-    ItemDeOperacao,
-    guarda_de_escopo,
-    guarda_de_troca,
-    normalizar_escolha_da_chegada,
-    planejar_operacoes,
-)
+from app.ia.composto.escopo import guarda_de_escopo, guarda_de_troca
+from app.ia.composto.hospedagem import plano_inviavel_por_cidade
+from app.ia.composto.linguagem import normalizar_escolha_da_chegada
+from app.ia.composto.planejamento import planejar_operacoes
+from app.ia.composto.tipos import OPERACOES_DO_PEDIDO, ItemDeOperacao
 from app.servicos.resumo_da_alteracao import separar_impactos
 from app.ia.viabilidade import checar_viabilidade
 from app.ia.consulta import pedido_de_pesquisa
@@ -624,7 +620,7 @@ class ExecutorDeFerramentas:
         pergunta `horarios_sobrepostos` segue como está.
         """
 
-        from app.ia.composto import folgas_de_encaixe
+        from app.ia.composto.horarios import folgas_de_encaixe
 
         posicao = (resultado.posicao or 1) - 1
         if not 0 <= posicao < len(operacoes) or operacoes[posicao].operacao != "adicionar_parada":

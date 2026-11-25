@@ -1,17 +1,16 @@
 ---
-description: Consultar a modelagem lógica do ViaGen antes de criar tabelas, migrações ou modelos de persistência
+description: Consultar a modelagem do ViaGen antes de criar tabelas, migrações ou modelos de persistência
 alwaysApply: true
 ---
 
 # Modelagem do banco
 
-Antes de alterar persistência, leia `docs/database/README.md` e `docs/database/data-dictionary.md`.
+Antes de alterar persistência, leia `docs/database/README.md` (visão, relacionamentos, cardinalidades), `docs/database/data-dictionary.md` (colunas, fonte normativa) e `docs/database/architecture-decisions.md` (decisões DB-nn e regras RN-nn). O esquema físico está em `db/esquema.sql` e em `db/migracoes/`.
 
-- As 16 tabelas iniciais foram confirmadas em 21 de outubro de 2026. DB-15, em 15 de novembro de 2026, acrescentou `pontos_destino` e `viagens.meio_de_locomocao`. DB-17, no mesmo dia, acrescentou `viagens.evitar_pedagios`. O esquema físico está em `db/esquema.sql`, no banco `viagen`.
-- A infraestrutura do ORM está em `app/persistencia.py`. Os modelos mapeados são `Usuario`, `Preferencia`, `Notificacao`, `Configuracao`, `Viagem`, `Destino`, `PontoDestino`, `Proposta`, `DiaRoteiro`, `Parada`, `Lugar`, `Trajeto`, `Conversa`, `Mensagem`, `Geracao`, `ChamadaIA`, `AvisoRoteiro` e `Confirmacao`. Não acrescente outro modelo de entidade, tabela, coluna, migração nem SQL de negócio fora desse desenho sem autorização explícita. Não chame `Base.metadata.create_all()`.
+- O ORM está em `app/persistencia.py` e `app/modelos/`; cada tabela do esquema tem um modelo. Não acrescente tabela, coluna, modelo, migração nem SQL de negócio fora do desenho aprovado sem autorização explícita. Não chame `Base.metadata.create_all()`.
+- Migration nova = par aplicar/reverter em `db/migracoes/` + atualização de `db/esquema.sql` e do dicionário, no mesmo trabalho.
 - Não acrescente favoritos, voos, hospedagem cotada, PostGIS, JSONB de roteiro nem checkpoint de LangGraph sem decisão nova.
-- Tabelas, colunas e códigos do modelo estão em português e são curtos. O dicionário explica o significado. Tipos do PostgreSQL permanecem como o banco os nomeia.
-- O dicionário prevalece se um diagrama abreviar um tipo.
-- Ao mudar entidade, chave ou cardinalidade, atualize o dicionário e os diagramas `.mmd` no mesmo trabalho.
+- Tabelas, colunas e códigos do modelo estão em português e são curtos. O dicionário prevalece se um diagrama (`docs/database/diagrams/*.mmd`) abreviar um tipo.
+- Ao mudar entidade, chave ou cardinalidade, atualize o dicionário e os diagramas no mesmo trabalho.
 
-Exemplo: uma tarefa que peça “tabela de favoritos” deve parar, porque DB-01 não tem essa tabela e a exclusão continua registrada em `docs/database/architecture-decisions.md`.
+Exemplo: uma tarefa que peça "tabela de favoritos" deve parar, porque o desenho aprovado não tem essa tabela (ver `docs/database/architecture-decisions.md`).

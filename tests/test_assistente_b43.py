@@ -50,7 +50,7 @@ def test_frase_de_busca_negativa_ou_pergunta_pode_repetir_o_nome(fala):
 
 
 def test_o_mesmo_nome_com_candidato_verificado_pode_receber_fatos():
-    from app.ia.recomendacoes import candidatos_da_pesquisa
+    from app.servicos.recomendacoes import candidatos_da_pesquisa
     from tests.test_assistente_b2 import _balada
 
     candidato = candidatos_da_pesquisa([_balada("Bar Fulano", "g1")])[0]

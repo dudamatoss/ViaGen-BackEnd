@@ -273,7 +273,7 @@ def test_geracao_nao_associa_por_nome_parada_sem_tipo(monkeypatch):
 def test_ponto_escolhido_retirado_vira_aviso_e_nao_bloqueia():
     # D6: o ponto escolhido pela pessoa saiu por defeito; em vez de `ponto_omitido` (que perderia a geração),
     # a validação aceita o aviso `ponto_nao_incluido`.
-    from app.ia.contexto import PontoDoContexto
+    from app.servicos.contexto_da_viagem import PontoDoContexto
     from app.ia.validacao import validar_candidato
 
     contexto = _contexto("Gramado")

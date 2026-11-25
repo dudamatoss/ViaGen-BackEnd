@@ -42,7 +42,8 @@ from app.ia.acao import (
     e_desistencia,
     resolver_acao,
 )
-from app.ia.composto import escolha_sem_verbo, hotel_escolhido_da_lista, lista_de_hotel_imediata, plano_de_pergunta
+from app.ia.composto.hospedagem import escolha_sem_verbo, hotel_escolhido_da_lista, lista_de_hotel_imediata
+from app.ia.composto.tipos import plano_de_pergunta
 from app.ia.destino_citado import dica_de_municipio_vizinho
 from app.ia.alteracao import (
     NOMES_INTERNOS,
@@ -65,7 +66,7 @@ from app.ia.cliente import (
     solicitar_assistente,
     solicitar_turno,
 )
-from app.ia.composto import plano_inviavel_por_cidade
+from app.ia.composto.hospedagem import plano_inviavel_por_cidade
 from app.ia.ferramentas import FERRAMENTAS, ExecutorDeFerramentas
 from app.ia.prompts.saida import SaidaDoTurno
 from app.ia.prompts.turno import montar_turno
@@ -593,7 +594,8 @@ class AssistenteServico:
         Só vale se o plano refeito sai validado (cartão); senão devolve None e o modelo segue com a escolha como dado.
         """
 
-        from app.ia.composto import ItemDeOperacao, _normal
+        from app.ia.composto.linguagem import _normal
+        from app.ia.composto.tipos import ItemDeOperacao
         from app.ia.ferramentas import ArgumentosDeProposta
 
         if pendente is None or not pendente.itens or pendente.codigo not in ("inclusao_sem_horario", "escopo_nao_pedido", "troca_nao_pedida"):
@@ -632,7 +634,7 @@ class AssistenteServico:
     def _propor_hotel(self, executor, contexto, mensagem, candidato, numero_do_dia):
         """`definir_hospedagem` do hotel escolhido pelo clique: a escolha da pessoa dispensa o modelo e a guarda de área."""
 
-        from app.ia.composto import ItemDeOperacao
+        from app.ia.composto.tipos import ItemDeOperacao
         from app.ia.ferramentas import ArgumentosDeProposta
 
         try:
@@ -652,7 +654,8 @@ class AssistenteServico:
         chegada) e o plano refeito sai validado (cartão). Qualquer outra coisa devolve None e o turno segue normal.
         """
 
-        from app.ia.composto import ItemDeOperacao, _ESCOLHA_MANTER, _ESCOLHA_PASSAR, _ESCOLHA_RETIRAR, _apoio, _normal
+        from app.ia.composto.linguagem import _ESCOLHA_MANTER, _ESCOLHA_PASSAR, _ESCOLHA_RETIRAR, _apoio, _normal
+        from app.ia.composto.tipos import ItemDeOperacao
         from app.ia.ferramentas import ArgumentosDeProposta
 
         if pendente is None or pendente.codigo not in ("saida_atividade_nao_cabe", "chegada_atividade_nao_cabe") or not pendente.itens:
@@ -1119,13 +1122,6 @@ class AssistenteServico:
                 self._configuracao.viagen_limite_historico_caracteres,
             )
             return conversa, historico, geracao, fala
-
-    async def _ha_cartao_pendente(self, id_do_solicitante: uuid.UUID, id_da_viagem: uuid.UUID) -> bool:
-        pendentes = await ExecucaoDeAlteracao(self._fabrica, self._configuracao).listar_pendentes(
-            id_do_solicitante,
-            id_da_viagem,
-        )
-        return bool(pendentes)
 
     async def _leitura_da_confirmacao_digitada(
         self,

@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.esquemas.pesquisa_lugar import ResultadoDePesquisa
-from app.ia import recomendacoes
+from app.servicos import recomendacoes
 from app.ia.assistente import AssistenteServico, TEXTO_DE_ALTERACAO_PREPARADA, texto_de_alteracao_preparada
 from app.ia.cliente import (
     LIMITE_DE_SAIDA_DO_TURNO,

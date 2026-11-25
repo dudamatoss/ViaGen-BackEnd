@@ -28,7 +28,7 @@ from app.ia.cliente import (
     esquecer_cliente,
     solicitar_assistente,
 )
-from app.ia.contexto import (
+from app.servicos.contexto_da_viagem import (
     ContextoDaViagem,
     DestinoDoContexto,
     DiaDoContexto,

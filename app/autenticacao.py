@@ -5,7 +5,6 @@ a leitura do Bearer e pede a conta ao serviço. O id não entra no corpo, na
 query nem no caminho.
 """
 
-import uuid
 from typing import Annotated
 
 from fastapi import Depends, Request

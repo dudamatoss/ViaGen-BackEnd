@@ -1,6 +1,8 @@
 # Dicionário de dados
 
-Tabelas, colunas e códigos do ViaGen estão em português e são curtos. O dicionário explica cada nome.
+Tabelas, colunas e códigos do ViaGen estão em português e são curtos. O dicionário explica cada nome. A fonte física é [`db/esquema.sql`](../../db/esquema.sql) mais os scripts de [`db/migracoes/`](../../db/migracoes/); em divergência, vale o banco.
+
+São 19 tabelas: `usuarios`, `preferencias`, `notificacoes`, `configuracoes`, `lugares`, `viagens`, `destinos`, `pontos_destino`, `propostas`, `dias_roteiro`, `paradas`, `trajetos`, `trechos_da_hospedagem`, `conversas`, `mensagens`, `geracoes`, `chamadas_ia`, `avisos_roteiro` e `confirmacoes`. Os relacionamentos e as cardinalidades estão no [README](README.md).
 
 Os tipos continuam como o PostgreSQL os nomeia: `uuid`, `text`, `boolean`, `integer`, `date`, `time`, `timestamptz`, `numeric` e `char`.
 
@@ -35,11 +37,11 @@ Conta de quem entra no ViaGen: nome, e-mail, senha e perfil.
 | `data_criacao` | `timestamptz` | — | sim | `now()` | momento em que a conta foi criada |
 | `data_atualizacao` | `timestamptz` | — | sim | `now()` | momento da última alteração da conta |
 | `versao_do_token` | `integer` | — | sim | `0` | versão da sessão da conta, `>= 0`. O token traz a versão no claim `ver`; trocar a senha, sair e excluir a incrementam, e o token com versão diferente é recusado. Lote E (migration `2026-11-17-usuarios-versao-do-token.sql`) |
-| `versao_dos_termos` | `text` | — | sim | `'legado'` | versão do texto dos termos que a pessoa aceitou, de 1 a 40 caracteres entre letras, dígitos, ponto, sublinhado e hífen (`^[0-9A-Za-z._-]{1,40}$`; sem espaço nem quebra de linha). `'legado'` marca quem aceitou antes de existir texto e versão. Lote E (migration `2026-11-17-usuarios-versao-dos-termos.sql`). Cadastro novo nunca grava `'legado'`; o `DEFAULT` fica por compatibilidade e cai no Lote H |
+| `versao_dos_termos` | `text` | — | sim | `'legado'` | versão do texto dos termos que a pessoa aceitou, de 1 a 40 caracteres entre letras, dígitos, ponto, sublinhado e hífen (`^[0-9A-Za-z._-]{1,40}$`; sem espaço nem quebra de linha). `'legado'` marca quem aceitou antes de existir texto e versão. Lote E (migration `2026-11-17-usuarios-versao-dos-termos.sql`). Cadastro novo nunca grava `'legado'`; o `DEFAULT` permanece no esquema de propósito, para código antigo que rode contra o banco novo |
 
 Índice `indice_unico_email_do_usuario` em `lower(email)`, único. Serve ao login, sem extensão `citext`.
 
-Relacionamentos: pai das preferências, dos avisos, das configurações e das viagens. Excluir a conta apaga esses filhos.
+Relacionamentos: pai de `preferencias`, `notificacoes`, `configuracoes`, `viagens` e `confirmacoes`. Excluir a conta apaga esses filhos e, em cascata, tudo o que desce de `viagens`.
 
 `uuid` evita identificador adivinhável. `timestamptz` guarda o instante com fuso.
 
@@ -281,7 +283,7 @@ Os dois trechos que fecham o dia em torno da hospedagem ou do aeroporto: `ida` (
 | `servico` | `text` | — | sim | `rotas_do_google` | quem mediu |
 | `data_calculo` | `timestamptz` | — | não | — | quando foi calculado |
 
-Índices em `id_parada` e em `id_lugar`. Como em `trajetos`, não há coluna com o desenho da linha: a polilinha volta só na resposta do cálculo do dia. O backend apaga e recalcula o trecho quando a ordem, o horário ou o hotel do dia mudam; excluir o dia ou a parada apaga o trecho em cascata.
+Índices `indice_trecho_da_hospedagem_parada` e `indice_trecho_da_hospedagem_lugar`. Como em `trajetos`, não há coluna com o desenho da linha: a polilinha volta só na resposta do cálculo do dia. O backend apaga e recalcula o trecho quando a ordem, o horário ou o hotel do dia mudam; excluir o dia ou a parada apaga o trecho em cascata.
 
 ## `conversas`
 
@@ -326,7 +328,7 @@ Cada tentativa de criar o primeiro roteiro ou de aplicar um pedido do assistente
 | `data_inicio` | `timestamptz` | — | não | — | quando o trabalho começou |
 | `data_fim` | `timestamptz` | — | não | — | quando o trabalho terminou |
 
-Índice `(id_da_viagem, data_pedido DESC)`. Índice parcial em `status_geracao` para `pendente` e `em_andamento`.
+Índice `(id_da_viagem, data_pedido DESC)`. Índice parcial `indice_geracoes_em_aberto` em `status_geracao` para `pendente` e `em_andamento`. Índice `indice_mensagem_da_geracao` em `id_mensagem`. `CHECK` `geracoes_origem` e `geracoes_status` fecham as listas de `origem` e `status_geracao`.
 
 ## `chamadas_ia`
 
@@ -415,4 +417,6 @@ Uma alteração do assistente que já foi validada e ainda pode ser confirmada u
 | `data_cancelamento` | `timestamptz` | — | não | — | preenchida só quando `situacao` é `cancelada` |
 | `operacoes` | `jsonb` | — | não | — | plano composto (B3): array de 1 a 8 operações já resolvidas, executadas em ordem e numa só transação. Nulo na confirmação de uma operação (nas colunas acima). `CHECK` `confirmacoes_operacoes`: nulo só com os seis tipos antigos; preenchido exige array de 1 a 8 e um dos cinco tipos de plano (`ajustar_saida` entra pela migration `2026-11-23-hospedagem-aeroportos-trechos.sql`). Migration `2026-11-18-confirmacoes-plano-composto.sql` |
 
-Índice parcial em `(id_da_viagem, data_criacao)` para `pendente`. A situação e as datas são conferidas juntas: pendente não tem data de execução nem de cancelamento.
+Índice parcial `indice_confirmacoes_pendentes` em `(id_da_viagem, data_criacao)` para `pendente`.
+
+`CHECK` da tabela: `confirmacoes_situacao` (`pendente`, `executada`, `cancelada`); `confirmacoes_tipo` (os onze tipos acima); `confirmacoes_entidade` (`parada` ou `dia`); `confirmacoes_nova_ordem` (nulo ou inteiros positivos separados por vírgula, `^[1-9][0-9]*(,[1-9][0-9]*)*$`); `confirmacoes_ordem`, `confirmacoes_duracao` e `confirmacoes_operacoes` (descritos nas colunas). `confirmacoes_datas` confere a situação junto com as datas: pendente não tem data de execução nem de cancelamento, executada tem só a de execução e cancelada só a de cancelamento.

@@ -112,23 +112,6 @@ class GeracaoRepository:
             await self._sessao.flush()
         return aberta
 
-    async def buscar_ultimo_rascunho(self, id_da_viagem: uuid.UUID) -> Geracao | None:
-        """Última geração inicial concluída que gravou proposta."""
-
-        consulta = (
-            select(Geracao)
-            .where(
-                Geracao.id_da_viagem == id_da_viagem,
-                Geracao.origem == _ORIGEM_INICIAL,
-                Geracao.status_geracao == "concluida",
-                Geracao.id_proposta_gerada.is_not(None),
-            )
-            .order_by(Geracao.data_pedido.desc(), Geracao.id.desc())
-            .limit(1)
-        )
-        resultado = await self._sessao.execute(consulta)
-        return resultado.scalar_one_or_none()
-
     async def listar(
         self,
         id_da_viagem: uuid.UUID,

@@ -34,13 +34,9 @@ def test_servicos_nao_importam_a_camada_de_ia():
     assert violacoes == {}
 
 
-@pytest.mark.parametrize(
-    ("antigo", "novo"),
-    [
-        ("app.ia.contexto", "app.servicos.contexto_da_viagem"),
-        ("app.ia.recomendacoes", "app.servicos.recomendacoes"),
-        ("app.ia.resumo", "app.servicos.resumo_da_alteracao"),
-    ],
-)
-def test_nome_antigo_devolve_o_mesmo_modulo(antigo, novo):
-    assert importlib.import_module(antigo) is importlib.import_module(novo)
+@pytest.mark.parametrize("antigo", ["app.ia.contexto", "app.ia.recomendacoes", "app.ia.resumo"])
+def test_os_nomes_antigos_da_camada_de_ia_nao_existem_mais(antigo):
+    """E4: os atalhos de compatibilidade saíram; quem precisa do módulo importa de `app.servicos`."""
+
+    with pytest.raises(ModuleNotFoundError):
+        importlib.import_module(antigo)

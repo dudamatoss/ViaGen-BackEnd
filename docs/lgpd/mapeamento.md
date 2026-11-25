@@ -35,11 +35,11 @@ Fonte: `db/esquema.sql`, `app/modelos/*.py`, `docs/database/data-dictionary.md`.
 | `viagens` | `local_de_partida` | **Texto livre** + local | pode ser endereço residencial; enviado à OpenAI |
 | | `atracoes`, `observacoes` | **Texto livre** | enviados à OpenAI |
 | | `resumo_do_roteiro` | Texto (gerado ou livre) | enviado à OpenAI |
-| | `quantidade_de_viajantes`, `data_de_inicio`, `quantidade_de_dias`, `faixa_de_orcamento`, `orcamento_por_pessoa`, `moeda`, `meio_de_locomocao`, `evitar_pedagios`, `link_da_imagem_de_capa` | Indireto | itinerário e datas futuras de uma pessoa identificável pela conta (informação de localização futura) |
+| | `quantidade_de_viajantes`, `data_de_inicio`, `quantidade_de_dias`, `faixa_de_orcamento`, `orcamento_por_pessoa`, `moeda`, `meio_de_locomocao` e `evitar_pedagios` (obsoletas, sem uso), `link_da_imagem_de_capa`, `id_lugar_aeroporto_chegada`, `id_lugar_aeroporto_saida`, `hora_de_chegada`, `hora_de_saida`, `antecedencia_da_saida_em_minutos` | Indireto | itinerário e datas futuras de uma pessoa identificável pela conta (informação de localização futura) |
 | | `id_do_usuario` | Vínculo | `ON DELETE CASCADE` |
 | `destinos`, `pontos_destino` | `nome_destino`, `cidade`, `pais`, `nome`, `texto`, `local`, `id_google*` | Indireto / **texto livre** (`pontos_destino.texto`) | |
 | `propostas`, `dias_roteiro`, `paradas` | `nome_da_parada`, `cidade`, `pais`, horários, `comentario`, `titulo_do_dia` | Indireto | `comentario` é texto livre; conteúdo gerado em parte pela IA |
-| `trajetos` | distância, tempo, `transporte`, `servico` | Indireto | |
+| `trajetos`, `trechos_da_hospedagem` | distância, tempo, `transporte`, `servico`; nos trechos, também `papel`, `tipo_do_ponto` e a ligação à hospedagem ou ao aeroporto do dia | Indireto | a hospedagem escolhida revela onde a pessoa dormirá em datas futuras; `paradas.origem_da_hospedagem` marca se foi sugerida ou informada |
 | `conversas`, `mensagens` | `texto_da_mensagem`, `quem_escreveu`, `data_envio` | **Texto livre** | histórico do assistente; **até 20 mensagens e 12 000 caracteres recentes vão à OpenAI a cada turno** (`viagen_limite_historico_*`, `app/configuracao.py`) |
 | `geracoes` | `origem`, `status_geracao`, `codigo_erro`, datas, vínculos | Metadado | registra quando a pessoa pediu geração; usada na cota diária (24 h) |
 | `chamadas_ia` | `fornecedor`, `modelo`, `motivo`, `resultado`, `custo_dolar`, `codigo_erro`, datas, **contagens** `texto_enviado_para_ia`, `texto_reusado`, `texto_resposta` | Metadado | **não guarda o texto enviado nem a resposta**: as três colunas são contagens inteiras (`app/modelos/chamada_ia.py:89-91`; a unidade exata, tokens ou caracteres, não foi confirmada aqui). Não é conteúdo pessoal, mas é perfil de uso |
@@ -53,7 +53,7 @@ Fonte: `db/esquema.sql`, `app/modelos/*.py`, `docs/database/data-dictionary.md`.
 |---|---|---|
 | Memória do processo (limitador) | e-mail (chave de login), **IP** do cliente (IPv6 agrupado por /64), contadores de falha, cota diária por conta. **Nada vai para disco**; zera ao reiniciar. Não há registro do IP em log por este código | `app/limitador.py`, `app/ip_do_cliente.py` |
 | Logs da aplicação (`logging.basicConfig`, nível INFO, saída padrão) | nomes de eventos, códigos de erro, tipo de exceção, contagens e segundos. Eventos de segurança podem incluir o **UUID da conta** (não é identificação fora do banco). Regra explícita: sem e-mail, nome, senha, token, IP, texto do usuário nem id de viagem | `app/seguranca.py`, `app/registro.py`; `grep` dos `_registro.*` em `app/` |
-| **Log de acesso do servidor web (uvicorn/proxy)** | **Verificado (Lote H, rodada 2):** o uvicorn instalado (0.54.0) tem `access_log=True` por padrão, e o comando documentado (`docs/ambiente.md`: `uvicorn app.main:criar_aplicacao --factory --reload`) não usa `--no-access-log`. Cada requisição à API é registrada com **IP da conexão, método, caminho (com UUIDs e query string) e status**. Atrás do FrontEnd (BFF), o IP da conexão é o do próprio BFF (por padrão `127.0.0.1`), não o da pessoa; o IP real da pessoa fica nos logs do BFF/proxy/hospedagem, que **não foram verificados** **[a definir]**. Fora do banco e sem rotação definida |
+| **Log de acesso do servidor web (uvicorn/proxy)** | **Verificado (Lote H, rodada 2):** o uvicorn instalado (0.54.0) tem `access_log=True` por padrão, e o comando documentado (README (Execução): `uvicorn app.main:criar_aplicacao --factory --reload`) não usa `--no-access-log`. Cada requisição à API é registrada com **IP da conexão, método, caminho (com UUIDs e query string) e status**. Atrás do FrontEnd (BFF), o IP da conexão é o do próprio BFF (por padrão `127.0.0.1`), não o da pessoa; o IP real da pessoa fica nos logs do BFF/proxy/hospedagem, que **não foram verificados** **[a definir]**. Fora do banco e sem rotação definida |
 | Token de acesso (JWT) | `sub` (UUID da conta), `ver`, `iat`, `exp` (30 min), `iss`, `aud`, `jti`; sem e-mail nem nome | `app/tokens.py` |
 | Navegador (FrontEnd, só leitura) | cookie `viagen-sessao` (httpOnly, `sameSite=lax`, `secure` conforme ambiente, 30 min — o token); cookie `viagen-csrf` (7 dias, confirmado em `cookie-de-sessao.ts`); `localStorage` do tema; `sessionStorage` do rascunho de planejamento | `ViaGen-FrontEnd/src/funcoes/api/cookie-de-sessao.ts`, `src/funcoes/tema/*`, `rascunhoPlanejamento.ts` |
 
@@ -63,10 +63,10 @@ Fonte: `db/esquema.sql`, `app/modelos/*.py`, `docs/database/data-dictionary.md`.
 |---|---|---|
 | Criar e manter a conta, autenticar | nome, e-mail, hash, token | `app/servicos/usuario.py`, `app/rotas/conta.py` |
 | Registrar o aceite dos termos | `data_aceite_termos`, `versao_dos_termos` | `app/servicos/usuario.py` (`cadastrar`) |
-| Planejar a viagem e guardar roteiros | viagem, destinos, propostas, paradas, trajetos | `app/rotas/planejamento.py` |
+| Planejar a viagem e guardar roteiros | viagem, destinos, propostas, paradas, trajetos | `app/rotas/planejamento/` |
 | Gerar roteiro e responder ao assistente (IA) | contexto da viagem, preferências, conversa | `app/ia/orquestrador.py`, `app/ia/assistente.py` |
 | Identificar lugares e calcular deslocamentos | termos de busca, coordenadas | `app/mapas/*`, `app/servicos/identificacao_de_parada.py` |
-| Personalizar roteiros | preferências | `app/ia/contexto.py` |
+| Personalizar roteiros | preferências | `app/servicos/contexto_da_viagem.py` |
 | Segurança e prevenção de abuso | IP e e-mail em memória, cotas, eventos | `app/limitador.py`, `app/seguranca.py` |
 | Controle de custo | `geracoes`, `chamadas_ia.custo_dolar` | `app/servicos/cota.py` |
 | Preferências de contato | `notificacoes` | guardado; **sem envio hoje** |
@@ -107,7 +107,7 @@ Não decidi base legal. Para cada finalidade, as hipóteses plausíveis do art. 
 
 ## 7. O que vai para a OpenAI
 
-Fontes: `app/ia/contexto.py` (recorte), `app/ia/prompts/comum.py` (`dados_do_contexto`, `montar_pedido`), `app/ia/cliente.py` (`store=False`, linhas 139 e 284), `app/ia/orquestrador.py` (`_entrada`).
+Fontes: `app/servicos/contexto_da_viagem.py` (recorte), `app/ia/prompts/comum.py` (`dados_do_contexto`, `montar_pedido`), `app/ia/cliente.py` (`store=False`, linhas 139 e 284), `app/ia/orquestrador.py` (`_entrada`).
 
 **Enviado** (como JSON no primeiro trecho de entrada e como mensagens de papel usuário/assistente):
 - Preferências: `estilo_de_viagem`, `tipo_de_acomodacao`, **`interesses`**, **`destinos_que_quer_evitar`**.
@@ -143,9 +143,9 @@ Fontes: `app/mapas/pesquisa.py`, `cidades.py`, `pontos.py`, `deslocamento.py`, `
 | Senhas com Argon2; política de força e lista de senhas comuns | `app/senhas.py`, `app/senhas_comuns.py` |
 | JWT assinado, 30 min, claims `iss/aud/jti/ver`; revogação por versão (logout, troca de senha) | `app/tokens.py`, `app/autenticacao.py`, `docs/sessao-e-conta.md` |
 | Cookie de sessão `httpOnly`, `sameSite=lax`, CSRF por duplo envio (FE) | FE `cookie-de-sessao.ts` |
-| Segredos em variáveis de ambiente; `.env` fora do código | `app/configuracao.py`, `docs/ambiente.md` |
+| Segredos em variáveis de ambiente; `.env` fora do código | `app/configuracao.py`, README (Variáveis de ambiente) |
 | Rate limit de login/cadastro, cota diária de IA e de Google, geração simultânea | `app/limitador.py`, `docs/limites.md` |
-| Autorização por dono em todos os recursos (404 para o alheio) | `app/servicos/*`, `docs/validacao-e-erros.md` |
+| Autorização por dono em todos os recursos (404 para o alheio) | `app/servicos/*`, README (Camadas e padrões) |
 | Limite de tamanho de corpo, validação estrita (`extra=forbid`) | `app/limite_de_corpo.py`, `app/esquemas/base.py` |
 | Reautenticação com senha atual para trocar e-mail/senha e excluir conta | `app/rotas/reautenticacao.py` |
 | Log sem dado pessoal por regra; eventos de segurança | `app/seguranca.py` |
@@ -155,12 +155,12 @@ Fontes: `app/mapas/pesquisa.py`, `cidades.py`, `pontos.py`, `deslocamento.py`, `
 
 **HSTS:** o FE envia `Strict-Transport-Security` em produção sob HTTPS desde o Lote F (`ViaGen-FrontEnd/src/proxy.ts`).
 
-**Lacunas** (não afirmar como existentes): sem criptografia em repouso definida (depende do banco/hospedagem **[a definir]**); sem 2FA; sem auditoria de acessos de administrador (não há administrador); contador do limitador zera ao reiniciar e não é compartilhado entre processos (`docs/limites.md` seção 3); sem backup desenhado (`docs/database/security-and-privacy.md:45`); CSP ainda em relatório; sem recuperação de senha.
+**Lacunas** (não afirmar como existentes): sem criptografia em repouso definida (depende do banco/hospedagem **[a definir]**); sem 2FA; sem auditoria de acessos de administrador (não há administrador); contador do limitador zera ao reiniciar e não é compartilhado entre processos (`docs/limites.md` seção 3); sem backup desenhado (seção 17); CSP ainda em relatório; sem recuperação de senha.
 
 ## 10. Retenção atual, exclusão e cascata
 
 - **Não há prazo de retenção implementado em nenhum dado.** Nenhuma rotina apaga dados antigos, contas inativas, gerações, mensagens ou logs. Retenção: **indefinida**.
-- **Exclusão de conta**: `DELETE /usuarios/{id}` com `senha_atual` (`app/rotas/dados_da_conta.py`, `app/servicos/usuario.py::excluir`). Remove a linha de `usuarios` e, por `ON DELETE CASCADE`, as **16 tabelas dependentes** (18 tabelas no total, contando `usuarios` e o catálogo `lugares`, que não é dependente): `preferencias`, `notificacoes`, `configuracoes`, `viagens`, `destinos`, `pontos_destino`, `propostas`, `dias_roteiro`, `paradas`, `trajetos`, `conversas`, `mensagens`, `geracoes`, `chamadas_ia`, `avisos_roteiro`, `confirmacoes` (testado em `tests/test_conta_e_sessao_integracao.py`). **Não** apaga `lugares` (catálogo compartilhado, não é dado da pessoa). Efeito imediato e **irreversível** no banco.
+- **Exclusão de conta**: `DELETE /usuarios/{id}` com `senha_atual` (`app/rotas/dados_da_conta.py`, `app/servicos/usuario.py::excluir`). Remove a linha de `usuarios` e, por `ON DELETE CASCADE`, as **17 tabelas dependentes** (19 tabelas no total, contando `usuarios` e o catálogo `lugares`, que não é dependente): `preferencias`, `notificacoes`, `configuracoes`, `viagens`, `destinos`, `pontos_destino`, `propostas`, `dias_roteiro`, `paradas`, `trajetos`, `trechos_da_hospedagem`, `conversas`, `mensagens`, `geracoes`, `chamadas_ia`, `avisos_roteiro`, `confirmacoes` (testado em `tests/test_conta_e_sessao_integracao.py`). **Não** apaga `lugares` (catálogo compartilhado, não é dado da pessoa). Efeito imediato e **irreversível** no banco.
 - **Exclusão parcial**: o usuário pode apagar viagem, destino, proposta, dia, parada, trajeto, conversa e preferências/notificações pelas rotas `DELETE`.
 - **Sessões**: expiram em 30 min; encerradas por logout/troca de senha/exclusão.
 - **Backups, réplicas, dumps de desenvolvimento, logs do servidor web, e cópias na OpenAI e no Google**: **não controlados pelo código**; a exclusão da conta **não** os alcança. Há bancos de teste/auditoria com dados de teste (`viagen_auditoria`, `viagen_validacao`) **[confirmar que não contêm dados de pessoas reais]**.
@@ -264,4 +264,28 @@ Prazos são **sugestões** para decisão da responsável e revisão jurídica.
 **Pendências com a responsável:**
 - Revisão jurídica dos textos públicos e dos itens da seção 15.
 
-**Fatos conferidos nesta rodada:** HSTS no FE existe desde o Lote F; são **16 tabelas dependentes** de `usuarios` (mais `usuarios` e o catálogo `lugares`); IP e e-mail ficam **só em memória** no limitador (`app/limitador.py`, `app/ip_do_cliente.py`) e o **log de acesso do uvicorn registra IP da conexão e caminho** (seção 2.1).
+**Fatos conferidos nesta rodada:** HSTS no FE existe desde o Lote F; são **17 tabelas dependentes** de `usuarios` (mais `usuarios` e o catálogo `lugares`, 19 no total; corrigido na Tarefa 14, quando `trechos_da_hospedagem` entrou na contagem); IP e e-mail ficam **só em memória** no limitador (`app/limitador.py`, `app/ip_do_cliente.py`) e o **log de acesso do uvicorn registra IP da conexão e caminho** (seção 2.1).
+
+## 17. Segurança e privacidade do modelo de dados
+
+Complementa as seções 2, 9 e 10 com o que o desenho do banco determina. Não implementa controle de acesso.
+
+**Posse.** Tudo o que é privado desce de `usuarios` ou de `viagens.id_do_usuario` pela cadeia de chaves estrangeiras: perfil, preferências, viagens, propostas, dias, paradas, trechos, conversa, mensagens, tentativas, chamadas, avisos e confirmações. `lugares` é catálogo público sem dono e não recebe observação do viajante; o nome pedido na parada fica na parada (privada), não no catálogo.
+
+**Acesso.** Toda leitura e escrita parte do usuário autenticado e desce pela FK; não há papel de administrador nem política de row level security. O banco não impede uma consulta sem o filtro de dono, então a obrigação é do backend. O `uuid` reduz enumeração sequencial e não substitui a autorização. RLS pode reforçar depois e não é requisito desta fase.
+
+**Minimização no esquema.**
+
+| Dado | Tratamento |
+| --- | --- |
+| Senha | Só `senha_protegida` (hash). Senha atual e confirmação não são colunas |
+| Prompt e resposta bruta do modelo | Sem coluna. `chamadas_ia` guarda só metadados e contagens |
+| `codigo_erro` | Código estável, sem texto livre |
+| `avisos_roteiro.mensagem` | Frase segura para a interface, sem corpo do fornecedor |
+| Chaves de API | Fora do banco |
+| Foto | `caminho_da_foto` aponta para armazenamento de arquivo; a imagem não é coluna |
+| E-mail | Identificador de login e dado pessoal; índice único em `lower(email)` |
+
+**Retenção e exclusão no modelo.** Apagar conta e apagar roteiro são físicos e em cascata (seção 10); não há soft delete, trilha de administrador nem backup desenhado (backup é operação de infraestrutura). Registros de custo (`geracoes`, `chamadas_ia`) caem junto com a viagem: se deveriam sobreviver anonimizados é pendência aberta (questão 21 de `docs/ai/README.md#questões-em-aberto`, e item 10 da seção 15), e o modelo não deixa órfão com texto de mensagem nem cria agregado anônimo. `lugares.data_consulta` permite uma limpeza futura do cache do Google, fora desta etapa.
+
+**Terceiros.** O pedido de roteiro vai ao provedor de modelo sem e-mail nem telefone (seção 7), e nome de lugar, cidade e país vão ao Google (seção 8). O banco não registra esse envio além dos metadados de `chamadas_ia`. `store=False` é parâmetro da chamada, não coluna, e a API de conversas da OpenAI não é o histórico: o histórico é `mensagens`.

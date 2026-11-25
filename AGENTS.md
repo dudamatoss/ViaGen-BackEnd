@@ -1,37 +1,49 @@
-# ViaGen Backend
+# ViaGen Backend — instruções para agentes
 
-A aplicação FastAPI está em `app/main.py`. A composição das rotas está em `app/rotas/` e em `docs/architecture/endpoints.md`. As rotas publicadas são `GET /health`, `POST /usuarios`, `POST /auth/registrar`, `POST /auth/login`, `GET /auth/me`, a própria conta em `/usuarios/{identificador}` (perfil, preferências, avisos e configuração), o planejamento em `/viagens` (viagem, destino, proposta, dia, parada e trajeto), o catálogo autenticado em `/lugares` (só `GET /lugares/{id}`, pesquisa e seleção; não há rota que cadastre, liste ou apague lugares), a pesquisa de países, cidades e pontos turísticos, e o assistente em `/viagens` (conversa, mensagem, geração, chamada à IA e aviso de roteiro; mensagem, geração, chamada e aviso são só de leitura e quem grava é o servidor). Os limites de uso, de tamanho e de negócio (AUD-02, 09, 10) estão em `app/configuracao.py` (`Limites`, variáveis `VIAGEN_LIMITE_*`) e em `docs/limites.md`; o contador é em memória, por processo. `VIAGEN_AMBIENTE` tem padrão `producao`: `/docs`, `/redoc` e `/openapi.json` só existem com `local` explícito. Validação e erros da API estão em `app/validacao.py`, `app/erros.py` e `docs/validacao-e-erros.md`. O padrão comum dos contratos está em `app/esquemas/base.py`, `app/esquemas/tipos.py` e `docs/architecture/schemas.md`. A base de inteligência artificial está em `docs/ai/`. O ambiente Python está em `.venv`. As origens do navegador ficam em `VIAGEN_CORS_ORIGENS`. O guia de execução está no `README.md`. A conexão com o PostgreSQL está em `app/banco.py`. A infraestrutura do SQLAlchemy está em `app/persistencia.py` e o uso está em `docs/ambiente.md` e `docs/persistencia.md`. O acesso à tabela `usuarios` está em `app/repositorios/usuario.py`. O acesso à tabela `preferencias` está em `app/repositorios/preferencia.py`. O acesso à tabela `notificacoes` está em `app/repositorios/notificacao.py`. O acesso à tabela `configuracoes` está em `app/repositorios/configuracao.py`. O acesso à tabela `viagens` está em `app/repositorios/viagem.py`. O acesso à tabela `destinos` está em `app/repositorios/destino.py`. O acesso à tabela `pontos_destino` está em `app/repositorios/ponto_destino.py`. O acesso à tabela `propostas` está em `app/repositorios/proposta.py`. O acesso à tabela `dias_roteiro` está em `app/repositorios/dia_roteiro.py`. O acesso à tabela `paradas` está em `app/repositorios/parada.py`. O acesso à tabela `lugares` está em `app/repositorios/lugar.py`. O acesso à tabela `trajetos` está em `app/repositorios/trajeto.py`. O acesso à tabela `conversas` está em `app/repositorios/conversa.py`. O acesso à tabela `mensagens` está em `app/repositorios/mensagem.py`. O acesso à tabela `geracoes` está em `app/repositorios/geracao.py`. O acesso à tabela `chamadas_ia` está em `app/repositorios/chamada_ia.py`. O acesso à tabela `avisos_roteiro` está em `app/repositorios/aviso_roteiro.py`. A coordenação dos serviços está em `app/servicos/base.py` e em `docs/architecture/servicos.md`. O serviço da conta está em `app/servicos/usuario.py`. Sessão, troca de senha, troca de e-mail, exclusão da conta e aceite dos termos (Lote E) estão em `docs/sessao-e-conta.md`: o token leva `ver`, `iss`, `aud` e `jti`, a revogação é por `usuarios.versao_do_token`, e `POST /auth/logout`, `POST /auth/senha` e `DELETE /usuarios/{id}` exigem sessão válida (as duas últimas, a senha atual). Os contratos dessa conta estão em `app/esquemas/usuario.py`. O serviço das preferências está em `app/servicos/preferencia.py`. Os contratos das preferências estão em `app/esquemas/preferencia.py`. O serviço das viagens está em `app/servicos/viagem.py`. Os contratos das viagens estão em `app/esquemas/viagem.py`. O serviço dos destinos está em `app/servicos/destino.py`. Os contratos dos destinos estão em `app/esquemas/destino.py`. O serviço das propostas está em `app/servicos/proposta.py`. Os contratos das propostas estão em `app/esquemas/proposta.py`. O serviço dos dias de roteiro está em `app/servicos/dia_roteiro.py`. Os contratos dos dias estão em `app/esquemas/dia_roteiro.py`. O serviço das paradas está em `app/servicos/parada.py`. Os contratos das paradas estão em `app/esquemas/parada.py`. O serviço dos lugares está em `app/servicos/lugar.py`. Os contratos dos lugares estão em `app/esquemas/lugar.py`. O serviço dos trajetos está em `app/servicos/trajeto.py`. Os contratos dos trajetos estão em `app/esquemas/trajeto.py`. O serviço da proposta de ordem está em `app/servicos/otimizacao.py`. Os contratos dessa proposta estão em `app/esquemas/otimizacao.py`. O serviço das conversas está em `app/servicos/conversa.py`. Os contratos das conversas estão em `app/esquemas/conversa.py`. O serviço das mensagens está em `app/servicos/mensagem.py`. Os contratos das mensagens estão em `app/esquemas/mensagem.py`. O serviço das gerações está em `app/servicos/geracao.py`. Os contratos das gerações estão em `app/esquemas/geracao.py`. O serviço das chamadas à IA está em `app/servicos/chamada_ia.py`. Os contratos das chamadas estão em `app/esquemas/chamada_ia.py`. O serviço dos avisos do roteiro está em `app/servicos/aviso_roteiro.py`. Os contratos dos avisos estão em `app/esquemas/aviso_roteiro.py`. O serviço das notificações está em `app/servicos/notificacao.py`. Os contratos das notificações estão em `app/esquemas/notificacao.py`. O serviço das configurações da conta está em `app/servicos/configuracao.py`.
+O README.md é a fonte principal (arquitetura, camadas, variáveis de ambiente, banco, execução, testes, endpoints, integrações). Este arquivo só fixa as regras que um agente de código precisa respeitar e aponta os documentos mantidos.
+
+## Onde achar cada coisa
+
+| Assunto | Onde |
+| --- | --- |
+| Visão geral, pastas, camadas, execução, testes | `README.md` |
+| Contrato HTTP BE↔FE (BFF, CSRF, cookie, erros) | `docs/integracao-frontend.md` e o OpenAPI (`/docs` com `VIAGEN_AMBIENTE=local`) |
+| Regras de negócio de cada serviço | `docs/regras-dos-servicos.md` |
+| Sessão, troca de senha/e-mail, exclusão de conta, termos | `docs/sessao-e-conta.md` |
+| Limites, cotas e regras de validação dos contratos (`VIAGEN_LIMITE_*`) | `docs/limites.md` |
+| Google Maps (APIs, chaves, custo, script operacional) | `docs/integracao-google-maps.md` |
+| Banco: modelo, dicionário, decisões DB-nn e regras RN-nn | `docs/database/README.md`, `docs/database/data-dictionary.md`, `docs/database/architecture-decisions.md`; físico em `db/esquema.sql` e `db/migracoes/` (procedimento em `db/README.md`) |
+| IA: política de modelos, SDK, bibliotecas, questões abertas | `docs/ai/README.md` |
+| IA: geração, assistente, decisões e arquitetura | `docs/ai/05-…`, `docs/ai/06-…`, `docs/ai/10-decisoes-arquiteturais.md`, `docs/ai/13-arquitetura-de-integracao.md` |
+| LGPD | `docs/lgpd/mapeamento.md` |
 
 ## Antes de implementar IA
 
-1. Ler `docs/ai/README.md`.
-2. Ler o estudo do assunto que for alterar.
-3. Implementar somente decisões com status **aprovada** em `docs/ai/10-decisoes-arquiteturais.md`.
-4. Se a mudança depender de `docs/ai/12-questoes-em-aberto.md`, parar e pedir decisão. Não escolher no lugar de quem mantém o produto.
-5. Não instalar dependência que `docs/ai/09-comparacao-de-bibliotecas.md` deixa fora do conjunto mínimo, salvo nova decisão aprovada.
-6. Não apresentar roteiro ao usuário sem a validação descrita em `docs/ai/05-geracao-e-validacao-de-roteiros.md`.
-7. Confirmar identificadores de modelo, esforço aceito e preços na documentação oficial antes de fixá-los. O recorte de 19 de outubro de 2026 pode ter envelhecido.
-8. Atualizar `docs/ai/` na mesma mudança que alterar uma decisão, um limite ou um fluxo.
+1. Ler `docs/ai/README.md` e o documento do assunto que for alterar.
+2. Implementar somente decisões com status **aprovada** em `docs/ai/10-decisoes-arquiteturais.md`.
+3. Se a mudança depender de uma questão listada como em aberto em `docs/ai/README.md`, parar e pedir decisão. Não escolher no lugar de quem mantém o produto.
+4. Não instalar dependência fora do conjunto mínimo definido em `docs/ai/README.md` (LangChain, LangGraph, Agents SDK, banco vetorial) sem nova decisão aprovada.
+5. Não apresentar roteiro ao usuário sem a validação descrita em `docs/ai/05-geracao-e-validacao-de-roteiros.md`.
+6. Confirmar identificadores de modelo, esforço e preços na documentação oficial antes de fixá-los.
+7. Atualizar `docs/ai/` na mesma mudança que alterar uma decisão, um limite ou um fluxo.
 
 ## Banco de dados
 
-A modelagem lógica está em `docs/database/README.md`. As decisões DB-01 a DB-12 foram confirmadas em 21 de outubro de 2026 para o desenho inicial. DB-15, em 15 de novembro de 2026, acrescentou `viagens.meio_de_locomocao` e a tabela `pontos_destino`. O esquema físico está em `db/esquema.sql`, no banco `viagen`. Tabelas, colunas e códigos do modelo ficam em português e curtos.
+Antes de alterar o esquema, leia o dicionário de dados e as decisões. Não acrescente tabela, coluna nem migração fora do desenho aprovado sem autorização explícita; migration nova é um par aplicar/reverter em `db/migracoes/` mais a atualização de `db/esquema.sql` e do dicionário. O ORM não cria tabelas (`create_all` não é chamado). Tabelas, colunas e códigos ficam em português e curtos. Nunca aplicar migration no banco `viagen` sem autorização.
 
-Antes de alterar o esquema, leia o dicionário e as decisões. Não acrescente tabela, coluna nem migração fora desse desenho sem autorização explícita. As pendências de produto em `docs/database/architecture-decisions.md` continuam em aberto.
+## Camadas e código
 
-## Ambiente
+- Rota fina → serviço (regra + transação) → repositório (uma tabela) → modelo. `app/servicos/` **não** importa `app.ia` (`tests/test_camadas.py`).
+- Toda rota exige `obter_usuario_atual`, exceto a lista explícita de públicas em `tests/test_contrato_de_autenticacao.py`.
+- Importe do módulo que **define** o nome (`app/ia/composto/` não reexporta; `contexto_da_viagem`, `recomendacoes` e `resumo_da_alteracao` estão em `app/servicos/`).
+- Argon2 roda em `app/senhas.py::em_executor_de_senhas`, nunca direto numa função `async`.
 
-Python 3.12 e o driver psycopg 3 estão aceitos em E1 e E2 de `docs/ai/10-decisoes-arquiteturais.md`. A infraestrutura assíncrona do SQLAlchemy está aceita em E3. A forma de migração continua em aberto. O SDK `openai` 3.45.0 está instalado para o cliente em `app/ia/`. O contexto da viagem está em `app/ia/contexto.py`. A estrutura de prompts está em `app/ia/prompts/`. A geração de um rascunho está em `app/ia/orquestrador.py` e em `POST /viagens/{id_da_viagem}/geracoes/roteiro`. Ela não publica a proposta. O turno do assistente está em `app/ia/assistente.py` e em `POST /viagens/{id_da_viagem}/assistente`. A interpretação de uma alteração está em `app/ia/alteracao.py` e volta no mesmo turno. A execução confirmada está em `app/servicos/execucao_de_alteracao.py` e em `POST /viagens/{id_da_viagem}/confirmacoes/{id_da_confirmacao}/execucao`. A questão 30 foi respondida em 15 de novembro de 2026: a tabela `confirmacoes` guarda o plano de uso único, sem prazo de expiração. O cliente de mapas está em `app/mapas/`. `POST /paises/pesquisa` lê a lista ISO local, `POST /cidades/pesquisa` chama `places:autocomplete` e `POST /pontos-turisticos/pesquisa` chama o mesmo autocomplete para pontos turísticos, sem gravar. A etapa 115 pesquisa lugares. A etapa 116 calcula o deslocamento consecutivo e não reordena paradas nem aprova D4. A etapa 117 devolve uma proposta de ordem para um único dia e não a grava. A etapa 118 permite ao assistente pedir uma leitura de lugares, deslocamento ou ordem, e o backend não grava o resultado. D14 e a questão 16 continuam sem aprovação. Não instalar LangChain, LangGraph nem Agents SDK. Não acrescentar execução automática de roteiro nem outra chamada de produto sem decisão aprovada.
+## Testes e custo
 
-## Fora desta fase até autorização explícita
-
-- Frontend, inclusive o repositório `ViaGen-FrontEnd`, além do componente de mapa da etapa 114
-- Endpoints de negócio, como cadastro, viagem e roteiro
-- Outro modelo de entidade do ORM, além de `Usuario`, `Preferencia`, `Notificacao`, `Configuracao`, `Viagem`, `Destino`, `PontoDestino`, `Proposta`, `DiaRoteiro`, `Parada`, `Lugar`, `Trajeto`, `Conversa`, `Mensagem`, `Geracao`, `ChamadaIA`, `AvisoRoteiro` e `Confirmacao`
-- Tabela, coluna ou migração além de `db/esquema.sql`
+`python -m pytest -q` (~2 min). Integração usa o banco isolado `viagen_auditoria` (só um executor por vez; trava `!= "viagen"`). Google e OpenAI são simulados; baterias com chamada real são opt-in e custam. Não altere teste para fazê-lo passar.
 
 ## Convenções
 
-- Escrever documentação nova de IA e de banco em português, neste diretório. Nomes de tabela, coluna e código do modelo também ficam em português e curtos.
-- Não gravar chave, prompt real de usuário nem corpo integral de roteiro em documento ou exemplo commitado.
+- Documentação nova em português. Não gravar chave, prompt real de usuário nem corpo integral de roteiro em documento ou exemplo.
 - Não tratar recomendação como aprovação.
+- Fora do escopo sem autorização explícita: frontend (`ViaGen-FrontEnd`), novos endpoints de negócio, outro modelo de entidade do ORM, mudança de contrato HTTP incompatível.

@@ -3,7 +3,7 @@
 import uuid
 from datetime import time
 
-from app.ia.contexto import ParadaDoContexto
+from app.servicos.contexto_da_viagem import ParadaDoContexto
 from app.ia.prompts.comum import dados_do_contexto  # noqa: F401  (garante a importação do prompt)
 
 
@@ -48,7 +48,7 @@ def test_campos_novos_entram_no_contexto():
 
 
 def test_montagem_a_partir_do_orm_copia_os_campos_novos():
-    from app.ia.contexto import _parada as montar
+    from app.servicos.contexto_da_viagem import _parada as montar
     from app.modelos.parada import Parada
 
     orm = Parada(

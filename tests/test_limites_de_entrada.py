@@ -360,7 +360,7 @@ def test_alteracao_de_viagem_aceita_exatamente_o_que_a_ia_aceita():
     """R4: o PATCH não grava uma data que `viagem_fora_dos_limites` recusaria depois."""
 
     from app.esquemas.tipos import somar_anos
-    from app.ia.contexto import ContextoDaViagem, ViagemDoContexto
+    from app.servicos.contexto_da_viagem import ContextoDaViagem, ViagemDoContexto
     from app.ia.validacao import viagem_fora_dos_limites
 
     def recusada_pela_ia(inicio):

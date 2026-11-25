@@ -140,7 +140,7 @@ def limpar_completo(mundo) -> None:
 
 
 async def _com_mundo(catalogo, corpo, manter=False):
-    from app.ia import recomendacoes
+    from app.servicos import recomendacoes
     from app.persistencia import criar_fabrica_de_sessoes, criar_motor
     recomendacoes.esquecer_todos()
     mundo = ac.semear(RIO)

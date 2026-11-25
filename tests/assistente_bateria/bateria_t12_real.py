@@ -75,7 +75,7 @@ class SessaoT12(c.Sessao):
         return self
 
     async def __aexit__(self, *_):                 # NÃO limpa: os dados t12- ficam até a limpeza autorizada
-        from app.ia import recomendacoes
+        from app.servicos import recomendacoes
         self._ident.pesquisar_no_google, self._ident.detalhar_lugar = self._orig_ident
         self._modulo.solicitar_turno = self._orig_turno
         await self.motor.dispose()

@@ -6,11 +6,18 @@ erDiagram
     PARADAS }o--o| LUGARES : visita
     PARADAS ||--o| TRAJETOS : sai_de
     PARADAS ||--o| TRAJETOS : chega_em
+    VIAGENS }o--o| LUGARES : aeroporto_de_chegada
+    VIAGENS }o--o| LUGARES : aeroporto_de_saida
+    DIAS_ROTEIRO ||--o{ TRECHOS_DA_HOSPEDAGEM : fecha_o_dia
+    PARADAS ||--o{ TRECHOS_DA_HOSPEDAGEM : primeira_ou_ultima
+    LUGARES ||--o{ TRECHOS_DA_HOSPEDAGEM : hotel_ou_aeroporto
 
     VIAGENS {
         uuid id PK
         text local_de_partida
         uuid id_lugar_partida FK
+        uuid id_lugar_aeroporto_chegada FK
+        uuid id_lugar_aeroporto_saida FK
     }
     DESTINOS {
         uuid id PK
@@ -48,6 +55,22 @@ erDiagram
         uuid id PK
         uuid id_saida FK
         uuid id_chegada FK
+        text transporte
+        integer distancia_em_metros
+        integer tempo_em_segundos
+        text servico
+        timestamptz data_calculo
+    }
+    DIAS_ROTEIRO {
+        uuid id PK
+    }
+    TRECHOS_DA_HOSPEDAGEM {
+        uuid id PK
+        uuid id_do_dia FK
+        text papel
+        uuid id_parada FK
+        uuid id_lugar FK
+        text tipo_do_ponto
         text transporte
         integer distancia_em_metros
         integer tempo_em_segundos

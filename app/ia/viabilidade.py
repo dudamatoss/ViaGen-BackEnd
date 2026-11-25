@@ -9,7 +9,7 @@ de tempo ou distância entre cidades e não inventa uma. A recusa é curta e tra
 from typing import Callable
 
 from app.esquemas.parada import TIPOS_SEM_LUGAR
-from app.ia.composto import ItemDeOperacao, ResultadoDoPlano, _dia_ou_pergunta, _pergunta
+from app.ia.composto.tipos import ItemDeOperacao, ResultadoDoPlano, _dia_ou_pergunta, _pergunta
 from app.servicos.contexto_da_viagem import ContextoDaViagem, DiaDoContexto
 from app.servicos.recomendacoes import Candidato
 from app.ia.validacao import (
@@ -48,12 +48,6 @@ def _lista(itens: list[str]) -> str:
     if len(itens) <= 1:
         return "".join(itens)
     return ", ".join(itens[:-1]) + " e " + itens[-1]
-
-
-def _distancia_minima_km(contexto: ContextoDaViagem, dia: DiaDoContexto, candidato: Candidato | None) -> float | None:
-    if candidato is None:
-        return None
-    return distancia_minima_km(contexto, candidato.latitude, candidato.longitude, dia)
 
 
 def checar_viabilidade(

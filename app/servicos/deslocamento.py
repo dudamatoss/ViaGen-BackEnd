@@ -52,7 +52,6 @@ from app.servicos.hospedagem_do_dia import (
 )
 from app.servicos.trajeto import _saida
 
-_PARADAS_NO_MAXIMO = 27
 _INTERMEDIARIOS_NO_MAXIMO = 25  # limite da Routes API por chamada (waypoints intermediários)
 
 

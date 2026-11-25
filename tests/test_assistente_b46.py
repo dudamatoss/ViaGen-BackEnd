@@ -5,8 +5,9 @@ import json
 
 import pytest
 
-from app.ia import recomendacoes
-from app.ia.composto import ItemDeOperacao, guarda_de_troca
+from app.servicos import recomendacoes
+from app.ia.composto.escopo import guarda_de_troca
+from app.ia.composto.tipos import ItemDeOperacao
 from app.ia.ferramentas import MAXIMO_DE_FERRAMENTAS_POR_TURNO, NOME_PESQUISAR, NOME_PROPOR, ExecutorDeFerramentas
 from tests.test_assistente_b2 import _balada, _item, _pesquisa, _plano_de
 from tests.test_assistente_b3 import _ctx, _p, _t

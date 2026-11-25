@@ -7,7 +7,7 @@ Status usados:
 - **adiada**: não entra na primeira versão
 - **rejeitada para a primeira versão**: não adotar agora, mesmo que a biblioteca seja válida
 
-As decisões D1 a D18 continuam sem aprovação. A implementação dos fluxos de IA deve esperar a mudança explícita desse status. O plano de 4 de novembro de 2026, em [13-arquitetura-de-integracao.md](13-arquitetura-de-integracao.md), organiza o encaixe e não altera estes status. Na mesma data, a etapa 107 instalou o SDK `openai` 3.45.0 e o cliente de verificação. A etapa 109 gravou a estrutura de prompts em `app/ia/prompts/`. A etapa 110 grava um rascunho de roteiro, com `atual` falso, sem mapas e sem aprovar D1 a D18. A etapa 111 responde um turno de conversa, sem ferramenta e sem alterar o roteiro. A etapa 112 interpreta um pedido de alteração, valida o plano e não o executa. A etapa 113 não executou o plano. Em 15 de novembro de 2026 a questão 30 foi respondida: a execução usa `confirmacoes`, sem prazo, e só grava depois da confirmação. A etapa 114 prepara o cliente de mapas e o componente de exibição. A etapa 115 pesquisa lugares com Text Search e grava só o lugar escolhido, por Place Details. A etapa 116 calcula o deslocamento na ordem atual e não otimiza as paradas. A etapa 117 devolve uma proposta de ordem para um único dia, sem gravar parada nem trajeto e sem aprovar D14. A etapa 118 acrescenta uma leitura geográfica ao turno do assistente e não grava o resultado. Não chama Geocoding. Isso não autoriza a alteração automática, a seleção de modelo, a publicação do roteiro nem a decisão D4.
+As decisões D1 a D18 continuam sem aprovação. Os estudos que as sustentam (SDK, política de modelos, bibliotecas, segurança, referências) estão consolidados no [README](README.md); as questões numeradas citadas aqui estão em [questões em aberto](README.md#questões-em-aberto). A implementação dos fluxos de IA deve esperar a mudança explícita desse status. O plano de 4 de novembro de 2026, em [13-arquitetura-de-integracao.md](13-arquitetura-de-integracao.md), organiza o encaixe e não altera estes status. Na mesma data, a etapa 107 instalou o SDK `openai` 3.45.0 e o cliente de verificação. A etapa 109 gravou a estrutura de prompts em `app/ia/prompts/`. A etapa 110 grava um rascunho de roteiro, com `atual` falso, sem mapas e sem aprovar D1 a D18. A etapa 111 responde um turno de conversa, sem ferramenta e sem alterar o roteiro. A etapa 112 interpreta um pedido de alteração, valida o plano e não o executa. A etapa 113 não executou o plano. Em 15 de novembro de 2026 a questão 30 foi respondida: a execução usa `confirmacoes`, sem prazo, e só grava depois da confirmação. A etapa 114 prepara o cliente de mapas e o componente de exibição. A etapa 115 pesquisa lugares com Text Search e grava só o lugar escolhido, por Place Details. A etapa 116 calcula o deslocamento na ordem atual e não otimiza as paradas. A etapa 117 devolve uma proposta de ordem para um único dia, sem gravar parada nem trajeto e sem aprovar D14. A etapa 118 acrescenta uma leitura geográfica ao turno do assistente e não grava o resultado. Não chama Geocoding. Isso não autoriza a alteração automática, a seleção de modelo, a publicação do roteiro nem a decisão D4.
 
 As decisões de ambiente E1 e E2 foram aceitas em 21 de outubro de 2026, na tarefa de preparar o Python. Elas autorizam o ambiente virtual e as dependências listadas nessa data. Não autorizam endpoint, migração nem chamada de modelo. A infraestrutura do ORM, sem modelo de entidade, foi aceita em 24 de outubro de 2026 na decisão E3.
 
@@ -19,7 +19,7 @@ Usar a API da OpenAI pelo SDK oficial `openai`, pela Responses API. Chat Complet
 
 ### D2. Seleção de modelo por regras
 
-Selecionar modelo e `reasoning.effort` com as regras de [04-selecao-dinamica-de-modelos.md](04-selecao-dinamica-de-modelos.md). Não criar uma chamada de modelo só para escolher outro modelo. Não usar `reasoning.mode = pro` na primeira versão. Não usar Astra como padrão.
+Selecionar modelo e `reasoning.effort` com as regras de [política de modelos](README.md#política-de-modelos). Não criar uma chamada de modelo só para escolher outro modelo. Não usar `reasoning.mode = pro` na primeira versão. Não usar Astra como padrão.
 
 ### D3. Candidato separado do roteiro publicado
 
@@ -123,7 +123,7 @@ O motor sai de `Configuracao`, a mesma de `app/banco.py`. Não há segunda leitu
 
 `Base.metadata.create_all()` não é chamado. O banco `viagen` já foi criado por `db/esquema.sql`. Esta decisão não cria modelo de entidade e não gera migração. A ferramenta de migração continua em aberto na questão 25.
 
-A base declarativa e o registro dos modelos ficam em `app/persistencia.py`. O registro está vazio até a próxima tarefa.
+A base declarativa e o registro dos modelos ficam em `app/persistencia.py` (`Base`, `registrar_modelos`); as entidades estão em `app/modelos/`.
 
 ## Condição para virar aprovada
 

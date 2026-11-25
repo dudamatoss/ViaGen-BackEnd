@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from app.ia import recomendacoes
+from app.servicos import recomendacoes
 from app.ia.alteracao import confirmacao_solta
 from app.ia.verificacao import nomes_proprios_nao_verificados
 from tests.test_assistente_b2 import _cenario, _Modelo, _saida, _servico
@@ -129,7 +129,7 @@ def _dia1_de_voo():
 def _tres_dias(dia2, dia3):
     from datetime import date
 
-    from app.ia.contexto import DiaDoContexto
+    from app.servicos.contexto_da_viagem import DiaDoContexto
     import uuid
 
     base = _ctx(_dia1_de_voo(), dia2, dias=3)

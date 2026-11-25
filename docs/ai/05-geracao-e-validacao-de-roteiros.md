@@ -23,7 +23,7 @@ A resposta do gerador usa `responses.parse` ou `text.format` estrito, com objeto
 
 Campos que o modelo não sabe devem ser nulos no schema, não inventados. Identificador de lugar do Google não é saída confiável do modelo: a aplicação é quem resolve o lugar e grava o identificador.
 
-Recusa do modelo não vira roteiro. Erro de schema também não. Os dois encerram a tentativa ou entram no reparo, conforme o teto de [04-selecao-dinamica-de-modelos.md](04-selecao-dinamica-de-modelos.md).
+Recusa do modelo não vira roteiro. Erro de schema também não. Os dois encerram a tentativa ou entram no reparo, conforme o teto de [política de modelos](README.md#política-de-modelos).
 
 ## Validação em camadas
 
@@ -103,7 +103,7 @@ O candidato ganhou, por parada, `tipo_da_parada`, `atividade_principal`, `descri
 
 O reparo é uma nova geração com o candidato anterior e a lista estruturada de falhas. Não é um pedido para o modelo “tentar de novo” sem diagnóstico.
 
-- quem escala modelo e esforço é a política de [04-selecao-dinamica-de-modelos.md](04-selecao-dinamica-de-modelos.md)
+- quem escala modelo e esforço é a política de [política de modelos](README.md#política-de-modelos)
 - o teto de reparos encerra o ciclo
 - ao estourar o teto, o estado é `bloqueado`
 - `bloqueado` não é exibido como roteiro pronto
@@ -133,9 +133,11 @@ O rascunho gravado pela geração volta em `GeracaoDeRoteiroSaida` e, quando nã
 
 ## Fluxo
 
+A seleção de modelo por regras é recomendação (D2) ainda sem código: hoje há um único modelo, `OPENAI_MODEL`. As camadas de lugar e deslocamento rodam como identificação de parada e cálculo de trajeto (`app/mapas/`), conforme [13-arquitetura-de-integracao.md](13-arquitetura-de-integracao.md).
+
 ```text
 pedido
-  -> regras de seleção do modelo
+  -> regras de seleção do modelo (recomendado, não implementado)
   -> candidato em schema estrito
   -> validação de forma e fidelidade ao pedido
   -> resolução de Place ID

@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from app.ia.contexto import (
+from app.servicos.contexto_da_viagem import (
     Ausencia,
     AvisoDoContexto,
     ContextoDaViagem,

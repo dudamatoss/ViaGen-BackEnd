@@ -134,7 +134,7 @@ class Sessao:
         self.dica_usada = False
 
     async def __aenter__(self):
-        from app.ia import recomendacoes
+        from app.servicos import recomendacoes
         from app.ia.assistente import AssistenteServico
         from app.ia.cliente import solicitar_turno
         from app.mapas.pesquisa import pesquisar_no_google
@@ -169,7 +169,7 @@ class Sessao:
         return self
 
     async def __aexit__(self, *_):
-        from app.ia import recomendacoes
+        from app.servicos import recomendacoes
 
         self._ident.pesquisar_no_google, self._ident.detalhar_lugar = self._orig_ident
         self._modulo.solicitar_turno = self._orig_turno

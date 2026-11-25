@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy.exc import OperationalError
 
 from app.ia import orcamento
-from app.ia.contexto import LugarDoContexto
+from app.servicos.contexto_da_viagem import LugarDoContexto
 from app.ia.validacao import lugar_da_parada
 from app.mapas.erros import CotaDoGoogleExcedida, GoogleMapsIndisponivel
 from app.modelos.lugar import Lugar

@@ -10,7 +10,7 @@ from decimal import Decimal
 from app.erros import CalculoDeRotaRecusado
 from app.esquemas.pesquisa_lugar import ResultadoDePesquisa
 from app.ia.consulta import aplicar_consulta
-from app.ia.contexto import (
+from app.servicos.contexto_da_viagem import (
     ContextoDaViagem,
     DeslocamentoDoContexto,
     DestinoDoContexto,

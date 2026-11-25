@@ -15,7 +15,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
-from app.ia import recomendacoes
+from app.servicos import recomendacoes
 from app.persistencia import criar_fabrica_de_sessoes, criar_motor
 
 from tests.assistente_bateria import apoio as a

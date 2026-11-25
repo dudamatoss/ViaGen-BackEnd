@@ -1,100 +1,6 @@
-# Camada de serviços
+# Regras dos serviços
 
-A coordenação está em `app/servicos/base.py`. Os serviços de domínio já publicados estão na tabela abaixo. Esta página fixa o padrão que eles seguem. O contrato de entrada e saída está em [schemas.md](schemas.md).
-
-## Onde cada peça fica
-
-| Peça | Onde | O que faz |
-| --- | --- | --- |
-| Endpoint | `app/rotas/` | Recebe o HTTP, declara o schema de entrada e de saída, chama um serviço e devolve a resposta |
-| Schema | subclasse de `ModeloApi`, em `app/validacao.py`; cadastro, atualização e saída em `app/esquemas/base.py` | Tipo, limite e valor permitido do contrato. Campo desconhecido é recusado |
-| Serviço | subclasse de `Servico` | Regra de negócio, ordem dos passos e a transação |
-| Repositório | `app/repositorios/` | Consulta e gravação pendente de uma tabela. Não decide regra de negócio |
-| Modelo | `app/modelos/` | Tabela, coluna e relacionamento do SQLAlchemy |
-
-O endpoint não abre sessão, não instancia repositório e não chama `commit`. O repositório não chama `commit` nem `rollback`. O serviço não devolve `JSONResponse` e não escolhe o código HTTP.
-
-## Nomes
-
-O pacote segue o mesmo critério de `app/modelos/` e `app/repositorios/`: módulo em português, curto, no singular. A classe termina em `Servico`.
-
-| Domínio | Módulo | Classe | Repositório que usa |
-| --- | --- | --- | --- |
-| Conta | `usuario.py` | `UsuarioServico` | `UsuarioRepository` |
-| Preferência | `preferencia.py` | `PreferenciaServico` | `PreferenciaRepository` |
-| Viagem | `viagem.py` | `ViagemServico` | `ViagemRepository` |
-| Destino | `destino.py` | `DestinoServico` | `DestinoRepository` |
-| Proposta | `proposta.py` | `PropostaServico` | `PropostaRepository` |
-| Dia do roteiro | `dia_roteiro.py` | `DiaRoteiroServico` | `DiaRoteiroRepository` |
-| Parada | `parada.py` | `ParadaServico` | `ParadaRepository` |
-| Lugar | `lugar.py` | `LugarServico` | `LugarRepository` |
-| Trajeto | `trajeto.py` | `TrajetoServico` | `TrajetoRepository` |
-| Conversa | `conversa.py` | `ConversaServico` | `ConversaRepository` |
-| Mensagem | `mensagem.py` | `MensagemServico` | `MensagemRepository` |
-| Geração | `geracao.py` | `GeracaoServico` | `GeracaoRepository` |
-| Chamada à IA | `chamada_ia.py` | `ChamadaIAServico` | `ChamadaIARepository` |
-| Aviso do roteiro | `aviso_roteiro.py` | `AvisoRoteiroServico` | `AvisoRoteiroRepository` |
-| Notificação | `notificacao.py` | `NotificacaoServico` | `NotificacaoRepository` |
-| Configuração da conta | `configuracao.py` | `ConfiguracaoServico` | `ConfiguracaoRepository` |
-| Contexto da viagem | `app/ia/contexto.py` | `ContextoServico` | Vários, só leitura, depois da posse da viagem |
-| Prompts da IA | `app/ia/prompts/` | funções, sem classe `Servico` | Nenhum. Recebe o contexto já montado e não grava |
-| Geração de roteiro | `app/ia/orquestrador.py` | `GeracaoDeRoteiroServico` | Vários, em duas sessões curtas. A espera da OpenAI fica fora do banco |
-| Assistente | `app/ia/assistente.py` | `AssistenteServico` | Vários, em sessões curtas. A espera da OpenAI fica fora do banco |
-
-`ConfiguracaoServico` é o registro da conta. A classe de ambiente em `app/configuracao.py` continua sendo outra coisa.
-
-Os módulos não entram vazios: o arquivo nasce junto com a primeira operação autorizada.
-
-## Dependência e a mesma sessão
-
-`obter_sessao` abre uma `AsyncSession` por pedido e a fecha no fim, também quando o pedido falha. O endpoint pede o serviço assim:
-
-```python
-servico: UsuarioServico = Depends(dependencia_do_servico(UsuarioServico))
-```
-
-`dependencia_do_servico` usa `obter_sessao`. Duas dependências no mesmo pedido recebem a mesma sessão, porque o FastAPI reutiliza essa dependência durante a requisição.
-
-Dentro do serviço, repositório e outro serviço saem de `na_sessao`:
-
-```python
-usuarios = self.na_sessao(UsuarioRepository)
-viagens = self.na_sessao(ViagemServico)
-```
-
-Os dois objetos guardam a sessão recebida. Não há segunda fábrica, segundo motor nem `sessionmaker` novo.
-
-## Transação
-
-O repositório chama `flush` para o banco preencher chave e data e para uma violação aparecer ali. O serviço que o endpoint chamou é quem grava, com um único `await self.concluir()` depois que todos os passos deram certo.
-
-Uma operação que só lê não chama `concluir`. Um serviço usado por outro, pelo `na_sessao`, também não chama `concluir`. Quem grava é o serviço da borda do pedido. Dois `concluir` na mesma sessão gravariam a transação no meio do fluxo.
-
-Se o método levanta exceção antes de `concluir`, o serviço não chama `rollback`. O `async with` de `obter_sessao` fecha a sessão e o fechamento desfaz a transação aberta. O mesmo vale quando `concluir` falha: a exceção sobe e o fechamento desfaz.
-
-## Erros
-
-Validação de formato fica no schema e responde `422`. O serviço valida o que depende de registro já gravado ou de mais de uma tabela. Quando a busca do dono não acha o registro, o serviço levanta `RecursoNaoEncontrado`. A mensagem dessa exceção pode ir na resposta, então ela não leva senha, SQL, e-mail nem valor recebido.
-
-Violação de unicidade ou de chave estrangeira não é traduzida no serviço. O `flush` ou o `concluir` deixa subir `sqlalchemy.exc.IntegrityError`. O tratador em `app/erros.py` responde `409` com o código `conflito`, sem o SQL. Falha de conexão sobe como `sqlalchemy.exc.OperationalError` e o mesmo tratador responde `503`.
-
-Credenciais de login que não conferem levantam `CredenciaisInvalidas`. O tratador responde `401` com a frase fixa `Credenciais inválidas.`, sem o e-mail e sem a senha. E-mail ausente e senha errada usam a mesma exceção.
-
-Outra exceção de domínio, quando uma tarefa precisar, entra em `app/erros.py` com um tratador. O corpo segue [validacao-e-erros.md](../validacao-e-erros.md).
-
-## Relacionamentos
-
-A sessão é assíncrona. Percorrer um relacionamento que ainda não foi carregado dispara consulta implícita e falha. O serviço lê pelos métodos do repositório. Não usa a coleção lazy para decidir regra.
-
-`passive_deletes="all"` nos relacionamentos de `CASCADE` e de `RESTRICT` continua valendo. O serviço não anula chave estrangeira para imitar o banco.
-
-## Como testar um serviço novo
-
-O teste de unidade passa uma `AsyncSession` simulada. Confere a ordem das consultas, o filtro pelo dono e que `concluir` foi chamado uma vez no sucesso. No caminho que levanta `RecursoNaoEncontrado` ou que recebe `IntegrityError` do repositório, `commit` não é chamado.
-
-O teste da dependência sobe a aplicação com `TestClient` e uma rota declarada só no teste. Confere que dois serviços do mesmo pedido compartilham a sessão. Não grava no banco `viagen`.
-
-Integração com PostgreSQL, quando a tarefa do serviço pedir, usa o banco `viagen_auditoria`, desfaz a transação e não abre o banco `viagen` para gravar.
+Regras de negócio de cada serviço de `app/servicos/` (o padrão comum de camadas, sessão, transação e erros está no [README](../README.md#camadas-e-padrões)). O contrato HTTP é o OpenAPI (`/docs` com `VIAGEN_AMBIENTE=local`) e [integracao-frontend.md](integracao-frontend.md). Serviços que atendem rota ficam em `app/servicos/`; o contexto, os prompts, a geração e o assistente da IA ficam em `app/ia/` (ver [ai/13-arquitetura-de-integracao.md](ai/13-arquitetura-de-integracao.md)).
 
 ## Serviço de conta
 
@@ -108,7 +14,7 @@ Conta ausente e senha que não confere levantam `CredenciaisInvalidas`. Na ausê
 
 `buscar_autenticado` recebe só o id já assinado no token. Faz uma leitura por `buscar_por_id`. A resposta é `UsuarioSaida`. Conta ausente levanta `NaoAutenticado`, a mesma falha de um token recusado. Não chama `concluir`. `GET /auth/me` chega a esse método por `obter_usuario_atual`.
 
-Busca, atualização, exclusão e existência recebem o id de quem pede e o id do registro. Se os dois diferem, a operação responde como recurso inexistente e não lê a outra conta. A atualização não aceita senha nem id no contrato e grava só `campos_informados`: campo ausente conserva o valor. Não há listagem de contas: o modelo não tem administrador. `GET` e `PATCH /usuarios/{identificador}` passam o id do token como quem pede. A exclusão continua sem rota.
+Busca, atualização, exclusão e existência recebem o id de quem pede e o id do registro. Se os dois diferem, a operação responde como recurso inexistente e não lê a outra conta. A atualização não aceita senha nem id no contrato e grava só `campos_informados`: campo ausente conserva o valor. Não há listagem de contas: o modelo não tem administrador. `GET` e `PATCH /usuarios/{identificador}` passam o id do token como quem pede. A exclusão (`DELETE /usuarios/{identificador}`) exige a senha atual: ver [sessao-e-conta.md](sessao-e-conta.md).
 
 A exclusão apaga a linha de `usuarios` pelo repositório. Filhos em cascata ficam com o `ON DELETE CASCADE` do banco. O serviço não percorre esses relacionamentos. O cadastro da conta não cria preferências.
 
@@ -128,7 +34,7 @@ Quem pede informa o próprio id e o id da conta. Se diferem, a operação não l
 
 Cada conta tem zero ou mais viagens. O cadastro exige a própria conta. Busca, listagem, atualização, exclusão e a pergunta de posse usam o id de quem pede. Viagem de outra conta responde como recurso inexistente, ou `False` na pergunta de posse, e a listagem dela não é lida.
 
-A listagem repassa `limite` e `deslocamento` ao repositório, que aceita de 1 a 100 linhas e ordena por `data_criacao` decrescente. O contrato da faixa aceita o código do banco e o rótulo do dicionário, como `ate_3000` e `até 3.000`. O valor gravado e devolvido é o código. Texto fora dessas duas formas falha na validação. A moeda aceita neste contrato é `BRL`, o padrão já gravado na coluna; outra moeda não é convertida para esse padrão. A questão da moeda em `docs/ai/12-questoes-em-aberto.md` continua em aberto.
+A listagem repassa `limite` e `deslocamento` ao repositório, que aceita de 1 a 100 linhas e ordena por `data_criacao` decrescente. O contrato da faixa aceita o código do banco e o rótulo do dicionário, como `ate_3000` e `até 3.000`. O valor gravado e devolvido é o código. Texto fora dessas duas formas falha na validação. A moeda aceita neste contrato é `BRL`, o padrão já gravado na coluna; outra moeda não é convertida para esse padrão. A questão da moeda em `docs/ai/README.md#questões-em-aberto` continua em aberto.
 
 A atualização grava só `campos_informados` e não muda o dono. Campo ausente conserva o valor. `id_lugar_partida`, quando vem preenchido, precisa ser um lugar já gravado. Lugar ausente responde como recurso inexistente, antes do `flush`, e o serviço não cria esse lugar. O serviço não cria destino, proposta, geração nem conversa, e não percorre esses relacionamentos. A exclusão apaga a linha de `viagens`; filhos em cascata ficam com o banco.
 
@@ -202,7 +108,7 @@ A atualização grava só `campos_informados`. Campo ausente conserva o valor. P
 
 ## Serviço de proposta de ordem (removido)
 
-`OtimizacaoServico` e `app/esquemas/otimizacao.py` saíram na Etapa 3 da Tarefa 12. A ordem sugerida só existe como consulta de leitura do assistente (`app/ia/consulta.py`, `propor_ordem`), sobre `app/mapas/ordem.py` e `app/mapas/matriz.py`.
+`OtimizacaoServico` e o esquema de otimização saíram na Etapa 3 da Tarefa 12. A ordem sugerida só existe como consulta de leitura do assistente (`app/ia/consulta.py`, `propor_ordem`), sobre `app/mapas/ordem.py` e `app/mapas/matriz.py`.
 
 ## Serviço de conversas
 
@@ -285,39 +191,3 @@ Cada conta tem zero ou uma linha. A chave é `id_do_usuario`, a mesma da conta: 
 `idioma` só aceita `pt-BR`. `aparencia_da_tela` só aceita `claro`, `escuro` e `sistema`. No cadastro, o omitido fica com o padrão da coluna: `pt-BR` e `sistema`. A alteração exige os dois e substitui o conjunto. Código fora dessa lista levanta `ValueError` antes do `flush`. `data_atualizacao` avança na alteração. Não há outro campo.
 
 Quem pede informa o próprio id e o id da conta. Se diferem, a operação não lê a linha da outra conta. A exclusão apaga só essa linha. A conta permanece. Apagar a conta apaga a linha pelo `ON DELETE CASCADE`.
-
-## Contexto da viagem
-
-`ContextoServico` está em `app/ia/contexto.py`. Não fica em `app/servicos/` porque não grava domínio e não atende rota. O contrato de saída é `ContextoDaViagem`, no mesmo módulo. A descrição dos campos, das ausências e das consultas está em [ai/13-arquitetura-de-integracao.md](../ai/13-arquitetura-de-integracao.md).
-
-`montar` recebe o id do token e o id da viagem. Outra conta responde como recurso inexistente, antes de ler o restante. A leitura não chama `concluir`. O retorno não é modelo do ORM. Esta camada não chama a OpenAI, não monta prompt e não altera roteiro.
-
-## Prompts da IA
-
-A estrutura está em `app/ia/prompts/`. Não fica em `app/servicos/` porque não grava domínio e não atende rota. Ela recebe `ContextoDaViagem` já montado, separa instruções e entrada e confere a forma de uma resposta. Não chama a OpenAI e não persiste. A descrição dos módulos, dos contratos e da validação está em [ai/13-arquitetura-de-integracao.md](../ai/13-arquitetura-de-integracao.md).
-
-## Geração de roteiro
-
-`GeracaoDeRoteiroServico` está em `app/ia/orquestrador.py`. A rota `POST /viagens/{id_da_viagem}/geracoes/roteiro` pede esse serviço pela fábrica de sessões da aplicação, não por `dependencia_do_servico`, porque a espera da OpenAI não pode segurar a sessão. A validação do candidato está em `app/ia/validacao.py`. O contrato da resposta está em `app/esquemas/geracao_roteiro.py`.
-
-O fluxo grava um rascunho com `atual` falso. A proposta vigente não é substituída. Sem mapas, não há trajeto nem linha em `avisos_roteiro`. Conversa e alteração de roteiro continuam sem este serviço. O detalhe está em [ai/13-arquitetura-de-integracao.md](../ai/13-arquitetura-de-integracao.md).
-
-## Assistente conversacional
-
-`AssistenteServico` está em `app/ia/assistente.py`. A rota `POST /viagens/{id_da_viagem}/assistente` usa a fábrica de sessões da aplicação. O corpo traz só o texto, até 4000 caracteres. A conversa da viagem é reutilizada ou criada. As últimas 20 mensagens entram no pedido. A fala do assistente só é gravada quando a resposta tem a forma esperada. Se essa resposta classifica o turno como alteração, `app/ia/alteracao.py` monta o plano e o backend o valida. Operação executável grava `confirmacoes` e o roteiro continua igual. `ExecucaoDeAlteracao` aplica ou cancela essa linha. O histórico continua nos `GET` já publicados da conversa e das mensagens. O detalhe está em [ai/13-arquitetura-de-integracao.md](../ai/13-arquitetura-de-integracao.md).
-
-## O que o próximo serviço precisa trazer
-
-1. O módulo do domínio, herdando `Servico`.
-2. Os repositórios obtidos com `na_sessao`.
-3. A regra autorizada nessa tarefa, e só ela.
-4. `concluir` só na operação que grava e só no serviço chamado pelo endpoint.
-5. Teste sem banco para o fluxo e para a ausência de `commit` quando a operação falha.
-6. Atualização desta página se o fluxo ou o limite mudarem.
-
-## O que ainda fica de fora
-
-- Proteção das demais rotas. `POST /usuarios` chama `UsuarioServico.cadastrar`, `POST /auth/login` chama `UsuarioServico.autenticar` e `GET /auth/me` chama `obter_usuario_atual`. O perfil, as preferências, os avisos e a configuração da própria conta também declaram essa dependência. Viagem, destino, proposta, dia, parada, trajeto e conversa declaram a mesma dependência e passam o id do token ao serviço. Mensagem, geração, chamada à IA e aviso de roteiro têm só rotas de leitura, com a mesma dependência e o id do token (AUD-16). O catálogo em `/lugares` declara a mesma dependência e só publica a consulta de um lugar, a pesquisa e a seleção. `LugarServico` atende o cadastro (chamado só por `PesquisaLugarServico.selecionar`), a consulta, a listagem, a alteração e a exclusão, mas só `buscar` tem rota (AUD-01). `PesquisaLugarServico` atende a pesquisa e a seleção, sem filtrar pela conta. A exclusão da conta continua sem rota. O cadastro, a alteração e a exclusão de mensagem, geração, chamada à IA e aviso existem nos serviços e não têm rota: quem grava é o servidor. O desenho está em [endpoints.md](endpoints.md).
-- Troca de senha, refresh token, logout, login social e papéis de acesso. O hash e o token estão em `app/senhas.py`, `app/tokens.py` e `app/autenticacao.py`. `POST /auth/login` chama `UsuarioServico.autenticar`. `GET /auth/me` e os dados da própria conta pedem o token.
-- Execução automática de alteração de roteiro, execução de ferramenta pela IA, geração automática de avisos e envio de notificação. O turno do assistente está em `app/ia/assistente.py` e pode devolver um plano de alteração sem gravar parada. A geração de um rascunho está em `app/ia/orquestrador.py` e não publica a proposta.
-- Alteração de modelo ou `db/esquema.sql` por causa da conta, das preferências, das viagens, dos destinos, das propostas, dos dias, das paradas, dos lugares, dos trajetos, das conversas, das mensagens, das gerações, das chamadas à IA, dos avisos do roteiro, das notificações ou das configurações da conta.

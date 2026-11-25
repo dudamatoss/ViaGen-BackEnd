@@ -18,9 +18,11 @@ import pytest
 
 from app.erros import ExecucaoRecusada
 from app.esquemas.alteracao import OperacaoPlanejada, PlanoDeAlteracao
-from app.ia import recomendacoes
-from app.ia.composto import ItemDeOperacao, aplicar_ao_contexto, planejar_operacoes
-from app.ia.contexto import (
+from app.servicos import recomendacoes
+from app.ia.composto.contexto_em_memoria import aplicar_ao_contexto
+from app.ia.composto.planejamento import planejar_operacoes
+from app.ia.composto.tipos import ItemDeOperacao
+from app.servicos.contexto_da_viagem import (
     ContextoDaViagem,
     DiaDoContexto,
     LugarDoContexto,

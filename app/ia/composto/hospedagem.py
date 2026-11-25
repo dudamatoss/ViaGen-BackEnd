@@ -46,9 +46,6 @@ from app.ia.composto.tipos import (
 
 # ---------- Tarefa 12: hospedagem e aeroportos ----------
 
-_TIPOS_DE_AEROPORTO = frozenset({"airport", "international_airport"})
-
-
 _AVISO_SEM_RESERVA = "Isto é um registro do seu planejamento, não uma reserva."
 
 
