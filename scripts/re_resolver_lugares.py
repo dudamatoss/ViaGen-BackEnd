@@ -1,6 +1,6 @@
 """Re-resolução de lugares das paradas que ficaram sem `id_lugar` (Tarefa 13, E1). Idempotente, sem migration.
 
-Preenche SÓ onde não há lugar, SÓ na proposta atual de cada viagem, e só paradas de atração/restaurante/hospedagem
+Preenche SÓ onde não há lugar, SÓ na proposta atual de cada viagem (ou, com `--incluir-rascunho-mais-recente`, no rascunho mais recente de viagem sem proposta atual), e só paradas de atração/restaurante/hospedagem
 com `id_lugar IS NULL`. Nunca apaga, nunca troca um lugar já ligado. A gravação é um UPDATE condicionado a
 `id_lugar IS NULL` (uma parada que a pessoa ou o assistente ligou no meio do caminho é respeitada).
 
@@ -26,18 +26,22 @@ Contra o banco `viagen` (desenvolvimento), `--propor` e `--executar` só com a a
 
 import argparse
 import asyncio
+import contextlib
 import json
 import sys
 import uuid
 from collections import defaultdict
 from decimal import Decimal
 
-from sqlalchemy import select, update
+from sqlalchemy import and_, exists, func, or_, select, update
+from sqlalchemy.orm import aliased
 
 from app.configuracao import Configuracao
 from app.esquemas.parada import TIPOS_COM_LUGAR
+from app.mapas.erros import CotaDoGoogleExcedida
 from app.mapas.identificacao import exige_lugar
 from app.mapas.resolucao import distancia_em_km
+from app.servicos import identificacao_de_parada as _identificacao
 from app.modelos.dia_roteiro import DiaRoteiro
 from app.modelos.lugar import Lugar
 from app.modelos.parada import Parada
@@ -50,6 +54,53 @@ CUSTO_DA_BUSCA = 0.032
 CUSTO_DO_CONTEXTO_DA_CIDADE = 0.005
 REQUISICOES_POR_PARADA_TIPICO = 1.5
 REQUISICOES_POR_PARADA_MAXIMO = 4
+
+
+PRECOS = {"busca": 0.032, "autocomplete": 0.00283, "detalhe": 0.017, "contexto_da_cidade": 0.005}  # lista, US$/req
+
+
+class Orcamento:
+    """Conta as requisições ao Google por tipo e PARA no teto de custo: antes de cada chamada que o ultrapassaria
+    levanta `CotaDoGoogleExcedida`, que a identificação já trata (as demais paradas ficam "não consultadas" e o que já
+    foi resolvido é mantido). Preços de lista; cotas gratuitas não descontadas."""
+
+    def __init__(self, teto_usd: float) -> None:
+        self.teto = teto_usd
+        self.gasto = 0.0
+        self.chamadas = {chave: 0 for chave in PRECOS}
+        self.parou_no_teto = False
+
+    def _cobrar(self, tipo: str) -> None:
+        if self.gasto + PRECOS[tipo] > self.teto:
+            self.parou_no_teto = True
+            raise CotaDoGoogleExcedida()
+        self.gasto += PRECOS[tipo]
+        self.chamadas[tipo] += 1
+
+    @contextlib.contextmanager
+    def vigiando(self):
+        """Embrulha as 4 chamadas ao Google que a identificação faz (busca, autocomplete, detalhe, contexto da cidade)."""
+
+        originais = {nome: getattr(_identificacao, nome) for nome in ("pesquisar_no_google", "autocompletar_lugar", "detalhar_lugar", "retangulo_da_cidade")}
+        tipos = {"pesquisar_no_google": "busca", "autocompletar_lugar": "autocomplete", "detalhar_lugar": "detalhe", "retangulo_da_cidade": "contexto_da_cidade"}
+
+        def embrulhar(nome):
+            async def chamada(*args, **kwargs):
+                self._cobrar(tipos[nome])
+                return await originais[nome](*args, **kwargs)
+
+            return chamada
+
+        for nome in originais:
+            setattr(_identificacao, nome, embrulhar(nome))
+        try:
+            yield self
+        finally:
+            for nome, funcao in originais.items():
+                setattr(_identificacao, nome, funcao)
+
+    def resumo(self) -> dict:
+        return {"custo_usd": round(self.gasto, 4), "teto_usd": self.teto, "parou_no_teto": self.parou_no_teto, "chamadas": self.chamadas}
 
 
 def estimar(pendentes: dict[uuid.UUID, list[Parada]]) -> dict[str, float]:
@@ -66,15 +117,34 @@ def estimar(pendentes: dict[uuid.UUID, list[Parada]]) -> dict[str, float]:
     }
 
 
-async def pendentes_do_banco(sessao, id_da_viagem: uuid.UUID | None) -> dict[uuid.UUID, list[Parada]]:
-    """Paradas da proposta ATUAL sem lugar. Proposta antiga (histórico) nunca entra (B2)."""
+def proposta_elegivel(incluir_rascunho: bool = False):
+    """Condição SQL das propostas que o script pode tocar: a ATUAL (B2). Com `--incluir-rascunho-mais-recente`, também
+    o rascunho de MAIOR número da viagem, mas só quando a viagem NÃO tem nenhuma proposta atual. Proposta antiga
+    (histórico) nunca entra."""
+
+    atual = Proposta.atual.is_(True)
+    if not incluir_rascunho:
+        return atual
+    outra = aliased(Proposta)
+    sem_atual = ~exists().where(outra.id_da_viagem == Proposta.id_da_viagem, outra.atual.is_(True))
+    maior = (
+        select(func.max(outra.numero_da_proposta)).where(outra.id_da_viagem == Proposta.id_da_viagem).scalar_subquery()
+    )
+    rascunho = and_(Proposta.status_exibicao == "rascunho", sem_atual, Proposta.numero_da_proposta == maior)
+    return or_(atual, rascunho)
+
+
+async def pendentes_do_banco(
+    sessao, id_da_viagem: uuid.UUID | None, incluir_rascunho: bool = False
+) -> dict[uuid.UUID, list[Parada]]:
+    """Paradas sem lugar da proposta elegível (ver `proposta_elegivel`)."""
 
     consulta = (
         select(Parada, Proposta.id_da_viagem)
         .join(DiaRoteiro, Parada.id_do_dia == DiaRoteiro.id)
         .join(Proposta, DiaRoteiro.id_proposta == Proposta.id)
         .where(
-            Proposta.atual.is_(True),
+            proposta_elegivel(incluir_rascunho),
             Parada.id_lugar.is_(None),
             Parada.tipo_da_parada.in_(sorted(TIPOS_COM_LUGAR)),
         )
@@ -144,8 +214,8 @@ async def propor(
                     "tentativa": origem,
                 }
             )
-        await sessao.rollback()  # nenhuma gravação: a proposta só vai para o arquivo
-        _salvar(arquivo, propostas)
+        _salvar(arquivo, propostas)  # n5: progresso a cada viagem (objetos da próxima seguem carregados)
+    await sessao.rollback()  # nenhuma gravação: a proposta só vai para o arquivo. Só no FIM: o rollback expira os objetos
     return propostas
 
 
@@ -161,7 +231,7 @@ def mostrar(propostas: list[dict]) -> None:
         )
 
 
-async def gravar(sessao, propostas: list[dict]) -> tuple[int, int]:
+async def gravar(sessao, propostas: list[dict], incluir_rascunho: bool = False) -> tuple[int, int]:
     """Grava só o que foi aprovado no arquivo, tudo numa transação (rollback se algo falhar).
 
     N3: a parada precisa ser AINDA a da proposta (mesmo nome e tipo; o assistente e a 2ª rodada trocam a parada
@@ -184,7 +254,7 @@ async def gravar(sessao, propostas: list[dict]) -> tuple[int, int]:
                         Parada.id_lugar.is_(None),
                         Parada.nome_da_parada == item.get("nome_da_parada", item.get("parada")),
                         Parada.tipo_da_parada == item.get("tipo_da_parada", item.get("tipo")),
-                        Proposta.atual.is_(True),
+                        proposta_elegivel(incluir_rascunho),
                     )
                     .with_for_update(of=Parada)
                 )
@@ -231,12 +301,12 @@ async def principal(argumentos: argparse.Namespace) -> int:
         async with fabrica() as sessao:
             if argumentos.executar:
                 propostas = json.loads(open(argumentos.propostas, encoding="utf-8").read())
-                gravadas, puladas = await gravar(sessao, propostas)
+                gravadas, puladas = await gravar(sessao, propostas, argumentos.incluir_rascunho_mais_recente)
                 print(f"EXECUTADO em {configuracao.viagen_banco_nome}: {gravadas} parada(s) receberam lugar, {puladas} pulada(s). Nada foi apagado.")
                 return 0
-            pendentes = await pendentes_do_banco(sessao, argumentos.viagem)
+            pendentes = await pendentes_do_banco(sessao, argumentos.viagem, argumentos.incluir_rascunho_mais_recente)
             resumo = estimar(pendentes)
-            print(f"banco={configuracao.viagen_banco_nome} viagens_com_pendencia={len(pendentes)} paradas_pendentes={int(resumo['paradas'])} (só proposta atual)")
+            print(f"banco={configuracao.viagen_banco_nome} viagens_com_pendencia={len(pendentes)} paradas_pendentes={int(resumo['paradas'])} ({'proposta atual + rascunho mais recente sem atual' if argumentos.incluir_rascunho_mais_recente else 'só proposta atual'})")
             for viagem, lista in pendentes.items():
                 print(f"  viagem {viagem}: {len(lista)} parada(s)")
                 for parada in lista:
@@ -249,7 +319,14 @@ async def principal(argumentos: argparse.Namespace) -> int:
                 if int(resumo["paradas"]) > argumentos.teto_de_paradas:
                     print(f"RECUSADO: {int(resumo['paradas'])} paradas passam do --teto-de-paradas={argumentos.teto_de_paradas}.")
                     return 2
-                propostas = await propor(sessao, configuracao, pendentes, argumentos.propostas)
+                orcamento = Orcamento(argumentos.teto_de_custo)
+                try:
+                    with orcamento.vigiando():
+                        propostas = await propor(sessao, configuracao, pendentes, argumentos.propostas)
+                finally:  # o custo é gravado mesmo que algo falhe no meio (o que foi pago não se perde nem se esconde)
+                    with open(argumentos.propostas + ".custo.json", "w", encoding="utf-8") as saida:
+                        json.dump(orcamento.resumo(), saida, ensure_ascii=False, indent=1)
+                    print(f"CUSTO REAL (lista): {orcamento.resumo()}")
                 mostrar(propostas)
                 print(f"PROPOSTAS gravadas em {argumentos.propostas}. Nada foi gravado no banco.")
                 return 0
@@ -271,11 +348,18 @@ def ler_argumentos(argv: list[str] | None = None) -> argparse.Namespace:
     analisador.add_argument("--viagem", type=uuid.UUID, help="limita a uma viagem")
     analisador.add_argument("--propostas", help="arquivo JSON das propostas (escrito por --propor, lido por --executar/--simular)")
     analisador.add_argument("--confirmo-custo", action="store_true", help="obrigatório com --propor")
+    analisador.add_argument("--teto-de-custo", type=float, default=0.0, help="US$; obrigatório com --propor (para ao atingir)")
     analisador.add_argument("--teto-de-paradas", type=int, default=0, help="obrigatório com --propor")
+    analisador.add_argument(
+        "--incluir-rascunho-mais-recente", action="store_true",
+        help="inclui o rascunho de maior número de cada viagem SEM proposta atual (use o mesmo valor em --propor e --executar)",
+    )
     analisador.add_argument("--confirmo-gravacao", action="store_true", help="obrigatório com --executar")
     argumentos = analisador.parse_args(argv)
-    if argumentos.propor and (not argumentos.confirmo_custo or argumentos.teto_de_paradas <= 0 or not argumentos.propostas):
-        analisador.error("--propor exige --propostas ARQUIVO, --confirmo-custo e --teto-de-paradas N (> 0)")
+    if argumentos.propor and (
+        not argumentos.confirmo_custo or argumentos.teto_de_paradas <= 0 or argumentos.teto_de_custo <= 0 or not argumentos.propostas
+    ):
+        analisador.error("--propor exige --propostas ARQUIVO, --confirmo-custo, --teto-de-paradas N e --teto-de-custo USD (> 0)")
     if argumentos.executar and (not argumentos.confirmo_gravacao or not argumentos.propostas):
         analisador.error("--executar exige --propostas ARQUIVO e --confirmo-gravacao")
     return argumentos

@@ -1322,3 +1322,100 @@ def test_z2_o_ponto_escolhido_pela_pessoa_nunca_e_desligado_como_pino(monkeypatc
     assert set(resultado.confirmadas) == {primeira.id, segunda.id}  # a escolha da pessoa não é desfeita
     assert primeira.id_lugar is not None
     assert primeira.id not in servico._ligadas_agora and segunda.id in servico._ligadas_agora
+
+
+def test_script_incluir_rascunho_mais_recente_so_vale_sem_proposta_atual_e_no_mais_recente():
+    """Escopo do U4: o rascunho de MAIOR número, só de viagem sem nenhuma proposta atual; padrão segue só a atual."""
+
+    from sqlalchemy.dialects import postgresql
+
+    modulo = _carregar_script()
+
+    def sql(condicao) -> str:
+        return " ".join(str(condicao.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})).split())
+
+    padrao = sql(modulo.proposta_elegivel(False))
+    assert "atual" in padrao and "rascunho" not in padrao and "NOT (EXISTS" not in padrao  # B2 intacto
+    ampliado = sql(modulo.proposta_elegivel(True))
+    assert "propostas.atual" in ampliado  # a atual continua valendo
+    assert "status_exibicao = 'rascunho'" in ampliado
+    assert "NOT (EXISTS" in ampliado  # só quando a viagem não tem nenhuma proposta atual
+    assert "max(propostas_1.numero_da_proposta)" in ampliado  # e só o rascunho de maior número
+    # a flag existe, vale para propor/executar/simular e o padrão é desligado
+    assert modulo.ler_argumentos(["--simular"]).incluir_rascunho_mais_recente is False
+    assert modulo.ler_argumentos(["--simular", "--incluir-rascunho-mais-recente"]).incluir_rascunho_mais_recente is True
+
+
+def test_script_gravar_usa_a_mesma_regra_de_proposta_elegivel_com_nome_e_tipo():
+    modulo = _carregar_script()
+    consultas = []
+
+    class Resultado:
+        def first(self):
+            return None
+
+        def scalar_one_or_none(self):
+            return None
+
+    class Sessao:
+        async def execute(self, instrucao):
+            from sqlalchemy.dialects import postgresql
+
+            consultas.append(" ".join(str(instrucao.compile(dialect=postgresql.dialect())).split()))
+            return Resultado()
+
+        async def commit(self):
+            return None
+
+        async def rollback(self):
+            return None
+
+    proposta = {
+        "situacao": "proposto", "id_da_parada": str(uuid.uuid4()), "nome_da_parada": "Gruta do Lago Azul", "tipo_da_parada": "atracao",
+        "lugar": {"id_google": "ChIJ-x", "nome_do_lugar": "X", "endereco_completo": None, "cidade": None, "pais": None,
+                  "sigla_do_pais": None, "latitude": "1.0", "longitude": "1.0"},
+    }
+    assert asyncio.run(modulo.gravar(Sessao(), [proposta], True)) == (0, 1)
+    consulta = consultas[0]
+    assert "NOT (EXISTS" in consulta and "paradas.id_lugar IS NULL" in consulta
+    assert "paradas.nome_da_parada =" in consulta and "paradas.tipo_da_parada =" in consulta and "FOR UPDATE" in consulta
+    consultas.clear()
+    assert asyncio.run(modulo.gravar(Sessao(), [proposta], False)) == (0, 1)
+    assert "NOT (EXISTS" not in consultas[0]  # sem a flag, só a proposta atual
+
+
+def test_script_propor_para_no_teto_de_custo_e_restaura_as_funcoes():
+    from app.mapas.erros import CotaDoGoogleExcedida
+    from app.servicos import identificacao_de_parada as modulo_da_identificacao
+
+    modulo = _carregar_script()
+    original = modulo_da_identificacao.pesquisar_no_google
+    orcamento = modulo.Orcamento(0.07)  # cabem 2 buscas de US$ 0,032 e a 3ª ultrapassaria
+
+    async def chamar():
+        await modulo_da_identificacao.pesquisar_no_google(None, None)
+
+    async def fluxo():
+        resultados = []
+        for _ in range(3):
+            try:
+                await chamar()
+                resultados.append("ok")
+            except CotaDoGoogleExcedida:
+                resultados.append("teto")
+        return resultados
+
+    async def falsa(*_a, **_k):
+        return []
+
+    modulo_da_identificacao.pesquisar_no_google = falsa
+    try:
+        with orcamento.vigiando():
+            assert asyncio.run(fluxo()) == ["ok", "ok", "teto"]
+        assert modulo_da_identificacao.pesquisar_no_google is falsa  # restaurada ao sair
+    finally:
+        modulo_da_identificacao.pesquisar_no_google = original
+    resumo = orcamento.resumo()
+    assert resumo["parou_no_teto"] is True and resumo["chamadas"]["busca"] == 2 and resumo["custo_usd"] <= 0.07
+    with pytest.raises(SystemExit):
+        modulo.ler_argumentos(["--propor", "--propostas", "p.json", "--confirmo-custo", "--teto-de-paradas", "20"])  # sem --teto-de-custo
