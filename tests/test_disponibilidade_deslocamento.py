@@ -4,7 +4,7 @@ import asyncio
 import uuid
 from datetime import date, datetime, time, timezone
 from decimal import Decimal
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import psycopg
 import pytest
@@ -209,7 +209,10 @@ def test_parada_sem_local_que_ja_falhou_divide_o_dia_em_trechos():
 
 
 def _servico(classe):
-    servico = classe(AsyncMock())
+    sessao = AsyncMock()
+    sessao.in_transaction = MagicMock(return_value=False)  # T14-06: sem transação aberta
+    sessao.expire = MagicMock()
+    servico = classe(sessao)
     for nome in ("_viagens", "_propostas", "_dias", "_paradas", "_lugares", "_destinos", "_pontos_destino", "_preferencias", "_trajetos"):
         setattr(servico, nome, AsyncMock())
     servico._viagens.pertence_ao_usuario.return_value = True

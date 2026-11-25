@@ -1,5 +1,6 @@
 """Executa ou cancela uma confirmação pendente. A IA não escreve no banco."""
 
+import copy
 import logging
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -16,6 +17,7 @@ from app.erros import (
 )
 from app.esquemas.confirmacao import ResultadoDaExecucao
 from app.esquemas.deslocamento import PedidoDoDia
+from app.servicos.acesso import bloquear_proposta
 from app.servicos.contexto_da_viagem import ContextoServico
 from app.servicos.lugar_da_viagem import cidade_da_viagem, lugar_verificado_aceito
 from app.mapas.erros import CotaDoGoogleExcedida, ErroDoGoogleMaps
@@ -214,6 +216,13 @@ class ExecucaoDeAlteracao:
                 raise ExecucaoRecusada(MENSAGEM_EXPIRADA, "expirada")
             proposta = await PropostaRepository(sessao).buscar_exibida(id_da_viagem)
             if proposta is None or proposta.id != linha.id_proposta:
+                raise ExecucaoRecusada(MENSAGEM_PROPOSTA, "proposta_trocada")
+            # T14-71: ordem de locks conversas -> confirmações -> propostas. Depois do lock a leitura do roteiro já
+            # enxerga qualquer edição manual que tenha terminado antes; as que vierem depois esperam este commit.
+            await bloquear_proposta(PropostaRepository(sessao), proposta.id)
+            # E5-R7: uma troca da proposta vigente (`definir_atual`) pode ter terminado entre a primeira conferência e o lock.
+            exibida = await PropostaRepository(sessao).buscar_exibida(id_da_viagem)
+            if exibida is None or exibida.id != linha.id_proposta:
                 raise ExecucaoRecusada(MENSAGEM_PROPOSTA, "proposta_trocada")
             _dias_orm, paradas_orm, alvos = await _carregar_alvos(sessao, linha.id_proposta)
             if estado_do_roteiro(proposta.id, alvos) != linha.estado:
@@ -418,7 +427,8 @@ class ExecucaoDeAlteracao:
                     if parada is not None
                 ]
                 nomes = [parada.nome_da_parada for parada in paradas]
-                identificacao = IdentificacaoDeParada.da_sessao(sessao, self._configuracao)
+                # T14-06: sem transação aberta durante o Google (a sessão é confirmada antes de cada chamada).
+                identificacao = IdentificacaoDeParada.da_sessao(sessao, self._configuracao, sem_transacao_no_google=True)
                 associacao = await identificacao.associar(id_da_viagem, paradas)
                 await self._reidentificar_substituidas(
                     identificacao, repositorio, associacao, id_da_viagem, substituidas or set()
@@ -466,22 +476,23 @@ class ExecucaoDeAlteracao:
         if not retentar:
             return
         originais = {parada.id: parada.tipo_da_parada for parada in retentar}
-        for parada in retentar:
-            parada.tipo_da_parada = None
-            await repositorio.atualizar(parada)
-        segunda = await identificacao.associar(id_da_viagem, retentar)
+        # T14-06: a tentativa sem tipo roda sobre CÓPIAS fora da sessão. Como a identificação confirma a sessão
+        # antes de cada chamada ao Google, apagar o tipo na parada gravada o persistiria no meio do caminho. A
+        # parada gravada só perde o tipo se a regra sem tipo realmente confirmar o lugar (M1).
+        copias = {parada.id: _copia_sem_tipo(parada) for parada in retentar}
+        segunda = await identificacao.associar(id_da_viagem, list(copias.values()))
         ainda_sem_lugar = {parada.id for parada in segunda.nao_confirmadas}
         for parada in retentar:
-            if parada.id in ainda_sem_lugar:
-                # A segunda tentativa também não confirmou: a parada volta ao tipo que tinha (M1). Só
-                # fica sem tipo quando a regra sem tipo realmente confirmou o lugar.
-                parada.tipo_da_parada = originais[parada.id]
+            if parada.id not in ainda_sem_lugar:
+                parada.tipo_da_parada = None
+                parada.id_lugar = getattr(copias[parada.id], "id_lugar", getattr(parada, "id_lugar", None))
                 await repositorio.atualizar(parada)
         ids = set(originais)
         associacao.confirmadas.extend(segunda.confirmadas)
+        por_id = {parada.id: parada for parada in retentar}
         associacao.nao_confirmadas = [
             parada for parada in associacao.nao_confirmadas if parada.id not in ids
-        ] + segunda.nao_confirmadas
+        ] + [por_id.get(parada.id, parada) for parada in segunda.nao_confirmadas]
         associacao.cota_esgotada = associacao.cota_esgotada or segunda.cota_esgotada
         associacao.tempo_esgotado = associacao.tempo_esgotado or segunda.tempo_esgotado
         associacao.falhas_do_google += segunda.falhas_do_google
@@ -798,3 +809,15 @@ async def _carregar_alvos(sessao, id_da_proposta):
 
 async def _paginar(listar, identificador):
     return await listar_todas(listar, identificador, 100)
+
+
+def _copia_sem_tipo(parada: Parada) -> Parada:
+    """Cópia transitória (fora da sessão) da parada, sem tipo, para a segunda tentativa de identificação (M6)."""
+
+    if isinstance(parada, Parada):
+        copia = Parada(**{coluna.key: getattr(parada, coluna.key) for coluna in Parada.__table__.columns})
+    else:  # dublê sem ORM (testes)
+        copia = copy.copy(parada)
+    copia.tipo_da_parada = None
+    copia.nome_local = getattr(parada, "nome_local", None)
+    return copia

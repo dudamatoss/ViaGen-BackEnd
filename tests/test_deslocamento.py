@@ -4,7 +4,7 @@ import asyncio
 import uuid
 from datetime import date, datetime, timezone
 from decimal import Decimal
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import psycopg
@@ -197,6 +197,8 @@ class _Dia:
 
 def _servico() -> tuple[DeslocamentoServico, AsyncMock]:
     sessao = AsyncMock()
+    sessao.in_transaction = MagicMock(return_value=False)  # T14-06: sem transação aberta, nada é confirmado antes do Google
+    sessao.expire = MagicMock()  # E5-R3: método síncrono do AsyncSession
     servico = DeslocamentoServico(sessao)
     servico._viagens = AsyncMock()
     servico._propostas = AsyncMock()
@@ -234,6 +236,7 @@ def test_trecho_grava_a_medida_e_atualiza_o_existente(monkeypatch):
     chegada = _parada(2, lugar_chegada)
     servico._viagens.buscar_do_usuario.return_value = _Viagem("a_pe")
     servico._paradas.buscar_do_dia.side_effect = [saida, chegada]
+    servico._paradas.listar.return_value = [saida, chegada]  # E5-R3: o dia relido depois do lock
     servico._lugares.buscar_por_ids.return_value = [
         _lugar(lugar_saida, "38.71", "-9.13"),
         _lugar(lugar_chegada, "38.72", "-9.14"),

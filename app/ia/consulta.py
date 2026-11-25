@@ -30,7 +30,7 @@ _RAIO_MAXIMO_DO_DIA = 15000
 class ResultadoDaConsulta:
     """Texto verificado, se houve chamada ao Google e os candidatos da pesquisa (com `place_id`).
 
-    Os candidatos ficam no servidor (`ia/recomendacoes.py`). O modelo nunca recebe o `place_id`.
+    Os candidatos ficam no servidor (`servicos/recomendacoes.py`). O modelo nunca recebe o `place_id`.
     """
 
     texto: str

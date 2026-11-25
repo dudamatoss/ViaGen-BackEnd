@@ -34,6 +34,23 @@ class PropostaRepository:
     async def buscar_por_id(self, identificador: uuid.UUID) -> Proposta | None:
         return await self._sessao.get(Proposta, identificador)
 
+    async def bloquear(self, identificador: uuid.UUID) -> Proposta | None:
+        """Trava a linha da proposta (`SELECT ... FOR UPDATE`) até o fim da transação de quem chamou (T14-71).
+
+        Serializa as escritas no roteiro (execução de confirmação e edições manuais) sobre a mesma proposta e
+        **recarrega** a linha já carregada na sessão, para quem decide depois do lock ler o estado novo.
+        Ordem de locks: conversas, confirmações, propostas. Nunca segurar durante chamada ao Google.
+        """
+
+        consulta = (
+            select(Proposta)
+            .where(Proposta.id == identificador)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        resultado = await self._sessao.execute(consulta)
+        return resultado.scalar_one_or_none()
+
     async def buscar_da_viagem(
         self,
         identificador: uuid.UUID,

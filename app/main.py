@@ -21,8 +21,9 @@ _CABECALHOS_ACEITOS = ["Authorization", "Content-Type", "Accept"]
 _DESCRICAO = (
     "Planejamento de viagens da conta autenticada. "
     "O acesso usa JWT Bearer e o token não é renovado. "
-    "A geração de rascunho não consulta o Google. "
-    "A leitura pedida pelo assistente e a proposta de ordem não gravam a sugestão."
+    "A geração de rascunho consulta o Google Places para identificar os lugares das paradas, dentro de um teto de tempo. "
+    "O assistente propõe alterações que só são gravadas depois da confirmação da pessoa, e as leituras que ele pede "
+    "(pesquisa de lugares, deslocamento) não gravam a sugestão. As chamadas ao Google e à OpenAI têm cota diária por conta."
 )
 
 

@@ -39,6 +39,20 @@ class ConfirmacaoRepository:
         resultado = await self._sessao.execute(consulta)
         return resultado.scalar_one_or_none()
 
+    async def bloquear_da_proposta(self, id_da_proposta: uuid.UUID) -> int:
+        """Trava (`FOR UPDATE`, em ordem de `id`) as confirmações de uma proposta e devolve quantas são.
+
+        Para quem vai apagar a proposta: o `DELETE` cascateia para `confirmacoes`, e a execução trava a confirmação
+        **antes** da proposta. Travar aqui na mesma ordem evita o deadlock (T14-86)."""
+
+        consulta = (
+            select(Confirmacao.id)
+            .where(Confirmacao.id_proposta == id_da_proposta)
+            .order_by(Confirmacao.id)
+            .with_for_update()
+        )
+        return len((await self._sessao.execute(consulta)).scalars().all())
+
     async def cancelar_pendentes(
         self,
         id_da_viagem: uuid.UUID,

@@ -7,7 +7,7 @@ from app.esquemas.alteracao import PlanoDeAlteracao
 from app.esquemas.confirmacao import ResultadoDaExecucao
 from app.esquemas.tipos import Identificador
 from app.esquemas.usuario import UsuarioSaida
-from app.rotas.cotas import cota_google
+from app.rotas.cotas import cota_google_so_medindo
 from app.rotas.dependencias import Pagina, paginacao
 from app.servicos.execucao_de_alteracao import ExecucaoDeAlteracao
 from app.rotas.respostas import EXEMPLO_AUSENTE, EXEMPLO_TOKEN
@@ -77,7 +77,7 @@ async def listar_confirmacoes(
 
 @roteador.post(
     "/viagens/{id_da_viagem}/confirmacoes/{id_da_confirmacao}/execucao",
-    dependencies=[Depends(cota_google)],
+    dependencies=[Depends(cota_google_so_medindo)],
     response_model=ResultadoDaExecucao,
     summary="Confirmar e executar a alteração pendente",
     responses=_RESPOSTAS,

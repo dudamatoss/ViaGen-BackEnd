@@ -156,13 +156,13 @@ def _ocupados_sem(novo_estado: ContextoDaViagem, numero_do_dia: int | None, igno
 
 
 _REFEICOES = (
-    ("almoço", ("almoco",), (11 * 60, 15 * 60)),
+    ("almoço", ("almoco", "almocar"), (11 * 60, 15 * 60)),  # "almoçar tarde" também é pedido explícito (D-G1)
     ("jantar", ("jantar",), (18 * 60, 23 * 60)),
     ("café da manhã", ("cafe da manha",), (6 * 60, 10 * 60 + 30)),
 )
 
 
-_NAO_E_REFEICAO = re.compile(r"\b(lanche|brunch|cafeteria|padaria|doceria|sorvet\w*|sobremesa|confeitaria|drinks?|pub|bar)\b|\bcafe\b(?!\s+da\s+manha)")
+_NAO_E_REFEICAO = re.compile(r"\b(lanch\w*|brunch|cafeteria|padaria|doceria|sorvet\w*|sobremesa|confeitaria|drinks?|pub|bar)\b|\bcafe\b(?!\s+da\s+manha)")
 
 
 _PEDIU_FORA_DO_COMUM = re.compile(r"\b(tardio|tardinho|cedo|cedinho|tarde)\b")

@@ -388,15 +388,22 @@ class ExecutorDeFerramentas:
     async def _buscar(self, pedido: Any, args: ArgumentosDePesquisa, tentativa: str) -> list[Any]:
         """Uma busca paga ao Google, já filtrada por categoria. Registra o que foi pedido e quantos vieram.
 
-        O log não leva chave, e-mail nem dado pessoal: argumentos do modelo (texto cortado), corpo enviado (texto
-        cortado, coordenada a 2 casas) e as contagens antes e depois do filtro por tipo.
+        O log INFO não leva chave, e-mail nem trecho do que a pessoa digitou: só categoria, tamanhos e as contagens
+        antes e depois do filtro por tipo. O texto cortado e o corpo enviado (coordenada a 2 casas) ficam em DEBUG.
         """
 
+        # T14-44: o texto e a cidade vêm da fala da pessoa; em INFO só o que não identifica (categoria, tamanhos, posição).
+        # O detalhe (texto cortado e corpo enviado) fica em DEBUG, para diagnóstico local.
         _registro.info(
-            "pesquisa tentativa=%s categoria=%s texto=%s cidade=%s dia=%s ordem=%s corpo=%s",
-            tentativa, args.categoria, (args.texto or "")[:80], (args.cidade or "")[:60], args.numero_do_dia,
-            args.ordem_no_dia, json.dumps(corpo_para_log(pedido), ensure_ascii=False),
+            "pesquisa tentativa=%s categoria=%s tamanho_do_texto=%d tem_cidade=%s dia=%s ordem=%s",
+            tentativa, args.categoria, len(args.texto or ""), bool(args.cidade), args.numero_do_dia, args.ordem_no_dia,
         )
+        if _registro.isEnabledFor(logging.DEBUG):
+            _registro.debug(
+                "pesquisa detalhe tentativa=%s texto=%s cidade=%s corpo=%s",
+                tentativa, (args.texto or "")[:80], (args.cidade or "")[:60],
+                json.dumps(corpo_para_log(pedido), ensure_ascii=False),
+            )
         brutos = await self._pesquisar(self._configuracao, pedido)
         filtrados = filtrar_por_categoria(brutos, pedido)
         _registro.info("pesquisa tentativa=%s brutos=%d filtrados=%d", tentativa, len(brutos), len(filtrados))

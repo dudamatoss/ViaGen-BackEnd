@@ -5,6 +5,7 @@ chamada de rota, a leitura aditiva do roteiro e as operações do assistente. Ne
 """
 
 import asyncio
+from app.repositorios.proposta import PropostaRepository
 import uuid
 from datetime import date, datetime, time, timezone
 from decimal import Decimal
@@ -51,6 +52,16 @@ _INSTANTE = datetime(2026, 11, 23, 12, 0, tzinfo=timezone.utc)
 
 
 # ---------- apoio: planejador puro ----------
+
+@pytest.fixture(autouse=True)
+def _proposta_sem_lock_no_duble(monkeypatch):
+    """T14-71: a sessão destes testes é um dublê sem SQL; o lock de linha da proposta é testado à parte (duas conexões)."""
+
+    async def bloquear(_self, identificador):
+        return SimpleNamespace(id=identificador)
+
+    monkeypatch.setattr(PropostaRepository, "bloquear", bloquear)
+
 
 
 def _lugar(nome, latitude="-22.9", longitude="-43.2", cidade="Rio de Janeiro"):

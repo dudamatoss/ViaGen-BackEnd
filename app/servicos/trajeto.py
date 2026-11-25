@@ -14,7 +14,7 @@ from app.repositorios.proposta import PropostaRepository
 from app.repositorios.trajeto import TrajetoRepository
 from app.repositorios.viagem import ViagemRepository
 from app.servicos.base import Servico
-from app.servicos.acesso import exigir_dia_da_conta
+from app.servicos.acesso import bloquear_proposta, exigir_dia_da_conta
 
 
 class TrajetoServico(Servico):
@@ -43,6 +43,7 @@ class TrajetoServico(Servico):
         dados: CadastroDeTrajeto,
     ) -> TrajetoSaida:
         await exigir_dia_da_conta(self._viagens, self._propostas, self._dias, id_do_solicitante, id_da_viagem, id_da_proposta, id_do_dia)
+        await bloquear_proposta(self._propostas, id_da_proposta)  # T14-71
         saida, chegada = await self._pontas_seguidas(id_do_dia, dados.id_saida, dados.id_chegada)
         await self._exigir_ponta_livre(saida.id, chegada.id, None)
         trajeto = Trajeto(id_saida=saida.id, id_chegada=chegada.id)
@@ -101,6 +102,7 @@ class TrajetoServico(Servico):
         dados: AtualizacaoDeTrajeto,
     ) -> TrajetoSaida:
         await exigir_dia_da_conta(self._viagens, self._propostas, self._dias, id_do_solicitante, id_da_viagem, id_da_proposta, id_do_dia)
+        await bloquear_proposta(self._propostas, id_da_proposta)  # T14-71
         trajeto = await self._do_dia(id_do_dia, id_do_trajeto)
         id_saida = dados.id_saida if dados.foi_informado("id_saida") else trajeto.id_saida
         id_chegada = dados.id_chegada if dados.foi_informado("id_chegada") else trajeto.id_chegada
@@ -124,6 +126,7 @@ class TrajetoServico(Servico):
         id_do_trajeto: uuid.UUID,
     ) -> None:
         await exigir_dia_da_conta(self._viagens, self._propostas, self._dias, id_do_solicitante, id_da_viagem, id_da_proposta, id_do_dia)
+        await bloquear_proposta(self._propostas, id_da_proposta)  # T14-71
         trajeto = await self._do_dia(id_do_dia, id_do_trajeto)
         removido = await self._trajetos.excluir(trajeto.id)
         if removido is None:

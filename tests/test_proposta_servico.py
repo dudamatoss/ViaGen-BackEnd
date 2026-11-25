@@ -79,6 +79,7 @@ def _servico() -> tuple[PropostaServico, AsyncMock, AsyncMock, AsyncMock, AsyncM
     servico._viagens = viagens
     servico._propostas = propostas
     servico._dias = dias
+    servico._confirmacoes = AsyncMock()  # T14-86: a exclusão trava as confirmações da proposta antes dela
     return servico, sessao, viagens, propostas, dias
 
 

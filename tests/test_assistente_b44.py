@@ -242,7 +242,13 @@ def test_log_mostra_args_corpo_arredondado_e_contagens_sem_chave(caplog):
 
     executor = _executor(pesquisar, _com_coordenadas(_contexto_com_proposta(), 1, "Salvador", [("-12.971234", "-38.501234")]))
     chave = _configuracao().google_maps_api_key
+    # T14-44 (Etapa 5): o texto da pessoa e o corpo enviado só aparecem em DEBUG; em INFO ficam categoria, tamanhos e contagens.
     with caplog.at_level(logging.INFO, logger="viagen.ia"):
+        _roda(executor, categoria="bar", texto="música ao vivo", cidade="Salvador", numero_do_dia=1)
+    em_info = "\n".join(r.getMessage() for r in caplog.records if r.name == "viagen.ia")
+    assert "música ao vivo" not in em_info and "tamanho_do_texto=14" in em_info and "brutos=2 filtrados=1" in em_info
+    caplog.clear()
+    with caplog.at_level(logging.DEBUG, logger="viagen.ia"):
         _roda(executor, categoria="bar", texto="música ao vivo", cidade="Salvador", numero_do_dia=1)
 
     texto = "\n".join(r.getMessage() for r in caplog.records if r.name == "viagen.ia")

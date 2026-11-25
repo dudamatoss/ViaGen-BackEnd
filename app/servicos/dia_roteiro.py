@@ -16,6 +16,7 @@ from app.modelos.proposta import Proposta
 from app.repositorios.dia_roteiro import DiaRoteiroRepository
 from app.repositorios.proposta import PropostaRepository
 from app.repositorios.viagem import ViagemRepository
+from app.servicos.acesso import bloquear_proposta
 from app.servicos.base import Servico
 
 
@@ -46,6 +47,7 @@ class DiaRoteiroServico(Servico):
             id_da_viagem,
             id_da_proposta,
         )
+        await bloquear_proposta(self._propostas, id_da_proposta)  # T14-71
         _exigir_data_coerente(proposta, dados.numero_do_dia, dados.data_dia)
         dia = DiaRoteiro(
             id_proposta=proposta.id,
@@ -100,6 +102,7 @@ class DiaRoteiroServico(Servico):
             id_da_viagem,
             id_da_proposta,
         )
+        await bloquear_proposta(self._propostas, id_da_proposta)  # T14-71
         dia = await self._dias.buscar_da_proposta(id_do_dia, id_da_proposta)
         if dia is None:
             raise RecursoNaoEncontrado()
@@ -123,6 +126,7 @@ class DiaRoteiroServico(Servico):
         id_do_dia: uuid.UUID,
     ) -> None:
         await self._proposta_da_conta(id_do_solicitante, id_da_viagem, id_da_proposta)
+        await bloquear_proposta(self._propostas, id_da_proposta)  # T14-71
         if not await self._dias.pertence_a_proposta(id_do_dia, id_da_proposta):
             raise RecursoNaoEncontrado()
         removido = await self._dias.excluir(id_do_dia)

@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from typing import TypeGuard
 
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import set_committed_value
 
 from app.configuracao import Configuracao
 from app.erros import CoordenadasAusentes, RecursoNaoEncontrado
@@ -70,6 +71,11 @@ from app.repositorios.paginacao import listar_todas
 _registro = logging.getLogger("viagen.identificacao")
 
 
+# Teto de tempo das consultas de identificação de uma operação (geração, confirmação e cálculo de deslocamentos):
+# depois dele não há consulta nova ao Google. `app/ia/orcamento.py` usa o mesmo valor no orçamento da geração.
+TETO_DA_ASSOCIACAO_EM_SEGUNDOS = 60.0
+
+
 @dataclass
 class ResultadoDaAssociacao:
     """O que a associação conseguiu. Parada de deslocamento, chegada ou livre não entra em nenhuma lista."""
@@ -92,8 +98,16 @@ class IdentificacaoDeParada:
     """
 
     @classmethod
-    def da_sessao(cls, sessao: AsyncSession, configuracao: Configuracao) -> "IdentificacaoDeParada":
-        """Monta com os repositórios da sessão. Ponto único de montagem (geração, cálculo, assistente)."""
+    def da_sessao(
+        cls,
+        sessao: AsyncSession,
+        configuracao: Configuracao,
+        *,
+        sem_transacao_no_google: bool = False,
+    ) -> "IdentificacaoDeParada":
+        """Monta com os repositórios da sessão. Ponto único de montagem (geração, cálculo, assistente).
+
+        `sem_transacao_no_google`: ver o construtor."""
 
         return cls(
             sessao,
@@ -102,6 +116,7 @@ class IdentificacaoDeParada:
             DestinoRepository(sessao),
             PontoDestinoRepository(sessao),
             configuracao,
+            sem_transacao_no_google=sem_transacao_no_google,
         )
 
     def __init__(
@@ -112,8 +127,17 @@ class IdentificacaoDeParada:
         destinos: DestinoRepository,
         pontos: PontoDestinoRepository,
         configuracao: Configuracao,
+        *,
+        sem_transacao_no_google: bool = False,
     ) -> None:
+        """`sem_transacao_no_google` (T14-06): antes de cada chamada ao Google a sessão é confirmada, de modo que
+        nenhuma transação/conexão fica aberta durante a espera (com `NullPool` a conexão é fechada). O que foi
+        gravado até ali já era para valer (lugar do catálogo e ligação da parada). A ligação passa a ser um
+        `UPDATE ... WHERE id_lugar` igual ao lido, para não sobrescrever uma edição feita enquanto o Google respondia.
+        Não serve para quem tem escrita **pendente que não deve valer** (a gravação do rascunho da geração)."""
+
         self._sessao = sessao
+        self._sem_transacao_no_google = sem_transacao_no_google
         self._lugares = lugares
         self._paradas = paradas
         self._destinos = destinos
@@ -140,7 +164,8 @@ class IdentificacaoDeParada:
         # "identificação que falhou". Só a falha definitiva (resposta válida sem resultado único) é registrada.
         self.nao_consultadas: set[uuid.UUID] = set()
 
-    async def pontos(self, id_da_viagem: uuid.UUID, paradas: list[Parada]) -> list[Ponto]:
+    async def pontos(self, id_da_viagem: uuid.UUID, paradas: list[Parada], *, ate: float | None = None) -> list[Ponto]:
+        self._ate = ate
         prontos = await self._prontos(id_da_viagem, paradas)
         return await self._exigir(paradas, prontos)
 
@@ -148,9 +173,12 @@ class IdentificacaoDeParada:
         self,
         id_da_viagem: uuid.UUID,
         paradas: list[Parada],
+        *,
+        ate: float | None = None,
     ) -> list[Ponto | None]:
-        """Um ponto por parada. Ausência fica nula e não derruba as outras."""
+        """Um ponto por parada. Ausência fica nula e não derruba as outras. `ate`: como em `associar`."""
 
+        self._ate = ate
         prontos = await self._prontos(id_da_viagem, paradas)
         return await self._opcionais(paradas, prontos)
 
@@ -219,8 +247,14 @@ class IdentificacaoDeParada:
                 if parada is None or identificador not in self._ligadas_agora:
                     continue
                 _registro.warning("identificacao desligou cadastro generico na coordenada de outro lugar da viagem")
-                parada.id_lugar = None
-                await self._paradas.atualizar(parada)
+                if self._sem_transacao_no_google:
+                    # T14-85: no modo sem transação a ligação foi um UPDATE direto; o ORM não enxerga mudança entre o valor
+                    # ligado e None (e a cópia da 2ª tentativa nem está na sessão). Desliga por UPDATE condicional na linha real.
+                    await self._paradas.ligar_lugar_se_igual(identificador, None, prontos[identificador].id)
+                    set_committed_value(parada, "id_lugar", None)
+                else:
+                    parada.id_lugar = None
+                    await self._paradas.atualizar(parada)
                 self._alterou = True
                 prontos.pop(identificador, None)
 
@@ -409,20 +443,35 @@ class IdentificacaoDeParada:
         self._alterou = True
         return await self._ligar(parada, existente, da_pessoa=da_pessoa)
 
-    async def _ligar(self, parada: Parada, lugar: Lugar, *, da_pessoa: bool = False) -> Lugar:
+    async def _ligar(self, parada: Parada, lugar: Lugar, *, da_pessoa: bool = False) -> Lugar | None:
         """`da_pessoa`: o Place ID que a PESSOA escolheu vale por escolha explícita e nunca é desfeito como pino (z2)."""
 
         if parada.id_lugar != lugar.id:
-            parada.id_lugar = lugar.id
-            await self._paradas.atualizar(parada)
+            if self._sem_transacao_no_google:
+                # T14-06: só liga se ninguém mudou o lugar da parada desde a leitura; senão respeita a edição.
+                if not await self._paradas.ligar_lugar_se_igual(parada.id, lugar.id, parada.id_lugar):
+                    set_committed_value(parada, "id_lugar", await self._paradas.id_do_lugar(parada.id))
+                    return lugar if parada.id_lugar == lugar.id else None
+                set_committed_value(parada, "id_lugar", lugar.id)  # o banco já tem; sem UPDATE redundante depois
+            else:
+                parada.id_lugar = lugar.id
+                await self._paradas.atualizar(parada)
             self._alterou = True
             if not da_pessoa:
                 self._ligadas_agora.add(parada.id)
         return lugar
 
+    async def _soltar(self) -> None:
+        """T14-06: fecha a transação (e devolve a conexão) antes de esperar o Google. Sem efeito fora do modo."""
+
+        if self._sem_transacao_no_google and self._sessao.in_transaction():
+            await self._sessao.commit()
+            self._alterou = False
+
     async def _detalhe(self, id_google: str) -> CadastroDeLugar | None:
         if id_google in self._detalhes:
             return self._detalhes[id_google]
+        await self._soltar()
         try:
             dados = await detalhar_lugar(self._configuracao, id_google)
         except RecursoNaoEncontrado:
@@ -517,6 +566,7 @@ class IdentificacaoDeParada:
         )
         if consulta.autocomplete:
             return await self._por_autocomplete(parada, consulta, regiao, alvos)
+        await self._soltar()
         return await pesquisar_no_google(
             self._configuracao, _pedido_de_identificacao(consulta, destino, regiao), para_identificacao=True
         )
@@ -532,6 +582,7 @@ class IdentificacaoDeParada:
         e só o melhor deles passa pelo detalhe (1 requisição a mais); a coordenada e a validação são as de sempre."""
 
         centro = regiao.centro_efetivo if regiao else None
+        await self._soltar()
         sugestoes = await autocompletar_lugar(
             self._configuracao,
             f"{consulta.texto} {parada.cidade}",
@@ -577,6 +628,7 @@ class IdentificacaoDeParada:
             return self._regioes[codigo]
         if codigo in self._falhas_de_regiao:
             raise self._falhas_de_regiao[codigo]
+        await self._soltar()
         try:
             retangulo = await retangulo_da_cidade(obter_cliente(self._configuracao), codigo)
         except RecursoNaoEncontrado:

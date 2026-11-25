@@ -6,6 +6,8 @@ o texto livre. Lugar, trajeto e ordem não são gravados.
 
 import asyncio
 import contextvars
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 import logging
 import re
 import unicodedata
@@ -316,7 +318,9 @@ AVISO_DE_ROTA_NAO_CALCULADA = (
     "A sugestão de rota pedida junto não foi calculada. "
     "Peça a otimização do dia separadamente, depois desta alteração."
 )
-_travas: dict[uuid.UUID, asyncio.Lock] = {}
+# Uma trava por viagem com turno em curso, com a contagem de quem a usa. A entrada some quando o último sai
+# (T14-37): antes ela ficava para sempre, inclusive para ids alheios ou inexistentes.
+_travas: dict[uuid.UUID, list] = {}
 _cadastro_de_travas = asyncio.Lock()
 
 
@@ -381,7 +385,7 @@ class AssistenteServico:
         if (texto is None) == (acao is None):
             raise EntradaDePromptInvalida()
         mensagem = texto_de_usuario(texto) if texto is not None else ""
-        async with await _trava_da_viagem(id_da_viagem):
+        async with _turno_da_viagem(id_da_viagem):
             contexto = await self._contexto(id_do_solicitante, id_da_viagem)
             # A chave da IA só é exigida quando o modelo vai ser chamado (`_exigir_configuracao` antes de cada chamada): ação
             # obsoleta, desistência, E2b e a pergunta fixa do P2 respondem sem ele e funcionam mesmo sem chave configurada.
@@ -1480,13 +1484,23 @@ def _historico_dentro_do_orcamento(falas: list[Fala], limite_de_caracteres: int)
     return mantidas
 
 
-async def _trava_da_viagem(id_da_viagem: uuid.UUID) -> asyncio.Lock:
+@asynccontextmanager
+async def _turno_da_viagem(id_da_viagem: uuid.UUID) -> AsyncIterator[None]:
+    """Serializa os turnos da mesma viagem e remove a trava quando ninguém mais a usa."""
+
     async with _cadastro_de_travas:
-        trava = _travas.get(id_da_viagem)
-        if trava is None:
-            trava = asyncio.Lock()
-            _travas[id_da_viagem] = trava
-        return trava
+        entrada = _travas.get(id_da_viagem)
+        if entrada is None:
+            entrada = _travas[id_da_viagem] = [asyncio.Lock(), 0]
+        entrada[1] += 1
+    try:
+        async with entrada[0]:
+            yield
+    finally:
+        async with _cadastro_de_travas:
+            entrada[1] -= 1
+            if entrada[1] <= 0:
+                _travas.pop(id_da_viagem, None)
 
 
 def _exigir_configuracao(configuracao: Configuracao) -> None:

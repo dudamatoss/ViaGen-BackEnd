@@ -14,12 +14,13 @@ from app.esquemas.proposta import (
 )
 from app.modelos.dia_roteiro import DiaRoteiro
 from app.modelos.proposta import Proposta
+from app.repositorios.confirmacao import ConfirmacaoRepository
 from app.repositorios.dia_roteiro import DiaRoteiroRepository
 from app.repositorios.proposta import PropostaRepository
 from app.repositorios.viagem import ViagemRepository
 from app.repositorios.paginacao import listar_todas
 from app.servicos.base import Servico
-from app.servicos.acesso import exigir_viagem_da_conta
+from app.servicos.acesso import bloquear_proposta, exigir_viagem_da_conta
 
 _STATUS_VISIVEL = frozenset({"aprovado", "aprovado_com_ressalvas"})
 
@@ -39,6 +40,7 @@ class PropostaServico(Servico):
         self._viagens = self.na_sessao(ViagemRepository)
         self._propostas = self.na_sessao(PropostaRepository)
         self._dias = self.na_sessao(DiaRoteiroRepository)
+        self._confirmacoes = self.na_sessao(ConfirmacaoRepository)
 
     async def cadastrar(
         self,
@@ -118,6 +120,7 @@ class PropostaServico(Servico):
         dados: AtualizacaoDeProposta,
     ) -> PropostaSaida:
         proposta = await self._da_conta(id_do_solicitante, id_da_viagem, id_da_proposta)
+        await bloquear_proposta(self._propostas, id_da_proposta)  # T14-71
         status = (
             dados.status_exibicao
             if dados.foi_informado("status_exibicao")
@@ -143,6 +146,8 @@ class PropostaServico(Servico):
         await exigir_viagem_da_conta(self._viagens, id_do_solicitante, id_da_viagem)
         if not await self._propostas.pertence_a_viagem(id_da_proposta, id_da_viagem):
             raise RecursoNaoEncontrado()
+        # T14-71/T14-86: o lock vem depois da posse; as confirmações (cascata do DELETE) são travadas antes da proposta.
+        await bloquear_proposta(self._propostas, id_da_proposta, confirmacoes=self._confirmacoes)
         removida = await self._propostas.excluir(id_da_proposta)
         if removida is None:
             raise RecursoNaoEncontrado()
@@ -165,6 +170,7 @@ class PropostaServico(Servico):
         id_da_proposta: uuid.UUID,
     ) -> PropostaSaida:
         proposta = await self._da_conta(id_do_solicitante, id_da_viagem, id_da_proposta)
+        await bloquear_proposta(self._propostas, id_da_proposta)  # T14-71
         if proposta.status_exibicao not in _STATUS_VISIVEL:
             raise Conflito()
         if proposta.atual:

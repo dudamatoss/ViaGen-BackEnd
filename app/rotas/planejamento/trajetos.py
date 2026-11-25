@@ -82,7 +82,7 @@ async def disponibilidade_da_proposta(
     usuario: UsuarioSaida = Depends(obter_usuario_atual),
     servico: DeslocamentoServico = Depends(obter_servico_de_deslocamento),
 ) -> DisponibilidadeDaProposta:
-    """Diz, por dia, se "Calcular deslocamentos" e "Propor ordem do dia" são possíveis. Sem chamada ao Google."""
+    """Diz, por dia, se "Calcular deslocamentos" é possível. Sem chamada ao Google."""
 
     return await servico.disponibilidade_da_proposta(usuario.id, id_da_viagem, id_da_proposta)
 
@@ -100,7 +100,7 @@ async def disponibilidade_do_dia(
     usuario: UsuarioSaida = Depends(obter_usuario_atual),
     servico: DeslocamentoServico = Depends(obter_servico_de_deslocamento),
 ) -> DisponibilidadeDoDia:
-    """Só lê o que já está gravado (parada e lugar). A mesma regra valida os POSTs de cálculo e de ordem."""
+    """Só lê o que já está gravado (parada e lugar). A mesma regra valida os POSTs de cálculo."""
 
     return await servico.disponibilidade_do_dia(usuario.id, id_da_viagem, id_da_proposta, id_do_dia)
 

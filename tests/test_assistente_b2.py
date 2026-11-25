@@ -1276,5 +1276,5 @@ def test_tipo_original_e_restaurado_se_a_segunda_tentativa_falha():
     rodar(servico._reidentificar_substituidas(identificacao, repositorio, primeira, _VIAGEM, {parada.id}))
 
     assert parada.tipo_da_parada == "hospedagem"
-    assert repositorio.atualizadas == [parada, parada]  # limpou, tentou e restaurou
+    assert repositorio.atualizadas == []  # T14-06: a tentativa sem tipo roda numa cópia; o tipo gravado nunca é apagado
     assert primeira.nao_confirmadas == [parada] and primeira.tempo_esgotado is True

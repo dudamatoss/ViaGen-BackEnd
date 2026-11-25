@@ -28,7 +28,7 @@ _ACAO = {
     "reorganizar_sequencia": "reordenada",
     "definir_hospedagem": "hospedagem_definida",
 }
-# `motivo` só é preenchido por quem monta o plano quando há retirada ou reorganização (ver `ia/composto.py`).
+# `motivo` só é preenchido por quem monta o plano quando há retirada ou reorganização (ver `ia/composto/`: `expansoes.py` e `hospedagem.py` montam o `motivo`).
 
 
 def _corte(texto: str, limite: int) -> str:

@@ -500,7 +500,7 @@ def _dia_citado(contexto: ContextoDaViagem, saida: SaidaDeAlteracao) -> DiaDoCon
     return next((dia for dia in contexto.proposta.dias if dia.numero_do_dia == numero), None)
 
 
-DURACAO_PADRAO_EM_MINUTOS = 90  # a mesma que o planejador composto usa para atividade nova (ia/composto.py)
+DURACAO_PADRAO_EM_MINUTOS = 90  # a mesma que o planejador composto usa para atividade nova (`_DURACAO_PADRAO` em ia/composto/tipos.py)
 _ULTIMO_MINUTO_DO_DIA = 23 * 60 + 59
 
 

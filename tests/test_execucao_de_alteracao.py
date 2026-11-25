@@ -1,6 +1,7 @@
 """Confirmação com repositórios falsos. Não abre banco, OpenAI nem Google."""
 
 import asyncio
+from types import SimpleNamespace
 import uuid
 from datetime import date, time
 
@@ -90,6 +91,7 @@ class _Mundo:
             justificativa="",
             estado=estado_do_roteiro(_PROPOSTA, [_dia(self.parada)]),
         )
+
 
 
 def _dia(parada):
@@ -233,6 +235,11 @@ def _ligar(monkeypatch, mundo: _Mundo):
     monkeypatch.setattr(ViagemRepository, "pertence_ao_usuario", pertence)
     monkeypatch.setattr(ViagemRepository, "buscar_do_usuario", buscar_usuario)
     monkeypatch.setattr(PropostaRepository, "buscar_atual", atual)
+
+    async def bloquear_proposta(_self, identificador):  # T14-71: sessão dublê sem SQL; o lock real é testado com duas conexões
+        return SimpleNamespace(id=identificador)
+
+    monkeypatch.setattr(PropostaRepository, "bloquear", bloquear_proposta)
     monkeypatch.setattr(ConfirmacaoRepository, "bloquear", bloquear)
     monkeypatch.setattr(ConfirmacaoRepository, "atualizar", atualizar)
     monkeypatch.setattr(ConfirmacaoRepository, "listar_pendentes", pendentes)

@@ -208,6 +208,21 @@ class UsuarioSaida(EsquemaSaida):
     versao_do_token: int = Field(default=0, exclude=True)
 
 
+class UsuarioAtualizado(UsuarioSaida):
+    """Resposta do `PATCH` da conta: os dados da conta e, **só quando o e-mail mudou**, o token novo (T14-38).
+
+    Trocar o e-mail derruba as outras sessões (sobe `versao_do_token`, como a troca de senha). O token que o cliente
+    já tem deixa de valer; este traz o da sessão atual, que continua aberta. Sem troca de e-mail os três campos vêm nulos.
+    """
+
+    token_de_acesso: str | None = Field(
+        default=None,
+        description="JWT novo da sessão atual. Só vem quando o e-mail mudou; o cliente deve substituí-lo.",
+    )
+    tipo_do_token: Literal["Bearer"] | None = Field(default=None, description="Esquema do cabeçalho Authorization.")
+    expira_em: int | None = Field(default=None, gt=0, description="Validade do token novo, em segundos.")
+
+
 class CredenciaisDeAcesso(ModeloApi):
     """E-mail e senha para entrar. O hash não entra neste corpo."""
 

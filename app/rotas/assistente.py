@@ -196,7 +196,7 @@ async def conversar_com_assistente(
     """Responde o turno da viagem do token.
 
     Uma alteração validada volta com a confirmação pendente. O roteiro não
-    muda neste pedido. Se o modelo pedir pesquisa, deslocamento ou ordem, o
+    muda neste pedido. Se o modelo pedir pesquisa ou deslocamento, o
     texto publicado é o da leitura verificada. Essa leitura não grava lugar,
     parada nem trajeto. O histórico já publicado continua em `GET` da
     conversa e das mensagens.
@@ -221,8 +221,8 @@ async def gerar_roteiro(
 ) -> GeracaoDeRoteiroSaida:
     """Pede um candidato à IA e grava rascunho só depois da validação.
 
-    Não recebe corpo e não consulta o Google. O dono é o token.
-    A proposta vigente não é substituída.
+    Não recebe corpo. Depois de validar o rascunho, identifica os lugares das paradas no Google Places, dentro de
+    um teto de tempo e da cota diária. O dono é o token. A proposta vigente não é substituída.
     """
 
     return await servico.gerar(

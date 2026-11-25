@@ -302,9 +302,14 @@ def test_troca_de_email_exige_a_senha_atual(cliente, caplog):
     assert errada.status_code == 403 and errada.json()["codigo"] == "senha_atual_incorreta"
     assert certa.status_code == 200 and certa.json()["email"] == novo
     assert "senha_atual" not in certa.json() and "senha" not in str(certa.json())
-    assert cliente.get("/auth/me", headers=conta["h"]).status_code == 200  # não revoga a sessão
+    # T14-38 (Etapa 5): trocar o e-mail derruba as outras sessões, como a troca de senha. O token antigo cai
+    # (versão subiu) e a resposta traz o token da sessão atual, que continua válido.
+    assert cliente.get("/auth/me", headers=conta["h"]).status_code == 401
+    novo_cabecalho = {"Authorization": f"Bearer {certa.json()['token_de_acesso']}"}
+    assert certa.json()["tipo_do_token"] == "Bearer" and certa.json()["expira_em"] > 0
+    assert cliente.get("/auth/me", headers=novo_cabecalho).status_code == 200
     assert cliente.post("/auth/login", json={"email": novo, "senha": SENHA}).status_code == 200
-    assert _consulta("SELECT versao_do_token FROM usuarios WHERE id = %s", conta["id"]) == [(0,)]
+    assert _consulta("SELECT versao_do_token FROM usuarios WHERE id = %s", conta["id"]) == [(1,)]
     textos = " ".join(r.getMessage() for r in caplog.records)
     assert "email_alterado" in textos and novo not in textos and conta["email"] not in textos
 

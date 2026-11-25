@@ -377,7 +377,12 @@ def test_o_log_do_mapa_traz_o_status_e_o_motivo_sem_a_chave(caplog):
     with caplog.at_level("WARNING", logger="viagen.mapas"):
         classificar_falha(erro)
 
-    assert "status=400" in caplog.text and "INVALID_ARGUMENT" in caplog.text and "locationBias" in caplog.text
+    # T14-44 (Etapa 5): em WARNING só o status (enumeração do Google); a mensagem livre fica em DEBUG.
+    assert "status=400" in caplog.text and "INVALID_ARGUMENT" in caplog.text and "locationBias" not in caplog.text
+    caplog.clear()
+    with caplog.at_level("DEBUG", logger="viagen.mapas"):
+        classificar_falha(erro)
+    assert "locationBias" in caplog.text
     assert "key" not in caplog.text.casefold().replace("keyword", "")
 
 

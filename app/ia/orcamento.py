@@ -25,8 +25,9 @@ Com `VIAGEN_OPENAI_TIMEOUT` acima de 180 s a 1ª chamada sozinha pode passar dis
 o prazo do BFF precisa acompanhar (ver docs/integracao-frontend.md §17).
 """
 
+from app.servicos.identificacao_de_parada import TETO_DA_ASSOCIACAO_EM_SEGUNDOS  # noqa: E402,F401  (fonte única do teto)
+
 ORCAMENTO_TOTAL_DA_GERACAO_EM_SEGUNDOS = 250.0
-TETO_DA_ASSOCIACAO_EM_SEGUNDOS = 60.0
 MARGEM_DO_POST_EM_SEGUNDOS = 30.0
 TEMPO_MAXIMO_DO_POST_DE_GERACAO_EM_SEGUNDOS = (
     ORCAMENTO_TOTAL_DA_GERACAO_EM_SEGUNDOS + MARGEM_DO_POST_EM_SEGUNDOS

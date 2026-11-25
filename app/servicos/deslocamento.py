@@ -1,12 +1,15 @@
 """Mede os trajetos consecutivos de um dia. Não muda a ordem das paradas."""
 
+import time
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime, timezone
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.configuracao import Configuracao
-from app.erros import AcaoIndisponivel, CalculoDeRotaRecusado, Conflito, RecursoNaoEncontrado
+from app.erros import AcaoIndisponivel, CalculoDeRotaRecusado, Conflito, CoordenadasAusentes, ExecucaoRecusada, RecursoNaoEncontrado
 from app.esquemas.deslocamento import (
     CalculoDoDia,
     DisponibilidadeDaProposta,
@@ -31,6 +34,7 @@ from app.repositorios.trajeto import TrajetoRepository
 from app.repositorios.trecho_da_hospedagem import TrechoDaHospedagemRepository
 from app.repositorios.viagem import ViagemRepository
 from app.repositorios.paginacao import listar_todas
+from app.servicos.acesso import bloquear_proposta
 from app.servicos.base import Servico
 from app.servicos.disponibilidade_de_deslocamento import (
     avaliar_dia,
@@ -39,7 +43,7 @@ from app.servicos.disponibilidade_de_deslocamento import (
     mensagem_da_recusa,
     registrar_falha_de_identificacao,
 )
-from app.servicos.identificacao_de_parada import IdentificacaoDeParada
+from app.servicos.identificacao_de_parada import TETO_DA_ASSOCIACAO_EM_SEGUNDOS, IdentificacaoDeParada
 from app.servicos.locomocao_da_viagem import TRANSPORTE_PADRAO
 from app.servicos.hospedagem_do_dia import (
     DiaDoPlano,
@@ -52,6 +56,10 @@ from app.servicos.hospedagem_do_dia import (
 )
 from app.servicos.trajeto import _saida
 
+# T14-05: a identificação feita no clique tem o mesmo teto de tempo da associação da geração e da confirmação
+# (depois dele não há consulta nova ao Google; as paradas restantes ficam sem local e o cálculo segue com o que há).
+_TETO_DA_IDENTIFICACAO_EM_SEGUNDOS = TETO_DA_ASSOCIACAO_EM_SEGUNDOS
+MENSAGEM_ROTEIRO_MUDOU_NO_CALCULO = "O roteiro deste dia mudou enquanto os deslocamentos eram calculados. Nada foi gravado; calcule de novo."
 _INTERMEDIARIOS_NO_MAXIMO = 25  # limite da Routes API por chamada (waypoints intermediários)
 
 
@@ -85,9 +93,22 @@ class DeslocamentoServico(Servico):
         configuracao: Configuracao,
     ) -> TrechoCalculado:
         await self._dia_da_conta(id_do_solicitante, id_da_viagem, id_da_proposta, id_do_dia)
+        with _calculando(id_do_dia):
+            return await self._medir_trecho(id_da_viagem, id_da_proposta, id_do_dia, pedido, configuracao)
+
+    async def _medir_trecho(
+        self,
+        id_da_viagem: uuid.UUID,
+        id_da_proposta: uuid.UUID,
+        id_do_dia: uuid.UUID,
+        pedido: PedidoDeTrecho,
+        configuracao: Configuracao,
+    ) -> TrechoCalculado:
         saida, chegada = await self._seguidas(id_do_dia, pedido.id_saida, pedido.id_chegada)
         transporte = TRANSPORTE_PADRAO
         origem, destino = await self._pontos(id_da_viagem, [saida, chegada], configuracao)
+        foto = _foto_das_paradas([saida, chegada])
+        await self._soltar_a_conexao()
         medidas = await calcular_no_google(
             configuracao,
             origem,
@@ -96,6 +117,8 @@ class DeslocamentoServico(Servico):
             transporte,
             incluir_linha=True,
         )
+        await bloquear_proposta(self._propostas, id_da_proposta)  # T14-71: só depois do Routes, nunca durante
+        await self._exigir_roteiro_igual(id_do_dia, foto, [saida, chegada])  # E5-R3
         trajeto = await self._gravar_trecho(saida, chegada, medidas[0], transporte)
         await self.concluir()
         return _resposta(transporte, medidas[0], trajeto)
@@ -110,6 +133,20 @@ class DeslocamentoServico(Servico):
         configuracao: Configuracao,
     ) -> CalculoDoDia:
         dia = await self._dia_da_conta(id_do_solicitante, id_da_viagem, id_da_proposta, id_do_dia)
+        with _calculando(id_do_dia):
+            return await self._medir_dia(
+                id_do_solicitante, id_da_viagem, id_da_proposta, id_do_dia, dia, configuracao
+            )
+
+    async def _medir_dia(
+        self,
+        id_do_solicitante: uuid.UUID,
+        id_da_viagem: uuid.UUID,
+        id_da_proposta: uuid.UUID,
+        id_do_dia: uuid.UUID,
+        dia,
+        configuracao: Configuracao,
+    ) -> CalculoDoDia:
         paradas = await self._paradas_do_dia(id_do_dia)
         # Função única de disponibilidade (sem rede): recusa com 422 `acao_indisponivel` ANTES de qualquer
         # chamada ao Google. Parada a identificar (D9) conta como localizável e é identificada abaixo.
@@ -153,6 +190,7 @@ class DeslocamentoServico(Servico):
         sobrepostos = aviso_de_horarios_sobrepostos(sorted(paradas, key=lambda p: (p.ordem_no_dia, str(p.id))))
         if sobrepostos is not None:
             avisos.append(sobrepostos)  # D20: o cliente substitui os avisos do dia pelos do cálculo; o aviso não pode sumir
+        foto = _foto_das_paradas(paradas)  # o que o cálculo vai medir; conferido de novo depois do lock (E5-R3)
         pares: list[tuple[Parada, Parada, TrechoMedido]] = []
         extras: list[tuple[str, PontoDoPlano, Parada, TrechoMedido]] = []
         for indice, cadeia in enumerate(cadeias):
@@ -165,6 +203,7 @@ class DeslocamentoServico(Servico):
                 avisos.append("O dia tem muitas atividades; o trecho da hospedagem ou do aeroporto não foi medido.")
                 ida = retorno = None
             sequencia = [*([ida[1]] if ida else []), *pontos, *([retorno[1]] if retorno else [])]
+            await self._soltar_a_conexao()
             medidas = await calcular_no_google(
                 configuracao,
                 sequencia[0],
@@ -187,6 +226,8 @@ class DeslocamentoServico(Servico):
             avisos.append("A primeira atividade do dia não tem local confirmado; o trecho de saída da hospedagem não foi medido.")
         if plano is not None and plano.retorno is not None and not any(papel == "retorno" for papel, *_ in extras) and not any("muitas atividades" in a for a in avisos):
             avisos.append("A última atividade do dia não tem local confirmado; o trecho de retorno não foi medido.")
+        await bloquear_proposta(self._propostas, id_da_proposta)  # T14-71: só depois do Google, nunca durante
+        await self._exigir_roteiro_igual(id_do_dia, foto, paradas)  # E5-R3
         gravados = await self._substituir_dia(paradas, pares, transporte)
         trechos_extras = await self._gravar_extras(id_do_dia, extras, transporte)
         await self.concluir()
@@ -298,6 +339,9 @@ class DeslocamentoServico(Servico):
         viagem = await self._viagens.buscar_do_usuario(id_da_viagem, id_do_solicitante)
         if viagem is None:
             raise RecursoNaoEncontrado()
+        # T14-46: defesa em profundidade; os chamadores já conferem, mas um reuso sem a checagem seria um IDOR.
+        if not await self._propostas.pertence_a_viagem(id_da_proposta, id_da_viagem):
+            raise RecursoNaoEncontrado()
         dias = await listar_todas(self._dias.listar, id_da_proposta, DiaRoteiroRepository.LIMITE_MAXIMO)
         paradas_por_dia = [DiaDoPlano(dia.numero_do_dia, await self._paradas_do_dia(dia.id)) for dia in dias]
         ids = [p.id_lugar for dia in paradas_por_dia for p in dia.paradas if p.id_lugar is not None]
@@ -373,10 +417,30 @@ class DeslocamentoServico(Servico):
             self._destinos,
             self._pontos_destino,
             configuracao,
+            sem_transacao_no_google=True,  # T14-06
         )
 
+    async def _exigir_roteiro_igual(self, id_do_dia: uuid.UUID, foto: dict, lidas: list[Parada]) -> None:
+        """E5-R3: depois do lock, relê as paradas e compara com o que foi lido antes do Google (id, ordem, lugar).
+        Mudou (reordenada, excluída, lugar trocado): 409 `roteiro_mudou`, nada é gravado."""
+
+        for parada in lidas:
+            self._sessao.expire(parada)  # a releitura abaixo tem de vir do banco, não do mapa de identidade
+        atuais = _foto_das_paradas(await self._paradas_do_dia(id_do_dia))
+        if {identificador: atuais.get(identificador) for identificador in foto} != foto or (
+            len(foto) > 2 and set(atuais) != set(foto)
+        ):
+            raise ExecucaoRecusada(MENSAGEM_ROTEIRO_MUDOU_NO_CALCULO, "roteiro_mudou")
+
+    async def _soltar_a_conexao(self) -> None:
+        """T14-06: nada de transação aberta durante a espera do Routes. Aqui só há leituras (e a identificação, que já
+        confirmou o que gravou); os trajetos são gravados depois, numa transação curta."""
+
+        if self._sessao.in_transaction():
+            await self._sessao.commit()
+
     async def _pontos(self, id_da_viagem: uuid.UUID, paradas: list[Parada], configuracao: Configuracao) -> list[Ponto]:
-        return await self._identificacao(configuracao).pontos(id_da_viagem, paradas)
+        return await self._identificacao(configuracao).pontos(id_da_viagem, paradas, ate=_prazo_da_identificacao())
 
     async def _locais(
         self,
@@ -385,9 +449,34 @@ class DeslocamentoServico(Servico):
         configuracao: Configuracao,
     ) -> list[Ponto | None]:
         identificacao = self._identificacao(configuracao)
-        locais = await identificacao.locais(id_da_viagem, paradas)
+        locais = await identificacao.locais(id_da_viagem, paradas, ate=_prazo_da_identificacao())
         self._nao_consultadas = identificacao.nao_consultadas
         return locais
+
+
+# T14-73: um cálculo por dia por vez (premissa de um processo, como o limitador). Um segundo pedido para o mesmo
+# dia enquanto o primeiro mede responde 409 na hora, sem gastar chamadas ao Google; antes ele chegava até o fim,
+# gastava as chamadas e caía na unicidade do banco (também 409, mas depois do custo).
+_DIAS_EM_CALCULO: set[uuid.UUID] = set()
+
+
+@contextmanager
+def _calculando(id_do_dia: uuid.UUID) -> Iterator[None]:
+    if id_do_dia in _DIAS_EM_CALCULO:
+        raise Conflito()
+    _DIAS_EM_CALCULO.add(id_do_dia)
+    try:
+        yield
+    finally:
+        _DIAS_EM_CALCULO.discard(id_do_dia)
+
+
+def _foto_das_paradas(paradas: list[Parada]) -> dict[uuid.UUID, tuple[int, uuid.UUID | None]]:
+    return {parada.id: (parada.ordem_no_dia, parada.id_lugar) for parada in paradas}
+
+
+def _prazo_da_identificacao() -> float:
+    return time.monotonic() + _TETO_DA_IDENTIFICACAO_EM_SEGUNDOS
 
 
 def _extra_da_cadeia(plano: PlanoDoDia | None, papel: str, parada: Parada) -> tuple[PontoDoPlano, Ponto] | None:

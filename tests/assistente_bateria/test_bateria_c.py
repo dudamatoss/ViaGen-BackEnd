@@ -2061,9 +2061,7 @@ def _muda_almoco_dia3(fim_msg):
 @pytest.mark.parametrize("mensagem,com_aviso", [
     ("Muda o almoço do dia 3 para as 15h30.", True),
     ("Muda o almoço do dia 3 para as 15h30, quero um almoço tardio.", False),
-    pytest.param("Quero almoçar tarde no dia 3, às 15h30.", False, marks=pytest.mark.xfail(
-        reason="ACHADO D-G1 (Baixa, B15): o pedido explícito só é reconhecido com o SUBSTANTIVO da refeição na mesma oração ('almoço tardio'); "
-               "a forma verbal natural 'almoçar tarde'/'jantar cedo' não conta e o cartão ainda avisa 'fora do horário comum de almoço'.", strict=False)),
+    ("Quero almoçar tarde no dia 3, às 15h30.", False),  # D-G1 corrigido (Tarefa 14, E5): "almoçar tarde" é pedido explícito
 ], ids=["sem_pedido_avisa", "almoco_tardio_sem_aviso", "almocar_tarde_sem_aviso"])
 def test_B15_D21_almoco_tardio_pedido_de_proposito_nao_gera_aviso(mensagem, com_aviso):
     async def cenario():
@@ -2092,10 +2090,7 @@ def test_B15_D21_troca_do_jantar_por_restaurante_as_16h_herda_o_aviso_de_jantar(
 
 
 @pytest.mark.parametrize("nome,categoria,com_aviso", [
-    pytest.param("Taberna da Rua", "Restaurante", True, marks=pytest.mark.xfail(
-        reason="ACHADO D-G2 (Baixa, B15): INCLUSÃO de restaurante às 16h (sem nome de refeição) não avisa: em `composto.py` `tipo = parada.tipo_da_parada or "
-               "(categoria do candidato…)` — a parada nova já nasce com tipo_da_parada preenchido, então a categoria do candidato nunca é usada. "
-               "(A troca do jantar e o tipo gravado funcionam.)", strict=False)),
+    ("Taberna da Rua", "Restaurante", True),  # D-G2 corrigido (Tarefa 14, E5): a categoria do candidato vale para a parada nova
     ("Brunch do Largo", "Restaurante", False),
     ("Lanchonete Central", "Restaurante", False),
     ("Cafeteria Azul", "Cafeteria", False),

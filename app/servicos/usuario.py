@@ -20,6 +20,7 @@ from app.esquemas.usuario import (
     AtualizacaoDeUsuario,
     CadastroDeUsuario,
     CredenciaisDeAcesso,
+    UsuarioAtualizado,
     UsuarioSaida,
 )
 from app.modelos.usuario import Usuario
@@ -130,7 +131,15 @@ class UsuarioServico(Servico):
         id_do_solicitante: uuid.UUID,
         identificador: uuid.UUID,
         dados: AtualizacaoDeUsuario,
+        configuracao: Configuracao | None = None,
     ) -> UsuarioSaida:
+        """Atualiza a própria conta. Trocar o e-mail derruba as outras sessões (T14-38).
+
+        Como na troca de senha, a versão do token sobe no mesmo `UPDATE...RETURNING` da transação e a sessão atual
+        recebe um token novo (`UsuarioAtualizado`). Sem `configuracao` (uso interno/testes) a versão sobe, mas não há
+        como emitir o token novo.
+        """
+
         _exigir_a_propria_conta(id_do_solicitante, identificador)
         usuario = await self._usuarios.buscar_por_id(identificador)
         if usuario is None:
@@ -141,6 +150,8 @@ class UsuarioServico(Servico):
             if not dados.senha_atual:
                 raise DadosInvalidos("senha_atual", "Informe a senha atual para trocar o e-mail.")
             await _exigir_a_senha_atual(dados.senha_atual, usuario)
+        if troca_o_email and configuracao is not None:
+            _exigir_emissao_de_token(configuracao)  # segredo inutilizável falha antes de gravar
         if dados.foi_informado("email"):
             ocupante = await self._usuarios.buscar_id_por_email(dados.email)
             if ocupante is not None and ocupante != usuario.id:
@@ -153,10 +164,20 @@ class UsuarioServico(Servico):
             setattr(usuario, campo, valor)
         usuario.data_atualizacao = datetime.now(timezone.utc)
         await self._usuarios.atualizar(usuario)
+        versao = await self._usuarios.incrementar_versao_do_token(usuario.id) if troca_o_email else None
         await self.concluir()
-        if troca_o_email:
-            registrar_evento("email_alterado")
-        return _saida(usuario)
+        if not troca_o_email:
+            return _saida(usuario)
+        registrar_evento("email_alterado")
+        registrar_evento("sessoes_encerradas")
+        if configuracao is None or versao is None:
+            return _saida(usuario)
+        return UsuarioAtualizado(
+            **_saida(usuario).model_dump(),
+            token_de_acesso=criar_token_de_acesso(usuario.id, configuracao, versao=versao),
+            tipo_do_token="Bearer",
+            expira_em=configuracao.viagen_jwt_minutos * 60,
+        )
 
     async def alterar_senha(
         self,

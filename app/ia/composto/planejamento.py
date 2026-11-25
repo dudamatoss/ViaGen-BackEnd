@@ -364,7 +364,9 @@ def planejar_operacoes(
             if parada is None or operacao.tipo not in ("alterar_horarios", "adicionar_parada", "substituir_lugar"):
                 continue
             candidato = candidatos[indice] if indice < len(candidatos) else None
-            tipo = parada.tipo_da_parada or (candidato.categoria if candidato is not None and (candidato.categoria or "").casefold() == "restaurante" else None)
+            # D-G2: um restaurante do Places vale como restaurante mesmo que a parada nova já nasça com outro tipo preenchido.
+            eh_restaurante = candidato is not None and (candidato.categoria or "").casefold() == "restaurante"
+            tipo = "restaurante" if eh_restaurante else parada.tipo_da_parada
             # B15: na troca, vale a identidade da atividade trocada (o jantar trocado por "Taberna" segue sendo o jantar)
             nomes = tuple(n for n in (operacao.nome_da_parada, operacao.nome_novo, parada.nome_da_parada) if n)
             aviso = aviso_de_refeicao(

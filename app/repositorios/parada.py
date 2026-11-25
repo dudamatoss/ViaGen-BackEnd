@@ -2,7 +2,7 @@
 
 import uuid
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modelos.parada import Parada
@@ -74,6 +74,31 @@ class ParadaRepository:
         )
         resultado = await self._sessao.execute(consulta)
         return list(resultado.scalars().all())
+
+    async def ligar_lugar_se_igual(
+        self,
+        identificador: uuid.UUID,
+        id_lugar: uuid.UUID,
+        esperado: uuid.UUID | None,
+    ) -> bool:
+        """Liga o lugar só se `id_lugar` ainda é o que foi lido (T14-06): `UPDATE ... WHERE id_lugar IS NOT DISTINCT FROM`.
+
+        Para a identificação que roda **sem transação aberta durante o Google**: se a pessoa (ou o assistente) ligou
+        outro lugar nesse meio-tempo, o UPDATE não pega nada e a edição dela é respeitada. Devolve se gravou.
+        """
+
+        consulta = (
+            update(Parada)
+            .where(Parada.id == identificador, Parada.id_lugar.is_not_distinct_from(esperado))
+            .values(id_lugar=id_lugar)
+            .execution_options(synchronize_session=False)
+        )
+        resultado = await self._sessao.execute(consulta)
+        return resultado.rowcount == 1
+
+    async def id_do_lugar(self, identificador: uuid.UUID) -> uuid.UUID | None:
+        resultado = await self._sessao.execute(select(Parada.id_lugar).where(Parada.id == identificador))
+        return resultado.scalar_one_or_none()
 
     async def existe(self, identificador: uuid.UUID) -> bool:
         consulta = select(Parada.id).where(Parada.id == identificador)

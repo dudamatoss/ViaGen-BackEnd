@@ -87,9 +87,11 @@ def classificar_falha(erro: BaseException) -> ErroDoGoogleMaps:
         falha: ErroDoGoogleMaps = PrazoDoGoogleMapsEsgotado()
     elif isinstance(erro, httpx.HTTPStatusError):
         falha = classificar_status(erro.response.status_code)
-        _registro.warning(
-            "mapas http status=%s motivo=%s", erro.response.status_code, _motivo_do_google(erro.response)
-        )
+        status_do_google, mensagem_do_google = _motivo_do_google(erro.response)
+        # T14-44: o `status` do Google é uma enumeração (INVALID_ARGUMENT...); a `message` é texto livre que pode
+        # repetir o que foi pedido. Ela só sai em DEBUG.
+        _registro.warning("mapas http status=%s motivo=%s", erro.response.status_code, status_do_google)
+        _registro.debug("mapas http mensagem=%s", mensagem_do_google)
     elif isinstance(erro, httpx.HTTPError):
         falha = GoogleMapsIndisponivel()
     else:
@@ -98,14 +100,14 @@ def classificar_falha(erro: BaseException) -> ErroDoGoogleMaps:
     return falha
 
 
-def _motivo_do_google(resposta: httpx.Response) -> str:
-    """`status` e `message` do corpo de erro do Google (sem a chave), curtos, para o log. Falha ao ler = vazio."""
+def _motivo_do_google(resposta: httpx.Response) -> tuple[str, str]:
+    """(`status`, `message`) do corpo de erro do Google (sem a chave), curtos. Falha ao ler = vazios."""
 
     try:
         corpo = resposta.json().get("error", {})
-        return f"{corpo.get('status', '')}: {str(corpo.get('message', ''))[:160]}".replace("\n", " ")
+        return str(corpo.get("status", ""))[:40], str(corpo.get("message", ""))[:160].replace("\n", " ")
     except Exception:  # noqa: BLE001 - só diagnóstico
-        return ""
+        return "", ""
 
 
 def classificar_status(status: int) -> ErroDoGoogleMaps:

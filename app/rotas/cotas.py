@@ -7,7 +7,8 @@ Google (R2 do Lote D): a cota conta **chamadas reais** ao Google, não requisiç
 dependência guarda em `app/mapas/uso.py` uma função que o cliente de mapas chama antes de
 cada requisição ao Google (pesquisa, rota, matriz, identificação de parada, consulta do
 assistente, execução de confirmação), então uma otimização que faz 8 chamadas gasta 8.
-A rota ainda recusa de saída com 429 quando a cota já acabou.
+`cota_google` ainda recusa de saída com 429 quando a cota já acabou; a confirmação de uma alteração usa
+`cota_google_so_medindo`, que só mede (a execução trata a cota esgotada sem falhar, T14-04).
 """
 
 from collections.abc import AsyncIterator
@@ -61,6 +62,24 @@ async def cota_google(
 
     limite = pedido.app.state.configuracao.viagen_limite_google_chamadas_dia
     _limitador(pedido).exigir_folga(str(usuario.id), CATEGORIA_GOOGLE, limite)
+    marca = definir_cobranca(_cobrar_google_do(pedido, usuario))
+    try:
+        yield
+    finally:
+        _soltar(marca)
+
+
+async def cota_google_so_medindo(
+    pedido: Request,
+    usuario: UsuarioSaida = Depends(obter_usuario_atual),
+) -> AsyncIterator[None]:
+    """Mede as chamadas reais ao Google, **sem** recusar de saída (T14-04).
+
+    Para a confirmação de uma alteração do assistente: a execução já trata a cota esgotada sem falhar
+    (grava a alteração e deixa a identificação pendente, `_MOTIVO_COTA`), então uma mudança que nem
+    precisa do Google (um horário) não pode levar 429 só porque a geração gastou a cota do dia.
+    """
+
     marca = definir_cobranca(_cobrar_google_do(pedido, usuario))
     try:
         yield

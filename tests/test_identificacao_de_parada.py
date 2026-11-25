@@ -4,7 +4,7 @@ import asyncio
 import uuid
 from datetime import date, datetime, time, timezone
 from decimal import Decimal
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -537,6 +537,8 @@ def test_viagem_antiga_sem_meio_ou_com_meio_sem_rota_agora_calcula_em_carro(monk
 
 def _deslocamento(meio: str) -> tuple[DeslocamentoServico, AsyncMock]:
     sessao = AsyncMock()
+    sessao.in_transaction = MagicMock(return_value=False)  # T14-06
+    sessao.expire = MagicMock()
     servico = DeslocamentoServico(sessao)
     servico._viagens = AsyncMock()
     servico._propostas = AsyncMock()

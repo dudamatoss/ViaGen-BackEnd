@@ -17,12 +17,12 @@ Claims: `sub` (id da conta), `iat`, `exp`, **`ver`** (versão da sessão da cont
 | --- | --- | --- | --- |
 | `POST /auth/logout` | token | `204`, sem corpo. Sobe a versão: todas as sessões caem | `401` (token já inválido) |
 | `POST /auth/senha` | `{senha_atual, senha_nova}` | `200 AcessoSaida` com **token novo** (a sessão atual continua; as outras caem) | `403 senha_atual_incorreta`; `422` (`campos[].campo` = `senha_nova` se fraca, comum ou igual à atual); `429` + `Retry-After`; `401` |
-| `PATCH /usuarios/{id}` | `email` novo exige `senha_atual`; demais campos como antes | `200 UsuarioSaida` | `422` (`senha_atual` ausente); `403 senha_atual_incorreta`; `409 conflito` (só **depois** da senha); `429`; `404` (id alheio) |
+| `PATCH /usuarios/{id}` | `email` novo exige `senha_atual`; demais campos como antes | `200 UsuarioAtualizado` (`UsuarioSaida` + `token_de_acesso`, `tipo_do_token`, `expira_em`, **nulos** se o e-mail não mudou) | `422` (`senha_atual` ausente); `403 senha_atual_incorreta`; `409 conflito` (só **depois** da senha); `429`; `404` (id alheio) |
 | `DELETE /usuarios/{id}` | corpo JSON `{senha_atual}` | `204`, sem corpo | `422` (corpo ausente); `403 senha_atual_incorreta`; `429`; **`404` para id alheio** (sem conferir senha); `401` |
 
 - **`403 senha_atual_incorreta` não é sessão inválida.** O FE não deve apagar o cookie por ele; `401` continua sendo "sessão inválida ou revogada".
 - `senha_nova`: 8 a 128 caracteres, mesma política do cadastro (senha comum ou igual ao e-mail/nome: `422`), diferente da atual.
-- E-mail igual ao atual (sem diferença de caixa) não pede senha e não gera `409`. A troca de e-mail **não** revoga a sessão (o `sub` é o id).
+- E-mail igual ao atual (sem diferença de caixa) não pede senha e não gera `409`. A troca de e-mail **derruba as outras sessões** (T14-38): sobe `usuarios.versao_do_token` na mesma transação, como a troca de senha, e a resposta traz o **token novo da sessão atual**, que o cliente deve guardar no lugar do antigo (o antigo passa a dar `401`). Sem troca de e-mail (só perfil) a versão não muda e os três campos do token vêm nulos.
 - `senha_atual` nunca é gravada nem devolvida. Falha de `senha_atual` conta no limitador do login (ver `docs/limites.md`, 1.6).
 - `DELETE`: exclusão **física** em cascata pelo banco (16 tabelas dependentes: preferências, avisos, configurações, viagens, destinos, pontos, propostas, dias, paradas, trajetos, conversas, mensagens, gerações, chamadas à IA, avisos de roteiro, confirmações). O catálogo `lugares` (compartilhado) fica intacto. Não alcança cópias de segurança já feitas. Depois dele o token deixa de valer (`401`); o FE apaga o cookie e volta à landing.
 - Logs de segurança (sem PII): `sessoes_encerradas`, `senha_alterada`, `senha_atual_incorreta`, `email_alterado`, `conta_excluida`.

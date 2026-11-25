@@ -14,7 +14,7 @@ from app.repositorios.proposta import PropostaRepository
 from app.repositorios.viagem import ViagemRepository
 from app.servicos.base import Servico
 from app.servicos.hospedagem_do_dia import origem_efetiva
-from app.servicos.acesso import exigir_dia_da_conta
+from app.servicos.acesso import bloquear_proposta, exigir_dia_da_conta
 
 
 class ParadaServico(Servico):
@@ -43,6 +43,7 @@ class ParadaServico(Servico):
         dados: CadastroDeParada,
     ) -> ParadaSaida:
         await exigir_dia_da_conta(self._viagens, self._propostas, self._dias, id_do_solicitante, id_da_viagem, id_da_proposta, id_do_dia)
+        await bloquear_proposta(self._propostas, id_da_proposta)  # T14-71
         await self._exigir_lugar(dados.id_lugar)
         parada = Parada(id_do_dia=id_do_dia)
         _aplicar(parada, dados)
@@ -92,6 +93,7 @@ class ParadaServico(Servico):
         dados: AtualizacaoDeParada,
     ) -> ParadaSaida:
         await exigir_dia_da_conta(self._viagens, self._propostas, self._dias, id_do_solicitante, id_da_viagem, id_da_proposta, id_do_dia)
+        await bloquear_proposta(self._propostas, id_da_proposta)  # T14-71
         if dados.foi_informado("id_lugar"):
             await self._exigir_lugar(dados.id_lugar)
         parada = await self._paradas.buscar_do_dia(id_da_parada, id_do_dia)
@@ -133,6 +135,7 @@ class ParadaServico(Servico):
         id_da_parada: uuid.UUID,
     ) -> None:
         await exigir_dia_da_conta(self._viagens, self._propostas, self._dias, id_do_solicitante, id_da_viagem, id_da_proposta, id_do_dia)
+        await bloquear_proposta(self._propostas, id_da_proposta)  # T14-71
         if not await self._paradas.pertence_ao_dia(id_da_parada, id_do_dia):
             raise RecursoNaoEncontrado()
         removida = await self._paradas.excluir(id_da_parada)

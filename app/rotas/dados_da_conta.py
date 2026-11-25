@@ -21,7 +21,7 @@ from app.esquemas.preferencia import (
     PreferenciaSaida,
 )
 from app.esquemas.tipos import Identificador
-from app.esquemas.usuario import AtualizacaoDeUsuario, ExclusaoDeConta, UsuarioSaida
+from app.esquemas.usuario import AtualizacaoDeUsuario, ExclusaoDeConta, UsuarioAtualizado, UsuarioSaida
 from app.rotas.reautenticacao import conferindo_a_senha_atual
 from app.rotas.dependencias import Pagina, paginacao
 from app.servicos.base import dependencia_do_servico
@@ -93,7 +93,7 @@ async def consultar_usuario(
 
 @roteador.patch(
     "/usuarios/{identificador}",
-    response_model=UsuarioSaida,
+    response_model=UsuarioAtualizado,
     summary="Alterar a própria conta",
     responses=_RESPOSTAS_DE_GRAVACAO,
 )
@@ -103,11 +103,15 @@ async def atualizar_usuario(
     pedido: Request,
     usuario: UsuarioSaida = Depends(obter_usuario_atual),
     servico: UsuarioServico = Depends(obter_servico_de_usuario),
-) -> UsuarioSaida:
+) -> UsuarioAtualizado:
     """Grava só os campos enviados. Campo interno e senha ficam fora do contrato.
 
     Trocar o `email` exige `senha_atual` (422 se falta, 403 `senha_atual_incorreta` se errada, e a
     falha conta no limitador do login). A senha é conferida antes da unicidade (409).
+
+    Trocar o `email` também **derruba as outras sessões** da conta (sobe a versão do token, como a troca de
+    senha) e a resposta traz `token_de_acesso`, `tipo_do_token` e `expira_em` da sessão atual: o cliente deve
+    substituir o token que tinha. Sem troca de e-mail esses três campos vêm nulos.
     """
 
     troca_o_email = (
@@ -116,9 +120,9 @@ async def atualizar_usuario(
         and dados.email.lower() != usuario.email.lower()
     )
     if not troca_o_email:
-        return await servico.atualizar(usuario.id, identificador, dados)
+        return await servico.atualizar(usuario.id, identificador, dados, pedido.app.state.configuracao)
     async with conferindo_a_senha_atual(pedido, usuario.email):
-        return await servico.atualizar(usuario.id, identificador, dados)
+        return await servico.atualizar(usuario.id, identificador, dados, pedido.app.state.configuracao)
 
 
 _RESPOSTAS_DA_EXCLUSAO = {
