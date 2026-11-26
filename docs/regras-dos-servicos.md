@@ -1,6 +1,6 @@
 # Regras dos serviços
 
-Regras de negócio de cada serviço de `app/servicos/` (o padrão comum de camadas, sessão, transação e erros está no [README](../README.md#camadas-e-padrões)). O contrato HTTP é o OpenAPI (`/docs` com `VIAGEN_AMBIENTE=local`) e [integracao-frontend.md](integracao-frontend.md). Serviços que atendem rota ficam em `app/servicos/`; o contexto, os prompts, a geração e o assistente da IA ficam em `app/ia/` (ver [ai/13-arquitetura-de-integracao.md](ai/13-arquitetura-de-integracao.md)).
+Regras de negócio de cada serviço de `app/servicos/` (o padrão comum de camadas, sessão, transação e erros está no [arquitetura.md](arquitetura.md#camadas-e-padrões)). O contrato HTTP é o OpenAPI (`/docs` com `VIAGEN_AMBIENTE=local`) e [integracao-frontend.md](integracao-frontend.md). Serviços que atendem rota ficam em `app/servicos/`; o contexto, os prompts, a geração e o assistente da IA ficam em `app/ia/` (ver [ai/13-arquitetura-de-integracao.md](ai/13-arquitetura-de-integracao.md)).
 
 ## Serviço de conta
 

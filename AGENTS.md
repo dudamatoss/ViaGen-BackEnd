@@ -1,12 +1,13 @@
 # ViaGen Backend — instruções para agentes
 
-O README.md é a fonte principal (arquitetura, camadas, variáveis de ambiente, banco, execução, testes, endpoints, integrações). Este arquivo só fixa as regras que um agente de código precisa respeitar e aponta os documentos mantidos.
+O README.md traz a visão geral, a instalação, a execução e os testes; arquitetura, camadas, variáveis de ambiente, endpoints e integrações estão em `docs/arquitetura.md`. Este arquivo só fixa as regras que um agente de código precisa respeitar e aponta os documentos mantidos.
 
 ## Onde achar cada coisa
 
 | Assunto | Onde |
 | --- | --- |
-| Visão geral, pastas, camadas, execução, testes | `README.md` |
+| Visão geral, instalação, execução, testes | `README.md` |
+| Pastas, camadas, variáveis, endpoints, integrações, segurança | `docs/arquitetura.md` |
 | Contrato HTTP BE↔FE (BFF, CSRF, cookie, erros) | `docs/integracao-frontend.md` e o OpenAPI (`/docs` com `VIAGEN_AMBIENTE=local`) |
 | Regras de negócio de cada serviço | `docs/regras-dos-servicos.md` |
 | Sessão, troca de senha/e-mail, exclusão de conta, termos | `docs/sessao-e-conta.md` |

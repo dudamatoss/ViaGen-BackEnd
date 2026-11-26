@@ -7,9 +7,9 @@ Fontes de verdade:
 | Assunto | Fonte |
 | --- | --- |
 | Rotas, métodos, campos, tipos, códigos de status | OpenAPI (`/openapi.json`, só com `VIAGEN_AMBIENTE=local` explícito; sem a variável o padrão é `producao` e `/docs`, `/redoc` e `/openapi.json` respondem `404`). 55 caminhos, 85 operações |
-| Corpo de erro e lista de códigos | [README (Camadas e padrões)](../README.md#camadas-e-padrões) e a tabela da seção 2 |
+| Corpo de erro e lista de códigos | [arquitetura.md (Camadas e padrões)](arquitetura.md#camadas-e-padrões) e a tabela da seção 2 |
 | Sessão, senha, e-mail, exclusão e termos | [sessao-e-conta.md](sessao-e-conta.md) |
-| CORS, JWT e variáveis | [README (Variáveis de ambiente)](../README.md#variáveis-de-ambiente) |
+| CORS, JWT e variáveis | [arquitetura.md (Variáveis de ambiente)](arquitetura.md#variáveis-de-ambiente) |
 | Limites de uso e cotas | [limites.md](limites.md) |
 | Fluxo da IA | [ai/13-arquitetura-de-integracao.md](ai/13-arquitetura-de-integracao.md) |
 | Google Maps | [integracao-google-maps.md](integracao-google-maps.md) |

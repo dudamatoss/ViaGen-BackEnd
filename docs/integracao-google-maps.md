@@ -1,6 +1,6 @@
 # Integração inicial com o Google Maps Platform
 
-> Revisado na Tarefa 14 (25/11/2026): as datas de cada seção abaixo são o registro de quando cada etapa foi escrita. O estado vigente — rotas, cotas e variáveis — está no [README](../README.md#integrações-externas) e em [limites.md](limites.md). Este arquivo mantém o que não cabe no README: APIs e chaves do Google, como obter as chaves, custo e o script operacional `scripts/re_resolver_lugares.py`.
+> Revisado na Tarefa 14 (25/11/2026): as datas de cada seção abaixo são o registro de quando cada etapa foi escrita. O estado vigente — rotas, cotas e variáveis — está no [arquitetura.md](arquitetura.md#integrações-externas) e em [limites.md](limites.md). Este arquivo mantém o que não cabe lá: APIs e chaves do Google, como obter as chaves, custo e o script operacional `scripts/re_resolver_lugares.py`.
 
 Data: **6 de novembro de 2026**. A etapa 114 preparou a chave, o cliente HTTP e o componente de mapa. A etapa 115 pesquisa lugares. A etapa 116 mede o deslocamento consecutivo. A etapa 117 propõe a ordem de um dia e não a grava. A decisão D4 continua **recomendada**. D14 continua **adiada**. As questões 12 a 17 continuam em aberto.
 

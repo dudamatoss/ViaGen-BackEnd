@@ -143,7 +143,7 @@ Fontes: `app/mapas/pesquisa.py`, `cidades.py`, `pontos.py`, `deslocamento.py`, `
 | Senhas com Argon2; política de força e lista de senhas comuns | `app/senhas.py`, `app/senhas_comuns.py` |
 | JWT assinado, 30 min, claims `iss/aud/jti/ver`; revogação por versão (logout, troca de senha) | `app/tokens.py`, `app/autenticacao.py`, `docs/sessao-e-conta.md` |
 | Cookie de sessão `httpOnly`, `sameSite=lax`, CSRF por duplo envio (FE) | FE `cookie-de-sessao.ts` |
-| Segredos em variáveis de ambiente; `.env` fora do código | `app/configuracao.py`, README (Variáveis de ambiente) |
+| Segredos em variáveis de ambiente; `.env` fora do código | `app/configuracao.py`, `docs/arquitetura.md` (Variáveis de ambiente) |
 | Rate limit de login/cadastro, cota diária de IA e de Google, geração simultânea | `app/limitador.py`, `docs/limites.md` |
 | Autorização por dono em todos os recursos (404 para o alheio) | `app/servicos/*`, README (Camadas e padrões) |
 | Limite de tamanho de corpo, validação estrita (`extra=forbid`) | `app/limite_de_corpo.py`, `app/esquemas/base.py` |
