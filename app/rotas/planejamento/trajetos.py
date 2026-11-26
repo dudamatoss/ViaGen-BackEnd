@@ -12,9 +12,7 @@ from app.esquemas.deslocamento import (
     CalculoDoDia,
     DisponibilidadeDaProposta,
     DisponibilidadeDoDia,
-    PedidoDeTrecho,
     PedidoDoDia,
-    TrechoCalculado,
 )
 from app.esquemas.roteiro_completo import RoteiroCompleto
 from app.esquemas.trajeto import AtualizacaoDeTrajeto, CadastroDeTrajeto, TrajetoSaida
@@ -103,34 +101,6 @@ async def disponibilidade_do_dia(
     """Só lê o que já está gravado (parada e lugar). A mesma regra valida os POSTs de cálculo."""
 
     return await servico.disponibilidade_do_dia(usuario.id, id_da_viagem, id_da_proposta, id_do_dia)
-
-
-@roteador.post(
-    "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/trajetos/trecho",
-    dependencies=[Depends(cota_google)],
-    response_model=TrechoCalculado,
-    summary="Calcular o deslocamento entre duas paradas seguidas",
-    responses=RESPOSTAS_DE_CONFLITO,
-)
-async def calcular_trecho(
-    id_da_viagem: Identificador,
-    id_da_proposta: Identificador,
-    id_do_dia: Identificador,
-    dados: PedidoDeTrecho,
-    pedido: Request,
-    usuario: UsuarioSaida = Depends(obter_usuario_atual),
-    servico: DeslocamentoServico = Depends(obter_servico_de_deslocamento),
-) -> TrechoCalculado:
-    """Mede o par consecutivo e grava ou atualiza o trajeto dessa saída."""
-
-    return await servico.calcular_trecho(
-        usuario.id,
-        id_da_viagem,
-        id_da_proposta,
-        id_do_dia,
-        dados,
-        pedido.app.state.configuracao,
-    )
 
 
 @roteador.post(

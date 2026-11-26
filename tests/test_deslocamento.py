@@ -12,8 +12,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.configuracao import Configuracao
-from app.erros import CalculoDeRotaRecusado, Conflito, CoordenadasAusentes, RecursoNaoEncontrado
-from app.esquemas.deslocamento import PedidoDeTrecho, PedidoDoDia
+from app.erros import CalculoDeRotaRecusado, CoordenadasAusentes, RecursoNaoEncontrado
+from app.esquemas.deslocamento import PedidoDoDia
 from app.esquemas.usuario import UsuarioSaida
 from app.main import criar_aplicacao
 from app.mapas.deslocamento import (
@@ -228,42 +228,6 @@ def _servico() -> tuple[DeslocamentoServico, AsyncMock]:
     return servico, sessao
 
 
-def test_trecho_grava_a_medida_e_atualiza_o_existente(monkeypatch):
-    servico, sessao = _servico()
-    lugar_saida = uuid.uuid4()
-    lugar_chegada = uuid.uuid4()
-    saida = _parada(1, lugar_saida)
-    chegada = _parada(2, lugar_chegada)
-    servico._viagens.buscar_do_usuario.return_value = _Viagem("a_pe")
-    servico._paradas.buscar_do_dia.side_effect = [saida, chegada]
-    servico._paradas.listar.return_value = [saida, chegada]  # E5-R3: o dia relido depois do lock
-    servico._lugares.buscar_por_ids.return_value = [
-        _lugar(lugar_saida, "38.71", "-9.13"),
-        _lugar(lugar_chegada, "38.72", "-9.14"),
-    ]
-    existente = Trajeto(id=uuid.uuid4(), id_saida=saida.id, id_chegada=chegada.id, servico="manual")
-    servico._trajetos.listar_por_saida.return_value = [existente]
-
-    async def medir(*_args, **_kwargs):
-        return [TrechoMedido(400, 300, "linha")]
-
-    monkeypatch.setattr("app.servicos.deslocamento.calcular_no_google", medir)
-    pedido = PedidoDeTrecho(id_saida=saida.id, id_chegada=chegada.id, transporte="caminhada")
-    saida_api = asyncio.run(
-        servico.calcular_trecho(_CONTA, _VIAGEM, _PROPOSTA, _DIA, pedido, _configuracao())
-    )
-
-    assert saida_api.distancia_em_metros == 400
-    assert saida_api.tempo_em_segundos == 300
-    assert saida_api.polilinha == "linha"
-    # Tarefa 9: a viagem antiga tem meio "a_pe" e o corpo pede "caminhada"; o cálculo é sempre de carro.
-    assert existente.transporte == "carro"
-    assert existente.servico == "rotas_do_google"
-    assert existente.distancia_em_metros == 400
-    sessao.commit.assert_awaited_once()
-    servico._trajetos.adicionar.assert_not_called()
-
-
 def test_dia_substitui_os_trechos_consecutivos_numa_chamada(monkeypatch):
     servico, sessao = _servico()
     lugares = [uuid.uuid4() for _ in range(3)]
@@ -386,36 +350,16 @@ def test_falha_do_google_nao_grava_e_commit_falho_se_propaga(monkeypatch):
         asyncio.run(servico.calcular_dia(_CONTA, _VIAGEM, _PROPOSTA, _DIA, PedidoDoDia(transporte="carro"), _configuracao()))
 
 
-def test_sem_coordenada_e_viagem_alheia_nao_chamam_o_google(monkeypatch):
+def test_viagem_alheia_nao_chama_o_google(monkeypatch):
     servico, _sessao = _servico()
-    parada = _parada(1, None)
-    servico._paradas.buscar_do_dia.side_effect = [parada, _parada(2, uuid.uuid4())]
 
     async def proibido(*_args, **_kwargs):
         raise AssertionError("não deve chamar o google")
 
     monkeypatch.setattr("app.servicos.deslocamento.calcular_no_google", proibido)
-
-    async def sem_lugar(*_args, **_kwargs):
-        return []
-
-    monkeypatch.setattr("app.servicos.identificacao_de_parada.pesquisar_no_google", sem_lugar)
-    pedido = PedidoDeTrecho(id_saida=parada.id, id_chegada=uuid.uuid4(), transporte="carro")
-    with pytest.raises(CoordenadasAusentes):
-        asyncio.run(servico.calcular_trecho(_CONTA, _VIAGEM, _PROPOSTA, _DIA, pedido, _configuracao()))
-
     servico._viagens.pertence_ao_usuario.return_value = False
     with pytest.raises(RecursoNaoEncontrado):
         asyncio.run(servico.calcular_dia(_OUTRA, _VIAGEM, _PROPOSTA, _DIA, PedidoDoDia(transporte="carro"), _configuracao()))
-
-
-def test_paradas_nao_seguidas_recusam_o_calculo(monkeypatch):
-    servico, _sessao = _servico()
-    servico._paradas.buscar_do_dia.side_effect = [_parada(1, uuid.uuid4()), _parada(3, uuid.uuid4())]
-    monkeypatch.setattr("app.servicos.deslocamento.calcular_no_google", AsyncMock())
-    pedido = PedidoDeTrecho(id_saida=uuid.uuid4(), id_chegada=uuid.uuid4(), transporte="caminhada")
-    with pytest.raises(Conflito):
-        asyncio.run(servico.calcular_trecho(_CONTA, _VIAGEM, _PROPOSTA, _DIA, pedido, _configuracao()))
 
 
 def test_dia_curto_e_recusado_e_o_corpo_obsoleto_e_aceito_e_ignorado():
@@ -436,11 +380,11 @@ def test_endpoint_exige_token(monkeypatch):
     monkeypatch.setattr(psycopg.AsyncConnection, "connect", conexao_proibida)
     aplicacao = criar_aplicacao(_configuracao())
     servico = AsyncMock()
-    servico.calcular_trecho.side_effect = PrazoDoGoogleMapsEsgotado()
+    servico.calcular_dia.side_effect = PrazoDoGoogleMapsEsgotado()
     aplicacao.dependency_overrides[obter_servico_de_deslocamento] = lambda: servico
     aplicacao.dependency_overrides[obter_servico_de_usuario] = lambda: _usuarios()
-    caminho = f"/viagens/{_VIAGEM}/propostas/{_PROPOSTA}/dias/{_DIA}/trajetos/trecho"
-    corpo = {"transporte": "caminhada", "id_saida": str(uuid.uuid4()), "id_chegada": str(uuid.uuid4())}
+    caminho = f"/viagens/{_VIAGEM}/propostas/{_PROPOSTA}/dias/{_DIA}/trajetos/calculo"
+    corpo = {}
 
     with TestClient(aplicacao, raise_server_exceptions=False) as cliente:
         sem_token = cliente.post(caminho, json=corpo)

@@ -8,12 +8,10 @@ Modelo, Google e banco são falsos. Os testes de cenário cobrem o que antes era
 import asyncio
 import json
 import uuid
-from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
 
-from app.esquemas.pesquisa_lugar import ResultadoDePesquisa
 from app.servicos import recomendacoes
 from app.ia.assistente import AssistenteServico, TEXTO_DE_ALTERACAO_PREPARADA, texto_de_alteracao_preparada
 from app.ia.cliente import (
@@ -47,11 +45,10 @@ from app.ia.verificacao import (
 )
 from app.mapas.pesquisa import _MASCARA_DO_ASSISTENTE, pesquisar_no_google
 from app.modelos.confirmacao import Confirmacao
-from app.modelos.lugar import Lugar
 from app.repositorios.confirmacao import ConfirmacaoRepository
 from app.repositorios.lugar import LugarRepository
 from app.servicos.confirmacao_de_alteracao import gravar_plano
-from tests.test_assistente_b1 import _com_coordenadas, _resultado
+from tests.test_assistente_b1 import _resultado
 from tests.test_ia_assistente import (
     _CONTA,
     _VIAGEM,
@@ -1246,11 +1243,12 @@ def test_pesquisa_do_assistente_pede_nota_preco_e_horario_sem_telefone_site_nem_
     assert resultados[0].horarios == ["segunda-feira: 22:00–05:00"]
 
 
-def test_pesquisa_do_usuario_e_a_identificacao_nao_mudaram_de_mascara():
-    from app.mapas.pesquisa import _MASCARA_DA_BUSCA, _MASCARA_DA_IDENTIFICACAO
+def test_a_identificacao_nao_pede_nota_nem_horario_e_o_assistente_nao_pede_foto_nem_contato():
+    from app.mapas.pesquisa import _MASCARA_DA_IDENTIFICACAO, _MASCARA_DO_ASSISTENTE
 
-    assert "places.photos.name" in _MASCARA_DA_BUSCA and "places.websiteUri" in _MASCARA_DA_BUSCA
     assert "places.rating" not in _MASCARA_DA_IDENTIFICACAO and "places.regularOpeningHours" not in _MASCARA_DA_IDENTIFICACAO
+    for proibido in ("places.photos.name", "places.websiteUri", "places.internationalPhoneNumber"):
+        assert proibido not in _MASCARA_DO_ASSISTENTE
 
 
 # ---------- execução: M1 (restaurar o tipo) ----------

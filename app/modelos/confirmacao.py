@@ -114,6 +114,9 @@ class Confirmacao(Base):
             "data_criacao",
             postgresql_where=text("situacao = 'pendente'"),
         ),
+        Index("indice_confirmacoes_da_proposta", "id_proposta"),
+        Index("indice_confirmacoes_da_geracao", "id_geracao"),
+        Index("indice_confirmacoes_da_viagem_por_data", "id_da_viagem", text("data_criacao DESC")),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(

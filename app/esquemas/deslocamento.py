@@ -18,13 +18,6 @@ class _PedidoDeCalculo(EsquemaCadastro):
     partida: Any = Field(default=None, exclude=True, deprecated=True, description=_OBSOLETO)
 
 
-class PedidoDeTrecho(_PedidoDeCalculo):
-    """Duas paradas seguidas do mesmo dia."""
-
-    id_saida: Identificador
-    id_chegada: Identificador
-
-
 class PedidoDoDia(_PedidoDeCalculo):
     """Todas as paradas consecutivas do dia, na ordem já gravada."""
 

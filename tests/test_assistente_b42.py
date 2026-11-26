@@ -2,21 +2,19 @@
 
 import asyncio
 import json
-from unittest.mock import AsyncMock
 
 import pytest
 
 from app.servicos import recomendacoes
 from app.ia.ferramentas import NOME_PESQUISAR, NOME_PROPOR, ExecutorDeFerramentas
-from app.ia.prompts.saida import LugarEscolhido
 from app.ia.turno import AVISO_SEM_RESULTADO, RESPOSTA_SEM_NOMES, RESPOSTA_SEM_RESULTADO
 from app.ia.verificacao import nomes_citados_pela_pessoa, nomes_proprios_nao_verificados
 from app.mapas.erros import RespostaDoGoogleMapsInesperada
 from app.mapas.pesquisa import ler_busca, pesquisar_no_google
 from app.esquemas.pesquisa_lugar import PedidoDePesquisa
-from app.servicos.pesquisa_lugar import PesquisaLugarServico
+from app.mapas.pesquisa import filtrar_por_categoria, pesquisar_no_google
 from tests.test_assistente_b1 import _com_coordenadas
-from tests.test_assistente_b2 import _balada, _cenario, _item, _Modelo, _pesquisa, _plano_de, _saida, _servico
+from tests.test_assistente_b2 import _balada, _cenario, _item, _Modelo, _pesquisa, _plano_de, _saida
 from tests.test_ia_alteracao import _contexto as contexto_de_alteracao
 from tests.test_ia_assistente import _configuracao, _contexto_com_proposta, _falar
 
@@ -69,8 +67,8 @@ def _com_google_que_responde(monkeypatch, corpo):
     return pedidos
 
 
-@pytest.mark.parametrize("para", [{}, {"para_assistente": True}, {"para_identificacao": True}])
-def test_busca_sem_resultado_devolve_lista_vazia_em_todas_as_mascaras(monkeypatch, para):
+@pytest.mark.parametrize("para", [{"para_assistente": True}, {"para_identificacao": True}])
+def test_busca_sem_resultado_devolve_lista_vazia_nas_duas_mascaras(monkeypatch, para):
     _com_google_que_responde(monkeypatch, {})
 
     resultados = asyncio.run(pesquisar_no_google(_configuracao(), PedidoDePesquisa(texto="Museu do Azulejo", destino="Lisboa"), **para))
@@ -78,13 +76,12 @@ def test_busca_sem_resultado_devolve_lista_vazia_em_todas_as_mascaras(monkeypatc
     assert resultados == []
 
 
-def test_pesquisa_de_lugar_da_api_responde_lista_vazia_e_nao_502(monkeypatch):
+def test_pesquisa_no_google_sem_resultado_responde_lista_vazia_e_nao_502(monkeypatch):
     _com_google_que_responde(monkeypatch, {})
-    servico = PesquisaLugarServico(AsyncMock())
-    servico._lugares = AsyncMock()
-    servico._lugares.ids_google_existentes.return_value = set()
+    pedido = PedidoDePesquisa(texto="zzzxxy", destino="Lisboa")
 
-    resultados = asyncio.run(servico.pesquisar(_configuracao(), PedidoDePesquisa(texto="zzzxxy", destino="Lisboa")))
+    # Funções compartilhadas (a rota `POST /lugares/pesquisa` foi aposentada): o assistente usa as mesmas.
+    resultados = filtrar_por_categoria(asyncio.run(pesquisar_no_google(_configuracao(), pedido, para_assistente=True)), pedido)
 
     assert resultados == []
 

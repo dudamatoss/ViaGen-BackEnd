@@ -25,19 +25,6 @@ class LugarServico(Servico):
         super().__init__(sessao)
         self._lugares = self.na_sessao(LugarRepository)
 
-    async def cadastrar(self, dados: CadastroDeLugar) -> LugarSaida:
-        if await self._lugares.existe_id_google(dados.id_google):
-            raise Conflito()
-        lugar = Lugar(
-            id_google=dados.id_google,
-            nome_do_lugar=dados.nome_do_lugar,
-            tipo_busca=dados.tipo_busca,
-        )
-        _aplicar(lugar, dados)
-        await self._lugares.adicionar(lugar)
-        await self.concluir()
-        return _saida(lugar)
-
     async def buscar(self, identificador: uuid.UUID) -> LugarSaida:
         lugar = await self._lugares.buscar_por_id(identificador)
         if lugar is None:

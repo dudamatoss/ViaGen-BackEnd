@@ -14,7 +14,6 @@ from app.esquemas.deslocamento import (
     CalculoDoDia,
     DisponibilidadeDaProposta,
     DisponibilidadeDoDia,
-    PedidoDeTrecho,
     PedidoDoDia,
     TrechoCalculado,
 )
@@ -82,46 +81,6 @@ class DeslocamentoServico(Servico):
         self._trajetos = self.na_sessao(TrajetoRepository)
         self._trechos_da_hospedagem = self.na_sessao(TrechoDaHospedagemRepository)
         self._nao_consultadas: set[uuid.UUID] = set()
-
-    async def calcular_trecho(
-        self,
-        id_do_solicitante: uuid.UUID,
-        id_da_viagem: uuid.UUID,
-        id_da_proposta: uuid.UUID,
-        id_do_dia: uuid.UUID,
-        pedido: PedidoDeTrecho,
-        configuracao: Configuracao,
-    ) -> TrechoCalculado:
-        await self._dia_da_conta(id_do_solicitante, id_da_viagem, id_da_proposta, id_do_dia)
-        with _calculando(id_do_dia):
-            return await self._medir_trecho(id_da_viagem, id_da_proposta, id_do_dia, pedido, configuracao)
-
-    async def _medir_trecho(
-        self,
-        id_da_viagem: uuid.UUID,
-        id_da_proposta: uuid.UUID,
-        id_do_dia: uuid.UUID,
-        pedido: PedidoDeTrecho,
-        configuracao: Configuracao,
-    ) -> TrechoCalculado:
-        saida, chegada = await self._seguidas(id_do_dia, pedido.id_saida, pedido.id_chegada)
-        transporte = TRANSPORTE_PADRAO
-        origem, destino = await self._pontos(id_da_viagem, [saida, chegada], configuracao)
-        foto = _foto_das_paradas([saida, chegada])
-        await self._soltar_a_conexao()
-        medidas = await calcular_no_google(
-            configuracao,
-            origem,
-            destino,
-            [],
-            transporte,
-            incluir_linha=True,
-        )
-        await bloquear_proposta(self._propostas, id_da_proposta)  # T14-71: só depois do Routes, nunca durante
-        await self._exigir_roteiro_igual(id_do_dia, foto, [saida, chegada])  # E5-R3
-        trajeto = await self._gravar_trecho(saida, chegada, medidas[0], transporte)
-        await self.concluir()
-        return _resposta(transporte, medidas[0], trajeto)
 
     async def calcular_dia(
         self,
@@ -287,30 +246,6 @@ class DeslocamentoServico(Servico):
             disponibilidade = disponibilidade.model_copy(update={"trechos_extras_previstos": plano.trechos_extras})
         return disponibilidade
 
-    async def _gravar_trecho(
-        self,
-        saida: Parada,
-        chegada: Parada,
-        medida: TrechoMedido,
-        transporte: str,
-    ) -> Trajeto:
-        por_saida = await self._trajetos.listar_por_saida(saida.id)
-        por_chegada = await self._trajetos.listar_por_chegada(chegada.id)
-        linha = por_saida[0] if por_saida else None
-        outra = por_chegada[0] if por_chegada else None
-        if linha is not None and outra is not None and linha.id != outra.id:
-            raise Conflito()
-        if linha is None and outra is not None:
-            linha = outra
-        if linha is None:
-            linha = Trajeto(id_saida=saida.id, id_chegada=chegada.id)
-            await self._trajetos.adicionar(linha)
-        linha.id_saida = saida.id
-        linha.id_chegada = chegada.id
-        _medir(linha, medida, transporte)
-        await self._trajetos.atualizar(linha)
-        return linha
-
     async def _substituir_dia(
         self,
         paradas: list[Parada],
@@ -392,20 +327,6 @@ class DeslocamentoServico(Servico):
             raise RecursoNaoEncontrado()
         return dia
 
-    async def _seguidas(
-        self,
-        id_do_dia: uuid.UUID,
-        id_saida: uuid.UUID,
-        id_chegada: uuid.UUID,
-    ) -> tuple[Parada, Parada]:
-        saida = await self._paradas.buscar_do_dia(id_saida, id_do_dia)
-        chegada = await self._paradas.buscar_do_dia(id_chegada, id_do_dia)
-        if saida is None or chegada is None:
-            raise RecursoNaoEncontrado()
-        if chegada.ordem_no_dia != saida.ordem_no_dia + 1:
-            raise Conflito()
-        return saida, chegada
-
     async def _paradas_do_dia(self, id_do_dia: uuid.UUID) -> list[Parada]:
         return await listar_todas(self._paradas.listar, id_do_dia, ParadaRepository.LIMITE_MAXIMO)
 
@@ -438,9 +359,6 @@ class DeslocamentoServico(Servico):
 
         if self._sessao.in_transaction():
             await self._sessao.commit()
-
-    async def _pontos(self, id_da_viagem: uuid.UUID, paradas: list[Parada], configuracao: Configuracao) -> list[Ponto]:
-        return await self._identificacao(configuracao).pontos(id_da_viagem, paradas, ate=_prazo_da_identificacao())
 
     async def _locais(
         self,

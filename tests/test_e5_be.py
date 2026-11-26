@@ -601,7 +601,7 @@ def test_t14_71_calculo_de_deslocamento_so_trava_a_proposta_depois_do_google():
 
     fonte = (Path(__file__).resolve().parents[1] / "app/servicos/deslocamento.py").read_text()
     arvore = ast.parse(fonte)
-    for nome in ("_medir_dia", "_medir_trecho"):
+    for nome in ("_medir_dia",):  # a rota de trecho (`_medir_trecho`) foi aposentada na pós-entrega
         funcao = next(n for n in ast.walk(arvore) if isinstance(n, ast.AsyncFunctionDef) and n.name == nome)
         linhas = {
             "google": [n.lineno for n in ast.walk(funcao) if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "calcular_no_google"],

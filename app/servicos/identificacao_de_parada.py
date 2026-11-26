@@ -39,7 +39,6 @@ from app.mapas.identificacao import (
     dispensa_lugar,
     exige_lugar,
     lugar_aceito,
-    mensagem_de_paradas_sem_lugar,
     ponto_da_parada,
     resultado_unico,
 )
@@ -173,11 +172,6 @@ class IdentificacaoDeParada:
         # A5/D13: paradas que NÃO tiveram resposta válida (cota, timeout, 5xx, prazo): não entram no registro de
         # "identificação que falhou". Só a falha definitiva (resposta válida sem resultado único) é registrada.
         self.nao_consultadas: set[uuid.UUID] = set()
-
-    async def pontos(self, id_da_viagem: uuid.UUID, paradas: list[Parada], *, ate: float | None = None) -> list[Ponto]:
-        self._ate = ate
-        prontos = await self._prontos(id_da_viagem, paradas)
-        return await self._exigir(paradas, prontos)
 
     async def locais(
         self,
@@ -669,46 +663,31 @@ class IdentificacaoDeParada:
     async def _destinos_da_viagem(self, id_da_viagem: uuid.UUID) -> list[Destino]:
         return await listar_todas(self._destinos.listar, id_da_viagem, DestinoRepository.LIMITE_MAXIMO)
 
-    async def _exigir(
-        self,
-        paradas: list[Parada],
-        prontos: dict[uuid.UUID, Lugar],
-    ) -> list[Ponto]:
-        medidos, falhas = self._pontos_e_falhas(paradas, prontos)
-        if falhas or any(ponto is None for ponto in medidos):
-            await self._guardar()
-            raise CoordenadasAusentes(mensagem_de_paradas_sem_lugar(falhas))
-        await self._guardar()
-        return [ponto for ponto in medidos if ponto is not None]
-
     async def _opcionais(
         self,
         paradas: list[Parada],
         prontos: dict[uuid.UUID, Lugar],
     ) -> list[Ponto | None]:
-        medidos, _falhas = self._pontos_e_falhas(paradas, prontos)
+        medidos = self._pontos_medidos(paradas, prontos)
         await self._guardar()
         return medidos
 
-    def _pontos_e_falhas(
+    def _pontos_medidos(
         self,
         paradas: list[Parada],
         prontos: dict[uuid.UUID, Lugar],
-    ) -> tuple[list[Ponto | None], list[str]]:
+    ) -> list[Ponto | None]:
         medidos: list[Ponto | None] = []
-        falhas: list[str] = []
         for parada in paradas:
             lugar = prontos.get(parada.id)
             if lugar is None:
-                falhas.append(parada.nome_da_parada)
                 medidos.append(None)
                 continue
             try:
                 medidos.append(ponto_de(lugar.latitude, lugar.longitude))
             except CoordenadasAusentes:
-                falhas.append(parada.nome_da_parada)
                 medidos.append(None)
-        return medidos, falhas
+        return medidos
 
     async def _guardar(self) -> None:
         if not self._alterou:

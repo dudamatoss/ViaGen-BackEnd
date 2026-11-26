@@ -3,11 +3,11 @@
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import Field, PrivateAttr, field_validator, model_validator
+from pydantic import Field, PrivateAttr, model_validator
 from pydantic_core import PydanticCustomError
 
 from app.esquemas.base import EsquemaCadastro, EsquemaSaida
-from app.esquemas.lugar import Latitude, Longitude, LugarSaida
+from app.esquemas.lugar import Latitude, Longitude
 
 CategoriaDeLugar = Literal[
     "restaurante",
@@ -102,7 +102,6 @@ class ResultadoDePesquisa(EsquemaSaida):
     telefone: str | None = None
     site: str | None = None
     fotografias: list[FotoDeLugar] = Field(default_factory=list)
-    ja_cadastrado: bool = False
     # Tipos do Google só para a identificação de paradas. Atributo privado: não entra
     # no JSON, no OpenAPI nem na validação, então o contrato da pesquisa não muda.
     _tipos: list[str] = PrivateAttr(default_factory=list)
@@ -117,23 +116,3 @@ class ResultadoDePesquisa(EsquemaSaida):
     @property
     def tipos(self) -> list[str]:
         return self._tipos
-
-
-class PedidoDeSelecao(EsquemaCadastro):
-    """Lugar escolhido. O servidor relê o Google e não aceita o restante do resultado."""
-
-    id_google: str = Field(min_length=1, max_length=300)
-
-    @field_validator("id_google")
-    @classmethod
-    def _codigo_do_lugar(cls, valor: str) -> str:
-        if "/" in valor or any(caractere.isspace() for caractere in valor):
-            raise PydanticCustomError("value_error", "valor inválido")
-        return valor
-
-
-class SelecaoDeLugar(EsquemaSaida):
-    """Catálogo depois da escolha. `criado` falso reutiliza o lugar já gravado."""
-
-    lugar: LugarSaida
-    criado: bool

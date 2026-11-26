@@ -86,7 +86,7 @@ Quem pede informa o próprio id, a viagem, a proposta e o dia. Elo quebrado ness
 
 ## Serviço de lugares
 
-`LugarServico` está em `app/servicos/lugar.py`. Os contratos estão em `app/esquemas/lugar.py`. A pesquisa está em `PesquisaLugarServico`, em `app/servicos/pesquisa_lugar.py`.
+`LugarServico` está em `app/servicos/lugar.py`. Os contratos estão em `app/esquemas/lugar.py`. Não há rota de pesquisa nem de seleção de lugares (aposentadas na pós-entrega da Tarefa 14); a pesquisa por texto é a função `pesquisar_no_google`, de `app/mapas/pesquisa.py`.
 
 O lugar é um catálogo compartilhado e não tem dono. `id_google` é obrigatório e único, comparado como foi gravado. Código repetido responde conflito. O tipo de busca aceita `busca_de_texto_no_google` e `geocodificacao`.
 

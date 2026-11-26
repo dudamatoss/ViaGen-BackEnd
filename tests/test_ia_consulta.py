@@ -421,3 +421,26 @@ def test_falha_da_proposta_nao_grava_ordem():
 
 def kwargs_de(chamadas):
     return chamadas[0][1]
+
+
+def test_consulta_sem_pesquisar_usa_a_pesquisa_do_assistente_e_nao_quebra(monkeypatch):
+    """C1: o modo `legado` chama `aplicar_consulta` sem `pesquisar`. O padrão precisa declarar a finalidade
+    (máscara do assistente); sem isso `pesquisar_no_google` levanta `ValueError` e o turno vira 500."""
+
+    from app.mapas import pesquisa
+    from tests.test_pesquisa_lugar import _Cliente, _configuracao, _LUGAR, _Resposta
+
+    cliente = _Cliente(_Resposta(200, {"places": [_LUGAR]}))
+    monkeypatch.setattr(pesquisa, "obter_cliente", lambda _configuracao: cliente)
+    contexto = _contexto([_parada(1, "Farol", _lugar("Farol"))])
+
+    resultado = asyncio.run(
+        aplicar_consulta(
+            _configuracao(),
+            contexto,
+            ConsultaGeografica(operacao="pesquisar_lugares", texto="museu", ordem_no_dia=1),
+        )
+    )
+
+    assert resultado.chamou_google is True
+    assert cliente.pedidos[0][2]["X-Goog-FieldMask"] == pesquisa._MASCARA_DO_ASSISTENTE

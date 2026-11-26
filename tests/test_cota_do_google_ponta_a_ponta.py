@@ -112,7 +112,7 @@ _PONTOS = (Ponto(Decimal("41.9"), Decimal("12.5")), Ponto(Decimal("41.8"), Decim
 
 CHAMADAS = {
     "cidades": lambda: mapas_cidades(),
-    "pesquisa_de_lugares": lambda: pesquisar_no_google(_configuracao(), PedidoDePesquisa(texto="museu")),
+    "pesquisa_de_lugares": lambda: pesquisar_no_google(_configuracao(), PedidoDePesquisa(texto="museu"), para_assistente=True),
     "detalhe_do_lugar": lambda: detalhar_lugar(_configuracao(), "ChIJ-museu"),
     "pontos_turisticos": lambda: pesquisar_pontos(
         _configuracao(),

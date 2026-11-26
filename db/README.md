@@ -71,6 +71,17 @@ Para desfazer (a reversão recusa se alguma parada já tiver tipo ou conteúdo, 
 psql -d viagen -f db/migracoes/2026-11-18-paradas-tipo-e-conteudo-reverter.sql
 ```
 
+### Índices de `confirmacoes` (25 de novembro de 2026, Tarefa 14)
+
+O script `db/migracoes/2026-11-25-confirmacoes-indices.sql` acrescenta 3 índices B-tree a `confirmacoes` (não recria tabela, não toca linha nem restrição; pode ser aplicado de novo): `indice_confirmacoes_da_proposta (id_proposta)` (trava da exclusão de proposta e cascata de `propostas`), `indice_confirmacoes_da_geracao (id_geracao)` (o `SET NULL` de `geracoes`) e `indice_confirmacoes_da_viagem_por_data (id_da_viagem, data_criacao DESC)` (`listar_recentes`, a cada turno do assistente, e a cascata de `viagens`). Fica o parcial `indice_confirmacoes_pendentes`; `id_do_usuario` fica sem índice (só a exclusão de conta o usa). Em tabela com volume, use a variante `...-indices-concorrente.sql` (`CREATE INDEX CONCURRENTLY`, só com `psql -f`, nunca dentro de transação).
+
+**Registro de aplicação:** aplicado em 25 de novembro de 2026 **só** nos bancos de teste `viagen_auditoria` e `viagen_validacao` (a reversão foi testada antes no banco isolado). **Não** foi aplicado no `viagen` (desenvolvimento): a aplicação nele é decisão da responsável.
+
+```bash
+psql -d viagen -f db/migracoes/2026-11-25-confirmacoes-indices.sql
+psql -d viagen -f db/migracoes/2026-11-25-confirmacoes-indices-reverter.sql   # desfaz
+```
+
 Para aplicar de novo em um banco vazio já criado:
 
 ```bash

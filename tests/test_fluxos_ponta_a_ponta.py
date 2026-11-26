@@ -350,7 +350,7 @@ def test_planejamento_assistente_e_isolamento(cliente: TestClient, monkeypatch):
     medicoes = {"total": 0}
     vistos: list[str] = []
 
-    async def pesquisar(_configuracao, _pedido):
+    async def pesquisar(_configuracao, _pedido, **_opcoes):  # o padrão agora declara a finalidade (para_assistente)
         pesquisas["total"] += 1
         return [
             ResultadoDePesquisa(

@@ -81,8 +81,6 @@ def test_registro_reune_saude_e_os_dominios():
         ("/usuarios/{identificador}/configuracao", {"DELETE"}),
     ]
     assert [(rota.path, rota.methods) for rota in roteador_do_lugar.routes] == [
-        ("/lugares/pesquisa", {"POST"}),
-        ("/lugares/selecao", {"POST"}),
         ("/lugares/{identificador}", {"GET"}),
     ]
     assert _operacoes(roteador_da_viagem.routes) == [
@@ -145,10 +143,6 @@ def test_registro_reune_saude_e_os_dominios():
         (
             "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/acoes-de-deslocamento",
             {"GET"},
-        ),
-        (
-            "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/trajetos/trecho",
-            {"POST"},
         ),
         (
             "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/trajetos/calculo",
@@ -248,13 +242,10 @@ def test_aplicacao_publica_saude_cadastro_e_documentacao_local():
         "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/roteiro-completo",
         "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/acoes-de-deslocamento",
         "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/acoes-de-deslocamento",
-        "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/trajetos/trecho",
         "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/trajetos/calculo",
         "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/trajetos/{id_do_trajeto}",
         "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/paradas/{id_saida}/trajeto-de-saida",
         "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/paradas/{id_chegada}/trajeto-de-chegada",
-        "/lugares/pesquisa",
-        "/lugares/selecao",
         "/lugares/{identificador}",
         "/paises/pesquisa",
         "/cidades/pesquisa",

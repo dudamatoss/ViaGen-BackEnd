@@ -99,22 +99,16 @@ def test_busca_por_nome_com_hospedagem_ou_sem_categoria_devolve_o_hotel():
     assert filtrar_por_categoria([hotel], _pedido(texto="Hotel Nome")) == [hotel]
 
 
-def test_o_filtro_de_nome_vale_para_a_pesquisa_do_usuario(monkeypatch):
+def test_o_filtro_de_nome_vale_para_a_pesquisa_compartilhada(monkeypatch):
     import asyncio
-    from unittest.mock import AsyncMock
 
-    from app.servicos.pesquisa_lugar import PesquisaLugarServico
     from tests.test_ia_assistente import _configuracao
 
     async def google(_c, _p, **_k):
         return [_lugar("Hotel Nome", "hotel", ["lodging"], "g1"), _lugar("Bar Nome", "bar", ["bar"], "g2")]
 
-    monkeypatch.setattr("app.servicos.pesquisa_lugar.pesquisar_no_google", google)
-    servico = PesquisaLugarServico(AsyncMock())
-    servico._lugares = AsyncMock()
-    servico._lugares.ids_google_existentes.return_value = set()
-
-    resultados = asyncio.run(servico.pesquisar(_configuracao(), PedidoDePesquisa(destino="Lisboa", categoria="bar", texto="Nome Especial")))
+    pedido = PedidoDePesquisa(destino="Lisboa", categoria="bar", texto="Nome Especial")
+    resultados = filtrar_por_categoria(asyncio.run(google(_configuracao(), pedido)), pedido)
 
     assert [r.nome_do_lugar for r in resultados] == ["Bar Nome"]
 

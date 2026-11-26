@@ -296,19 +296,14 @@ def test_descricao_do_texto_manda_so_o_nome():
 # ---------- pesquisa do usuário ----------
 
 
-def test_pesquisa_do_usuario_por_categoria_tambem_filtra(monkeypatch):
-    from unittest.mock import AsyncMock
-
-    from app.servicos.pesquisa_lugar import PesquisaLugarServico
+def test_pesquisa_por_categoria_filtra_pelas_funcoes_compartilhadas(monkeypatch):
+    from app.mapas.pesquisa import filtrar_por_categoria
 
     async def google(_c, _p, **_k):
         return [_lugar("Pub", "pub", ["pub"], "g1"), _lugar("Hotel", "hotel", ["lodging"], "g2")]
 
-    monkeypatch.setattr("app.servicos.pesquisa_lugar.pesquisar_no_google", google)
-    servico = PesquisaLugarServico(AsyncMock())
-    servico._lugares = AsyncMock()
-    servico._lugares.ids_google_existentes.return_value = set()
-
-    resultados = asyncio.run(servico.pesquisar(_configuracao(), PedidoDePesquisa(destino="Lisboa", categoria="bar")))
+    pedido = PedidoDePesquisa(destino="Lisboa", categoria="bar")
+    # Funções compartilhadas com o assistente (a rota `POST /lugares/pesquisa` foi aposentada).
+    resultados = filtrar_por_categoria(asyncio.run(google(_configuracao(), pedido)), pedido)
 
     assert [r.nome_do_lugar for r in resultados] == ["Pub"]

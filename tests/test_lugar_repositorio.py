@@ -182,7 +182,7 @@ def test_listar_recusa_pagina_fora_do_limite():
     asyncio.run(executar())
 
 
-def test_existe_e_existe_id_google_nao_carregam_a_linha_inteira():
+def test_existe_nao_carrega_a_linha_inteira():
     async def executar() -> None:
         identificador = uuid.uuid4()
         sessao = _sessao()
@@ -194,17 +194,8 @@ def test_existe_e_existe_id_google_nao_carregam_a_linha_inteira():
         assert [coluna.name for coluna in consulta.selected_columns] == ["id"]
         assert "id_google" not in _sql(consulta)
 
-        assert await repositorio.existe_id_google("ChIJ-AbC") is True
-        consulta = sessao.execute.await_args.args[0]
-        sql = _sql(consulta)
-        assert [coluna.name for coluna in consulta.selected_columns] == ["id"]
-        assert "id_google" in sql
-        assert "lower" not in sql
-        assert "ChIJ-AbC" in _valores(consulta)
-
         sessao.execute.return_value = _resultado(None)
         assert await repositorio.existe(identificador) is False
-        assert await repositorio.existe_id_google("ChIJ-ausente") is False
         sessao.commit.assert_not_called()
 
     asyncio.run(executar())
@@ -332,7 +323,6 @@ def test_lugar_inexistente_e_ausencia():
         assert await repositorio.buscar_por_id(identificador) is None
         assert await repositorio.buscar_por_id_google("ChIJ-ausente") is None
         assert await repositorio.existe(identificador) is False
-        assert await repositorio.existe_id_google("ChIJ-ausente") is False
         assert await repositorio.excluir(identificador) is None
         sessao.delete.assert_not_called()
         sessao.add.assert_not_called()

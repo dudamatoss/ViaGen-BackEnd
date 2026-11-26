@@ -11,6 +11,7 @@
 -- Em 23 de novembro de 2026 (Tarefa 12, proposta; migration 2026-11-23-hospedagem-aeroportos-trechos.sql),
 -- viagens ganhou aeroportos e horas de voo, paradas ganhou origem_da_hospedagem, nasceu trechos_da_hospedagem
 -- e confirmacoes aceita o tipo ajustar_saida.
+-- Em 25 de novembro de 2026 (Tarefa 14; migration 2026-11-25-confirmacoes-indices.sql), confirmacoes ganhou 3 índices.
 
 BEGIN;
 
@@ -633,5 +634,14 @@ CREATE TABLE confirmacoes (
 CREATE INDEX indice_confirmacoes_pendentes
     ON confirmacoes (id_da_viagem, data_criacao)
     WHERE situacao = 'pendente';
+
+CREATE INDEX indice_confirmacoes_da_proposta
+    ON confirmacoes (id_proposta);
+
+CREATE INDEX indice_confirmacoes_da_geracao
+    ON confirmacoes (id_geracao);
+
+CREATE INDEX indice_confirmacoes_da_viagem_por_data
+    ON confirmacoes (id_da_viagem, data_criacao DESC);
 
 COMMIT;

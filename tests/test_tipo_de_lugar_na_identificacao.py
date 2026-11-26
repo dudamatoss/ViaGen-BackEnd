@@ -7,7 +7,7 @@ import pytest
 
 from app.esquemas.pesquisa_lugar import ResultadoDePesquisa
 from app.mapas.identificacao import cadastro_aceito, e_area_administrativa, resultado_unico
-from app.mapas.pesquisa import _MASCARA_DA_BUSCA, _MASCARA_DO_DETALHE, _cadastro, ler_busca
+from app.mapas.pesquisa import _MASCARA_DA_IDENTIFICACAO, _MASCARA_DO_DETALHE, _cadastro, ler_busca
 from app.modelos.parada import Parada
 
 _RIO = (-23.1, -43.8, -22.7, -43.0)
@@ -51,7 +51,7 @@ def _detalhe(nome: str, tipos: list[str] | None) -> bool:
 
 
 def test_a_mascara_pede_os_tipos_na_busca_e_no_detalhe():
-    assert "places.types" in _MASCARA_DA_BUSCA.split(",")
+    assert "places.types" in _MASCARA_DA_IDENTIFICACAO.split(",")
     assert "types" in _MASCARA_DO_DETALHE.split(",")
 
 

@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from app.configuracao import Configuracao
-from app.erros import CalculoDeRotaRecusado, CoordenadasAusentes
+from app.erros import CoordenadasAusentes
 from app.esquemas.deslocamento import PedidoDoDia
 from app.esquemas.lugar import CadastroDeLugar
 from app.esquemas.pesquisa_lugar import ResultadoDePesquisa
@@ -191,7 +191,7 @@ def test_parada_com_coordenada_gravada_nao_consulta_o_google(monkeypatch):
 
     monkeypatch.setattr("app.servicos.identificacao_de_parada.detalhar_lugar", proibido)
     monkeypatch.setattr("app.servicos.identificacao_de_parada.pesquisar_no_google", proibido)
-    pontos = asyncio.run(servico.pontos(_VIAGEM, [parada]))
+    pontos = asyncio.run(servico.locais(_VIAGEM, [parada]))
 
     assert pontos[0].latitude == Decimal("-22.949000")
     assert parada.id_lugar == lugar.id
@@ -217,7 +217,7 @@ def test_place_id_sem_coordenada_grava_o_detalhe(monkeypatch):
         "app.servicos.identificacao_de_parada.pesquisar_no_google",
         AsyncMock(side_effect=AssertionError("Place ID não pesquisa de novo")),
     )
-    pontos = asyncio.run(servico.pontos(_VIAGEM, [parada]))
+    pontos = asyncio.run(servico.locais(_VIAGEM, [parada]))
 
     assert pontos[0].longitude == Decimal("-43.156000")
     assert parada.id_lugar is not None
@@ -236,7 +236,7 @@ def test_busca_unica_na_cidade_grava_e_a_ambigua_nao(monkeypatch):
         return [unico]
 
     monkeypatch.setattr("app.servicos.identificacao_de_parada.pesquisar_no_google", busca)
-    pontos = asyncio.run(servico.pontos(_VIAGEM, [parada]))
+    pontos = asyncio.run(servico.locais(_VIAGEM, [parada]))
     assert pontos[0].latitude == Decimal("-22.894000")
     lugares.adicionar.assert_awaited()
 
@@ -248,9 +248,7 @@ def test_busca_unica_na_cidade_grava_e_a_ambigua_nao(monkeypatch):
     monkeypatch.setattr("app.servicos.identificacao_de_parada.pesquisar_no_google", varios)
     servico._buscas.clear()
     outra = _parada("Museu do Amanhã", "Rio de Janeiro")
-    with pytest.raises(CoordenadasAusentes) as erro:
-        asyncio.run(servico.pontos(_VIAGEM, [outra]))
-    assert "Museu do Amanhã" in str(erro.value)
+    assert asyncio.run(servico.locais(_VIAGEM, [outra])) == [None]
     assert outra.id_lugar is None
 
 
@@ -267,10 +265,7 @@ def test_parada_sem_correspondencia_nao_inventa_coordenada(monkeypatch):
 
     monkeypatch.setattr("app.servicos.identificacao_de_parada.pesquisar_no_google", busca)
     monkeypatch.setattr("app.servicos.identificacao_de_parada.retangulo_da_cidade", viewport)
-    with pytest.raises(CoordenadasAusentes) as erro:
-        asyncio.run(servico.pontos(_VIAGEM, [parada]))
-
-    assert "Lugar inexistente" in str(erro.value)
+    assert asyncio.run(servico.locais(_VIAGEM, [parada])) == [None]
     assert parada.id_lugar is None
     lugares.adicionar.assert_not_called()
     sessao.commit.assert_not_called()
@@ -320,9 +315,7 @@ def test_cidades_diferentes_nao_compartilham_lugar(monkeypatch):
 
     monkeypatch.setattr("app.servicos.identificacao_de_parada.pesquisar_no_google", busca)
     monkeypatch.setattr("app.servicos.identificacao_de_parada.retangulo_da_cidade", viewport)
-    with pytest.raises(CoordenadasAusentes) as erro:
-        asyncio.run(servico.pontos(_VIAGEM, [parada]))
-    assert "Cristo Redentor" in str(erro.value)
+    assert asyncio.run(servico.locais(_VIAGEM, [parada])) == [None]
     assert parada.id_lugar is None
 
 
@@ -340,8 +333,7 @@ def test_atividade_generica_nao_escolhe_o_primeiro_resultado(monkeypatch):
 
     monkeypatch.setattr("app.servicos.identificacao_de_parada.pesquisar_no_google", proibido)
     monkeypatch.setattr("app.servicos.identificacao_de_parada.detalhar_lugar", proibido)
-    with pytest.raises(CoordenadasAusentes):
-        asyncio.run(servico.pontos(_VIAGEM, [parada]))
+    assert asyncio.run(servico.locais(_VIAGEM, [parada])) == [None]
     assert parada.id_lugar is None
     lugares.adicionar.assert_not_called()
 
@@ -378,7 +370,7 @@ def test_sigla_do_ponto_escolhe_o_place_id_sem_confundir_uuid(monkeypatch):
     monkeypatch.setattr("app.servicos.identificacao_de_parada.detalhar_lugar", detalhe)
     monkeypatch.setattr("app.servicos.identificacao_de_parada.retangulo_da_cidade", viewport)
     monkeypatch.setattr("app.servicos.identificacao_de_parada.pesquisar_no_google", proibido)
-    pontos = asyncio.run(servico.pontos(_VIAGEM, [parada]))
+    pontos = asyncio.run(servico.locais(_VIAGEM, [parada]))
 
     assert pontos[0].latitude == Decimal("-23.561000")
     assert parada.id_lugar is not None
@@ -404,7 +396,7 @@ def test_place_id_ja_cadastrado_nao_duplica_o_lugar(monkeypatch):
     monkeypatch.setattr("app.servicos.identificacao_de_parada.retangulo_da_cidade", viewport)
     monkeypatch.setattr("app.servicos.identificacao_de_parada.pesquisar_no_google", proibido)
     monkeypatch.setattr("app.servicos.identificacao_de_parada.detalhar_lugar", proibido)
-    pontos = asyncio.run(servico.pontos(_VIAGEM, [parada]))
+    pontos = asyncio.run(servico.locais(_VIAGEM, [parada]))
 
     assert pontos[0].latitude == Decimal("-22.949000")
     assert parada.id_lugar == existente.id
@@ -423,8 +415,7 @@ def test_resultado_sem_coordenada_nao_e_gravado(monkeypatch):
         return [sem_ponto]
 
     monkeypatch.setattr("app.servicos.identificacao_de_parada.pesquisar_no_google", busca)
-    with pytest.raises(CoordenadasAusentes):
-        asyncio.run(servico.pontos(_VIAGEM, [parada]))
+    assert asyncio.run(servico.locais(_VIAGEM, [parada])) == [None]
     assert parada.id_lugar is None
     lugares.adicionar.assert_not_called()
 
@@ -448,7 +439,7 @@ def test_associacao_continua_disponivel_na_leitura_seguinte(monkeypatch):
         raise AssertionError("lugar já associado não é pesquisado de novo")
 
     monkeypatch.setattr("app.servicos.identificacao_de_parada.pesquisar_no_google", proibido)
-    pontos = asyncio.run(servico.pontos(_VIAGEM, [parada]))
+    pontos = asyncio.run(servico.locais(_VIAGEM, [parada]))
     assert pontos[0].latitude == Decimal("-22.894000")
     assert parada.id_lugar == gravado.id
 

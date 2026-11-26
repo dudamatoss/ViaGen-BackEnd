@@ -182,7 +182,9 @@ def test_escritas_internas_nao_estao_publicadas(monkeypatch):
     assert publicadas.isdisjoint(_REMOVIDAS)
     # As leituras que o BFF usa continuam publicadas.
     assert ("/lugares/{identificador}", "get") in publicadas
-    assert ("/lugares/selecao", "post") in publicadas
+    # Pós-entrega T14: a pesquisa e a seleção de lugares foram aposentadas (sem tela e sem consumidor).
+    assert ("/lugares/selecao", "post") not in publicadas
+    assert ("/lugares/pesquisa", "post") not in publicadas
     assert ("/viagens/{id_da_viagem}/assistente", "post") in publicadas
     assert ("/viagens/{id_da_viagem}/geracoes/roteiro", "post") in publicadas
     assert ("/viagens/{id_da_viagem}/conversa/{id_da_conversa}/mensagens", "get") in publicadas

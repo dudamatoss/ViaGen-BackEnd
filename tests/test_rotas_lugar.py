@@ -15,11 +15,9 @@ from app.erros import (
 )
 from app.esquemas.lugar import LugarSaida
 from app.esquemas.usuario import UsuarioSaida
-from app.esquemas.pesquisa_lugar import SelecaoDeLugar
 from app.main import criar_aplicacao
-from app.rotas.lugar import obter_servico_de_lugar, obter_servico_de_pesquisa
+from app.rotas.lugar import obter_servico_de_lugar
 from app.servicos.lugar import LugarServico
-from app.servicos.pesquisa_lugar import PesquisaLugarServico
 from app.servicos.usuario import UsuarioServico, obter_servico_de_usuario
 from app.tokens import criar_token_de_acesso
 
@@ -117,7 +115,6 @@ def _cliente(
 
 def _servico() -> AsyncMock:
     servico = AsyncMock(spec=LugarServico)
-    servico.cadastrar.return_value = _saida()
     servico.buscar.return_value = _saida()
     servico.listar.return_value = [_saida()]
     return servico
@@ -197,10 +194,9 @@ def test_openapi_do_catalogo_e_somente_leitura(monkeypatch):
         documento = cliente.get("/openapi.json").json()
 
     caminhos = {c for c in documento["paths"] if c.startswith("/lugares")}
-    assert caminhos == {"/lugares/pesquisa", "/lugares/selecao", "/lugares/{identificador}"}
+    # Pós-entrega da Tarefa 14: `POST /lugares/pesquisa` e `POST /lugares/selecao` foram aposentadas.
+    assert caminhos == {"/lugares/{identificador}"}
     assert set(documento["paths"]["/lugares/{identificador}"]) == {"get"}
-    assert set(documento["paths"]["/lugares/pesquisa"]) == {"post"}
-    assert set(documento["paths"]["/lugares/selecao"]) == {"post"}
     item = documento["paths"]["/lugares/{identificador}"]["get"]
     assert item["tags"] == ["Lugar"]
     assert any("HTTPBearer" in esquema for esquema in item["security"])
@@ -227,26 +223,19 @@ def test_escrita_publica_no_catalogo_nao_existe_com_token_valido(monkeypatch):
     for nome, resposta in respostas.items():
         assert resposta.status_code in {404, 405}, nome
     assert alheia.status_code in {404, 405}
-    servico.cadastrar.assert_not_called()
     servico.listar.assert_not_called()
     servico.excluir.assert_not_called()
     servico.atualizar.assert_not_called()
 
 
-def test_selecao_de_lugar_pesquisado_segue_funcionando(monkeypatch):
-    """O servidor grava o catálogo a partir do Google (AUD-01): a seleção é a via pública."""
-
-    pesquisa = AsyncMock(spec=PesquisaLugarServico)
-    pesquisa.selecionar.return_value = SelecaoDeLugar(lugar=_saida(), criado=True)
+def test_pesquisa_e_selecao_de_lugares_nao_existem_mais(monkeypatch):
+    """Pós-entrega T14: rotas aposentadas (sem tela e sem consumidor). O catálogo segue só de leitura."""
 
     with _cliente(_servico(), monkeypatch) as cliente:
-        cliente.app.dependency_overrides[obter_servico_de_pesquisa] = lambda: pesquisa
-        resposta = cliente.post("/lugares/selecao", json={"id_google": "google-paris"})
-        sem_corpo_valido = cliente.post("/lugares/selecao", json=_pedido())
+        token = criar_token_de_acesso(_OUTRA, _configuracao())
+        cabecalho = {"Authorization": f"Bearer {token}"}
+        pesquisa = cliente.post("/lugares/pesquisa", json={"texto": "museu"}, headers=cabecalho)
+        selecao = cliente.post("/lugares/selecao", json={"id_google": "google-paris"}, headers=cabecalho)
 
-    assert resposta.status_code == 200
-    assert resposta.json()["criado"] is True
-    assert resposta.json()["lugar"] == _saida().para_json()
-    assert pesquisa.selecionar.await_args.args[0] == "google-paris"
-    assert sem_corpo_valido.status_code == 422
-    pesquisa.selecionar.assert_awaited_once()
+    assert pesquisa.status_code in {404, 405}
+    assert selecao.status_code in {404, 405}

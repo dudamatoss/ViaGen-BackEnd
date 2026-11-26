@@ -69,7 +69,6 @@ def _servico() -> tuple[LugarServico, AsyncMock, AsyncMock]:
     sessao = AsyncMock()
     servico = LugarServico(sessao)
     lugares = AsyncMock()
-    lugares.existe_id_google.return_value = False
     servico._lugares = lugares
     return servico, sessao, lugares
 
@@ -103,51 +102,6 @@ def test_contrato_exige_codigo_e_coordenadas_juntas():
         _cadastro(latitude=Decimal("91"), longitude=Decimal("0"))
     with pytest.raises(ValidationError):
         _cadastro(sigla_do_pais="FRA")
-
-
-def test_cadastrar_grava_o_codigo_como_veio():
-    async def executar() -> None:
-        servico, sessao, lugares = _servico()
-        lugares.adicionar.side_effect = _completar
-
-        saida = await servico.cadastrar(_cadastro(id_google="ChIJ-Paris"))
-        gravado = lugares.adicionar.await_args.args[0]
-
-        assert gravado.id_google == "ChIJ-Paris"
-        assert gravado.tipo_busca == "busca_de_texto_no_google"
-        assert saida.nome_do_lugar == "Paris"
-        assert saida.data_consulta == _agora()
-        sessao.commit.assert_awaited_once()
-
-    asyncio.run(executar())
-
-
-def test_codigo_duplicado_nao_grava():
-    async def executar() -> None:
-        servico, sessao, lugares = _servico()
-        lugares.existe_id_google.return_value = True
-
-        with pytest.raises(Conflito):
-            await servico.cadastrar(_cadastro())
-
-        lugares.adicionar.assert_not_called()
-        sessao.commit.assert_not_called()
-
-    asyncio.run(executar())
-
-
-def test_conflito_no_flush_nao_confirma_a_transacao():
-    async def executar() -> None:
-        servico, sessao, lugares = _servico()
-        lugares.adicionar.side_effect = IntegrityError("lugares", {}, Exception("unico"))
-
-        with pytest.raises(IntegrityError):
-            await servico.cadastrar(_cadastro())
-
-        sessao.commit.assert_not_called()
-        sessao.rollback.assert_not_called()
-
-    asyncio.run(executar())
 
 
 def test_buscar_por_id_e_por_codigo_do_google():

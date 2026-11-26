@@ -44,7 +44,7 @@ Corpo: `{"codigo", "mensagem"}` e, conforme o caso, `campos` (`[{campo, mensagem
 | 409 | `execucao_recusada` | Confirmação do assistente recusada, com `motivo` (seção 4.9) |
 | 413 | `corpo_grande` | Corpo acima de 64 KiB |
 | 422 | `dados_invalidos` | Corpo ou query fora do contrato; inclui `campos` |
-| 422 | `coordenadas_ausentes` | Trecho sem coordenada (`POST .../trajetos/trecho`) |
+| 422 | `coordenadas_ausentes` | Trecho sem coordenada (cálculo do dia) |
 | 422 | `acao_indisponivel` | O cálculo do dia é recusado antes de qualquer chamada ao Google. Traz `motivo` e, quando há, `paradas_sem_localizacao` |
 | 422 | `calculo_recusado` | O Google não devolveu um trecho para cada parada seguida |
 | 422 | `limite_de_negocio` | Regra de volume do domínio |
@@ -194,12 +194,11 @@ Regras de exibição:
 
 ### 4.7 Trajetos e deslocamento
 
-Rotas sob `.../dias/{dia}`. Deslocamento é sempre de carro: `transporte`, `evitar_pedagios` e `partida` nos corpos de `.../trajetos/trecho` e `.../trajetos/calculo` são aceitos e ignorados. O corpo de `calculo` pode ir vazio.
+Rotas sob `.../dias/{dia}`. Deslocamento é sempre de carro: `transporte`, `evitar_pedagios` e `partida` no corpo de `.../trajetos/calculo` são aceitos e ignorados. O corpo de `calculo` pode ir vazio.
 
 | Rota | Semântica e erros |
 | --- | --- |
 | `POST .../trajetos` | Cadastro manual de trajeto entre duas paradas seguidas do mesmo dia (`ordem_no_dia` da chegada = da saída + 1; pontas iguais, fora de ordem ou já ligadas: `409`). Distância e tempo, quando vêm, são não negativos e já calculados. `servico` omitido vira `rotas_do_google`. O servidor não mede nada nesta rota. Não usado pelo FE |
-| `POST .../trajetos/trecho` | Mede **um** par de paradas seguidas e **grava ou atualiza** o trajeto dessa saída. Usa cota do Google. Sem coordenada: `422 coordenadas_ausentes`. Sem rota no Google: `404 rota_nao_encontrada`. Dia em cálculo por outro pedido: `409 conflito`; as paradas mudaram durante o Google: `409 execucao_recusada` com `motivo: "roteiro_mudou"`, sem gravar (E5-R3) |
 | `POST .../trajetos/calculo` | Mede o dia inteiro numa chamada por cadeia contínua e **substitui os trajetos do dia**. Um segundo cálculo do mesmo dia enquanto o primeiro mede responde `409 conflito` na hora, sem gastar chamadas ao Google (T14-73): o FE deve desabilitar o botão durante o cálculo. Se o dia **mudou durante o Google** (parada reordenada, excluída ou com outro lugar), responde `409 execucao_recusada` com `motivo: "roteiro_mudou"` e **não grava nada** (E5-R3): o FE deve mostrar "o roteiro mudou, calcule de novo" e recalcular. Usa cota do Google. Antes de qualquer chamada, a regra de disponibilidade pode recusar com `422 acao_indisponivel` (`motivo`, `paradas_sem_localizacao`). Parada que exige estabelecimento e ainda não foi identificada conta como localizável e é identificada no clique; a que já falhou bloqueia. `chegada`, `livre` e `deslocamento` são transparentes. Cadeias de até 25 pontos intermediários por chamada (Routes API); com hospedagem ou aeroporto acima disso o dia é medido sem os trechos extras e `avisos` explica. Pares localizados voltam mesmo quando outro trecho do dia não tem local |
 | `GET .../trajetos/{trajeto}`, `PATCH`, `DELETE` | Trajeto de outro dia: `404`. `PATCH` parcial: ponta omitida permanece e as duas são conferidas de novo no mesmo dia (ponta ocupada: `409`) |
 | `GET .../paradas/{parada}/trajeto-de-saida` e `.../trajeto-de-chegada` | Lista de no máximo um trajeto (vazia se não há). O FE usa só `trajeto-de-saida`, uma chamada por parada |
@@ -222,17 +221,15 @@ Todas exigem token e respondem `200`. Nenhuma das três primeiras grava. Falha d
 | `POST /cidades/pesquisa` | `{"termo", "sigla_do_pais"}`. Lista de `{nome, id_google, texto}` por `places:autocomplete` restrito a `(cities)` e ao país. Sigla fora da lista ISO: `422`, sem chamar o Google. Sem resultado: `[]` |
 | `POST /pontos-turisticos/pesquisa` | `{"termo", "sigla_do_pais", "cidade", "id_google_cidade"}`, todos obrigatórios. Lista de 0 a 5 itens `{nome, id_google, texto?, local?, cidade?, pais?}` dentro do retângulo da cidade e do país, em `pt-BR`, tipos `tourist_attraction`, `museum`, `park`, `historical_landmark` e `point_of_interest`. `422` (sem chamar o Google) para termo vazio, de 1 caractere, só pontuação ou acima de 120, sigla desconhecida, cidade vazia ou Place ID com barra ou espaço. Place ID da cidade desconhecido no Google: `404 nao_encontrado`. O `id_google` da sugestão é Place ID, não `lugares.id` |
 
-Uso no formulário: o país escolhido guarda `sigla`; a cidade escolhida guarda `nome` e `id_google`; a cada pausa na digitação do ponto turístico (debounce de cerca de 300 ms, só com 2 ou mais caracteres) a tela envia termo, país e cidade. Escolher uma sugestão guarda o objeto no estado da tela e **não** chama `POST /lugares/selecao`. No `POST .../destinos`, país, sigla, cidade, `id_google_cidade` e `pontos` vão como campos do destino.
+Uso no formulário: o país escolhido guarda `sigla`; a cidade escolhida guarda `nome` e `id_google`; a cada pausa na digitação do ponto turístico (debounce de cerca de 300 ms, só com 2 ou mais caracteres) a tela envia termo, país e cidade. Escolher uma sugestão guarda o objeto no estado da tela e **não** grava nada. No `POST .../destinos`, país, sigla, cidade, `id_google_cidade` e `pontos` vão como campos do destino.
 
-**Pesquisa de lugares (mantida, sem tela no momento).** O grupo de lugares existe no backend (`POST /lugares/pesquisa`, `POST /lugares/selecao`, `GET /lugares/{id}`) e no frontend (`PesquisaLugares` e `/api/lugares/*`), mas **nenhuma tela o usa hoje**. A decisão é mantê-lo, sem removê-lo.
+**Catálogo de lugares.** `POST /lugares/pesquisa`, `POST /lugares/selecao` e `POST .../trajetos/trecho` foram **aposentadas** (pós-entrega da Tarefa 14, decisão da responsável): sem tela e sem consumidor; hoje respondem `404`/`405`. Fica só a leitura abaixo. O frontend removeu o seu lado na mesma mudança.
 
 | Rota | Semântica |
 | --- | --- |
-| `POST /lugares/pesquisa` | `PedidoDePesquisa` (texto, destino, `categoria`, coordenadas opcionais). Lista de `ResultadoDePesquisa`. Não grava. Categorias: `restaurante`, `cafeteria`, `bar`, `balada`, `museu`, `parque`, `compras`, `hospedagem`, `ponto_turistico`, `atracao`, `atividade`, `aeroporto` e `outros`. O servidor filtra o resultado por família de tipos da categoria (`museu` aceita `art_museum`, `bar` aceita `pub` e `wine_bar`); `atividade`, `atracao`, `ponto_turistico` e `outros` não filtram por tipo, e busca por nome de lugar não é filtrada. Usa cota do Google |
-| `POST /lugares/selecao` | `{"id_google"}`. Grava no catálogo só depois de o Google reconhecer o código; reutiliza o lugar se o `id_google` já existe. `SelecaoDeLugar`. Código desconhecido: `404` |
 | `GET /lugares/{id}` | `LugarSaida`. O catálogo é compartilhado e sem dono: o token autentica, não filtra |
 
-Não há `POST` de cadastro, lista, `PATCH` nem `DELETE` em `/lugares` (AUD-01): uma rota de escrita deixaria qualquer conta envenenar o catálogo que os roteiros de outras contas reutilizam. O catálogo é gravado só pelo servidor (seleção, identificação de paradas e execução de confirmações). Não confundir `id_google` (Place ID) com `lugares.id` (UUID interno). O FE só usa `GET /lugares/{id}` ao montar o país de um destino e o lugar de uma parada (404 e 502 são tolerados ali).
+Não há `POST` de cadastro, lista, `PATCH` nem `DELETE` em `/lugares` (AUD-01): uma rota de escrita deixaria qualquer conta envenenar o catálogo que os roteiros de outras contas reutilizam. O catálogo é gravado só pelo servidor (identificação de paradas e execução de confirmações). Não confundir `id_google` (Place ID) com `lugares.id` (UUID interno). O FE só usa `GET /lugares/{id}` ao montar o país de um destino e o lugar de uma parada (404 e 502 são tolerados ali).
 
 ### 4.9 Geração do roteiro
 
@@ -347,7 +344,6 @@ Todas as rotas `/api/*` abaixo exigem sessão (cookie) salvo as marcadas "públi
 | `GET .../dias/{d}/paradas` | `GET .../dias/{d}/paradas` |
 | `GET .../paradas/{pa}/trajeto-de-saida` | `GET .../paradas/{pa}/trajeto-de-saida` |
 | `POST .../dias/{d}/trajetos/calculo` | Pré: `/auth/me`; `POST .../trajetos/calculo` |
-| `POST .../dias/{d}/trajetos/trecho` | Pré: `/auth/me`; `POST .../trajetos/trecho` |
 | `GET /api/viagens/{id}/geracoes` | `GET /viagens/{id}/geracoes` |
 | `POST /api/viagens/{id}/geracoes/roteiro` | Pré: `/auth/me`; `POST /viagens/{id}/geracoes/roteiro` |
 | `GET /api/viagens/{id}/conversa` | `GET /viagens/{id}/conversa` |
@@ -357,7 +353,6 @@ Todas as rotas `/api/*` abaixo exigem sessão (cookie) salvo as marcadas "públi
 | `POST .../confirmacoes/{c}/execucao` | Pré: `/auth/me`; `POST .../confirmacoes/{c}/execucao` |
 | `POST .../confirmacoes/{c}/cancelamento` | Pré: `/auth/me`; `POST .../confirmacoes/{c}/cancelamento` |
 | `POST /api/paises/pesquisa`, `/api/cidades/pesquisa`, `/api/pontos-turisticos/pesquisa` | Pré: `/auth/me`; o `POST` de mesmo nome na API |
-| `POST /api/lugares/pesquisa` e `/api/lugares/selecao` (mantidas, sem tela no momento) | Pré: `/auth/me`; `POST /lugares/pesquisa` e `POST /lugares/selecao` |
 | `POST /api/csp-report` | nenhuma (relatório de CSP do navegador; só do FE) |
 
 Rotas da API sem consumidor no frontend (por escolha, não por falta de BFF): `GET /health`, `POST /usuarios`, `DELETE` de preferência, notificação e configuração, `PATCH /viagens/{id}`, `PUT .../destinos/ordem`, `GET/PATCH/DELETE .../destinos/{destino}`, escritas de proposta (`POST`, `PATCH`, `PUT .../atual`, `DELETE`) e `GET .../propostas/{p}`, `POST/GET/PATCH/DELETE` de dia e `GET/POST/PATCH/DELETE` de parada por id, todas as escritas de trajeto e `GET .../trajetos/{id}` e `trajeto-de-chegada`, `GET .../dias/{d}/acoes-de-deslocamento`, `POST` e `GET .../conversa/{c}` e `DELETE` da conversa, `GET .../mensagens/{m}`, `GET .../geracoes/{g}` (existe no serviço do FE, sem rota BFF), chamadas à IA e avisos de roteiro.

@@ -38,6 +38,12 @@ class ResultadoDaConsulta:
     candidatos: tuple[Candidato, ...] = ()
 
 
+async def pesquisar_do_assistente(configuracao, pedido):
+    """Pesquisa do assistente: máscara com nota, preço e horário (sem telefone, site e foto)."""
+
+    return await pesquisar_no_google(configuracao, pedido, para_assistente=True)
+
+
 async def aplicar_consulta(
     configuracao: Configuracao,
     contexto: ContextoDaViagem,
@@ -50,7 +56,9 @@ async def aplicar_consulta(
     """Executa no máximo uma leitura. Coordenada e dia saem do contexto autorizado."""
 
     if pesquisar is None:
-        pesquisar = pesquisar_no_google
+        # A pesquisa do assistente declara a finalidade (máscara própria, sem telefone, site e foto): o modo `legado`
+        # chega aqui sem `pesquisar` e antes dependia do ramo padrão da pesquisa, removido com a rota de pesquisa.
+        pesquisar = pesquisar_do_assistente
     if medir is None:
         medir = calcular_no_google
     if consulta.operacao == "nenhuma":

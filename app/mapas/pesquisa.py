@@ -22,30 +22,9 @@ from app.mapas.uso import consulta_interna
 
 _URL_DA_BUSCA = "https://places.googleapis.com/v1/places:searchText"
 _NOMES_DE_PAIS = {sigla: nome for sigla, nome in CATALOGO_DE_PAISES}
-_MASCARA_DA_BUSCA = ",".join(
-    (
-        "places.id",
-        "places.displayName",
-        "places.formattedAddress",
-        "places.addressComponents",
-        "places.location",
-        "places.primaryType",
-        "places.types",
-        "places.primaryTypeDisplayName",
-        "places.rating",
-        "places.userRatingCount",
-        "places.priceLevel",
-        "places.regularOpeningHours",
-        "places.internationalPhoneNumber",
-        "places.websiteUri",
-        "places.photos.name",
-        "places.photos.widthPx",
-        "places.photos.heightPx",
-    )
-)
 # Pesquisa do assistente (Tarefa 10, B2): decisão da responsável de ampliar para avaliação, faixa de preço e
-# horário de funcionamento. Pede só o que o assistente exibe: sem telefone, site nem foto (a máscara
-# completa de `_MASCARA_DA_BUSCA` os traz e não são usados aqui). Nota, número de avaliações, preço e
+# horário de funcionamento. Pede só o que o assistente exibe: sem telefone, site nem foto (a busca de identificação
+# também não os pede). Nota, número de avaliações, preço e
 # horário estão na faixa de cobrança Enterprise do Text Search (Places API New); o nível da busca é o do
 # campo mais caro pedido, então o custo por busca sobe em relação à máscara de identificação (Pro).
 # Valores em dólar: ver a tabela oficial do Google na data da cobrança. Não são calculados aqui.
@@ -353,10 +332,13 @@ async def pesquisar_no_google(
 ) -> list[ResultadoDePesquisa]:
     """Consulta a busca textual. Não grava lugar e não baixa fotografia.
 
-    `para_identificacao` usa a máscara mínima (identificar a parada). `para_assistente` usa a máscara
-    do assistente (nota, preço e horário, sem telefone, site e foto). A pesquisa do usuário segue com a
-    máscara completa.
+    A finalidade é obrigatória: `para_identificacao` usa a máscara mínima (identificar a parada) e
+    `para_assistente` usa a máscara do assistente (nota, preço e horário, sem telefone, site e foto). Não há
+    mais pesquisa de usuário com a máscara completa (a rota `POST /lugares/pesquisa` foi aposentada).
     """
+
+    if not (para_identificacao or para_assistente):
+        raise ValueError("informe a finalidade da pesquisa: para_identificacao ou para_assistente")
 
     cliente = obter_cliente(configuracao)
     try:
@@ -366,8 +348,6 @@ async def pesquisar_no_google(
                 "X-Goog-FieldMask": _MASCARA_DA_IDENTIFICACAO
                 if para_identificacao
                 else _MASCARA_DO_ASSISTENTE
-                if para_assistente
-                else _MASCARA_DA_BUSCA
             },
             json=montar_consulta(pedido),
         )

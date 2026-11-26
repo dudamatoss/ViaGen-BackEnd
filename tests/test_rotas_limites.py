@@ -331,11 +331,8 @@ def test_toda_rota_que_chama_o_google_exige_a_cota(monkeypatch):
         _coletar(cliente.app.routes, rotas)
 
     precisam = [
-        ("/lugares/pesquisa", ("POST",)),
-        ("/lugares/selecao", ("POST",)),
         ("/cidades/pesquisa", ("POST",)),
         ("/pontos-turisticos/pesquisa", ("POST",)),
-        ("/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/trajetos/trecho", ("POST",)),
         ("/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/trajetos/calculo", ("POST",)),
     ]
     for chave in precisam:

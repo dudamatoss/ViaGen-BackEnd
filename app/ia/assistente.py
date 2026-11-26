@@ -74,12 +74,11 @@ from app.ia.prompts.saida import SaidaDoTurno
 from app.ia.prompts.turno import montar_turno
 from app.ia.turno import RespostaDoTurno
 from app.ia.turno import montar_resposta as montar_resposta_do_turno
-from app.mapas.pesquisa import pesquisar_no_google
 from app.esquemas.assistente import LugarRecomendado
 from app.ia.ferramentas import preco_legivel
 from app.servicos import recomendacoes
 from app.servicos.recomendacoes import PedidoPendente
-from app.ia.consulta import aplicar_consulta
+from app.ia.consulta import aplicar_consulta, pesquisar_do_assistente
 from app.servicos.contexto_da_viagem import ContextoServico
 from app.ia.validacao import viagem_fora_dos_limites
 from app.ia.verificacao import (
@@ -367,7 +366,7 @@ class AssistenteServico:
         self._solicitar_alteracao = solicitar_alteracao or _solicitar_alteracao_padrao
         self._consultar = consultar or aplicar_consulta
         self._turno = turno or solicitar_turno
-        self._pesquisar = pesquisar or _pesquisar_do_assistente
+        self._pesquisar = pesquisar or pesquisar_do_assistente
 
     async def conversar(
         self,
@@ -1641,11 +1640,6 @@ def _lugar_recomendado(item) -> LugarRecomendado:
         motivo=item.motivo,
     )
 
-
-async def _pesquisar_do_assistente(configuracao, pedido):
-    """Pesquisa do assistente: máscara com nota, preço e horário (sem telefone, site e foto)."""
-
-    return await pesquisar_no_google(configuracao, pedido, para_assistente=True)
 
 
 _CLASSIFICACAO_DO_PLANO = {

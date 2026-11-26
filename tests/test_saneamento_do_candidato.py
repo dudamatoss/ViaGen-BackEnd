@@ -299,7 +299,7 @@ def test_descarte_nao_recuperado_deixa_ordens_de_1_a_n_na_sequencia_do_horario(m
 
     paradas = resultado.dias[0].paradas
     assert [(p.ordem_no_dia, p.nome_da_parada) for p in paradas] == [(1, "Atração 1"), (2, "Atração 2"), (3, "Atração 4")]
-    # gravado: sem a lacuna 1,2,4 (que daria 409 em POST .../trajetos/trecho 2->4)
+    # gravado: sem a lacuna 1,2,4 (que daria 409 no cálculo do deslocamento entre as paradas 2 e 4)
     gravadas = sorted(memoria.paradas, key=lambda p: p.ordem_no_dia)
     assert [(p.ordem_no_dia, p.nome_da_parada) for p in gravadas] == [(1, "Atração 1"), (2, "Atração 2"), (3, "Atração 4")]
     assert all(b.ordem_no_dia == a.ordem_no_dia + 1 for a, b in zip(gravadas, gravadas[1:]))  # o que o trecho exige

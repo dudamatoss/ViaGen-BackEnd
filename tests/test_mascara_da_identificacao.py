@@ -2,10 +2,11 @@
 
 import asyncio
 
+import pytest
+
 from app.esquemas.pesquisa_lugar import PedidoDePesquisa
 from app.mapas import pesquisa
 from app.mapas.pesquisa import (
-    _MASCARA_DA_BUSCA,
     _MASCARA_DA_IDENTIFICACAO,
     pesquisar_no_google,
 )
@@ -52,24 +53,11 @@ def test_mascara_da_identificacao_tem_so_o_necessario():
     assert not campos & _PROIBIDOS
 
 
-def test_mascara_completa_da_pesquisa_do_usuario_nao_mudou():
-    campos = set(_MASCARA_DA_BUSCA.split(","))
-
-    assert _PROIBIDOS <= campos
-    assert _NECESSARIOS <= campos
-
-
 def test_identificacao_envia_a_mascara_reduzida(monkeypatch):
     cliente, resultados = _pesquisar(monkeypatch, para_identificacao=True)
 
     assert cliente.pedidos[0][2]["X-Goog-FieldMask"] == _MASCARA_DA_IDENTIFICACAO
     assert resultados[0].id_google == "ChIJ-museu"
-
-
-def test_pesquisa_manual_segue_com_a_mascara_completa(monkeypatch):
-    cliente, _ = _pesquisar(monkeypatch)
-
-    assert cliente.pedidos[0][2]["X-Goog-FieldMask"] == _MASCARA_DA_BUSCA
 
 
 def test_resposta_sem_campos_caros_ainda_e_lida(monkeypatch):
@@ -107,3 +95,15 @@ def test_a_identificacao_de_parada_pede_a_mascara_reduzida(monkeypatch):
     asyncio.run(ident._busca(_Parada(), None))
 
     assert recebido == {"para_identificacao": True}
+
+
+def test_pesquisa_sem_finalidade_e_recusada_e_nao_chama_o_google(monkeypatch):
+    """A pesquisa do usuário (máscara completa, a mais cara) foi aposentada: toda busca declara a finalidade."""
+
+    cliente = _Cliente(_Resposta(200, {"places": [_LUGAR]}))
+    monkeypatch.setattr(pesquisa, "obter_cliente", lambda _configuracao: cliente)
+
+    with pytest.raises(ValueError):
+        asyncio.run(pesquisar_no_google(_configuracao(), _pedido()))
+
+    assert cliente.pedidos == []

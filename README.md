@@ -172,7 +172,7 @@ O OpenAPI (`/docs` com `VIAGEN_AMBIENTE=local`) é a fonte de verdade; o contrat
 | Propostas | `/viagens/{id}/propostas` (CRUD, `/atual`, `PUT .../{id}/atual`, `/detalhe`, `/roteiro-completo`) | `rotas/planejamento/propostas.py` → `servicos/proposta.py`, `servicos/roteiro_completo.py` |
 | Dias e paradas | `.../propostas/{id}/dias` e `.../dias/{id}/paradas` (CRUD) | `rotas/planejamento/{dias,paradas}.py` → `servicos/{dia_roteiro,parada}.py` |
 | Trajetos e deslocamento | `.../dias/{id}/trajetos` (CRUD, `/trecho`, `/calculo`), `.../trajeto-de-saida`/`-de-chegada`, `.../acoes-de-deslocamento` | `rotas/planejamento/trajetos.py` → `servicos/{trajeto,deslocamento,disponibilidade_de_deslocamento}.py` |
-| Lugares (sem tela hoje) | `POST /lugares/pesquisa`, `POST /lugares/selecao`, `GET /lugares/{id}` | `rotas/lugar.py` → `servicos/{pesquisa_lugar,lugar}.py` |
+| Lugares | `GET /lugares/{id}` (catálogo só de leitura; a pesquisa e a seleção foram aposentadas na pós-entrega da Tarefa 14) | `rotas/lugar.py` → `servicos/lugar.py` |
 | Localidades | `POST /paises/pesquisa` (lista ISO local), `POST /cidades/pesquisa`, `POST /pontos-turisticos/pesquisa` (autocomplete do Google, sem gravar) | `rotas/localidade.py` → `mapas/` |
 | Conversa e assistente | `/viagens/{id}/conversa` (+ `/mensagens`), `POST /viagens/{id}/assistente` | `rotas/assistente.py` → `ia/assistente.py` |
 | Geração | `POST /viagens/{id}/geracoes/roteiro` (rascunho, `atual` falso), `GET .../geracoes` (+ `/chamadas-ia`) | `rotas/assistente.py` → `ia/orquestrador.py` |
@@ -224,7 +224,7 @@ Regras de negócio por serviço: [docs/regras-dos-servicos.md](docs/regras-dos-s
 - Ferramenta de migração (Alembic ou similar) — questão 25; hoje só SQL incremental.
 - Linter/cobertura (`ruff`, `pytest-cov`) e auditoria de dependências (`pip-audit`) ainda não adotados: dependem de aprovação.
 - Índices nas chaves estrangeiras de `confirmacoes` (`id_do_usuario`, `id_proposta`, `id_geracao`): exigem migration e autorização.
-- O cluster "pesquisa de lugares" (`/lugares/pesquisa`, `/lugares/selecao`, `GET /lugares/{id}`) não tem tela no frontend; **mantido por decisão da responsável**.
+- **Aposentadas na pós-entrega (decisão da responsável):** `POST /lugares/pesquisa`, `POST /lugares/selecao` e `POST .../trajetos/trecho` (sem tela e sem consumidor). Ficam `GET /lugares/{id}`, `pesquisar_no_google`/`detalhar_lugar` (assistente e identificação) e `TrechoCalculado` (cálculo do dia).
 - Chamadas ao Google são sequenciais e sem cache por (origem, destino, modo) ou `id_google`; paralelizar/cachear depende de decisão de custo.
 - Publicação do roteiro e otimização automática de ordem (D4, D14, questão 16) continuam sem aprovação.
 - Achados da auditoria de serviços de 30/10 ainda abertos (conferidos em 25/11): `bloqueado` e `rascunho` visíveis ao dono (`servicos/proposta.py:64-100`; RN-14 do banco diz o contrário — precisa de decisão); `PropostaServico.definir_atual` não valida o roteiro antes de publicar (`servicos/proposta.py:161-180`); `UsuarioRepository.listar` devolve entidade com `senha_protegida` (`repositorios/usuario.py:42`, sem chamador); repositórios e `ConfiguracaoServico` ainda levantam `ValueError` em paginação/entrada interna inválida (risco só de chamada interna, as rotas validam antes).

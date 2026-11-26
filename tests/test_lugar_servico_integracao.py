@@ -10,11 +10,11 @@ import pytest
 from sqlalchemy.exc import IntegrityError
 
 from app.configuracao import Configuracao
-from app.erros import Conflito, RecursoNaoEncontrado
+from app.erros import RecursoNaoEncontrado
 from app.esquemas.destino import CadastroDeDestino
-from app.esquemas.lugar import CadastroDeLugar
 from app.esquemas.usuario import CadastroDeUsuario
 from app.esquemas.viagem import CadastroDeViagem
+from app.modelos.lugar import Lugar
 from app.persistencia import criar_fabrica_de_sessoes, criar_motor
 from app.repositorios.lugar import LugarRepository
 from app.servicos.destino import DestinoServico
@@ -65,8 +65,14 @@ def _pedido() -> CadastroDeViagem:
     )
 
 
-def _lugar(codigo: str) -> CadastroDeLugar:
-    return CadastroDeLugar(
+def _saida_do_lugar(lugar: Lugar):
+    from app.servicos.lugar import _saida
+
+    return _saida(lugar)
+
+
+def _lugar(codigo: str) -> Lugar:
+    return Lugar(
         id_google=codigo,
         nome_do_lugar="Paris",
         tipo_busca="busca_de_texto_no_google",
@@ -105,13 +111,18 @@ def test_codigo_unico_e_restricao_na_exclusao_no_banco_isolado():
                 conta_id = dona.id
                 servico = LugarServico(sessao)
                 codigo = f"lugar-teste-{uuid.uuid4()}"
-                salvo = await servico.cadastrar(_lugar(codigo))
+                # O catálogo só é gravado pelo servidor (identificação de parada); aqui a linha entra pelo repositório.
+                repositorio = LugarRepository(sessao)
+                salvo = _saida_do_lugar(await repositorio.adicionar(_lugar(codigo)))
+                await sessao.commit()
                 lugar_id = salvo.id
                 assert salvo.tipo_busca == "busca_de_texto_no_google"
                 assert salvo.latitude == Decimal("48.856613")
 
-                with pytest.raises(Conflito):
-                    await servico.cadastrar(_lugar(codigo))
+                # O `UNIQUE` de `id_google` é do banco: o mesmo código não entra duas vezes.
+                with pytest.raises(IntegrityError):
+                    await repositorio.adicionar(_lugar(codigo))
+                await sessao.rollback()
                 with pytest.raises(RecursoNaoEncontrado):
                     await servico.buscar_por_id_google(f"{codigo}-ausente")
                 assert (await servico.buscar_por_id_google(codigo)).id == salvo.id

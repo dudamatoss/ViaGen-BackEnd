@@ -4,32 +4,21 @@ import asyncio
 import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
-from unittest.mock import AsyncMock
 
 import httpx
-import psycopg
 import pytest
-from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from app.configuracao import Configuracao
 from app.erros import RecursoNaoEncontrado
-from app.esquemas.lugar import LugarSaida
-from app.esquemas.pesquisa_lugar import PedidoDePesquisa, PedidoDeSelecao, ResultadoDePesquisa
-from app.esquemas.usuario import UsuarioSaida
-from app.main import criar_aplicacao
+from app.esquemas.pesquisa_lugar import PedidoDePesquisa
 from app.mapas.erros import (
     ChaveDoGoogleMapsAusente,
     PrazoDoGoogleMapsEsgotado,
     RespostaDoGoogleMapsInesperada,
 )
 from app.mapas.pesquisa import detalhar_lugar, ler_busca, montar_consulta, pesquisar_no_google, _endereco
-from app.modelos.lugar import Lugar
 from app.persistencia import registrar_modelos
-from app.rotas.lugar import obter_servico_de_pesquisa
-from app.servicos.pesquisa_lugar import PesquisaLugarServico
-from app.servicos.usuario import UsuarioServico, obter_servico_de_usuario
-from app.tokens import criar_token_de_acesso
 
 registrar_modelos()
 
@@ -145,8 +134,6 @@ def test_parametros_incompletos_sao_recusados():
         _pedido(raio_metros=1000)
     with pytest.raises(ValidationError):
         _pedido(limite=21)
-    with pytest.raises(ValidationError):
-        PedidoDeSelecao(id_google="places/ChIJ")
 
 
 def test_resultado_completo_e_lista_vazia():
@@ -168,7 +155,6 @@ def test_resultado_completo_e_lista_vazia():
     assert lugar.telefone == "+351 21 000 0000"
     assert lugar.site == "https://museu.exemplo"
     assert lugar.fotografias[0].referencia == "places/ChIJ-museu/photos/abc"
-    assert lugar.ja_cadastrado is False
     assert "openNow" not in lugar.model_dump()
     assert ler_busca({"places": []}) == []
 
@@ -195,12 +181,12 @@ def test_falhas_de_comunicacao_nao_repetem_a_chave(monkeypatch):
         cliente = _Cliente(resposta)
         monkeypatch.setattr("app.mapas.pesquisa.obter_cliente", lambda _configuracao: cliente)
         with pytest.raises(Exception) as erro:
-            await pesquisar_no_google(_configuracao(), _pedido())
+            await pesquisar_no_google(_configuracao(), _pedido(), para_assistente=True)
         return erro.value, cliente
 
     ausente = None
     try:
-        asyncio.run(pesquisar_no_google(_configuracao(google_maps_api_key=""), _pedido()))
+        asyncio.run(pesquisar_no_google(_configuracao(google_maps_api_key=""), _pedido(), para_assistente=True))
     except ChaveDoGoogleMapsAusente as erro:
         ausente = erro
     prazo, cliente = asyncio.run(executar(httpx.TimeoutException(_CHAVE)))
@@ -236,189 +222,6 @@ def test_detalhe_pede_so_o_que_o_catalogo_guarda(monkeypatch):
         asyncio.run(detalhar_lugar(_configuracao(), "ChIJ-ausente"))
     assert "photos" not in cabecalhos["X-Goog-FieldMask"]
     assert _CHAVE not in url
-
-
-def test_pesquisa_marca_o_lugar_ja_cadastrado(monkeypatch):
-    resultado = ResultadoDePesquisa(id_google="ChIJ-museu", nome_do_lugar="Museu")
-
-    async def busca(_configuracao, _pedido):
-        return [resultado]
-
-    monkeypatch.setattr("app.servicos.pesquisa_lugar.pesquisar_no_google", busca)
-    servico = PesquisaLugarServico(AsyncMock())
-    servico._lugares = AsyncMock()
-    servico._lugares.ids_google_existentes.return_value = {"ChIJ-museu"}
-
-    saida = asyncio.run(servico.pesquisar(_configuracao(), _pedido()))
-
-    assert saida[0].ja_cadastrado is True
-    servico._lugares.adicionar.assert_not_called()
-
-
-def test_selecao_reutiliza_sem_nova_consulta(monkeypatch):
-    async def detalhe_proibido(*_args, **_kwargs):
-        raise AssertionError("lugar já cadastrado não consulta o google")
-
-    monkeypatch.setattr("app.servicos.pesquisa_lugar.detalhar_lugar", detalhe_proibido)
-    guardado = Lugar(
-        id=uuid.uuid4(),
-        id_google="ChIJ-museu",
-        nome_do_lugar="Museu",
-        tipo_busca="busca_de_texto_no_google",
-        data_consulta=_INSTANTE,
-    )
-    servico = PesquisaLugarServico(AsyncMock())
-    servico._lugares = AsyncMock()
-    servico._lugares.buscar_por_id_google.return_value = guardado
-
-    saida = asyncio.run(servico.selecionar("ChIJ-museu", _configuracao()))
-
-    assert saida.criado is False
-    assert saida.lugar.id_google == "ChIJ-museu"
-
-
-def test_selecao_grava_o_lugar_novo_uma_vez(monkeypatch):
-    from app.esquemas.lugar import CadastroDeLugar
-
-    cadastro = CadastroDeLugar(
-        id_google="ChIJ-museu",
-        nome_do_lugar="Museu",
-        tipo_busca="busca_de_texto_no_google",
-    )
-
-    async def detalhe(_configuracao, _identificador):
-        return cadastro
-
-    monkeypatch.setattr("app.servicos.pesquisa_lugar.detalhar_lugar", detalhe)
-    servico = PesquisaLugarServico(AsyncMock())
-    servico._lugares = AsyncMock()
-    servico._lugares.buscar_por_id_google.return_value = None
-    servico._catalogo = AsyncMock()
-    servico._catalogo.cadastrar.return_value = LugarSaida(
-        id=uuid.uuid4(),
-        id_google="ChIJ-museu",
-        nome_do_lugar="Museu",
-        endereco_completo=None,
-        cidade=None,
-        pais=None,
-        sigla_do_pais=None,
-        latitude=None,
-        longitude=None,
-        tipo_busca="busca_de_texto_no_google",
-        data_consulta=_INSTANTE,
-    )
-
-    saida = asyncio.run(servico.selecionar("ChIJ-museu", _configuracao()))
-
-    assert saida.criado is True
-    servico._catalogo.cadastrar.assert_awaited_once()
-
-
-def _selecao_com_google_divergente(monkeypatch):
-    """Serviço real, Google simulado devolvendo outro `id_google`, e repositório sem o lugar."""
-
-    from app.esquemas.lugar import CadastroDeLugar
-
-    chamadas = {"detalhe": 0}
-    outro = CadastroDeLugar(
-        id_google="ChIJ-de-outro-lugar",
-        nome_do_lugar="Outro lugar",
-        tipo_busca="busca_de_texto_no_google",
-    )
-
-    async def detalhe(_configuracao, _identificador):
-        chamadas["detalhe"] += 1
-        return outro
-
-    monkeypatch.setattr("app.servicos.pesquisa_lugar.detalhar_lugar", detalhe)
-    sessao = AsyncMock()
-    servico = PesquisaLugarServico(sessao)
-    servico._lugares = AsyncMock()
-    servico._lugares.buscar_por_id_google.return_value = None
-    servico._catalogo = AsyncMock()
-    return servico, sessao, chamadas
-
-
-def test_selecao_recusa_quando_o_google_devolve_outro_id_e_nao_grava(monkeypatch):
-    """AUD-01: o catálogo só recebe o lugar que o Google confirma para o código pedido."""
-
-    servico, sessao, chamadas = _selecao_com_google_divergente(monkeypatch)
-
-    with pytest.raises(RespostaDoGoogleMapsInesperada):
-        asyncio.run(servico.selecionar("ChIJ-pedido", _configuracao()))
-
-    assert chamadas["detalhe"] == 1
-    servico._catalogo.cadastrar.assert_not_called()
-    servico._lugares.adicionar.assert_not_called()
-    sessao.commit.assert_not_called()
-    sessao.add.assert_not_called()
-
-
-def test_endpoint_de_selecao_responde_502_quando_o_google_diverge(monkeypatch):
-    async def conexao_proibida(**_parametros):
-        raise AssertionError("o teste não deve conectar ao banco")
-
-    monkeypatch.setattr(psycopg.AsyncConnection, "connect", conexao_proibida)
-    servico, sessao, _chamadas = _selecao_com_google_divergente(monkeypatch)
-    aplicacao = criar_aplicacao(_configuracao())
-    aplicacao.dependency_overrides[obter_servico_de_pesquisa] = lambda: servico
-    aplicacao.dependency_overrides[obter_servico_de_usuario] = lambda: _usuarios()
-
-    with TestClient(aplicacao, raise_server_exceptions=False) as cliente:
-        token = criar_token_de_acesso(_CONTA, _configuracao())
-        cliente.headers["Authorization"] = f"Bearer {token}"
-        resposta = cliente.post("/lugares/selecao", json={"id_google": "ChIJ-pedido"})
-
-    assert resposta.status_code == 502
-    assert resposta.json()["codigo"] == "mapas_resposta"
-    assert "ChIJ-de-outro-lugar" not in resposta.text
-    servico._catalogo.cadastrar.assert_not_called()
-    sessao.commit.assert_not_called()
-
-
-def test_endpoint_exige_token_e_nao_expoe_a_chave(monkeypatch):
-    async def conexao_proibida(**_parametros):
-        raise AssertionError("a pesquisa não deve conectar ao banco neste teste")
-
-    monkeypatch.setattr(psycopg.AsyncConnection, "connect", conexao_proibida)
-    aplicacao = criar_aplicacao(_configuracao())
-    servico = AsyncMock()
-    servico.pesquisar.side_effect = PrazoDoGoogleMapsEsgotado()
-    aplicacao.dependency_overrides[obter_servico_de_pesquisa] = lambda: servico
-    aplicacao.dependency_overrides[obter_servico_de_usuario] = lambda: _usuarios()
-
-    with TestClient(aplicacao, raise_server_exceptions=False) as cliente:
-        sem_token = cliente.post("/lugares/pesquisa", json={"texto": "museu"})
-        token = criar_token_de_acesso(_CONTA, _configuracao())
-        cliente.headers["Authorization"] = f"Bearer {token}"
-        prazo = cliente.post("/lugares/pesquisa", json={"texto": "museu"})
-
-    assert sem_token.status_code == 401
-    assert sem_token.json()["codigo"] == "nao_autenticado"
-    assert prazo.status_code == 504
-    assert prazo.json()["codigo"] == "mapas_prazo"
-    assert _CHAVE not in prazo.text
-    assert _CHAVE not in sem_token.text
-
-
-def _usuarios() -> AsyncMock:
-    servico = AsyncMock(spec=UsuarioServico)
-
-    async def conta_do_token(identificador: uuid.UUID) -> UsuarioSaida:
-        return UsuarioSaida(
-            id=identificador,
-            nome_completo="Pessoa de exemplo",
-            email="pessoa@exemplo.com",
-            telefone=None,
-            pais_onde_mora=None,
-            caminho_da_foto=None,
-            data_aceite_termos=_INSTANTE,
-            data_criacao=_INSTANTE,
-            data_atualizacao=_INSTANTE,
-        )
-
-    servico.buscar_autenticado.side_effect = conta_do_token
-    return servico
 
 
 def test_texto_do_google_acima_do_teto_e_cortado_e_nao_derruba_a_selecao():
