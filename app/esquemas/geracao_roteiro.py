@@ -62,3 +62,11 @@ class GeracaoDeRoteiroSaida(EsquemaSaida):
         default_factory=list,
         description="Ressalvas devolvidas nesta resposta. Não são linhas de avisos_roteiro.",
     )
+    rascunho_editado_durante_a_geracao: bool = Field(
+        default=False,
+        description=(
+            "Verdadeiro quando a pessoa alterou o rascunho enquanto a geração confirmava os locais: a 2ª rodada de "
+            "locais (ou a reordenação final) não foi gravada e `dias` mostra o que a geração fez, não a edição. O "
+            "cliente recarrega o roteiro da proposta (aditivo)."
+        ),
+    )

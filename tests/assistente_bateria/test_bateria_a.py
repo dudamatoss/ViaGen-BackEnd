@@ -586,7 +586,9 @@ def test_A28_pedido_de_ferramenta_na_ultima_rodada_encerra_o_turno_sem_fala_fict
             assert s.geracao.status_geracao != "em_andamento"
             with a.conectar() as con:
                 msgs = con.execute("SELECT quem_escreveu FROM mensagens m JOIN conversas c ON c.id=m.id_da_conversa WHERE c.id_da_viagem=%s", (c.mundo.viagem,)).fetchall()
-            assert ("usuario",) in msgs                                  # I9: a fala do usuário foi preservada
+            # T14-50: a OpenAI não produziu resposta, então a fala NÃO fica na conversa (o cliente reenvia o texto).
+            assert ("usuario",) not in msgs
+            assert s.fala_descartada is True and s.mensagem_do_usuario is None
             v0(c, antes)
     rodar(cenario())
 
@@ -698,7 +700,7 @@ def test_A33_execucao_composta_e_atomica_roteiro_mudado_por_fora_recusa_antes_de
 # ---------------------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("erro", [PrazoDaOpenAIEsgotado(), OpenAIIndisponivel(), RespostaEstruturadaInvalida()], ids=["prazo", "indisponivel", "invalida"])
-def test_A34_falha_do_provedor_preserva_a_fala_do_usuario_e_nao_inventa_resposta(erro):
+def test_A34_falha_do_provedor_nao_grava_a_fala_do_usuario_e_nao_inventa_resposta(erro):
     async def cenario():
         async with a.cena() as c:
             antes = c.snap()
@@ -707,8 +709,12 @@ def test_A34_falha_do_provedor_preserva_a_fala_do_usuario_e_nao_inventa_resposta
             assert s.plano is None or s.plano.pode_executar is False
             with a.conectar() as con:
                 msgs = con.execute("SELECT quem_escreveu, texto_da_mensagem FROM mensagens m JOIN conversas c ON c.id=m.id_da_conversa WHERE c.id_da_viagem=%s ORDER BY ordem_da_mensagem", (c.mundo.viagem,)).fetchall()
-            assert msgs[0][0] == "usuario" and msgs[0][1] == "tira a torre"
-            for quem, texto in msgs[1:]:
+            # T14-50: falha da OpenAI não deixa a fala na conversa; o cliente reenvia o mesmo texto.
+            assert s.fala_descartada is True and s.mensagem_do_usuario is None
+            assert not any(q == "usuario" and t == "tira a torre" for q, t in msgs)
+            if isinstance(erro, PrazoDaOpenAIEsgotado):
+                assert s.mensagem_do_assistente is None and s.avisos and "Nenhuma alteração foi feita" in s.avisos[0]
+            for quem, texto in msgs:
                 assert not a._AFIRMA.search(a._NEGADO.sub(" ", texto)), f"fala do assistente afirma execução: {texto!r}"
             assert violacoes_ok(s, c)
             v0(c, antes)

@@ -75,6 +75,7 @@ from app.repositorios.paginacao import listar_todas
 from app.esquemas.parada import TIPOS_SEM_LUGAR
 from app.mapas.identificacao import exige_lugar
 from app.mapas.resolucao import tipo_corrigido
+from app.servicos.acesso import bloquear_proposta
 from app.servicos.alternativas_reais import candidatos_reais
 from app.servicos.identificacao_de_parada import IdentificacaoDeParada, ResultadoDaAssociacao
 
@@ -106,6 +107,11 @@ _AVISO_DESCARTE = (
     "destino, sem tipo definido ou com horário inválido."
 )
 _AVISO_SEM_LOCAL = "{quantidade} atividade(s) ficaram sem local confirmado e aparecem como \"Local não confirmado\"."
+_AVISO_EDITADO = (
+    "Você alterou o rascunho enquanto o assistente confirmava os locais. Por isso as sugestões automáticas de locais "
+    "não foram aplicadas e o que você editou foi mantido."
+)
+_AVISO_ORDEM_EDITADA = "A ordem das atividades não foi reorganizada porque o rascunho foi alterado durante a geração."
 _PAPEIS = {"usuario": "user", "assistente": "assistant"}
 _CODIGOS = {
     ChaveDaOpenAIAusente: "chave_ausente",
@@ -344,19 +350,50 @@ class GeracaoDeRoteiroServico:
             dias, paradas = await _dias_e_paradas(sessao, proposta, contexto, uso.saida)
             chamada = _chamada(geracao.id, "concluida", None, uso, inicio)
             await ChamadaIARepository(sessao).adicionar(chamada)
-            geracao.status_geracao = "concluida"
+            # T14-06 (entrega 2): o rascunho é confirmado ANTES de falar com o Google. A geração segue `em_andamento`
+            # (aponta para a proposta, mas só fecha no fim) e nenhuma conexão fica aberta durante a espera externa.
             geracao.id_proposta_gerada = proposta.id
             geracao.codigo_erro = None
-            geracao.data_fim = _agora()
             await GeracaoRepository(sessao).atualizar(geracao)
-            associacao, aviso_do_mapa = await _associar_lugares(
-                sessao,
-                self._configuracao,
-                id_da_viagem,
-                paradas,
-                ate=time.monotonic() + TETO_DA_ASSOCIACAO_EM_SEGUNDOS,
-            )
             await sessao.commit()
+            try:
+                associacao, aviso_do_mapa = await _associar_lugares(
+                    sessao,
+                    self._configuracao,
+                    id_da_viagem,
+                    paradas,
+                    ate=time.monotonic() + TETO_DA_ASSOCIACAO_EM_SEGUNDOS,
+                )
+                # B1: o modo sem transação só confirma ANTES de cada chamada ao Google; a última ligação de lugar fica
+                # pendente. Confirma já, para não segurar linha de `paradas` (roteiro) ao pedir a proposta (ordem
+                # global: propostas antes do roteiro; senão a exclusão do rascunho forma um ciclo com esta sessão).
+                await sessao.commit()
+                # Trava a proposta (ordem global: propostas antes da geração) e só então fecha a geração. Se a pessoa
+                # excluiu o rascunho nesse meio-tempo, não há o que entregar.
+                try:
+                    await bloquear_proposta(propostas, proposta.id)
+                except RecursoNaoEncontrado:
+                    # R1: se foi a VIAGEM que saiu (a geração saiu junto, em cascata), o caminho é o de viagem indisponível.
+                    if (
+                        not await ViagemRepository(sessao).pertence_ao_usuario(id_da_viagem, id_do_solicitante)
+                        or await GeracaoRepository(sessao).buscar_da_viagem(geracao.id, id_da_viagem) is None
+                    ):
+                        raise
+                    geracao.status_geracao = "falhou"
+                    geracao.codigo_erro = "rascunho_removido"
+                    geracao.id_proposta_gerada = None
+                    geracao.data_fim = _agora()
+                    await GeracaoRepository(sessao).atualizar(geracao)
+                    await sessao.commit()
+                    return _resultado(geracao, chamada, None, []), []
+                geracao.status_geracao = "concluida"
+                geracao.data_fim = _agora()
+                await GeracaoRepository(sessao).atualizar(geracao)
+                await sessao.commit()
+            except (IntegrityError, OperationalError):
+                await sessao.rollback()
+                await self._descartar_rascunho(id_da_viagem, proposta.id)
+                raise
             # Avisos do SISTEMA (mapa, cota, tempo, texto omitido) vêm ANTES dos do modelo: o Frontend
             # mostra só os primeiros e os do modelo podem ser muitos (R1).
             avisos = [*avisos_de_texto]
@@ -501,9 +538,11 @@ class GeracaoDeRoteiroServico:
             _registro.info("segunda tentativa de locais sem sugestao aproveitavel vagas=%s", len(vagas))
             return saida
         try:
-            trocadas = await self._aplicar_substitutas(
+            trocadas, editado = await self._aplicar_substitutas(
                 id_do_solicitante,
                 id_da_viagem,
+                saida.proposta.id if saida.proposta is not None else None,
+                saida.dias,
                 escolhidas,
                 candidatos=candidatos,
                 ate=min(
@@ -516,6 +555,10 @@ class GeracaoDeRoteiroServico:
         except (IntegrityError, OperationalError):
             _registro.warning("falha ao gravar a segunda tentativa de locais")
             return saida
+        if editado:
+            # T14-74: a pessoa mexeu no rascunho durante a rodada. Nada foi gravado; o aviso vale só para esta resposta.
+            _registro.info("segunda tentativa de locais dispensada: rascunho editado durante a rodada")
+            return _com_rascunho_editado(saida, _AVISO_EDITADO)
         if not trocadas:
             return saida
         existentes = {parada.id for dia in saida.dias for parada in dia.paradas}
@@ -543,6 +586,7 @@ class GeracaoDeRoteiroServico:
         com a lacuna "1, 2, 4" o trecho 2→4 devolveria 409. Sem lacuna, não grava nada.
         """
 
+        id_da_proposta = saida.proposta.id if saida.proposta is not None else None
         novas: dict[uuid.UUID, int] = {}
         for dia in saida.dias:
             sequencia = sorted(dia.paradas, key=lambda p: (p.hora_de_inicio or hora.min, p.ordem_no_dia))
@@ -556,6 +600,16 @@ class GeracaoDeRoteiroServico:
                 if not await ViagemRepository(sessao).pertence_ao_usuario(id_da_viagem, id_do_solicitante):
                     raise RecursoNaoEncontrado()
                 repositorio = ParadaRepository(sessao)
+                if id_da_proposta is not None:
+                    # T14-74: trava a proposta e confere que o roteiro continua como a geração o deixou; se a pessoa
+                    # mexeu, não reordena (a ordem dela vale).
+                    try:
+                        proposta = await bloquear_proposta(PropostaRepository(sessao), id_da_proposta)
+                    except RecursoNaoEncontrado:
+                        return _com_rascunho_editado(saida, _AVISO_ORDEM_EDITADA)
+                    # R2/R7: mesma conferência da 2ª rodada (status, vigência e o rascunho inteiro, horários incluídos).
+                    if not _ainda_e_rascunho(proposta) or await _dias_gravados(sessao, id_da_proposta) != saida.dias:
+                        return _com_rascunho_editado(saida, _AVISO_ORDEM_EDITADA)
                 paradas = [await repositorio.buscar_por_id(identificador) for identificador in novas]
                 paradas = [parada for parada in paradas if parada is not None]
                 # Duas fases por causa da unicidade (id_do_dia, ordem_no_dia).
@@ -604,24 +658,36 @@ class GeracaoDeRoteiroServico:
         self,
         id_do_solicitante: uuid.UUID,
         id_da_viagem: uuid.UUID,
+        id_da_proposta: uuid.UUID | None,
+        dias_da_geracao: list[DiaGerado],
         escolhidas: list[tuple[_Vaga, ParadaSubstituta]],
         *,
         candidatos: dict[tuple[int, int], dict[str, object]] | None = None,
         ate: float | None = None,
-    ) -> dict[uuid.UUID, ParadaGerada]:
-        """Troca a atividade, procura o lugar e só mantém a troca onde o Google confirmou."""
+    ) -> tuple[dict[uuid.UUID, ParadaGerada], bool]:
+        """Troca a atividade, procura o lugar e só mantém a troca onde o Google confirmou.
 
+        T14-06 (entrega 2) e T14-74, em três tempos, **nenhum com transação aberta durante o Google**:
+        1. leitura curta das paradas e montagem de **cópias** fora da sessão, já com o texto das substitutas;
+        2. o Google resolve o lugar das cópias (`so_resolver`: grava só o catálogo `lugares`);
+        3. uma transação curta trava a proposta, confere que o rascunho continua exatamente como a geração o deixou
+           e aplica. Se a pessoa o alterou (ou excluiu), **nada é gravado** e o segundo valor devolvido é `True`.
+        """
+
+        if id_da_proposta is None:
+            return {}, False
+        copias: dict[uuid.UUID, Parada] = {}
+        novas: set[uuid.UUID] = set()
         async with self._fabrica() as sessao:
             if not await ViagemRepository(sessao).pertence_ao_usuario(id_da_viagem, id_do_solicitante):
                 raise RecursoNaoEncontrado()
             repositorio = ParadaRepository(sessao)
-            alvos: dict[uuid.UUID, Parada] = {}
-            fotos: dict[uuid.UUID, dict[str, object] | None] = {}
             for vaga, nova in escolhidas:
                 if vaga.id_da_parada is None:
-                    # Vaga de parada descartada: cria a parada no horário e na cidade da vaga. Se o Google
-                    # não confirmar a sugestão, ela é apagada (foto None) e nada fica no roteiro.
-                    parada = Parada(
+                    # Vaga de parada descartada: nasce no horário e na cidade da vaga. Se o Google não confirmar a
+                    # sugestão, ela nunca chega ao banco.
+                    copia = Parada(
+                        id=uuid.uuid4(),
                         id_do_dia=vaga.id_do_dia,
                         ordem_no_dia=vaga.ordem_no_dia,
                         cidade=vaga.cidade,
@@ -631,42 +697,94 @@ class GeracaoDeRoteiroServico:
                         horario_visita="ainda_nao_verificado",
                         nome_da_parada=nova.nome_da_parada,
                     )
-                    _aplicar_substituta(parada, nova, _candidato_da_vaga(candidatos, vaga, nova))
-                    await repositorio.adicionar(parada)
-                    fotos[parada.id] = None
+                    novas.add(copia.id)
                 else:
-                    parada = await repositorio.buscar_por_id(vaga.id_da_parada)
-                    if parada is None:
+                    real = await repositorio.buscar_por_id(vaga.id_da_parada)
+                    if real is None:
                         continue
-                    fotos[parada.id] = _foto(parada)
-                    _aplicar_substituta(parada, nova, _candidato_da_vaga(candidatos, vaga, nova))
-                alvos[parada.id] = parada
-            if not alvos:
-                return {}
+                    copia = Parada(
+                        id=real.id,
+                        id_do_dia=real.id_do_dia,
+                        ordem_no_dia=real.ordem_no_dia,
+                        cidade=real.cidade,
+                        pais=real.pais,
+                        hora_de_inicio=real.hora_de_inicio,
+                        hora_de_fim=real.hora_de_fim,
+                        horario_visita=real.horario_visita,
+                        nome_da_parada=real.nome_da_parada,
+                    )
+                _aplicar_substituta(copia, nova, _candidato_da_vaga(candidatos, vaga, nova))
+                copias[copia.id] = copia
+        if not copias:
+            return {}, False
+        async with self._fabrica() as sessao:
+            identificacao = IdentificacaoDeParada.da_sessao(sessao, self._configuracao, so_resolver=True)
             try:
-                associacao = await IdentificacaoDeParada.da_sessao(sessao, self._configuracao).associar(
-                    id_da_viagem, list(alvos.values()), ate=ate
-                )
+                associacao = await identificacao.associar(id_da_viagem, list(copias.values()), ate=ate)
             except ErroDoGoogleMaps as erro:
                 _registro.warning("segunda tentativa: mapa falhou tipo=%s", type(erro).__name__)
-                await sessao.rollback()
-                return {}
-            for parada in associacao.nao_confirmadas:
-                if fotos[parada.id] is None:
-                    await repositorio.excluir(parada.id)
-                    alvos.pop(parada.id, None)
+                return {}, False
+            await sessao.commit()  # o catálogo `lugares` vale por si; as paradas só mudam no passo 3
+        # Chegada, deslocamento e livre não passam por confirmação de lugar: valem como estão.
+        confirmadas = set(associacao.confirmadas) | {
+            identificador for identificador, copia in copias.items() if copia.tipo_da_parada in TIPOS_SEM_LUGAR
+        }
+        async with self._fabrica() as sessao:
+            if not await ViagemRepository(sessao).pertence_ao_usuario(id_da_viagem, id_do_solicitante):
+                raise RecursoNaoEncontrado()
+            try:
+                proposta = await bloquear_proposta(PropostaRepository(sessao), id_da_proposta)
+            except RecursoNaoEncontrado:
+                return {}, True
+            if not _ainda_e_rascunho(proposta):
+                return {}, True  # R2: aprovada ou vigente: o roteiro já é da pessoa
+            if await _dias_gravados(sessao, id_da_proposta) != dias_da_geracao:
+                return {}, True
+            repositorio = ParadaRepository(sessao)
+            aplicadas: dict[uuid.UUID, Parada] = {}
+            for identificador, copia in copias.items():
+                if identificador not in confirmadas:
+                    continue
+                ligado = identificacao.ligacoes.get(identificador)
+                if identificador in novas:
+                    parada = Parada(
+                        id=identificador,
+                        id_do_dia=copia.id_do_dia,
+                        ordem_no_dia=copia.ordem_no_dia,
+                        cidade=copia.cidade,
+                        pais=copia.pais,
+                        hora_de_inicio=copia.hora_de_inicio,
+                        hora_de_fim=copia.hora_de_fim,
+                        horario_visita=copia.horario_visita,
+                        nome_da_parada=copia.nome_da_parada,
+                    )
+                    _copiar_campos(parada, copia)
+                    parada.id_lugar = ligado.id if ligado is not None else None
+                    await repositorio.adicionar(parada)
                 else:
-                    _restaurar(parada, fotos[parada.id])
+                    parada = await repositorio.buscar_por_id(identificador)
+                    if parada is None:
+                        continue
+                    _copiar_campos(parada, copia)
+                    parada.id_lugar = ligado.id if ligado is not None else None
+                    await repositorio.atualizar(parada)
+                aplicadas[identificador] = parada
+            gerada = {identificador: _parada_gerada(parada) for identificador, parada in aplicadas.items()}
             await sessao.commit()
-            # Chegada, deslocamento e livre não passam por confirmação de lugar: valem como estão.
-            confirmadas = set(associacao.confirmadas) | {
-                identificador for identificador, parada in alvos.items() if parada.tipo_da_parada in TIPOS_SEM_LUGAR
-            }
-            return {
-                identificador: _parada_gerada(alvos[identificador])
-                for identificador in confirmadas
-                if identificador in alvos
-            }
+            return gerada, False
+
+    async def _descartar_rascunho(self, id_da_viagem: uuid.UUID, id_da_proposta: uuid.UUID) -> None:
+        """Falha de banco depois de o rascunho ser confirmado: não deixa rascunho pela metade (ordem: proposta, cascata)."""
+
+        try:
+            async with self._fabrica() as sessao:
+                propostas = PropostaRepository(sessao)
+                if await propostas.pertence_a_viagem(id_da_proposta, id_da_viagem):
+                    await bloquear_proposta(propostas, id_da_proposta)
+                    await propostas.excluir(id_da_proposta)
+                    await sessao.commit()
+        except Exception:  # noqa: BLE001 - melhor esforço; o erro original segue
+            _registro.warning("rascunho incompleto nao foi removido")
 
     async def _encerrar_provedor(
         self,
@@ -811,7 +929,7 @@ async def _associar_lugares(
     *,
     ate: float | None = None,
 ) -> tuple[ResultadoDaAssociacao | None, str | None]:
-    """Liga lugar identificável na mesma transação da gravação.
+    """Liga lugar identificável depois de o rascunho estar confirmado, sem transação aberta durante o Google (T14-06).
 
     Devolve o resultado e, se o Google falhou, o aviso para a pessoa. Falha do Google não derruba o
     rascunho, mas **não é engolida**: é registrada e vira aviso ("Local não confirmado"). Erro de
@@ -819,9 +937,9 @@ async def _associar_lugares(
     """
 
     try:
-        associacao = await IdentificacaoDeParada.da_sessao(sessao, configuracao).associar(
-            id_da_viagem, paradas, ate=ate
-        )
+        associacao = await IdentificacaoDeParada.da_sessao(
+            sessao, configuracao, sem_transacao_no_google=True
+        ).associar(id_da_viagem, paradas, ate=ate)
     except ErroDoGoogleMaps as erro:
         # Chave ausente ou recusada é configuração quebrada: nível error, só o tipo.
         nivel = (
@@ -946,7 +1064,7 @@ def _normal(texto: str) -> str:
     return " ".join(texto.casefold().split())
 
 
-_CAMPOS_DA_FOTO = (
+_CAMPOS_DA_SUBSTITUTA = (
     "nome_da_parada",
     "tipo_da_parada",
     "atividade_principal",
@@ -954,19 +1072,35 @@ _CAMPOS_DA_FOTO = (
     "destaques",
     "dicas",
     "comentario",
-    "id_lugar",
     "nome_local",
     "resultado_candidato",
 )
 
 
-def _foto(parada: Parada) -> dict[str, object]:
-    return {campo: getattr(parada, campo) for campo in _CAMPOS_DA_FOTO}
+def _copiar_campos(destino: Parada, origem: Parada) -> None:
+    for campo in _CAMPOS_DA_SUBSTITUTA:
+        setattr(destino, campo, getattr(origem, campo))
 
 
-def _restaurar(parada: Parada, foto: dict[str, object]) -> None:
-    for campo, valor in foto.items():
-        setattr(parada, campo, valor)
+async def _dias_gravados(sessao: AsyncSession, id_da_proposta: uuid.UUID) -> list[DiaGerado]:
+    """O rascunho como está no banco, no mesmo formato de `_dias_saida`, para conferir se alguém mexeu (T14-74)."""
+
+    dias = await listar_todas(DiaRoteiroRepository(sessao).listar, id_da_proposta, DiaRoteiroRepository.LIMITE_MAXIMO)
+    paradas = await ParadaRepository(sessao).listar_dos_dias([dia.id for dia in dias])
+    return _dias_saida(dias, paradas)
+
+
+def _ainda_e_rascunho(proposta: Proposta) -> bool:
+    return proposta.status_exibicao == "rascunho" and not proposta.atual
+
+
+def _com_rascunho_editado(saida: GeracaoDeRoteiroSaida, aviso: str) -> GeracaoDeRoteiroSaida:
+    return saida.model_copy(
+        update={
+            "rascunho_editado_durante_a_geracao": True,
+            "avisos": [aviso, *(a for a in saida.avisos if a != aviso)],
+        }
+    )
 
 
 def _candidato_da_vaga(candidatos, vaga: "_Vaga", nova: ParadaSubstituta):

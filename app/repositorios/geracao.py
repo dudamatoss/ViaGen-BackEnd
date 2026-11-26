@@ -82,6 +82,17 @@ class GeracaoRepository:
         resultado = await self._sessao.execute(consulta)
         return resultado.scalar_one_or_none()
 
+    async def outra_aberta_para_a_mensagem(self, id_da_mensagem: uuid.UUID, id_da_propria: uuid.UUID) -> bool:
+        """Há outra geração (em aberto ou já respondida) apontando para esta mensagem? (fala reaproveitada pelo
+        reenvio: T14-50/M4). Uma geração `concluida` fez da fala parte do histórico, então ela não pode sumir."""
+
+        consulta = select(Geracao.id).where(
+            Geracao.id_mensagem == id_da_mensagem,
+            Geracao.id != id_da_propria,
+            Geracao.status_geracao.in_(("pendente", "em_andamento", "concluida")),
+        ).limit(1)
+        return (await self._sessao.execute(consulta)).first() is not None
+
     async def buscar_por_proposta(self, id_proposta_gerada: uuid.UUID) -> Geracao | None:
         consulta = select(Geracao).where(Geracao.id_proposta_gerada == id_proposta_gerada)
         resultado = await self._sessao.execute(consulta)

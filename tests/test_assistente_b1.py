@@ -803,14 +803,15 @@ def test_reenvio_depois_de_falha_nao_duplica_a_fala_do_usuario(monkeypatch):
 
     primeiro = _falar(AssistenteServico(_fabrica(memoria), _configuracao(), solicitar=falha, modo="legado"), "Quero baladas.")
     assert primeiro.mensagem_do_assistente is None
-    iguais = [m for m in memoria.mensagens if m.texto_da_mensagem == "Quero baladas."]
-    assert len(iguais) == 1
+    # T14-50: a fala não fica gravada quando a OpenAI falha; o reenvio grava uma só.
+    assert primeiro.mensagem_do_usuario is None and primeiro.fala_descartada is True
+    assert [m for m in memoria.mensagens if m.texto_da_mensagem == "Quero baladas."] == []
 
     segundo = _falar(AssistenteServico(_fabrica(memoria), _configuracao(), solicitar=pedir_ok, modo="legado"), "Quero baladas.")
 
     iguais = [m for m in memoria.mensagens if m.texto_da_mensagem == "Quero baladas."]
     assert len(iguais) == 1
-    assert segundo.mensagem_do_usuario.id == primeiro.mensagem_do_usuario.id
+    assert segundo.mensagem_do_usuario is not None and segundo.fala_descartada is False
     assert segundo.mensagem_do_assistente is not None
     assert [m.ordem_da_mensagem for m in memoria.mensagens] == sorted(m.ordem_da_mensagem for m in memoria.mensagens)
     # A fala reaproveitada não vai duas vezes ao modelo (histórico + mensagem atual).

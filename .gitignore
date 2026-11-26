@@ -11,3 +11,6 @@ __pycache__/
 dist/
 build/
 .DS_Store
+
+# Configurações pessoais da IDE (JetBrains). As regras compartilhadas do Cursor ficam em .cursor/rules.
+.idea/

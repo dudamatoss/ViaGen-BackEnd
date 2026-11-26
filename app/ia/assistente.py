@@ -456,6 +456,7 @@ class AssistenteServico:
                         "recusada",
                         None,
                         "resposta_invalida",
+                        descartar_fala=True,
                     )
                 leitura = None
                 confirmacao_digitada = confirmacao_solta(mensagem)
@@ -554,9 +555,14 @@ class AssistenteServico:
                 if leitura is None:
                     return turno.model_copy(update={"plano": plano_de_conversa(uso.saida.intencao)})
                 return turno
-            except Exception:
+            except Exception as erro_inesperado:
                 # Nenhuma exceção inesperada deixa a geração em andamento para sempre.
-                await self._encerrar_orfa(id_da_viagem, geracao)
+                # T14-50: se foi a OpenAI (chave ou modelo ausentes), a fala da pessoa não fica na conversa.
+                await self._encerrar_orfa(
+                    id_da_viagem,
+                    geracao,
+                    descartar=fala_do_usuario if isinstance(erro_inesperado, ErroDaOpenAI) else None,
+                )
                 raise
 
     def _decidir_no_servidor(self, acao, pendente, executor, contexto, mensagem):
@@ -864,6 +870,7 @@ class AssistenteServico:
                     return await self._encerrar(
                         id_da_viagem, conversa, geracao, fala_do_usuario,
                         "bloqueada", "resposta_invalida", "recusada", None, "resposta_invalida",
+                        descartar_fala=True,
                     )
                 else:
                     _registro.info(
@@ -900,28 +907,8 @@ class AssistenteServico:
         fala honesta, que não afirma nada: demorou, nada foi alterado, pode tentar de novo."""
 
         turno = await self._encerrar_provedor(id_da_viagem, conversa, geracao, fala_do_usuario, erro)
-        try:
-            async with self._fabrica() as sessao:
-                conversa_gravada = await ConversaRepository(sessao).bloquear_da_viagem(id_da_viagem)
-                if conversa_gravada is None:
-                    return turno
-                mensagens = MensagemRepository(sessao)
-                agora = _agora()
-                fala = Mensagem(
-                    id_da_conversa=conversa_gravada.id,
-                    ordem_da_mensagem=1 + await mensagens.maior_ordem(conversa_gravada.id),
-                    quem_escreveu="assistente",
-                    texto_da_mensagem=TEXTO_DE_PRAZO_ESGOTADO,
-                    data_envio=agora,
-                )
-                await mensagens.adicionar(fala)
-                conversa_gravada.data_atualizacao = agora
-                await ConversaRepository(sessao).atualizar(conversa_gravada)
-                await sessao.commit()
-                return turno.model_copy(update={"mensagem_do_assistente": _mensagem_saida(fala)})
-        except (IntegrityError, OperationalError):
-            _registro.warning("fala de prazo esgotado nao gravada")
-            return turno
+        # T14-50: a fala da pessoa foi descartada; o texto vai em `avisos` e nada é gravado na conversa.
+        return turno.model_copy(update={"avisos": [TEXTO_DE_PRAZO_ESGOTADO, *turno.avisos]})
 
     async def _responder_turno(
         self,
@@ -1410,13 +1397,19 @@ class AssistenteServico:
             resultado,
             erro,
             codigo,
+            descartar_fala=True,
         )
 
-    async def _encerrar_orfa(self, id_da_viagem: uuid.UUID, geracao: Geracao) -> None:
+    async def _encerrar_orfa(
+        self, id_da_viagem: uuid.UUID, geracao: Geracao, descartar: Mensagem | None = None
+    ) -> None:
         """Fecha como falhou a geração que ficou aberta por uma exceção inesperada."""
 
         try:
             async with self._fabrica() as sessao:
+                if descartar is not None:
+                    await self._descartar_a_fala(sessao, id_da_viagem, descartar, geracao.id)
+                    await sessao.commit()  # R5: o descarte vale mesmo que a geração já esteja fechada
                 gravada = await GeracaoRepository(sessao).buscar_da_viagem(geracao.id, id_da_viagem)
                 if gravada is None or gravada.status_geracao not in ("pendente", "em_andamento"):
                     return
@@ -1443,8 +1436,16 @@ class AssistenteServico:
         resultado: str,
         origem: UsoDoAssistente | ErroDaOpenAI | None,
         codigo_da_chamada: str | None,
+        *,
+        descartar_fala: bool = False,
     ) -> TurnoDoAssistenteSaida:
+        """`descartar_fala` (T14-50): a OpenAI não respondeu, então a fala da pessoa não fica na conversa. A pessoa
+        reenvia o mesmo texto e nada se duplica. A exclusão e o fechamento da geração são uma só transação."""
+
         async with self._fabrica() as sessao:
+            descartada = False
+            if descartar_fala and fala_do_usuario is not None:
+                descartada = await self._descartar_a_fala(sessao, id_da_viagem, fala_do_usuario, geracao.id)
             gravada = await GeracaoRepository(sessao).buscar_da_viagem(geracao.id, id_da_viagem)
             if gravada is None:
                 raise RecursoNaoEncontrado()
@@ -1456,7 +1457,31 @@ class AssistenteServico:
             chamada = _chamada(gravada.id, resultado, codigo_da_chamada, origem)
             await ChamadaIARepository(sessao).adicionar(chamada)
             await sessao.commit()
-            return _turno(conversa, fala_do_usuario, None, gravada, chamada, [], [], [])
+            return _turno(
+                conversa,
+                None if descartada else fala_do_usuario,
+                None,
+                gravada,
+                chamada,
+                [],
+                [],
+                [],
+                fala_descartada=descartada,
+            )
+
+    async def _descartar_a_fala(
+        self, sessao: AsyncSession, id_da_viagem: uuid.UUID, fala: Mensagem, id_da_geracao: uuid.UUID
+    ) -> bool:
+        """Apaga a fala da pessoa deste turno (a conversa é travada antes: ordem conversas → ...). A geração aponta
+        para ela com `ON DELETE SET NULL`. Devolve `True` quando a fala **não está mais na conversa** ao fim.
+
+        Se OUTRO turno em voo reaproveitou a mesma fala (M4: reenvio do mesmo texto), ela fica: ela é dele (R3)."""
+
+        await ConversaRepository(sessao).bloquear_da_viagem(id_da_viagem)
+        if await GeracaoRepository(sessao).outra_aberta_para_a_mensagem(fala.id, id_da_geracao):
+            return False
+        await MensagemRepository(sessao).excluir(fala.id)
+        return True
 
 
 def _historico_dentro_do_orcamento(falas: list[Fala], limite_de_caracteres: int) -> list[Fala]:
@@ -1564,8 +1589,10 @@ def _turno(
     intencao: str | None = None,
     lugares: list[LugarRecomendado] | None = None,
     id_da_lista: uuid.UUID | None = None,
+    fala_descartada: bool = False,
 ) -> TurnoDoAssistenteSaida:
     return TurnoDoAssistenteSaida(
+        fala_descartada=fala_descartada,
         conversa=ConversaSaida(
             id=conversa.id,
             id_da_viagem=conversa.id_da_viagem,

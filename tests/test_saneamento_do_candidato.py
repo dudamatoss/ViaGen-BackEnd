@@ -312,7 +312,7 @@ def test_paradas_ja_contiguas_nao_geram_escrita_extra(monkeypatch):
     resultado = _gerar_em_gramado(monkeypatch, memoria, _dia_de_gramado(), _substitutas())
 
     assert [p.ordem_no_dia for p in resultado.dias[0].paradas] == [1, 2, 3, 4]
-    assert memoria.commits == 2  # abrir e gravar: nenhum commit de renumeração
+    assert memoria.commits == 4  # abrir, gravar o rascunho, confirmar a última ligação (B1) e fechar a geração: nenhum commit de renumeração
 
 
 def test_vaga_recuperada_tambem_fica_em_sequencia(monkeypatch):

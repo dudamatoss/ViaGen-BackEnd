@@ -2,6 +2,7 @@
 
 import asyncio
 import uuid
+from types import SimpleNamespace
 
 import pytest
 
@@ -37,6 +38,8 @@ def _identificar(monkeypatch, confirmar: set[str], *, cota: bool = False, falhas
         for parada in paradas:
             if parada.nome_da_parada in confirmar and not cota:
                 parada.id_lugar = uuid.uuid4()
+                if _self._so_resolver:  # T14-06 entrega 2: a 2ª rodada só resolve; a ligação vai em `ligacoes`
+                    _self.ligacoes[parada.id] = SimpleNamespace(id=parada.id_lugar)
                 resultado.confirmadas.append(parada.id)
             elif parada.tipo_da_parada in {"atracao", "restaurante", "hospedagem"}:
                 resultado.nao_confirmadas.append(parada)

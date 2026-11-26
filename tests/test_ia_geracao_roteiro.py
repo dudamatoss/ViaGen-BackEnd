@@ -57,6 +57,8 @@ from app.modelos.dia_roteiro import DiaRoteiro
 from app.modelos.geracao import Geracao
 from app.modelos.parada import Parada
 from app.modelos.proposta import Proposta
+from app.repositorios.dia_roteiro import DiaRoteiroRepository
+from app.repositorios.parada import ParadaRepository
 from app.repositorios.geracao import GeracaoRepository
 from app.repositorios.proposta import PropostaRepository
 from app.repositorios.viagem import ViagemRepository
@@ -122,6 +124,9 @@ class _Sessao:
     async def execute(self, _consulta):
         # Consultas de lugar/destino: a memória não guarda nenhum.
         return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: []))
+
+    def in_transaction(self) -> bool:
+        return False  # T14-06: o modo sem transação não tem o que confirmar aqui
 
     async def get(self, classe, identificador):
         # Só a parada é lida por id (segunda tentativa de locais).
@@ -356,7 +361,19 @@ def _ligar(monkeypatch, memoria: _Memoria, contexto: ContextoDaViagem | None = N
     async def sem_resultado(*_args, **_kwargs):
         return []
 
+    async def bloquear_proposta_(self, identificador):  # T14-71/T14-74: o lock da proposta (FOR UPDATE) não existe no fake
+        return self._sessao.memoria.propostas.get(identificador)
+
+    async def dias_do_rascunho(self, id_da_proposta, *, limite, deslocamento):
+        return [d for d in self._sessao.memoria.dias if d.id_proposta == id_da_proposta][deslocamento : deslocamento + limite]
+
+    async def paradas_dos_dias(self, ids):
+        return [p for p in self._sessao.memoria.paradas if p.id_do_dia in ids]
+
     monkeypatch.setattr("app.servicos.identificacao_de_parada.pesquisar_no_google", sem_resultado)
+    monkeypatch.setattr(PropostaRepository, "bloquear", bloquear_proposta_)
+    monkeypatch.setattr(DiaRoteiroRepository, "listar", dias_do_rascunho)
+    monkeypatch.setattr(ParadaRepository, "listar_dos_dias", paradas_dos_dias)
     monkeypatch.setattr("app.ia.orquestrador.ContextoServico.montar", montar)
     monkeypatch.setattr(ViagemRepository, "bloquear", bloquear)
     monkeypatch.setattr(GeracaoRepository, "planejamento_em_curso", em_curso)
@@ -449,8 +466,9 @@ def test_viagem_propria_grava_rascunho_e_preserva_a_vigente(monkeypatch):
         str(gravada.texto_resposta),
         gravada.modelo,
     )
-    # abrir a tentativa, gravar o rascunho e registrar a chamada da segunda tentativa de locais.
-    assert memoria.commits == 3
+    # abrir a tentativa, gravar o rascunho (T14-06 entrega 2: confirmado antes do Google), confirmar a última ligação
+    # antes de travar a proposta (B1), fechar a geração e registrar a chamada da segunda tentativa de locais.
+    assert memoria.commits == 5
     assert "Salvador" in chamadas[0]["entrada"][0]["content"]
     assert "Salvador" not in chamadas[0]["instrucoes"]
     assert chamadas[0]["instrucoes"].startswith(INSTRUCOES_GERAIS)
@@ -686,11 +704,25 @@ def test_falha_de_banco_na_associacao_nao_e_engolida_e_desfaz_tudo(monkeypatch, 
 
     monkeypatch.setattr(IdentificacaoDeParada, "associar", falhar)
 
+    async def pertence_(self, identificador, _id_da_viagem):
+        return identificador in self._sessao.memoria.propostas
+
+    async def excluir_(self, identificador):  # emula a cascata do banco (dias e paradas saem com a proposta)
+        m = self._sessao.memoria
+        m.propostas.pop(identificador, None)
+        ids = {d.id for d in m.dias if d.id_proposta == identificador}
+        m.dias[:] = [d for d in m.dias if d.id not in ids]
+        m.paradas[:] = [p for p in m.paradas if p.id_do_dia not in ids]
+
+    monkeypatch.setattr(PropostaRepository, "pertence_a_viagem", pertence_)
+    monkeypatch.setattr(PropostaRepository, "excluir", excluir_)
+
     resultado = _gerar(_servico(memoria, pedir))
 
     assert resultado.geracao.status_geracao == "falhou"
     assert resultado.geracao.codigo_erro == "falha_de_gravacao"
     assert resultado.proposta is None
+    # T14-06 entrega 2: o rascunho já estava confirmado quando o banco falhou; o BE o remove (não deixa pela metade).
     assert list(memoria.propostas) == [memoria.vigente.id]
     assert memoria.dias == []
     assert memoria.paradas == []

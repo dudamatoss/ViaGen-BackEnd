@@ -93,7 +93,14 @@ class TurnoDoAssistenteSaida(EsquemaSaida):
     conversa: ConversaSaida
     mensagem_do_usuario: MensagemSaida | None = Field(
         default=None,
-        description="Nula quando o pedido veio como `acao` (clique): o servidor não grava fala de usuário nesse turno.",
+        description="Nula quando o pedido veio como `acao` (clique) ou quando a OpenAI falhou (`fala_descartada`): nesses turnos o servidor não guarda fala de usuário.",
+    )
+    fala_descartada: bool = Field(
+        default=False,
+        description=(
+            "Verdadeiro quando a OpenAI não respondeu: a fala da pessoa NÃO foi guardada (`mensagem_do_usuario` nula) e "
+            "o cliente reenvia o mesmo texto para tentar de novo (aditivo)."
+        ),
     )
     acao_registrada: AcaoRegistrada | None = Field(
         default=None,

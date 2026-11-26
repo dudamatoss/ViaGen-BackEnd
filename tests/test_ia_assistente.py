@@ -37,6 +37,7 @@ from app.servicos.contexto_da_viagem import (
     ViagemDoContexto,
 )
 from app.ia.erros import (
+    ChaveDaOpenAIAusente,
     OpenAIIndisponivel,
     PrazoDaOpenAIEsgotado,
     RespostaDaOpenAIIncompleta,
@@ -108,7 +109,16 @@ class _Sessao:
 
     async def execute(self, _consulta):
         # Consultas de confirmações pendentes: a memória não guarda nenhuma.
-        return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: []))
+        return SimpleNamespace(
+            scalars=lambda: SimpleNamespace(all=lambda: []),
+            first=lambda: None,  # "há outra geração aberta na fala?" (R3): nenhuma
+        )
+
+    async def get(self, _modelo, identificador):
+        return next((m for m in self.memoria.mensagens if m.id == identificador), None)
+
+    async def delete(self, item: object) -> None:
+        self.memoria.mensagens.remove(item)
 
     async def flush(self) -> None:
         for item in self.novos:
@@ -440,7 +450,9 @@ def test_falha_de_comunicacao_nao_grava_resposta_ficticia(monkeypatch):
     assert resultado.geracao.codigo_erro == "provedor_indisponivel"
     assert resultado.chamada is not None
     assert resultado.chamada.resultado == "falhou"
-    assert [mensagem.quem_escreveu for mensagem in memoria.mensagens] == ["usuario"]
+    # T14-50: a fala da pessoa não fica na conversa quando a OpenAI falha.
+    assert memoria.mensagens == []
+    assert resultado.mensagem_do_usuario is None and resultado.fala_descartada is True
 
 
 def test_prazo_esgotado_registra_a_falha(monkeypatch):
@@ -477,7 +489,8 @@ def test_resposta_incompleta_nao_grava_fala_do_assistente(monkeypatch):
     assert resultado.chamada is not None
     assert resultado.chamada.resultado == "recusada"
     assert memoria.chamadas[-1].texto_enviado_para_ia == 4
-    assert memoria.mensagens[-1].quem_escreveu == "usuario"
+    assert memoria.mensagens == []  # T14-50
+    assert resultado.fala_descartada is True
 
 
 def test_forma_invalida_nao_grava_fala_do_assistente(monkeypatch):
@@ -491,7 +504,7 @@ def test_forma_invalida_nao_grava_fala_do_assistente(monkeypatch):
 
     assert resultado.mensagem_do_assistente is None
     assert resultado.geracao.codigo_erro == "resposta_invalida"
-    assert [mensagem.quem_escreveu for mensagem in memoria.mensagens] == ["usuario"]
+    assert memoria.mensagens == [] and resultado.fala_descartada is True  # T14-50
 
 
 def test_falha_de_gravacao_desfaz_a_resposta_e_preserva_a_fala_do_usuario(monkeypatch):
@@ -2350,3 +2363,29 @@ def test_historico_pega_so_as_ultimas_mensagens_configuradas(monkeypatch):
     _falar(_servico(memoria, pedir, viagen_limite_historico_mensagens=3))
 
     assert capturado["limite"] == 3
+
+
+def test_chave_ausente_nao_grava_a_fala_e_o_reenvio_nao_duplica(monkeypatch):
+    """T14-50: sem chave, sobe o erro de integração (503 na rota) e a conversa fica sem a fala; o reenvio grava uma só."""
+
+    memoria = _Memoria()
+    _ligar(monkeypatch, memoria)
+
+    async def pedir(_configuracao, *, instrucoes, entrada):
+        raise AssertionError("não deve chamar o modelo")
+
+    sem_chave = AssistenteServico(
+        _fabrica(memoria), _configuracao(openai_api_key=""), solicitar=pedir, modo="legado"
+    )
+    with pytest.raises(ChaveDaOpenAIAusente):
+        _falar(sem_chave)
+    assert memoria.mensagens == []
+    geracao = list(memoria.geracoes.values())[-1]
+    assert geracao.status_geracao == "falhou"
+
+    async def ok(_configuracao, *, instrucoes, entrada):
+        raise OpenAIIndisponivel()
+
+    _falar(_servico(memoria, ok))
+    _falar(_servico(memoria, ok))
+    assert memoria.mensagens == []  # nada gravado em nenhuma tentativa que falha

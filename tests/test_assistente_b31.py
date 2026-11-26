@@ -241,9 +241,11 @@ def test_prazo_esgotado_sem_plano_responde_honesto_e_nao_afirma_nada(monkeypatch
     resultado = _falar(_servico(memoria, _Modelo(roteiro)), "Quero baladas.")
 
     assert resultado.geracao.status_geracao == "falhou" and resultado.geracao.codigo_erro == "prazo_esgotado"
-    assert resultado.mensagem_do_assistente.texto_da_mensagem == TEXTO_DE_PRAZO_ESGOTADO
+    # T14-50: nada é gravado na conversa; o texto honesto vem em `avisos`.
+    assert resultado.mensagem_do_assistente is None and resultado.fala_descartada is True
+    assert resultado.avisos[0] == TEXTO_DE_PRAZO_ESGOTADO
     assert "Nenhuma alteração foi feita" in TEXTO_DE_PRAZO_ESGOTADO and "alterei" not in TEXTO_DE_PRAZO_ESGOTADO.casefold()
-    assert memoria.mensagens[-1].texto_da_mensagem == TEXTO_DE_PRAZO_ESGOTADO
+    assert all(m.texto_da_mensagem not in ("Quero baladas.", TEXTO_DE_PRAZO_ESGOTADO) for m in memoria.mensagens)
 
 
 def test_prazo_esgotado_depois_de_decidir_o_plano_ainda_entrega_o_cartao(monkeypatch):

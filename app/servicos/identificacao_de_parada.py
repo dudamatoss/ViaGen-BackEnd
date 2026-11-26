@@ -104,6 +104,7 @@ class IdentificacaoDeParada:
         configuracao: Configuracao,
         *,
         sem_transacao_no_google: bool = False,
+        so_resolver: bool = False,
     ) -> "IdentificacaoDeParada":
         """Monta com os repositórios da sessão. Ponto único de montagem (geração, cálculo, assistente).
 
@@ -117,6 +118,7 @@ class IdentificacaoDeParada:
             PontoDestinoRepository(sessao),
             configuracao,
             sem_transacao_no_google=sem_transacao_no_google,
+            so_resolver=so_resolver,
         )
 
     def __init__(
@@ -129,15 +131,23 @@ class IdentificacaoDeParada:
         configuracao: Configuracao,
         *,
         sem_transacao_no_google: bool = False,
+        so_resolver: bool = False,
     ) -> None:
-        """`sem_transacao_no_google` (T14-06): antes de cada chamada ao Google a sessão é confirmada, de modo que
+        """`so_resolver` (T14-06 entrega 2): só descobre o lugar de cada parada, sem gravar em `paradas`. Serve para
+        paradas que ainda não valem (cópias fora da sessão, a 2ª rodada da geração): o lugar do catálogo (`lugares`) é
+        gravado, a ligação fica em `ligacoes` e quem chamou aplica depois, numa transação curta e travada. Exige
+        `sem_transacao_no_google`.
+
+        `sem_transacao_no_google` (T14-06): antes de cada chamada ao Google a sessão é confirmada, de modo que
         nenhuma transação/conexão fica aberta durante a espera (com `NullPool` a conexão é fechada). O que foi
         gravado até ali já era para valer (lugar do catálogo e ligação da parada). A ligação passa a ser um
         `UPDATE ... WHERE id_lugar` igual ao lido, para não sobrescrever uma edição feita enquanto o Google respondia.
         Não serve para quem tem escrita **pendente que não deve valer** (a gravação do rascunho da geração)."""
 
         self._sessao = sessao
-        self._sem_transacao_no_google = sem_transacao_no_google
+        self._sem_transacao_no_google = sem_transacao_no_google or so_resolver
+        self._so_resolver = so_resolver
+        self.ligacoes: dict[uuid.UUID, Lugar] = {}  # `so_resolver`: parada -> lugar a ligar
         self._lugares = lugares
         self._paradas = paradas
         self._destinos = destinos
@@ -206,8 +216,9 @@ class IdentificacaoDeParada:
         for parada in paradas:
             if parada.tipo_da_parada in TIPOS_SEM_LUGAR and parada.id_lugar is not None:
                 parada.id_lugar = None
-                await self._paradas.atualizar(parada)
-                self._alterou = True
+                if not self._so_resolver:
+                    await self._paradas.atualizar(parada)
+                    self._alterou = True
         prontos = await self._prontos(id_da_viagem, paradas)
         resultado = ResultadoDaAssociacao(
             cota_esgotada=self._cota_esgotada,
@@ -247,7 +258,9 @@ class IdentificacaoDeParada:
                 if parada is None or identificador not in self._ligadas_agora:
                     continue
                 _registro.warning("identificacao desligou cadastro generico na coordenada de outro lugar da viagem")
-                if self._sem_transacao_no_google:
+                if self._so_resolver:
+                    self.ligacoes.pop(identificador, None)
+                elif self._sem_transacao_no_google:
                     # T14-85: no modo sem transação a ligação foi um UPDATE direto; o ORM não enxerga mudança entre o valor
                     # ligado e None (e a cópia da 2ª tentativa nem está na sessão). Desliga por UPDATE condicional na linha real.
                     await self._paradas.ligar_lugar_se_igual(identificador, None, prontos[identificador].id)
@@ -447,6 +460,11 @@ class IdentificacaoDeParada:
         """`da_pessoa`: o Place ID que a PESSOA escolheu vale por escolha explícita e nunca é desfeito como pino (z2)."""
 
         if parada.id_lugar != lugar.id:
+            if self._so_resolver:
+                self.ligacoes[parada.id] = lugar
+                if not da_pessoa:
+                    self._ligadas_agora.add(parada.id)
+                return lugar
             if self._sem_transacao_no_google:
                 # T14-06: só liga se ninguém mudou o lugar da parada desde a leitura; senão respeita a edição.
                 if not await self._paradas.ligar_lugar_se_igual(parada.id, lugar.id, parada.id_lugar):
