@@ -151,7 +151,9 @@ def test_continua_recusando_hotel_em_cidade_fora_da_viagem_com_opcoes(monkeypatc
 
 def test_sim_digitado_nunca_executa_nem_cria_cartao(monkeypatch):
     async def roteiro(_executar):
-        raise AssertionError("'sim' solto não chega ao modelo")
+        from tests.test_assistente_b2 import _saida
+
+        return _saida("Certo.", "pergunta")  # Tarefa 16 (C2): sem cartão aguardando, "sim" é conversa e vai ao modelo
 
     resultado = _pedido(monkeypatch, "sim", roteiro)
 

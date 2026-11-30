@@ -42,6 +42,9 @@ _MASCARA_DO_ASSISTENTE = ",".join(
         "places.userRatingCount",
         "places.priceLevel",
         "places.regularOpeningHours",
+        # Tarefa 16 (M1): `websiteUri` está na mesma faixa de cobrança Enterprise do Text Search que nota, preço e horário
+        # (docs do Google: campos Enterprise); a faixa da busca NÃO muda. Serve de link oficial quando não há busca web.
+        "places.websiteUri",
     )
 )
 # Identificação automática de parada: só o que decide o lugar. Sem avaliação, horário, telefone,

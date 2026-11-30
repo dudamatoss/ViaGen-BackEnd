@@ -36,6 +36,7 @@ MENSAGEM_SIMULTANEA = "Já existe uma geração de roteiro em andamento. Aguarde
 CATEGORIA_ASSISTENTE = "assistente"
 CATEGORIA_GERACAO = "geracao"
 CATEGORIA_GOOGLE = "google"
+CATEGORIA_BUSCA_WEB = "busca_web"
 
 
 SEM_IP_PADRAO = "-"  # chamada sem IP (testes/uso interno): chave comum; não é o "IP desconhecido"

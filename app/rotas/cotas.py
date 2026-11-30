@@ -20,10 +20,12 @@ from app.erros import LimiteExcedido
 from app.esquemas.usuario import UsuarioSaida
 from app.limitador import (
     CATEGORIA_ASSISTENTE,
+    CATEGORIA_BUSCA_WEB,
     CATEGORIA_GERACAO,
     CATEGORIA_GOOGLE,
     Limitador,
 )
+from app.ia.busca_web import definir_cobranca_da_busca, restaurar_cobranca_da_busca
 from app.mapas.erros import CotaDoGoogleExcedida
 from app.mapas.uso import definir_cobranca, restaurar_cobranca
 from app.servicos.cota import ORIGEM_DO_ASSISTENTE, ORIGEM_DO_ROTEIRO, contar_geracoes_recentes
@@ -43,6 +45,19 @@ def _cobrar_google_do(pedido: Request, usuario: UsuarioSaida):
             limitador.consumir(identificador, CATEGORIA_GOOGLE, limite)
         except LimiteExcedido as erro:
             raise CotaDoGoogleExcedida(erro.espera) from None
+
+    return cobrar
+
+
+def _cobrar_busca_web_do(pedido: Request, usuario: UsuarioSaida):
+    """Gasta um uso da cota diária de busca na web (só quando a busca de fato roda, nunca por turno)."""
+
+    limite = pedido.app.state.configuracao.viagen_limite_busca_web_dia
+    limitador = _limitador(pedido)
+    identificador = str(usuario.id)
+
+    def cobrar() -> None:
+        limitador.consumir(identificador, CATEGORIA_BUSCA_WEB, limite)
 
     return cobrar
 
@@ -105,10 +120,15 @@ async def cota_do_assistente(
         espera_do_banco=uso.espera,
     )
     marca = definir_cobranca(_cobrar_google_do(pedido, usuario))
+    marca_web = definir_cobranca_da_busca(_cobrar_busca_web_do(pedido, usuario))
     try:
         yield
     finally:
         _soltar(marca)
+        try:
+            restaurar_cobranca_da_busca(marca_web)
+        except ValueError:
+            pass
 
 
 async def cota_da_geracao(

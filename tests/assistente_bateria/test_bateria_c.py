@@ -1176,13 +1176,14 @@ def test_DF1_resposta_afirmativa_curta_a_pergunta_de_atividade_vira_cartao_de_re
     a.rodar(cenario())
 
 
-def test_DF1_sem_pergunta_pendente_sim_continua_sendo_confirmacao_solta_e_nao_chama_o_modelo():
+def test_DF1_sem_pergunta_pendente_nem_cartao_sim_e_conversa_vai_ao_modelo_e_nada_muda():
+    """Tarefa 16 (C2): antes era confirmação solta sem modelo; agora o aceite de uma oferta vai ao modelo. Nada executa."""
+
     async def cenario():
         async with cena_c() as c:
             antes = c.snap()
-            proibido = a.ModeloProibido()
-            s = await c.falar("Sim", modelo=proibido, conferir=False)
-            assert proibido.chamadas == 0 and c.snap() == antes and "nenhuma alteração" in a.fala_do(s).lower()
+            s = await c.falar("Sim", final("pergunta", "Certo."), conferir=False)
+            assert c.snap() == antes and s.plano.pode_executar is False
     a.rodar(cenario())
 
 

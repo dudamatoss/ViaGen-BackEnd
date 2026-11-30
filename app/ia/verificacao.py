@@ -248,6 +248,68 @@ def _sublista(menor: tuple[str, ...], maior: tuple[str, ...]) -> bool:
 
 _SEPARADORES = frozenset({"e", "y", "and"})
 
+# ---------- equivalência de nomes (Tarefa 16, rodada 2): "Louvre" = "Museu do Louvre", sem similaridade frouxa ----------
+#
+# Dois nomes são o MESMO lugar só quando: (1) têm tokens significativos (sem artigos/preposições e sem tipos genéricos como
+# museu, bar, hotel); (2) os significativos de um estão contidos nos do outro e o que sobra é só nome geográfico da viagem
+# ("Coliseu" = "Coliseu de Roma" se Roma é da viagem; "Museu do Louvre Abu Dhabi" não é "Museu do Louvre"); (3) se os dois
+# trazem tipo, o tipo é o mesmo ("Bar do Louvre" ≠ "Museu do Louvre"); (4) cidade/país da viagem nunca absorve um lugar com
+# tipo ("São Paulo" cidade ≠ "Igreja de São Paulo"). Nada de distância de edição nem de substring.
+_LIGACAO = frozenset({"a", "o", "as", "os", "de", "da", "do", "das", "dos", "e", "em", "no", "na", "nos", "nas", "the", "of", "la", "le", "el", "del", "di", "du", "y", "and", "d"})
+_TIPOS_GENERICOS = frozenset(
+    {
+        "museu", "museum", "restaurante", "bar", "pub", "hotel", "pousada", "hostel", "igreja", "catedral", "basilica", "capela",
+        "praca", "parque", "jardim", "cafe", "cafeteria", "padaria", "galeria", "teatro", "palacio", "castelo", "torre", "ponte",
+        "mercado", "shopping", "aeroporto", "estacao", "monumento", "mosteiro", "convento", "centro", "casa", "clube", "balada",
+        "lanchonete", "pizzaria", "livraria", "cinema", "estadio", "arena", "mirante", "praia", "ilha", "templo", "sinagoga", "mesquita",
+    }
+)
+
+
+def _significativos(tokens: tuple[str, ...]) -> tuple[str, ...]:
+    return tuple(t for t in tokens if t not in _LIGACAO and t not in _TIPOS_GENERICOS)
+
+
+def _tipos(tokens: tuple[str, ...]) -> frozenset[str]:
+    return frozenset(t for t in tokens if t in _TIPOS_GENERICOS)
+
+
+def equivalentes(esquerda: tuple[str, ...], direita: tuple[str, ...], geograficos: frozenset[tuple[str, ...]] = frozenset()) -> bool:
+    """Os dois nomes (tuplas de tokens normalizados) são o mesmo lugar? Ver as quatro regras acima."""
+
+    if not esquerda or not direita:
+        return False
+    if esquerda == direita:
+        return True
+    if esquerda in geograficos or direita in geograficos:
+        return False  # cidade/país da viagem só é igual a si mesmo
+    sig_e, sig_d = set(_significativos(esquerda)), set(_significativos(direita))
+    if not sig_e or not sig_d:
+        return False
+    menor, maior = (sig_e, sig_d) if len(sig_e) <= len(sig_d) else (sig_d, sig_e)
+    if not menor <= maior:
+        return False
+    geo_tokens = {t for nome in geograficos for t in nome}
+    if (maior - menor) - geo_tokens:
+        return False
+    tipos_e, tipos_d = _tipos(esquerda), _tipos(direita)
+    return not tipos_e or not tipos_d or tipos_e == tipos_d
+
+
+def nomes_geograficos(contexto: ContextoDaViagem, candidatos: tuple[Candidato, ...] = ()) -> frozenset[tuple[str, ...]]:
+    """Cidades, países e destinos da viagem (como tuplas de tokens). Nunca são "absorvidos" por um lugar com tipo."""
+
+    nomes: set[str] = {contexto.viagem.local_de_partida}
+    for destino in contexto.destinos:
+        nomes.update(filter(None, (destino.nome_destino, destino.cidade, destino.pais)))
+    if contexto.proposta is not None:
+        for dia in contexto.proposta.dias:
+            for parada in dia.paradas:
+                nomes.update(filter(None, (parada.cidade, parada.pais)))
+    for candidato in candidatos:
+        nomes.update(filter(None, (candidato.cidade, candidato.pais)))
+    return frozenset(tuple(_tokens_normais(n)) for n in nomes if _tokens_normais(n))
+
 
 def _permitida(corrida: tuple[str, ...], conhecidas: set[tuple[str, ...]]) -> bool:
     if all(item in _COMUNS for item in corrida):
@@ -256,6 +318,9 @@ def _permitida(corrida: tuple[str, ...], conhecidas: set[tuple[str, ...]]) -> bo
     # Nunca o contrário: um nome maior que a cidade não é a cidade.
     if any(_sublista(corrida, conhecida) for conhecida in conhecidas):
         return True
+    # R2-A1: NÃO há equivalência aqui. Texto MAIOR que o nome verificado ("Bar do Louvre" × "Louvre", "Bairro Alto Hotel" ×
+    # "Bairro Alto") seria outro estabelecimento. O sentido seguro (texto menor que o verificado) é o `_sublista` acima; o
+    # caso "Louvre" × "Museu do Louvre" da prova real é resolvido pelo ME1 (`equivalentes` só no lado da PESSOA).
     # "Brasil e Salvador": dois nomes ligados por "e". Cada parte precisa constar sozinha.
     if any(item in _SEPARADORES for item in corrida):
         partes: list[list[str]] = [[]]
@@ -340,6 +405,26 @@ _FATO_NUMERICO = re.compile(
 )
 
 
+# Verbo de confirmação/busca + objeto de verificação ("não consegui confirmar/encontrar o preço…", "não encontrei o horário…").
+# Nada de "não tenho/sei/há/vi" soltos: "Não há dúvida de que o Bar X é ótimo" afirma um fato (A1 da revisão da Tarefa 16).
+# Palavras que AFIRMAM algo sobre o lugar (qualidade, comparação): a frase deixa de ser "de busca" (A1/P4).
+_QUALIDADE = re.compile(
+    r"\b(?:otim[oa]s?|melhor(?:es)?|pior(?:es)?|bom|boa|boas|bons|ruim|ruins|barat[oa]s?|car[oa]s?|"
+    r"lotad[oa]s?|vazi[oa]s?|imperdivel|famos[oa]s?|especial|excelente|delicios[oa]s?|perfeit[oa]s?|"
+    r"charmos[oa]s?|bonit[oa]s?|lind[oa]s?|incriveis|incrivel|maravilhos[oa]s?|agradavel|aconchegante|vista|defeitos?|"
+    r"vale\s+(?:muito\s+)?a\s+pena|mais\s+\w+\s+(?:que|do\s+que)|tao\s+\w+\s+quanto)\b"
+)
+# Neutras DENTRO de uma pergunta ("Quer que eu recomende algo perto do Bar X?", "Ele está aberto?"); numa afirmação, afirmam (P5).
+_NEUTRAS_EM_PERGUNTA = re.compile(r"\b(?:recomend\w+|aberto|aberta|fechado|fechada|fila|filas|tradicional)\b", re.IGNORECASE)
+
+_NEGATIVA_DE_CONFIRMACAO = re.compile(
+    r"\bnao\s+(?:consegui|conseguimos|pude|podemos)\s+(?:\w+\s+){0,1}?(?:confirmar|encontrar|verificar|localizar|achar)\b"
+    # P4: objeto de VERIFICAÇÃO (lista fechada); "não encontrei um lugar mais bonito que X" não é negativa de confirmação.
+    r"|\bnao\s+(?:encontrei|achei|localizei|confirmei|verifiquei)\s+(?:(?:o|a|os|as|nenhum|nenhuma)\s+)?"
+    r"(?:informacao|informacoes|dado|dados|preco|valor|horario|horarios|ingresso|endereco|resultado|resultados)\b"
+)
+
+
 def _frase_de_busca(sentenca: str) -> bool:
     """Pergunta, negativa de achado ou verbo de busca ("não encontrei X", "quer que eu pesquise X?", "vou procurar X").
 
@@ -347,13 +432,37 @@ def _frase_de_busca(sentenca: str) -> bool:
     ter sido repetido, e nenhum desses fatos pode ser atribuído a ele sem candidato verificado do turno/estado.
     """
 
-    if _FATO_DO_LUGAR.search(sentenca):
+    normal = _sem_acento_simples(sentenca)
+    # Elogio, qualidade, fila, horário de funcionamento: fato sobre o lugar. "Não há dúvida de que o Bar X é o melhor" não é busca (A1).
+    pergunta = sentenca.rstrip().endswith("?")
+    if _QUALIDADE.search(normal) or (not pergunta and _NEUTRAS_EM_PERGUNTA.search(normal)):
         return False
-    return sentenca.rstrip().endswith("?") or _BUSCA.search(_sem_acento_simples(sentenca)) is not None
+    # A negativa só vale em frase SEM adjetivo/qualidade/horário/número sobre o lugar: o teste de fato vem ANTES (A1).
+    if _NEGATIVA_DE_CONFIRMACAO.search(normal) and not re.search(
+        r"\d|\b(?:mas|porem|entretanto|contudo|embora)\b", normal
+    ) and not _FATO_DO_LUGAR.search(re.sub(r"\b(?:pre[cç]o|valor|hor[aá]rio|ingresso)\b", "", sentenca, flags=re.IGNORECASE)):
+        # "Não consegui confirmar o preço do ingresso do Louvre" nega o fato; não atribui nenhum ao nome.
+        return True
+    if _FATO_DO_LUGAR.search(_NEUTRAS_EM_PERGUNTA.sub("", sentenca) if pergunta else sentenca):
+        return False
+    return pergunta or _BUSCA.search(_sem_acento_simples(sentenca)) is not None
 
 
 def _sem_acento_simples(texto: str) -> str:
     return " ".join(_tokens_normais(texto))
+
+
+def nomes_do_texto(texto: str, limite: int = 40) -> tuple[str, ...]:
+    """Sequências de nome próprio de um texto (as mesmas que a verificação reconhece). Para aceitar nomes de fonte citada."""
+
+    achados: list[str] = []
+    for palavras, i, fim, _antes in _corridas(texto):
+        nome = " ".join(p.group() for p in palavras[i : fim + 1])
+        if nome and nome not in achados:
+            achados.append(nome)
+        if len(achados) >= limite:
+            break
+    return tuple(achados)
 
 
 def nomes_proprios_nao_verificados(

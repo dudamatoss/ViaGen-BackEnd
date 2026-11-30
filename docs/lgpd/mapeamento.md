@@ -8,6 +8,7 @@
 
 - O backend guarda, por conta: nome completo, e-mail, telefone, país onde mora, caminho/URL de foto, hash de senha e aceite de termos; mais preferências, viagens, roteiros, conversa com o assistente e confirmações. Os textos livres (observações da viagem, atrações, interesses, conversa) **podem conter dado pessoal ou sensível** escrito pela própria pessoa, e o sistema não tem como saber.
 - À **OpenAI** vai o contexto da viagem, as preferências, a conversa e os textos livres, **sem nome, e-mail, telefone, país onde mora nem foto**. A chamada usa `store=False`, o que **não** é garantia de que a OpenAI não retenha o conteúdo (ver seção 7).
+- **Busca na web (Tarefa 16, desligada por padrão):** quando ligada, só o assunto e o lugar da pergunta (ex.: "preço do ingresso do Museu do Louvre, Paris") saem para a OpenAI e para os sites que o provedor consulta, numa chamada isolada, sem histórico, sem dado da conta. Detalhes em `docs/ai/14-busca-web-do-assistente.md`.
 - Ao **Google** vão termos de busca (digitados ou montados a partir do roteiro), coordenadas e identificadores de lugar. O SDK do Google Maps no navegador (FrontEnd) expõe o IP da pessoa ao Google.
 - **Retenção atual: indefinida.** Não há rotina de descarte, expiração de conta inativa nem política de backup no código. A exclusão de conta existe e é em cascata.
 - **Acesso e portabilidade**: não há exportação consolidada dos dados. Correção: existe pelo perfil. Exclusão: existe (com senha atual).

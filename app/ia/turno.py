@@ -15,17 +15,19 @@ import logging
 import re
 import unicodedata
 from dataclasses import dataclass, field
+from datetime import date
+from urllib.parse import urlsplit
 
 from app.esquemas.alteracao import PlanoDeAlteracao
-from app.servicos.contexto_da_viagem import ContextoDaViagem
 from app.ia.ferramentas import ExecutorDeFerramentas, preco_legivel
 from app.ia.prompts.saida import IntencaoDoTurno, SaidaDoTurno
-from app.servicos.recomendacoes import Candidato, limpar_texto
 from app.ia.verificacao import (
     AVISO_NOMES_NAO_VERIFICADOS,
     RESPOSTA_SEM_NOMES,
     nomes_proprios_nao_verificados,
 )
+from app.servicos.contexto_da_viagem import ContextoDaViagem
+from app.servicos.recomendacoes import Candidato, limpar_texto
 
 _registro = logging.getLogger("viagen.ia")
 MAXIMO_DE_LUGARES = 4  # D3: no máximo 4 itens por resposta
@@ -35,6 +37,7 @@ RESPOSTA_SEM_ALTERACAO = (
     "(o dia, a atividade e o novo horário, por exemplo)."
 )
 AVISO_SEM_ALTERACAO = "Nenhuma alteração foi preparada ou aplicada neste turno."
+AVISO_SEM_FONTE = "Não consegui confirmar essa informação em fontes externas agora."
 RESPOSTA_SEM_RESULTADO = (
     "Não encontrei nenhum lugar para essa busca no mapa. Quer tentar outro nome ou grafia, outra categoria "
     "ou outra região?"
@@ -56,11 +59,11 @@ _OFERTA_DE_OUTRO_MEIO = re.compile(
 )
 
 
-# D3 (Tarefa 11): a prosa do assistente (fora do bloco de lugares, que o cliente lê) cabe em 600 caracteres, 6 linhas
-# e 4 itens de lista.
-LIMITE_DE_CARACTERES_DA_FALA = 600
-LIMITE_DE_LINHAS_DA_FALA = 6
-LIMITE_DE_ITENS_DA_FALA = 4
+# D3 (Tarefa 11), recalibrado na Tarefa 16: a prosa do assistente (fora do bloco de lugares, que o cliente lê) cabe em
+# 900 caracteres, 9 linhas e 5 itens de lista: resposta informativa precisa de espaço para o dado e a ressalva; o teto continua.
+LIMITE_DE_CARACTERES_DA_FALA = 900
+LIMITE_DE_LINHAS_DA_FALA = 9
+LIMITE_DE_ITENS_DA_FALA = 5
 _ITEM_DE_LISTA = re.compile(r"^\s*(?:\d+[.)]|[-•*])\s+")
 
 
@@ -166,8 +169,7 @@ _OBJETO_DO_ROTEIRO = (
 # a execução: ali a negação é de outra coisa.
 _NEGACAO_SOLTA = re.compile(r"\b(?:n[aã]o|nunca|nem)\b", re.IGNORECASE)
 _PALAVRAS_DA_NEGACAO = frozenset(
-    "da dá para pra consigo consegui conseguimos posso pude podemos podia foi deu vou vai vamos é era ser possivel possível "
-    "ainda mais me lhe te o a os as de devo quero estou esta está".split()
+    ["da", "dá", "para", "pra", "consigo", "consegui", "conseguimos", "posso", "pude", "podemos", "podia", "foi", "deu", "vou", "vai", "vamos", "é", "era", "ser", "possivel", "possível", "ainda", "mais", "me", "lhe", "te", "o", "a", "os", "as", "de", "devo", "quero", "estou", "esta", "está"]
 )
 
 
@@ -253,6 +255,9 @@ class RespostaDoTurno:
     com_cartao: bool = False
     # Só reexibiu opções da lista vigente (`r*`): a numeração que a pessoa viu fica e a lista guardada não muda.
     manter_lista: bool = False
+    # Tarefa 16: fontes da pesquisa na web deste turno (https, do servidor) e a data da consulta.
+    fontes: tuple = ()
+    consultado_em: "date | None" = None
 
 
 def _numero_pt(valor: float) -> str:
@@ -292,6 +297,39 @@ def texto_dos_lugares(lugares: list[LugarExibido]) -> str:
     return "\n".join(linhas)
 
 
+_ATRIBUICAO = re.compile(
+    r"\b(?:segundo|conforme|de acordo com|consta (?:no|na)|pelo|no|na)\s+(?:o\s+|a\s+)?(?:site|fonte|pagina|portal)\b"
+    r"|\b(?:site|fonte|pagina|portal)(?:\s+oficial)?(?:\s+d[oae]s?\s+\w+)?\s+(?:informa|indica|diz|aponta|traz|lista|cita|mostra)\b"
+    r"|\binformad[oa]s?\s+(?:pel[oa]s?\s+)?(?:fonte|site)\b",
+)
+
+
+def _frase_atribui_a_fonte(frase: str) -> bool:
+    return _ATRIBUICAO.search(_sem_acento(frase)) is not None
+
+
+def _redigir_com_fonte(texto: str, contexto, conhecidos, executor) -> str | None:
+    """Mantém as frases sem nome barrado e as que ATRIBUEM à fonte e só usam nomes que estão nela (sem elogio/qualidade).
+
+    Frase com nome desconhecido que não é atribuída à fonte (ou cujo nome não consta da fonte) sai. Nada sobra → None.
+    """
+
+    from app.ia.verificacao import _QUALIDADE, _sublista, _tokens_normais
+
+    da_fonte = [tuple(_tokens_normais(n)) for n in executor.nomes_da_fonte]
+    mantidas: list[str] = []
+    for frase in _sentencas(texto):
+        barrados = nomes_proprios_nao_verificados(frase, contexto, conhecidos, executor.citavel, executor.nomes_extras)
+        if not barrados:
+            mantidas.append(frase)
+            continue
+        nomes_na_fonte = all(any(_sublista(tuple(_tokens_normais(n)), f) for f in da_fonte) for n in barrados)
+        sem_elogio = _QUALIDADE.search(_sem_acento(frase)) is None
+        if _frase_atribui_a_fonte(frase) and nomes_na_fonte and sem_elogio:
+            mantidas.append(frase)
+    return " ".join(mantidas) if mantidas else None
+
+
 _PEDIU_HORARIO = re.compile(r"\b(hor[aá]rios?|abre|abrem|fecha|fecham|aberto|abertos|funciona\w*|que horas|at[eé] que horas)\b", re.IGNORECASE)
 
 
@@ -316,7 +354,7 @@ def _lugares_exibidos(
             continue
         vistos.add(candidato.id_google)
         motivo = limpar_texto(escolhido.motivo, LIMITE_DO_MOTIVO) or None
-        if motivo and nomes_proprios_nao_verificados(motivo, contexto, conhecidos, executor.mensagem, executor.nomes_extras):
+        if motivo and nomes_proprios_nao_verificados(motivo, contexto, conhecidos, executor.citavel, executor.nomes_extras):
             motivo = None  # o motivo nomeou algo que o servidor não conhece
         da_lista_vigente = escolhido.ref.strip().casefold()[:1] == "r"
         exibidos.append(
@@ -367,12 +405,30 @@ def montar_resposta(
     complementos = [
         item
         for item in [*saida.avisos, *saida.informacoes_ausentes]
-        if _aviso_publicavel(item) and _complemento_seguro(item, contexto, conhecidos, executor.mensagem, executor.nomes_extras)
+        if _aviso_publicavel(item) and _complemento_seguro(item, contexto, conhecidos, executor.citavel, executor.nomes_extras)
     ]
     descartados = len(saida.avisos) + len(saida.informacoes_ausentes) - len(complementos)
     if descartados:
         _registro.info("avisos do modelo descartados quantidade=%s", descartados)
-    if nomes_proprios_nao_verificados(texto, contexto, conhecidos, executor.mensagem, executor.nomes_extras):
+    barrados = nomes_proprios_nao_verificados(texto, contexto, conhecidos, executor.citavel, executor.nomes_extras)
+    redigido = None
+    if barrados and executor.fontes:
+        # Rodada 3: com FONTE VÁLIDA a resposta não é trocada inteira: saem só as frases com nome não verificado (salvo a frase
+        # que atribui a informação à fonte consultada e usa nome que está nela). Sem nada que sobre, vale a frase fixa.
+        redigido = _redigir_com_fonte(texto, contexto, conhecidos, executor)
+    if barrados and redigido:
+        _registro.info(
+            "texto redigido motivo=nomes_nao_verificados_com_fonte nomes=%d frases_mantidas=%d fontes=%d",
+            len(barrados), len(_sentencas(redigido)), len(executor.fontes),
+        )
+        texto = redigido
+        avisos.append(AVISO_NOMES_NAO_VERIFICADOS)
+    elif barrados:
+        # Só o código do motivo e contagens: nunca o texto da conversa, nem os nomes barrados (podem ser dado da pessoa).
+        _registro.info(
+            "texto substituido motivo=nomes_nao_verificados nomes=%d buscou_na_web=%s fontes=%d lugares_pesquisados=%d",
+            len(barrados), executor.buscas_web > 0, len(executor.fontes), len(executor.lugares_do_turno),
+        )
         texto = RESPOSTA_SEM_NOMES
         avisos.append(AVISO_NOMES_NAO_VERIFICADOS)
         if not lugares and executor.lugares_do_turno:
@@ -386,6 +442,7 @@ def montar_resposta(
     elif afirma_preparo(texto) or (saida.intencao in INTENCOES_DE_ALTERACAO and afirma_execucao(texto)):
         # Sem plano preparado, qualquer "preparei/removi/já está no roteiro" é falso. Com lugares pesquisados, a
         # fala honesta é só a da recomendação.
+        _registro.info("texto substituido motivo=afirmou_alteracao_sem_plano lugares=%d", len(lugares))
         texto = RESPOSTA_SO_RECOMENDACAO if lugares else RESPOSTA_SEM_ALTERACAO
         avisos.append(AVISO_SEM_ALTERACAO)
     else:
@@ -399,9 +456,15 @@ def montar_resposta(
         avisos.append(AVISO_SEM_RESULTADO)
     if texto != RESPOSTA_SEM_NOMES:
         texto = limitar_fala(texto) or texto
+    # B1/R4: decidido ANTES de anexar a lista de lugares: frase fixa do servidor não usou o resultado da web (sem "Fonte:").
+    texto_do_modelo = texto not in (RESPOSTA_SEM_NOMES, RESPOSTA_SEM_ALTERACAO, RESPOSTA_SO_RECOMENDACAO) and RESPOSTA_SEM_RESULTADO not in texto
     if lugares:
         texto = f"{texto}\n\n{texto_dos_lugares(lugares)}" if texto != RESPOSTA_SEM_NOMES else texto_dos_lugares(lugares)
-
+    fontes = tuple(executor.fontes) if texto_do_modelo else ()
+    if fontes and executor.consultado_em is not None:
+        texto = f"{texto}\n{linha_da_fonte(fontes, executor.consultado_em)}"  # persiste no histórico mesmo sem os links
+    elif executor.busca_web_falhou:
+        avisos.append(AVISO_SEM_FONTE)
     intencao = saida.intencao
     if lugares:
         intencao = "recomendacao"
@@ -422,7 +485,16 @@ def montar_resposta(
         + [item for item in saida.avisos if item in complementos],
         informacoes_ausentes=[item for item in saida.informacoes_ausentes if item in complementos],
         plano=plano,
+        fontes=fontes,
+        consultado_em=executor.consultado_em if fontes else None,
     )
+
+
+def linha_da_fonte(fontes, consultado_em: date) -> str:
+    """"Fonte: louvre.fr, ... (consultado em 26/11/2026)." Só o domínio: os links vão em `fontes` da resposta."""
+
+    dominios = list(dict.fromkeys((urlsplit(f.url).hostname or "").removeprefix("www.") for f in fontes))
+    return f"Fonte: {', '.join(d for d in dominios if d)} (consultado em {consultado_em.strftime('%d/%m/%Y')})."
 
 
 def _complemento_seguro(

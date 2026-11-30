@@ -478,6 +478,8 @@ def _cadeias(
     for parada, ponto in zip(paradas, pontos, strict=True):
         if ponto is None and parada.tipo_da_parada in TIPOS_SEM_LUGAR:
             continue  # chegada, livre, deslocamento: transparente, não quebra o trecho (M06)
+        if parada.tipo_da_parada == "hospedagem":
+            continue  # D2: o hotel são as pontas do dia (trechos ida/retorno), nunca um waypoint intermediário
         if ponto is None:
             if len(atual) >= minimo:
                 grupos.append(atual)

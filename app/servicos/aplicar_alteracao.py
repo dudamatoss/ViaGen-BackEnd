@@ -233,6 +233,49 @@ def _adicionar(operacao: OperacaoPlanejada, dias: list[DiaAlvo]) -> EfeitoDaAlte
     return EfeitoDaAlteracao(dias, [dia.id], True)
 
 
+def _chave_do_hotel(parada: ParadaAlvo) -> tuple[str, object]:
+    if parada.id_lugar is not None:
+        return ("lugar", parada.id_lugar)
+    return ("nome", " ".join((parada.nome_da_parada or "").casefold().split()))
+
+
+def _paradas_do_mesmo_hotel(dias: list[DiaAlvo], alvo: ParadaAlvo) -> list[ParadaAlvo]:
+    """Outras paradas de hospedagem do MESMO hotel que formam, com `alvo`, uma sequência contígua de hospedagens."""
+
+    todas = [
+        parada
+        for dia in sorted(dias, key=lambda item: item.numero_do_dia)
+        for parada in sorted(dia.paradas, key=lambda item: item.ordem_no_dia)
+        if parada.tipo_da_parada == "hospedagem"
+    ]
+    if not any(parada is alvo for parada in todas):
+        return []
+    chave = _chave_do_hotel(alvo)
+    posicao = next(i for i, parada in enumerate(todas) if parada is alvo)
+    inicio = posicao
+    while inicio > 0 and _chave_do_hotel(todas[inicio - 1]) == chave:
+        inicio -= 1
+    fim = posicao
+    while fim + 1 < len(todas) and _chave_do_hotel(todas[fim + 1]) == chave:
+        fim += 1
+    return [parada for parada in todas[inicio : fim + 1] if parada is not alvo]
+
+
+def _trocar_hotel(parada: ParadaAlvo, operacao: OperacaoPlanejada) -> None:
+    parada.nome_da_parada = operacao.nome_novo
+    parada.cidade = operacao.cidade
+    parada.pais = operacao.pais
+    parada.id_lugar = operacao.id_do_lugar
+    parada.tipo_da_parada = "hospedagem"
+    # O conteúdo descrevia o hotel antigo: nada dele vale para o novo.
+    parada.atividade_principal = None
+    parada.descricao = None
+    parada.destaques = None
+    parada.dicas = None
+    parada.comentario = None
+    parada.origem_da_hospedagem = "informada"
+
+
 def _definir_hospedagem(operacao: OperacaoPlanejada, dias: list[DiaAlvo]) -> EfeitoDaAlteracao:
     """Troca o lugar da hospedagem da cidade (marca `informada`) ou cria a parada no dia pedido, sem hora inventada."""
 
@@ -241,19 +284,17 @@ def _definir_hospedagem(operacao: OperacaoPlanejada, dias: list[DiaAlvo]) -> Efe
         raise ExecucaoRecusada(MENSAGEM_INVALIDA, "invalida")
     if operacao.id_da_parada is not None:
         parada = _exigir_parada(dia, operacao.id_da_parada)
-        parada.nome_da_parada = operacao.nome_novo
-        parada.cidade = operacao.cidade
-        parada.pais = operacao.pais
-        parada.id_lugar = operacao.id_do_lugar
-        parada.tipo_da_parada = "hospedagem"
-        # O conteúdo descrevia o hotel antigo: nada dele vale para o novo.
-        parada.atividade_principal = None
-        parada.descricao = None
-        parada.destaques = None
-        parada.dicas = None
-        parada.comentario = None
-        parada.origem_da_hospedagem = "informada"
-        return EfeitoDaAlteracao(dias, [dia.id], True)
+        # ME4: o mesmo hotel repetido em dias seguidos (roteiro antigo) é UM hotel: a troca vale para todas as paradas dele
+        # no período contíguo, senão o hotel antigo reaparece nos outros dias. Hotel diferente no meio quebra o período.
+        repetidas = _paradas_do_mesmo_hotel(dias, parada)
+        dias_afetados = [dia.id]
+        for outra in repetidas:
+            _trocar_hotel(outra, operacao)
+            dia_da_outra = next(d.id for d in dias if any(p is outra for p in d.paradas))
+            if dia_da_outra not in dias_afetados:
+                dias_afetados.append(dia_da_outra)
+        _trocar_hotel(parada, operacao)
+        return EfeitoDaAlteracao(dias, dias_afetados, True)
     # Sem hospedagem na cidade: cria no fim do dia, sem horário (o horário de check-in não é inventado).
     ordenadas = sorted(dia.paradas, key=lambda item: item.ordem_no_dia)
     proxima = (ordenadas[-1].ordem_no_dia if ordenadas else 0) + 1

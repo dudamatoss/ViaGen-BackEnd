@@ -100,18 +100,22 @@ def test_pedido_com_conteudo_ou_negacao_nao_e_confirmacao_solta(texto):
     assert confirmacao_solta(texto) is False
 
 
-def test_confirmacao_natural_nao_chama_o_modelo_e_nunca_executa(monkeypatch):
+def test_confirmacao_natural_sem_cartao_e_conversa_e_nunca_executa(monkeypatch):
+    """Tarefa 16 (C2): sem cartão aguardando a frase vai ao modelo como conversa; nunca executa nem cria cartão."""
+
+    from tests.test_assistente_b2 import _saida
+
     memoria = _cenario(monkeypatch)
 
     async def roteiro(_e):
-        raise AssertionError("confirmação solta não chega ao modelo")
+        return _saida("Certo.", "pergunta")
 
     modelo = _Modelo(roteiro)
-    for texto in ("ok, pode aplicar", "sim por favor", "claro", "pode confirmar"):
+    textos = ("ok, pode aplicar", "sim por favor", "claro", "pode confirmar")
+    for texto in textos:
         r = _falar(_servico(memoria, modelo), texto)
         assert r.plano.pode_executar is False and r.plano.executada is False
-        assert r.plano.codigo == "confirmacao_insuficiente" and r.chamada is None
-    assert modelo.chamadas == []
+    assert len(modelo.chamadas) == len(textos)
 
 
 # ---------- O-2 ----------

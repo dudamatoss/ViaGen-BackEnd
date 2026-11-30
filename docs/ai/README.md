@@ -12,6 +12,7 @@ Pesquisa original: 19 de outubro de 2026. Consolidação dos estudos neste arqui
 | [05-geracao-e-validacao-de-roteiros.md](05-geracao-e-validacao-de-roteiros.md) | Candidato do modelo, camadas de validação, ressalvas, reparo e estados do roteiro |
 | [06-assistente-contexto-historico-ferramentas.md](06-assistente-contexto-historico-ferramentas.md) | Assistente: histórico na aplicação, ferramentas de leitura, turno único, plano composto, escopo |
 | [10-decisoes-arquiteturais.md](10-decisoes-arquiteturais.md) | Decisões D1 a D18 e E1 a E3, com status. Fonte única de status |
+| [14-busca-web-do-assistente.md](14-busca-web-do-assistente.md) | Busca na web do assistente (Tarefa 16, D1): flag desligada, chamada isolada, fontes, custo e limites |
 | [13-arquitetura-de-integracao.md](13-arquitetura-de-integracao.md) | Como a OpenAI se encaixa no backend: cliente, contexto, prompts, geração, turno, alteração, execução |
 
 Documentação vizinha: `docs/integracao-google-maps.md` (mapas), `docs/limites.md` (prazos e limites), `docs/integracao-frontend.md` (contrato com o frontend), `docs/database/` (banco) e `db/README.md` (scripts SQL).

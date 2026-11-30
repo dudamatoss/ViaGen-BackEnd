@@ -91,3 +91,7 @@ class HospedagemDoRoteiro(EsquemaSaida):
     lugar: LugarDoRoteiro | None = Field(default=None, description="Nulo: hotel sem local confirmado.")
     origem: str
     e_sugestao: bool
+    dias: list[int] = Field(
+        default_factory=list,
+        description="Números dos dias em que este hotel vale (período contíguo, ordenado). `parada` é a 1ª ocorrência dele.",
+    )

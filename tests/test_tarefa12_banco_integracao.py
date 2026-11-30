@@ -241,7 +241,7 @@ def test_calculo_e_leitura_de_ponta_a_ponta_no_banco_isolado_com_o_google_mockad
                 assert dia1.hospedagem_do_dia.origem == "sugerida" and dia1.origem_do_dia.nome == "Hotel"  # a hospedagem é a 1ª parada do dia 1
                 assert dia2.trecho_de_ida.distancia_em_metros == 6400 and dia2.trecho_de_retorno.distancia_em_metros == 7100
                 assert dia2.trecho_de_ida.polilinha is None  # a polilinha não é gravada
-                assert dia3.trecho_de_ida is None and dia3.destino_do_dia.tipo == "aeroporto_de_saida"  # ainda não calculado
+                assert dia3.trecho_de_ida is None and dia3.destino_do_dia.tipo == "aeroporto_de_saida"  # P11: último dia com aeroporto termina nele; ainda não calculado
                 assert roteiro.viagem.aeroporto_de_saida.hora == time(20, 0) and roteiro.viagem.aeroporto_de_saida.antecedencia_e_padrao is True
                 assert [h.origem for h in roteiro.hospedagens] == ["sugerida"]
                 linhas = (await sessao.execute(text("SELECT papel, id_parada, tipo_do_ponto FROM trechos_da_hospedagem ORDER BY papel"))).all()

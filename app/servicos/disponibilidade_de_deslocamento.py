@@ -192,15 +192,21 @@ def avaliar_dia(
     a_identificar = [p for p, e in zip(paradas, estados, strict=True) if e == "a_identificar"]
     sem_local = [p for p, e in zip(paradas, estados, strict=True) if e == "sem_local"]
 
-    blocos = segmentos(estados)
+    # D2: a parada de hospedagem não é atividade da rota (são as pontas do dia): fica transparente para os blocos.
+    estados_da_rota: list[Estado] = [
+        "transparente" if parada.tipo_da_parada == "hospedagem" else estado
+        for parada, estado in zip(paradas, estados, strict=True)
+    ]
+    atividades = sum(1 for parada in paradas if parada.tipo_da_parada != "hospedagem")
+    blocos = segmentos(estados_da_rota)
     pares = sum(len(bloco) - 1 for bloco in blocos)
 
     # D10: com hospedagem/aeroporto fechando o dia, uma atividade localizável já tem o que medir (ida e retorno).
-    so_extras = trechos_extras > 0 and any(_potencial(estado) for estado in estados)
+    so_extras = trechos_extras > 0 and any(_potencial(estado) for estado in estados_da_rota)
     codigo_calcular: str | None = None
-    if len(paradas) < 2 and not so_extras:
+    if atividades < 2 and not so_extras:
         codigo_calcular = "dia_com_menos_de_duas_paradas"
-    elif len(paradas) > PARADAS_NO_MAXIMO_DO_CALCULO:
+    elif atividades > PARADAS_NO_MAXIMO_DO_CALCULO:
         codigo_calcular = "mais_paradas_que_o_limite"
     elif pares == 0 and not so_extras:
         codigo_calcular = "sem_trecho_localizavel"

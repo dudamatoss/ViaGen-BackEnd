@@ -16,7 +16,7 @@ from app.ia.composto.planejamento import planejar_operacoes
 from app.ia.composto.tipos import ItemDeOperacao
 from app.ia.ferramentas import NOME_PROPOR, ExecutorDeFerramentas
 from app.servicos.resumo_da_alteracao import MAXIMO_DE_MUDANCAS, montar_resumo_estruturado, resumo_curto
-from app.ia.turno import LIMITE_DE_CARACTERES_DA_FALA, limitar_fala
+from app.ia.turno import LIMITE_DE_CARACTERES_DA_FALA, LIMITE_DE_ITENS_DA_FALA, LIMITE_DE_LINHAS_DA_FALA, limitar_fala
 from app.ia.viabilidade import checar_viabilidade
 from tests.test_assistente_b3 import _ctx, _dia1_de_voo, _estado_final, _linhas, _p, _plano, _t
 from tests.test_assistente_b33 import _tres_dias
@@ -223,8 +223,8 @@ def test_limitar_fala_respeita_caracteres_linhas_e_itens():
     longo = "Uma frase completa e clara sobre a viagem. " * 30
     assert len(limitar_fala(longo)) <= LIMITE_DE_CARACTERES_DA_FALA and limitar_fala(longo).endswith(".")
     lista = "Veja:\n" + "\n".join(f"{i}. item {i}" for i in range(1, 9))
-    assert limitar_fala(lista).count("item") == 4
-    assert len(limitar_fala("\n".join(f"linha {i}" for i in range(20))).splitlines()) == 6
+    assert limitar_fala(lista).count("item") == LIMITE_DE_ITENS_DA_FALA
+    assert len(limitar_fala("\n".join(f"linha {i}" for i in range(20))).splitlines()) == LIMITE_DE_LINHAS_DA_FALA
     assert limitar_fala("Oi.") == "Oi."
 
 
@@ -418,7 +418,7 @@ def test_M7_limitar_fala_nunca_corta_a_pergunta_final():
     assert limitar_fala(longo).endswith(pergunta) and len(limitar_fala(longo)) <= LIMITE_DE_CARACTERES_DA_FALA
     muitas_linhas = "\n".join(f"Linha {i} do assunto." for i in range(12)) + "\n" + pergunta
     cortada = limitar_fala(muitas_linhas)
-    assert cortada.endswith(pergunta) and len(cortada.splitlines()) <= 6
+    assert cortada.endswith(pergunta) and len(cortada.splitlines()) <= LIMITE_DE_LINHAS_DA_FALA
     assert limitar_fala("Tudo certo. Quer ajuda?") == "Tudo certo. Quer ajuda?"  # já cabe: não mexe
 
 
@@ -881,15 +881,18 @@ def test_DF1_sim_digitado_com_pergunta_pendente_vai_a_pergunta_e_sem_pergunta_co
         assert "Não há nenhuma alteração aguardando" not in segundo.mensagem_do_assistente.texto_da_mensagem, resposta
         assert segundo.plano.pode_executar is True and segundo.plano.operacoes[0].tipo == "remover_atividade", resposta
 
-    # Sem pergunta pendente, "sim" continua sendo confirmação solta: não chega ao modelo e não executa nada.
+    # Tarefa 16 (C2): sem pergunta pendente nem cartão, "sim" é conversa: vai ao modelo e não executa nada.
     recomendacoes.esquecer_todos()
     memoria = _cenario(monkeypatch, contexto)
-    modelo = _Modelo(roteiro)
+
+    async def neutro(_executar):
+        return _saida("Certo.", "pergunta")
+
+    modelo = _Modelo(neutro)
     from tests.test_assistente_b2 import _servico as _servico_b2
 
     solta = _falar(_servico_b2(memoria, modelo), "Sim")
-    assert modelo.chamadas == [] and solta.plano.pode_executar is False
-    assert "Não há nenhuma alteração aguardando" in solta.mensagem_do_assistente.texto_da_mensagem
+    assert len(modelo.chamadas) == 1 and solta.plano.pode_executar is False
 
 
 def test_DF1_negativa_digitada_a_pergunta_pendente_nao_prepara_cartao(monkeypatch):

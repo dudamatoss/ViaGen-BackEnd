@@ -5,6 +5,7 @@ gravado que sai dela. A posse é a das demais rotas: viagem ou proposta de outra
 """
 
 import uuid
+from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -41,6 +42,7 @@ from app.servicos.hospedagem_do_dia import (
     aeroporto_para_esquema,
     hospedagem_para_esquema,
     origem_efetiva,
+    chave_do_hotel,
     construir_contexto,
     ponto_para_esquema,
     trecho_para_esquema,
@@ -80,7 +82,18 @@ class RoteiroCompletoServico(Servico):
         ids_de_lugar = [p.id_lugar for p in todas if p.id_lugar is not None]
         ids_de_lugar += [i for i in (viagem.id_lugar_aeroporto_chegada, viagem.id_lugar_aeroporto_saida) if i is not None]
         lugares = {lugar.id: lugar for lugar in await self._lugares.buscar_por_ids(ids_de_lugar)}
-        trajetos = {t.id_saida: t for t in await self._trajetos.listar_por_saidas([p.id for p in todas])} if todas else {}
+        # P8: trajeto antigo que sai ou chega numa parada de hospedagem (hotel como waypoint, regra anterior à D2) não é exibido;
+        # o dado não é apagado: some no próximo recálculo do dia.
+        hoteis = {p.id for p in todas if p.tipo_da_parada == "hospedagem"}
+        trajetos = (
+            {
+                t.id_saida: t
+                for t in await self._trajetos.listar_por_saidas([p.id for p in todas])
+                if t.id_saida not in hoteis and t.id_chegada not in hoteis
+            }
+            if todas
+            else {}
+        )
         chegada = lugares.get(viagem.id_lugar_aeroporto_chegada) if viagem.id_lugar_aeroporto_chegada else None
         saida = lugares.get(viagem.id_lugar_aeroporto_saida) if viagem.id_lugar_aeroporto_saida else None
         dias_do_plano = [DiaDoPlano(d.numero_do_dia, paradas_por_dia[d.id]) for d in dias]
@@ -204,31 +217,50 @@ def _trecho_gravado(papel: str, linha, plano):
 
 
 def _hospedagens(dias, lugares, destinos) -> list[HospedagemDoRoteiro]:
-    """Toda parada de hospedagem do roteiro, inclusive a sem local confirmado (lugar nulo)."""
+    """Um item por hotel em período contíguo (Tarefa 16), inclusive o sem local confirmado (lugar nulo).
 
-    resultado: list[HospedagemDoRoteiro] = []
-    for dia in sorted(dias, key=lambda item: item.numero_do_dia):
+    O gerador deveria criar a parada de hotel só no 1º dia de cada cidade, mas roteiros antigos e edições repetem o mesmo
+    hotel em vários dias. A chave é a identidade do hotel (`id_lugar`; sem lugar, o nome normalizado, nunca similaridade):
+    ocorrências consecutivas da mesma chave viram UM item, com a 1ª parada e os `dias` em que ele vale. O mesmo hotel depois
+    de outro diferente é um período novo.
+    """
+
+    ordenados = sorted(dias, key=lambda item: item.numero_do_dia)
+    periodos: list[tuple[Any, int, list[int]]] = []  # (1ª parada, dia dela, [])
+    chaves: list[Any] = []
+    for dia in ordenados:
         for parada in sorted(dia.paradas, key=lambda item: (item.ordem_no_dia, str(item.id))):
             if parada.tipo_da_parada != "hospedagem":
                 continue
-            lugar = lugares.get(parada.id_lugar) if parada.id_lugar else None
-            alvo = destino_da_parada(parada, list(destinos)) if destinos else None
-            origem = origem_efetiva(parada)
-            resultado.append(
-                HospedagemDoRoteiro(
-                    destino=(
-                        None
-                        if alvo is None or alvo is AMBIGUO
-                        else DestinoDaHospedagem(
-                            ordem_do_destino=alvo.ordem_do_destino, nome_destino=alvo.nome_destino, cidade=alvo.cidade
-                        )
-                    ),
-                    parada=ParadaDaHospedagem(
-                        id=parada.id, numero_do_dia=dia.numero_do_dia, ordem_no_dia=parada.ordem_no_dia, nome=parada.nome_da_parada
-                    ),
-                    lugar=None if lugar is None else _Lugar.model_validate(lugar, from_attributes=True),
-                    origem=origem,
-                    e_sugestao=origem != "informada",
-                )
+            chave = chave_do_hotel(parada)
+            if chaves and chaves[-1] == chave:
+                continue  # o mesmo hotel repetido em seguida: continua o período
+            chaves.append(chave)
+            periodos.append((parada, dia.numero_do_dia, []))
+    ultimo_dia = ordenados[-1].numero_do_dia if ordenados else 0
+    resultado: list[HospedagemDoRoteiro] = []
+    for indice, (parada, primeiro, _vazio) in enumerate(periodos):
+        fim = periodos[indice + 1][1] - 1 if indice + 1 < len(periodos) else ultimo_dia
+        numeros = [d.numero_do_dia for d in ordenados if primeiro <= d.numero_do_dia <= max(fim, primeiro)]
+        lugar = lugares.get(parada.id_lugar) if parada.id_lugar else None
+        alvo = destino_da_parada(parada, list(destinos)) if destinos else None
+        origem = origem_efetiva(parada)
+        resultado.append(
+            HospedagemDoRoteiro(
+                destino=(
+                    None
+                    if alvo is None or alvo is AMBIGUO
+                    else DestinoDaHospedagem(
+                        ordem_do_destino=alvo.ordem_do_destino, nome_destino=alvo.nome_destino, cidade=alvo.cidade
+                    )
+                ),
+                parada=ParadaDaHospedagem(
+                    id=parada.id, numero_do_dia=primeiro, ordem_no_dia=parada.ordem_no_dia, nome=parada.nome_da_parada
+                ),
+                lugar=None if lugar is None else _Lugar.model_validate(lugar, from_attributes=True),
+                origem=origem,
+                e_sugestao=origem != "informada",
+                dias=numeros,
             )
+        )
     return resultado

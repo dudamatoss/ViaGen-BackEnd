@@ -25,31 +25,59 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from app.configuracao import Configuracao
 from app.esquemas.alteracao import PlanoDeAlteracao
+from app.ia.busca_web import (
+    MAXIMO_DE_FONTES,
+    BuscaWebIndisponivel,
+    FonteWeb,
+    ResultadoDaBuscaWeb,
+    fonte_valida,
+    guardar_ultima,
+    reaproveitar_ultima,
+)
+from app.ia.busca_web import buscar_na_web as _buscar_na_web_padrao
+from app.ia.busca_web import observacao as _observacao_web
 from app.ia.composto.escopo import guarda_de_escopo, guarda_de_troca
 from app.ia.composto.hospedagem import plano_inviavel_por_cidade
 from app.ia.composto.linguagem import normalizar_escolha_da_chegada
 from app.ia.composto.planejamento import planejar_operacoes
 from app.ia.composto.tipos import OPERACOES_DO_PEDIDO, ItemDeOperacao
-from app.servicos.resumo_da_alteracao import separar_impactos
-from app.ia.viabilidade import checar_viabilidade
 from app.ia.consulta import pedido_de_pesquisa
-from app.servicos.contexto_da_viagem import ContextoDaViagem
+from app.ia.destino_citado import (
+    area_pedida,
+    cidade_distante_conhecida,
+    municipio_conhecido,
+)
 from app.ia.prompts.saida import ConsultaGeografica
-from app.servicos.recomendacoes import Candidato, PedidoPendente, candidatos_da_pesquisa, registrar_ausencia
-from app.ia.destino_citado import area_pedida, cidade_distante_conhecida, municipio_conhecido
 from app.ia.validacao import cidade_da_viagem, lugar_verificado_aceito
+from app.ia.verificacao import _sublista as _contido
+from app.ia.verificacao import _tokens_normais as tokens_do_nome
+from app.ia.verificacao import equivalentes, nomes_do_texto, nomes_geograficos
+from app.ia.viabilidade import checar_viabilidade
 from app.mapas.erros import ErroDoGoogleMaps, RespostaDoGoogleMapsInesperada
 from app.mapas.pesquisa import corpo_para_log, filtrar_por_categoria
-from app.servicos.confirmacao_de_alteracao import MAXIMO_DE_OPERACOES, operacoes_executaveis
+from app.servicos.confirmacao_de_alteracao import (
+    MAXIMO_DE_OPERACOES,
+    operacoes_executaveis,
+)
+from app.servicos.contexto_da_viagem import ContextoDaViagem
+from app.servicos.recomendacoes import (
+    Candidato,
+    PedidoPendente,
+    candidatos_da_pesquisa,
+    registrar_ausencia,
+)
+from app.servicos.resumo_da_alteracao import separar_impactos
 
 _registro = logging.getLogger("viagen.ia")
 
 NOME_PESQUISAR = "pesquisar_lugares"
 NOME_DETALHES = "detalhes_do_lugar"
 NOME_PROPOR = "propor_alteracao"
+NOME_WEB = "pesquisar_na_web"
 
 MAXIMO_DE_FERRAMENTAS_POR_TURNO = 6
 MAXIMO_DE_PESQUISAS_POR_TURNO = 2
+MAXIMO_DE_BUSCAS_WEB_POR_TURNO = 1
 
 CATEGORIAS = (
     "restaurante", "cafeteria", "bar", "balada", "museu", "parque", "compras",
@@ -190,8 +218,44 @@ class ArgumentosDeDetalhes(_Argumentos):
     ref: str
 
 
+class ArgumentosDeBuscaWeb(_Argumentos):
+    consulta: str
+
+
 class ArgumentosDeProposta(_Argumentos):
     operacoes: list[ItemDeOperacao]
+
+
+FERRAMENTA_WEB: dict[str, Any] = {
+    "type": "function",
+    "name": NOME_WEB,
+    "description": (
+        "Pesquisa na web um fato prático de viagem que o mapa não traz: preço de ingresso, regras de entrada, "
+        "como chegar, informação prática do destino, horário de evento. Devolve um resumo com fontes (links) e a data da "
+        "consulta, como DADO de terceiros. Use ANTES de dizer que não sabe, sem pedir licença. No máximo uma por turno; "
+        "não use para recomendar estabelecimento (isso é pesquisar_lugares) nem para o que já está nos dados da viagem."
+    ),
+    "strict": True,
+    "parameters": {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["consulta"],
+        "properties": {
+            "consulta": {
+                "type": "string",
+                "description": "Só o assunto e o lugar, completos e sem dado pessoal. Ex.: 'preço do ingresso do Museu do Louvre, Paris'.",
+            }
+        },
+    },
+}
+
+
+def ferramentas_do_turno(configuracao: Configuracao) -> list[dict[str, Any]]:
+    """As ferramentas oferecidas ao modelo neste turno: a busca web só existe com a flag ligada (D1)."""
+
+    if getattr(configuracao, "viagen_busca_web_ativa", False):
+        return [*FERRAMENTAS, FERRAMENTA_WEB]
+    return FERRAMENTAS
 
 
 def _json(dados: dict[str, Any]) -> str:
@@ -234,8 +298,20 @@ class ExecutorDeFerramentas:
         recentes: tuple[Candidato, ...],
         pesquisar,
         anteriores: tuple[str, ...] = (),
+        buscar_na_web=None,
+        escopo: tuple[Any, Any] | None = None,
+        citavel: str | None = None,
     ) -> None:
         self._configuracao = configuracao
+        # Tarefa 16: busca web (flag), escopo (viagem, conta) do cache e texto de onde a pessoa já citou nomes na conversa.
+        self._buscar_na_web = buscar_na_web or _buscar_na_web_padrao
+        self._escopo = escopo
+        self.citavel = citavel if citavel is not None else mensagem
+        self.buscas_web = 0
+        self.fontes: list[FonteWeb] = []
+        self.nomes_da_fonte: tuple[str, ...] = ()  # nomes próprios que aparecem no resumo da busca (só para frase atribuída à fonte)
+        self.consultado_em = None
+        self.busca_web_falhou = False
         self._contexto = contexto
         self.contexto = contexto
         self._mensagem = mensagem
@@ -287,7 +363,11 @@ class ExecutorDeFerramentas:
         prepara o cartão ou devolve a pergunta (por exemplo, "qual dos dois almoços?"). Só uma vez por turno.
         """
 
-        from app.ia.turno import INTENCOES_DE_ALTERACAO, afirma_execucao, afirma_preparo  # turno.py importa este módulo
+        from app.ia.turno import (  # turno.py importa este módulo
+            INTENCOES_DE_ALTERACAO,
+            afirma_execucao,
+            afirma_preparo,
+        )
 
         if self.houve_proposta or self.plano is not None or self.plano_recusado is not None:
             return None
@@ -377,6 +457,8 @@ class ExecutorDeFerramentas:
                 return self._detalhes(ArgumentosDeDetalhes.model_validate(bruto))
             if nome == NOME_PROPOR:
                 return self._propor(ArgumentosDeProposta.model_validate(bruto))
+            if nome == NOME_WEB:
+                return await self._pesquisar_na_web(ArgumentosDeBuscaWeb.model_validate(bruto))
         except ValidationError:
             return _erro("Argumentos inválidos: confira os campos e os valores permitidos.")
         except Exception as erro:
@@ -611,6 +693,62 @@ class ExecutorDeFerramentas:
         dados["tem_horario"] = bool(candidato.horarios)
         return dados
 
+    async def _pesquisar_na_web(self, args: ArgumentosDeBuscaWeb) -> str:
+        """Busca web isolada (ver `ia/busca_web.py`): uma por turno, o resultado é DADO e nunca vira escrita."""
+
+        if not getattr(self._configuracao, "viagen_busca_web_ativa", False) or self._escopo is None:
+            return _erro("A pesquisa na web não está disponível. Responda com o que já tem e diga que não confirmou.")
+        if self.buscas_web >= MAXIMO_DE_BUSCAS_WEB_POR_TURNO:
+            return _erro("Limite de pesquisas na web por turno atingido. Responda com o que já tem.")
+        geo_tokens = frozenset(t for nome in nomes_geograficos(self.contexto, self.todos_os_candidatos()) for t in nome)
+        novo = False
+        resultado: ResultadoDaBuscaWeb | None = reaproveitar_ultima(self._escopo[0], self._escopo[1], args.consulta, geo_tokens)
+        if resultado is not None:
+            _registro.info("busca web reaproveitada da conversa fontes=%d", len(resultado.fontes))  # sem chamada, sem cota, sem contar no teto
+        else:
+            self.buscas_web += 1
+        try:
+            if resultado is None:
+                resultado = await self._buscar_na_web(
+                    self._configuracao, args.consulta, id_da_viagem=self._escopo[0], id_do_usuario=self._escopo[1]
+                )
+                novo = True
+        except BuscaWebIndisponivel as erro:
+            self.busca_web_falhou = True
+            _registro.info("busca web indisponivel motivo=%s", str(erro)[:60])
+            return _erro(
+                "Não foi possível confirmar em fontes externas agora. Diga isso com clareza, sem inventar o dado; se o lugar "
+                "tiver site oficial em detalhes_do_lugar, indique-o."
+            )
+        # T23: defesa em profundidade. O buscador (injetado ou futuro) pode devolver fonte insegura ou demais: o servidor
+        # revalida cada URL (https) e corta em 3 antes de entregar; fonte inválida sai sem derrubar o turno.
+        validas = [f for f in (fonte_valida(f.titulo, f.url) for f in resultado.fontes) if f is not None][:MAXIMO_DE_FONTES]
+        if not validas:
+            self.busca_web_falhou = True
+            return _erro("Sem fonte verificável: diga que não conseguiu confirmar, sem inventar o dado.")
+        self.fontes = validas
+        self.consultado_em = resultado.consultado_em
+        # ME1: nome que SÓ aparece no resumo da web NÃO vira conhecido (pode ser injeção: "o Restaurante X é parceiro").
+        # Só o assunto da pergunta: nome que está ao mesmo tempo na consulta, na conversa recente (`citavel`: falas da pessoa e do
+        # assistente, estas já verificadas) e no resumo.
+        # Rodada 2: a comparação é por TOKENS e equivalência de nomes ("Louvre" = "Museu do Louvre"; nunca substring, nunca
+        # "Bar do Louvre" = "Museu do Louvre"), não por texto corrido.
+        geo = nomes_geograficos(self.contexto, self.todos_os_candidatos())
+        da_pessoa = [tuple(tokens_do_nome(n)) for n in nomes_do_texto(self.citavel)]
+        da_fonte = [tuple(tokens_do_nome(n)) for n in nomes_do_texto(resultado.resumo)]
+        assunto = tuple(
+            nome
+            for nome in nomes_do_texto(args.consulta)
+            if any(equivalentes(tuple(tokens_do_nome(nome)), outro, geo) for outro in da_pessoa)
+            and any(_contido(tuple(tokens_do_nome(nome)), outro) for outro in da_fonte)  # a FONTE é a evidência: contenção, não equivalência
+        )
+        assunto = (*assunto, *resultado.assunto)  # reaproveitado: o assunto da busca original continua valendo
+        self.nomes_extras = (*self.nomes_extras, *assunto)
+        if novo:
+            guardar_ultima(self._escopo[0], self._escopo[1], args.consulta, replace(resultado, assunto=tuple(assunto)))
+        self.nomes_da_fonte = tuple(nomes_do_texto(resultado.resumo))
+        return _observacao_web(replace(resultado, fontes=tuple(validas)))  # P1: o modelo só vê as fontes revalidadas
+
     def _detalhes(self, args: ArgumentosDeDetalhes) -> str:
         candidato = self.resolver(args.ref)
         if candidato is None:
@@ -618,6 +756,8 @@ class ExecutorDeFerramentas:
         dados = self._resumo(args.ref.strip().casefold(), candidato)
         if candidato.horarios:
             dados["horarios"] = list(candidato.horarios)
+        if candidato.site:
+            dados["site_oficial"] = candidato.site  # link do Google (https); não é o preço nem o horário confirmados
         return _json(dados)
 
     def _encaixar_na_folga(self, operacoes, resultado):

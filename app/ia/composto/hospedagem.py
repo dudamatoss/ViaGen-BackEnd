@@ -530,6 +530,26 @@ def _perto(dia: DiaDoContexto, candidato: Candidato) -> bool:
     )
 
 
+def _dias_do_mesmo_hotel(hospedagens, alvo) -> list[int]:
+    """Dias das paradas de hospedagem do MESMO hotel contíguas a `alvo` (mesma regra de `aplicar_alteracao`)."""
+
+    def chave(parada):
+        if parada.lugar is not None:
+            return ("lugar", parada.lugar.id)
+        return ("nome", " ".join((parada.nome_da_parada or "").casefold().split()))
+
+    posicao = next((i for i, (_d, p) in enumerate(hospedagens) if p.id == alvo.id), None)
+    if posicao is None:
+        return []
+    k = chave(alvo)
+    inicio = fim = posicao
+    while inicio > 0 and chave(hospedagens[inicio - 1][1]) == k:
+        inicio -= 1
+    while fim + 1 < len(hospedagens) and chave(hospedagens[fim + 1][1]) == k:
+        fim += 1
+    return [d.numero_do_dia for d, _p in hospedagens[inicio : fim + 1]]
+
+
 def _planejar_hospedagem(estado: ContextoDaViagem, item: ItemDeOperacao, candidato: Candidato | None):
     if candidato is None:
         return _pergunta("hospedagem_sem_lugar", "Qual é o hotel? Diga o nome para eu conferir no mapa.")
@@ -632,6 +652,13 @@ def _planejar_hospedagem(estado: ContextoDaViagem, item: ItemDeOperacao, candida
     avisos = [_AVISO_SEM_RESERVA]
     if alvo is not None:
         avisos.append(f"A nova hospedagem passa a valer para os dias seguintes em {cidade}.")
+        repetidos = _dias_do_mesmo_hotel(hospedagens, alvo)
+        if len(repetidos) > 1:
+            avisos.append(
+                "Este hotel aparece em mais de uma parada do roteiro ("
+                + ", ".join(f"dia {n}" for n in repetidos)
+                + "): a troca vale para todas elas."
+            )
     else:
         avisos.append("Não havia hospedagem no roteiro: ela entra no fim do dia sem horário definido.")
     return operacao, avisos, []

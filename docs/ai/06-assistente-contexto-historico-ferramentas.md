@@ -49,7 +49,7 @@ Limites necessários:
 - quantidade máxima de chamadas por turno, para um pedido curto não disparar dezenas de consultas pagas ao Google
 - resultado de ferramenta é dado não confiável no sentido de prompt injection: página ou nome de lugar não muda a política de validação
 
-Busca na web hospedada pela OpenAI e interpretador de código não são necessários para ajustar um roteiro. Os dois ampliam retenção, custo e superfície de dado. Ficam de fora até um caso de uso aprovado.
+Interpretador de código não é necessário para ajustar um roteiro e fica de fora. A **busca na web hospedada pela OpenAI** foi aprovada pela responsável em 26/11/2026 (Tarefa 16, D1) para fatos práticos de viagem (preço de ingresso etc.), **atrás de flag desligada por padrão**, em chamada isolada e com custo limitado: ver `docs/ai/14-busca-web-do-assistente.md`. O roteiro continua sem ser alterado por ela.
 
 ## Loop do assistente
 

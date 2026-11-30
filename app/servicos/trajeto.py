@@ -17,6 +17,10 @@ from app.servicos.base import Servico
 from app.servicos.acesso import bloquear_proposta, exigir_dia_da_conta
 
 
+def _e_hospedagem(parada) -> bool:
+    return getattr(parada, "tipo_da_parada", None) == "hospedagem"
+
+
 class TrajetoServico(Servico):
     """Deslocamento entre a parada de ordem n e a de ordem n + 1 do mesmo dia.
 
@@ -73,10 +77,13 @@ class TrajetoServico(Servico):
         id_saida: uuid.UUID,
     ) -> list[TrajetoSaida]:
         await exigir_dia_da_conta(self._viagens, self._propostas, self._dias, id_do_solicitante, id_da_viagem, id_da_proposta, id_do_dia)
-        if await self._paradas.buscar_do_dia(id_saida, id_do_dia) is None:
+        parada = await self._paradas.buscar_do_dia(id_saida, id_do_dia)
+        if parada is None:
             raise RecursoNaoEncontrado()
+        if _e_hospedagem(parada):
+            return []  # P8/D2: o hotel não é parada da rota; trajeto antigo dele só somem no recálculo (nada é apagado)
         trajetos = await self._trajetos.listar_por_saida(id_saida)
-        return [_saida(trajeto) for trajeto in trajetos]
+        return [_saida(t) for t in trajetos if not await self._liga_hospedagem(id_do_dia, t.id_chegada)]
 
     async def listar_por_chegada(
         self,
@@ -87,10 +94,19 @@ class TrajetoServico(Servico):
         id_chegada: uuid.UUID,
     ) -> list[TrajetoSaida]:
         await exigir_dia_da_conta(self._viagens, self._propostas, self._dias, id_do_solicitante, id_da_viagem, id_da_proposta, id_do_dia)
-        if await self._paradas.buscar_do_dia(id_chegada, id_do_dia) is None:
+        parada = await self._paradas.buscar_do_dia(id_chegada, id_do_dia)
+        if parada is None:
             raise RecursoNaoEncontrado()
+        if _e_hospedagem(parada):
+            return []
         trajetos = await self._trajetos.listar_por_chegada(id_chegada)
-        return [_saida(trajeto) for trajeto in trajetos]
+        return [_saida(t) for t in trajetos if not await self._liga_hospedagem(id_do_dia, t.id_saida)]
+
+    async def _liga_hospedagem(self, id_do_dia: uuid.UUID, id_da_outra_ponta: uuid.UUID) -> bool:
+        """A outra ponta do trajeto é uma parada de hospedagem? (leitura; só filtra a exibição, não apaga)"""
+
+        outra = await self._paradas.buscar_do_dia(id_da_outra_ponta, id_do_dia)
+        return outra is not None and _e_hospedagem(outra)
 
     async def atualizar(
         self,

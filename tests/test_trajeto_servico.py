@@ -230,7 +230,8 @@ def test_listar_pelas_duas_pontas_e_recusar_outra_conta():
         saida = _parada(1)
         chegada = _parada(2)
         trajeto = _trajeto(saida.id, chegada.id)
-        paradas.buscar_do_dia.side_effect = [saida, chegada]
+        # Tarefa 16 (P8): o serviço também consulta a OUTRA ponta (para não exibir trajeto ligado a hotel): responde por id.
+        paradas.buscar_do_dia.side_effect = lambda i, _d: {saida.id: saida, chegada.id: chegada}[i]
         trajetos.listar_por_saida.return_value = [trajeto]
         trajetos.listar_por_chegada.return_value = [trajeto]
 

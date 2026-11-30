@@ -5,6 +5,7 @@ Sugestões e ressalvas desta resposta não são colunas do banco.
 """
 
 import uuid
+from datetime import date
 from typing import Annotated, Literal
 
 from pydantic import Field, model_validator
@@ -69,6 +70,13 @@ class AcaoRegistrada(EsquemaSaida):
     rotulo: str
 
 
+class FonteDoTurno(EsquemaSaida):
+    """Fonte externa de uma informação do turno (Tarefa 16). `url` é https, validada e vinda da pesquisa, nunca do texto do modelo."""
+
+    titulo: str
+    url: str
+
+
 class LugarRecomendado(EsquemaSaida):
     """Lugar recomendado neste turno, com os dados que o Google devolveu. Sem identificador do provedor.
 
@@ -130,4 +138,13 @@ class TurnoDoAssistenteSaida(EsquemaSaida):
     lugares: list[LugarRecomendado] = Field(
         default_factory=list,
         description="Lugares recomendados com dados verificados do mapa (aditivo). O texto da fala também os lista.",
+    )
+    fontes: list[FonteDoTurno] = Field(
+        default_factory=list,
+        max_length=3,
+        description="Fontes (https) da pesquisa na web feita neste turno, no máximo 3 (aditivo). Vazia quando não houve pesquisa. Não é gravada no histórico.",
+    )
+    consultado_em: date | None = Field(
+        default=None,
+        description="Data (AAAA-MM-DD) da consulta às fontes, escrita pelo servidor. Nula quando não houve pesquisa (aditivo).",
     )

@@ -70,6 +70,10 @@ class Limites(BaseSettings):
     viagen_limite_geracoes_dia: int = Field(default=5, ge=1, le=100000)
     viagen_limite_geracoes_simultaneas: int = Field(default=1, ge=1, le=100)
     viagen_limite_google_chamadas_dia: int = Field(default=100, ge=1, le=100000)
+    # Tarefa 16 (D1): busca web do assistente. Desligada por padrão; custo e limites em docs/ai/14-busca-web-do-assistente.md.
+    viagen_busca_web_ativa: bool = False
+    viagen_limite_busca_web_dia: int = Field(default=15, ge=1, le=100000)
+    viagen_busca_web_contexto: str = Field(default="low", pattern="^(low|medium|high)$")
 
 
     @field_validator("viagen_proxies_confiaveis")

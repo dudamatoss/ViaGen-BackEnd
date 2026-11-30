@@ -31,6 +31,7 @@ Todas têm padrão seguro e ficam em `app/configuracao.py`, classe `Limites` (he
 | `VIAGEN_LIMITE_GERACOES_DIA` | 5 | gerações de roteiro por usuário em 24 h |
 | `VIAGEN_LIMITE_GERACOES_SIMULTANEAS` | 1 | gerações de roteiro em andamento por usuário |
 | `VIAGEN_LIMITE_GOOGLE_CHAMADAS_DIA` | 100 | **chamadas reais ao Google** por usuário em 24 h (ver 1.2) |
+| `VIAGEN_LIMITE_BUSCA_WEB_DIA` | 15 | buscas na web do assistente por usuário em 24 h (só com `VIAGEN_BUSCA_WEB_ATIVA=true`, desligada por padrão; ver `docs/ai/14-busca-web-do-assistente.md`) |
 
 ### 1.2 Resposta de limite
 

@@ -13,7 +13,7 @@ import re
 import unicodedata
 import uuid
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -25,6 +25,7 @@ from app.esquemas.assistente import (
     AcaoEscolherOpcao,
     AcaoIncluirLugar,
     AcaoRegistrada,
+    FonteDoTurno,
     TurnoDoAssistenteSaida,
 )
 from app.esquemas.chamada_ia import ChamadaIAResumo
@@ -69,7 +70,7 @@ from app.ia.cliente import (
     solicitar_turno,
 )
 from app.ia.composto.hospedagem import plano_inviavel_por_cidade
-from app.ia.ferramentas import FERRAMENTAS, ExecutorDeFerramentas
+from app.ia.ferramentas import ExecutorDeFerramentas, ferramentas_do_turno
 from app.ia.prompts.saida import SaidaDoTurno
 from app.ia.prompts.turno import montar_turno
 from app.ia.turno import RespostaDoTurno
@@ -345,6 +346,7 @@ class AssistenteServico:
         turno=None,
         pesquisar=None,
         modo: str | None = None,
+        buscar_na_web=None,
     ) -> None:
         """`modo` "ferramentas" (padrão do produto): turno único com function tools. "legado": a
         classificação prévia em 2 chamadas, mantida só como chave de retorno; **explícito** (`modo="legado"`
@@ -367,6 +369,7 @@ class AssistenteServico:
         self._consultar = consultar or aplicar_consulta
         self._turno = turno or solicitar_turno
         self._pesquisar = pesquisar or pesquisar_do_assistente
+        self._buscar_na_web = buscar_na_web  # None: a busca real de `ia/busca_web.py` (só roda com a flag ligada)
 
     async def conversar(
         self,
@@ -739,6 +742,11 @@ class AssistenteServico:
             recentes=candidatos,
             pesquisar=self._pesquisar,
             anteriores=tuple(fala.texto for fala in historico[-3:] if fala.texto != mensagem),
+            buscar_na_web=self._buscar_na_web,
+            escopo=(id_da_viagem, id_do_solicitante),
+            # Nomes que a conversa recente já citou (pergunta anterior, oferta do assistente): "procure" depois de "quanto
+            # custa o ingresso do Louvre?" pode repetir o nome em frase de busca/negativa, sem virar fato verificado.
+            citavel="\n".join([*(fala.texto for fala in historico[-6:]), mensagem]),
         )
         uso: UsoDoTurno | None = None
         # D-F1: "Sim", "Pode", "Isso mesmo" só são confirmação solta quando NÃO há pergunta pendente. Havendo (por
@@ -751,8 +759,16 @@ class AssistenteServico:
         # pendente (`_responder_turno`) e uma pergunta nova só nasce de uma proposta recusada. Portanto "sim" digitado
         # responde à pergunta, e o "use o botão" de um cartão anterior não é dado no lugar dela.
         cidade_inviavel = None if confirmacao_solta(mensagem) else destino_inviavel_citado(contexto, mensagem)
+        # Tarefa 16 (C2): "sim/pode/claro" só é interceptado quando há um cartão aguardando (a resposta fixa manda usar o botão).
+        # Sem cartão pendente é conversa (aceite de uma oferta, como "pode" depois de "posso pesquisar?") e vai ao modelo com o
+        # histórico. Nenhum caminho executa nada: a confirmação continua sendo só o botão.
+        confirmacao_com_cartao = None
         if confirmacao_solta(mensagem) and not pergunta_pendente:
             leitura = await self._leitura_da_confirmacao_digitada(id_do_solicitante, id_da_viagem)
+            if leitura.plano.codigo == "confirmacao_pendente":
+                confirmacao_com_cartao = leitura
+        if confirmacao_com_cartao is not None:
+            leitura = confirmacao_com_cartao
             resposta = RespostaDoTurno(texto=leitura.plano.resumo, intencao="esclarecimento", plano=leitura.plano)
         else:
             if cidade_inviavel is not None:
@@ -849,7 +865,7 @@ class AssistenteServico:
                         self._configuracao,
                         instrucoes=pedido.instrucoes,
                         entrada=_entrada(pedido),
-                        ferramentas=FERRAMENTAS,
+                        ferramentas=ferramentas_do_turno(self._configuracao),
                         executar=executor.executar,
                         **extras,
                     )
@@ -1019,6 +1035,8 @@ class AssistenteServico:
                 intencao=resposta.intencao,
                 lugares=[_lugar_recomendado(item) for item in resposta.lugares],
                 id_da_lista=id_da_lista,
+                fontes=[FonteDoTurno(titulo=f.titulo, url=f.url) for f in resposta.fontes],
+                consultado_em=resposta.consultado_em,
             )
 
     async def _contexto(self, id_do_solicitante: uuid.UUID, id_da_viagem: uuid.UUID):
@@ -1589,6 +1607,8 @@ def _turno(
     lugares: list[LugarRecomendado] | None = None,
     id_da_lista: uuid.UUID | None = None,
     fala_descartada: bool = False,
+    fontes: list[FonteDoTurno] | None = None,
+    consultado_em: date | None = None,
 ) -> TurnoDoAssistenteSaida:
     return TurnoDoAssistenteSaida(
         fala_descartada=fala_descartada,
@@ -1623,6 +1643,8 @@ def _turno(
         plano=plano,
         intencao=intencao,
         lugares=lugares or [],
+        fontes=fontes or [],
+        consultado_em=consultado_em if fontes else None,
     )
 
 

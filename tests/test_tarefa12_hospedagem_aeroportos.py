@@ -97,24 +97,27 @@ def _tres_dias_no_rio():
 # ---------- hospedagem do dia e origem/destino (R2) ----------
 
 
-def test_dia1_comeca_no_hotel_se_ele_e_a_primeira_parada_e_o_dia_retorna_a_ele():
+def test_dia1_sai_do_hotel_e_o_dia_retorna_a_ele():
     dias, lugares, hotel = _tres_dias_no_rio()
     plano = planejar_dias(dias, lugares)[1]
 
     assert plano.hospedagem.parada.nome_da_parada == "Hotel" and plano.hospedagem.origem == "sugerida"
-    assert plano.inicio_motivo == "comeca_na_hospedagem" and plano.ida is None  # já começa nele: não há trecho de ida
+    # D2: o hotel é a origem também no dia 1; a parada de hospedagem não é atividade da rota
+    assert plano.inicio_motivo == "sai_da_hospedagem" and plano.ida.id_lugar == hotel.id and plano.origem.tipo == "hospedagem"
+    assert plano.ponto_da_primeira.nome == "A"
     assert plano.fim_motivo == "retorna_a_hospedagem" and plano.retorno.id_lugar == hotel.id and plano.destino.tipo == "hospedagem"
 
 
-def test_dia_do_check_in_no_meio_do_dia_nao_tem_ida_mas_tem_retorno():
+def test_dia_do_check_in_no_meio_do_dia_tambem_sai_do_hotel_e_volta_a_ele():
     hotel = _lugar("Hotel", "-22.97", "-43.18")
     a, b, c = _lugar("A"), _lugar("B", "-22.91"), _lugar("C", "-22.92")
     dias = [DiaDoPlano(1, [_parada(1, "A", lugar=a), _parada(2, "Hotel", "hospedagem", hotel), _parada(3, "B", lugar=b), _parada(4, "C", lugar=c)]),
             DiaDoPlano(2, [_parada(1, "A", lugar=a), _parada(2, "B", lugar=b)])]
     plano = planejar_dias(dias, _mapa(hotel, a, b, c))[1]
 
-    assert plano.inicio_motivo == "comeca_na_primeira_atividade" and plano.ida is None and plano.origem.tipo == "atividade"
-    assert plano.fim_motivo == "retorna_a_hospedagem" and plano.trechos_extras == ["retorno"]
+    assert plano.inicio_motivo == "sai_da_hospedagem" and plano.origem.tipo == "hospedagem"
+    assert plano.fim_motivo == "retorna_a_hospedagem" and plano.trechos_extras == ["ida", "retorno"]
+    assert plano.ponto_da_primeira.nome == "A" and plano.ponto_da_ultima.nome == "C"  # o hotel do meio não é atividade
 
 
 def test_dias_seguintes_saem_do_hotel_do_dia1_e_voltam_a_ele():
@@ -129,26 +132,29 @@ def test_dias_seguintes_saem_do_hotel_do_dia1_e_voltam_a_ele():
     assert dia2.ponto_da_primeira.nome == "C" and dia2.ponto_da_ultima.nome == "D"
 
 
-def test_ultimo_dia_sem_aeroporto_termina_na_ultima_atividade():
+def test_ultimo_dia_tambem_termina_no_hotel():
     dias, lugares, _hotel = _tres_dias_no_rio()
     ultimo = planejar_dias(dias, lugares)[3]
 
     assert ultimo.inicio_motivo == "sai_da_hospedagem" and ultimo.ida is not None
-    assert ultimo.fim_motivo == "termina_na_ultima_atividade_ultimo_dia" and ultimo.retorno is None
-    assert ultimo.destino.tipo == "atividade" and ultimo.destino.nome == "B2"
+    assert ultimo.fim_motivo == "retorna_a_hospedagem" and ultimo.retorno is not None
+    assert ultimo.destino.tipo == "hospedagem" and ultimo.destino.nome == "Hotel"
 
 
-def test_aeroporto_de_chegada_no_dia1_e_de_saida_no_ultimo_dia():
+def test_aeroporto_so_e_ponta_no_ultimo_dia_p11():
     dias, lugares, hotel = _tres_dias_no_rio()
     galeao = _lugar("Aeroporto Internacional do Galeão", "-22.81", "-43.25")
     planos = planejar_dias(dias, lugares, galeao, galeao)
 
     primeiro, meio, ultimo = planos[1], planos[2], planos[3]
-    assert primeiro.origem.tipo == "aeroporto_de_chegada" and primeiro.inicio_motivo == "sai_do_aeroporto"
-    assert primeiro.ida.id_lugar == galeao.id and primeiro.ida.id_google == "g-Aeroporto Internacional do Galeão"
-    assert meio.origem.tipo == "hospedagem" and meio.destino.tipo == "hospedagem"  # os demais dias não mudam
+    for plano in (primeiro, meio):  # D2: hotel nas duas pontas; o aeroporto de CHEGADA nunca é ponta
+        assert plano.origem.tipo == "hospedagem" and plano.destino.tipo == "hospedagem"
+        assert plano.ida.id_lugar == hotel.id and plano.retorno.id_lugar == hotel.id
+    # P11: último dia com aeroporto de saída localizado: hotel da véspera → atividades → aeroporto
+    assert ultimo.origem.tipo == "hospedagem" and ultimo.inicio_motivo == "sai_da_hospedagem" and ultimo.ida.id_lugar == hotel.id
     assert ultimo.destino.tipo == "aeroporto_de_saida" and ultimo.fim_motivo == "termina_no_aeroporto"
-    assert ultimo.retorno.id_lugar == galeao.id and ultimo.ida.id_lugar == hotel.id
+    assert ultimo.retorno.id_lugar == galeao.id and ultimo.destino.id_google == "g-Aeroporto Internacional do Galeão"
+    assert ultimo.hospedagem.parada.nome_da_parada == "Hotel"  # o cartão do dia é o hotel que a rota usa
 
 
 def test_aeroporto_sem_coordenada_nunca_vira_ponto():
@@ -156,16 +162,16 @@ def test_aeroporto_sem_coordenada_nunca_vira_ponto():
     sem_coordenada = _lugar("Aeroporto sem local", None, None)
     planos = planejar_dias(dias, lugares, sem_coordenada, sem_coordenada)
 
-    assert planos[1].origem.tipo == "hospedagem" and planos[1].ida is None
-    assert planos[3].destino.tipo == "atividade" and planos[3].retorno is None
+    assert planos[1].origem.tipo == "hospedagem" and planos[1].destino.tipo == "hospedagem"
+    assert planos[3].destino.tipo == "hospedagem" and planos[3].retorno is not None
     viagem = SimpleNamespace(id_lugar_aeroporto_chegada=sem_coordenada.id, id_lugar_aeroporto_saida=sem_coordenada.id)
     contexto = construir_contexto(dias, {**lugares, sem_coordenada.id: sem_coordenada}, viagem)
     assert contexto.chegada_sem_local and contexto.saida_sem_local
-    assert "aeroporto de chegada" in contexto.avisos_do_dia(contexto.planos[1])[0]
-    assert "aeroporto de saída" in contexto.avisos_do_dia(contexto.planos[3])[0]
+    assert contexto.avisos_do_dia(contexto.planos[1]) == []  # o aeroporto de chegada nunca é ponta
+    assert contexto.avisos_do_dia(contexto.planos[3]) == ["O aeroporto de saída não tem local confirmado; o último dia termina no hotel."]
 
 
-def test_troca_de_cidade_termina_na_ultima_atividade_e_o_novo_hotel_vale_na_nova_cidade():
+def test_troca_de_hotel_sai_do_antigo_e_termina_no_novo():
     hotel_a, hotel_b = _lugar("Hotel Rio", "-22.97", "-43.18"), _lugar("Hotel Sampa", "-23.55", "-46.63", "São Paulo")
     ra, rb = _lugar("Pão de Açúcar"), _lugar("Cristo", "-22.95")
     sa, sb = _lugar("Ibirapuera", "-23.58", "-46.65", "São Paulo"), _lugar("MASP", "-23.56", "-46.65", "São Paulo")
@@ -181,10 +187,13 @@ def test_troca_de_cidade_termina_na_ultima_atividade_e_o_novo_hotel_vale_na_nova
     ]
     planos = planejar_dias(dias, _mapa(hotel_a, hotel_b, ra, rb, sa, sb))
 
-    assert planos[2].fim_motivo == "termina_na_ultima_atividade_troca_de_cidade" and planos[2].retorno is None
-    assert planos[2].hospedagem.parada.nome_da_parada == "Hotel Rio"  # o dia 2 ainda é do hotel do Rio
+    assert planos[2].fim_motivo == "retorna_a_hospedagem" and planos[2].destino.nome == "Hotel Rio"  # a noite 2 ainda é no Rio
+    assert planos[2].hospedagem.parada.nome_da_parada == "Hotel Rio"
     assert planos[3].hospedagem.parada.nome_da_parada == "Hotel Sampa"  # o hotel de São Paulo vale em São Paulo
-    assert planos[3].inicio_motivo == "comeca_na_primeira_atividade" and planos[3].ida is None  # dia do check-in
+    # dia da troca: o hotel antigo fica a >100 km das paradas do dia (D12), então a ponta de saída é a 1ª atividade
+    assert planos[3].inicio_motivo == "comeca_na_primeira_atividade" and planos[3].ida is None
+    assert planos[3].origem.tipo == "atividade" and planos[3].origem.nome == "Ibirapuera"  # ME2: ponto e frase do dia dizem a mesma coisa
+    assert planos[3].destino.nome == "Hotel Sampa" and planos[3].retorno.id_lugar == hotel_b.id
     assert planos[4].origem.nome == "Hotel Sampa" and planos[4].origem.tipo == "hospedagem"
 
 
@@ -294,15 +303,17 @@ def test_calculo_do_dia2_usa_o_hotel_como_origem_e_retorno_na_mesma_chamada(monk
     assert servico._trajetos.adicionar.await_count == 1
 
 
-def test_ultimo_dia_com_aeroporto_de_saida_termina_nele_na_mesma_chamada(monkeypatch):
+def test_ultimo_dia_com_aeroporto_de_saida_termina_nele_na_mesma_chamada_p11(monkeypatch):
     servico, ids, (_hotel, _a1, e, f), id_do_dia = _cenario_do_calculo(aeroporto_de_saida=True, dia_calculado=3)
     chamadas = _medir_com(monkeypatch, [TrechoMedido(6400, 1080, None), TrechoMedido(2000, 600, None), TrechoMedido(21000, 2400, None)])
 
     resultado = asyncio.run(servico.calcular_dia(_CONTA, _VIAGEM, _PROPOSTA, id_do_dia, PedidoDoDia(), _configuracao()))
 
     assert len(chamadas) == 1
-    assert chamadas[0][0][2].latitude == Decimal("-22.81")  # destino = Galeão
+    assert chamadas[0][0][1].latitude == Decimal("-22.97")  # origem = hotel da véspera
+    assert chamadas[0][0][2].latitude == Decimal("-22.81")  # P11: destino = Galeão
     assert resultado.destino_do_dia.tipo == "aeroporto_de_saida" and resultado.fim_do_dia_motivo == "termina_no_aeroporto"
+    assert resultado.origem_do_dia.tipo == "hospedagem" and resultado.inicio_do_dia_motivo == "sai_da_hospedagem"
     assert resultado.trecho_de_retorno.destino.nome == "Galeão" and resultado.trecho_de_retorno.distancia_em_metros == 21000
     _dia, novos = servico._trechos_da_hospedagem.substituir_do_dia.await_args.args
     assert {t.papel: t.tipo_do_ponto for t in novos} == {"ida": "hospedagem", "retorno": "aeroporto_de_saida"}
@@ -378,9 +389,9 @@ def test_roteiro_completo_traz_hospedagem_do_dia_origem_destino_e_hospedagens_co
     assert dia2.hospedagem_do_dia.nome == "Hotel" and dia2.hospedagem_do_dia.origem == "sugerida" and dia2.hospedagem_do_dia.e_sugestao is True
     assert dia2.hospedagem_do_dia.numero_do_dia_da_parada == 1 and dia2.hospedagem_do_dia.id_google.startswith("google-")
     assert dia2.origem_do_dia.tipo == "hospedagem" and dia2.inicio_do_dia_motivo == "sai_da_hospedagem"
-    # o dia 2 é o último e a viagem não tem aeroporto de saída: termina na última atividade (R2)
-    assert dia2.destino_do_dia.tipo == "atividade" and dia2.destino_do_dia.nome == "B"
-    assert dia2.fim_do_dia_motivo == "termina_na_ultima_atividade_ultimo_dia"
+    # D2: o último dia também termina no hotel
+    assert dia2.destino_do_dia.tipo == "hospedagem" and dia2.destino_do_dia.nome == "Hotel"
+    assert dia2.fim_do_dia_motivo == "retorna_a_hospedagem"
     assert dia2.trecho_de_ida is None and dia2.trecho_de_retorno is None  # ainda não calculado
     assert roteiro.dias[0].paradas[0].origem_da_hospedagem == "sugerida" and dia2.paradas[0].origem_da_hospedagem is None
     assert len(roteiro.hospedagens) == 1 and roteiro.hospedagens[0].e_sugestao and roteiro.hospedagens[0].destino.nome_destino == "Rio"
@@ -418,8 +429,11 @@ def test_roteiro_completo_com_aeroportos_e_hora_nunca_presumida():
     assert chegada.lugar.nome_do_lugar.endswith("Galeão") and chegada.hora == time(15, 30) and chegada.antecedencia_em_minutos is None
     assert saida.hora is None  # a pessoa não disse: nunca inventada
     assert saida.antecedencia_em_minutos == 180 and saida.antecedencia_e_padrao is True
-    assert roteiro.dias[0].origem_do_dia.tipo == "aeroporto_de_chegada" and roteiro.dias[1].destino_do_dia.tipo == "aeroporto_de_saida"
+    # P11: o aeroporto de saída é o destino do ÚLTIMO dia; a origem é o hotel da véspera; o de chegada não é ponta
+    assert roteiro.dias[0].origem_do_dia is None  # o dia 1 do cenário só tem a parada do hotel: sem atividade, sem rota
+    assert roteiro.dias[1].origem_do_dia.tipo == "hospedagem" and roteiro.dias[1].destino_do_dia.tipo == "aeroporto_de_saida"
     assert roteiro.dias[1].fim_do_dia_motivo == "termina_no_aeroporto"
+    assert roteiro.dias[1].destino_do_dia.id_da_parada is None and roteiro.dias[1].destino_do_dia.numero_do_dia_da_parada is None
 
 
 def test_viagem_antiga_sem_nada_de_tarefa12_responde_como_antes():
@@ -987,7 +1001,7 @@ def test_D9_hotel_em_municipio_vizinho_vale_nos_dias_seguintes():
     ]
     planos = planejar_dias(dias, _mapa(niteroi, a, b))
 
-    assert planos[1].fim_motivo == "termina_na_hospedagem" and planos[1].hospedagem.origem == "informada"
+    assert planos[1].fim_motivo == "retorna_a_hospedagem" and planos[1].hospedagem.origem == "informada"
     assert planos[2].hospedagem.parada.nome_da_parada == "Hotel Niterói" and planos[2].inicio_motivo == "sai_da_hospedagem"
     assert planos[2].fim_motivo == "retorna_a_hospedagem" and planos[2].trechos_extras == ["ida", "retorno"]
     assert planos[3].hospedagem.parada.cidade == "Niterói" and planos[3].ida is not None
@@ -1003,13 +1017,16 @@ def test_D9_novo_hotel_assume_a_faixa_e_hotel_sem_coordenada_nao_deixa_o_antigo_
         DiaDoPlano(4, [_parada(1, "A", lugar=a), _parada(2, "B", lugar=b)]),
     ]
     planos = planejar_dias(dias, _mapa(h1, h2, a, b))
-    assert planos[2].hospedagem.parada.nome_da_parada == "Hotel A" and planos[2].fim_motivo == "termina_na_ultima_atividade_troca_de_cidade"
+    # D2: a véspera da troca volta ao hotel antigo; o dia da troca (3) sai dele e termina no novo
+    assert planos[2].hospedagem.parada.nome_da_parada == "Hotel A" and planos[2].fim_motivo == "retorna_a_hospedagem"
+    assert planos[3].origem.nome == "Hotel A" and planos[3].destino.nome == "Hotel B"
     assert planos[4].hospedagem.parada.nome_da_parada == "Hotel B"
 
     sem_local = [*dias[:2], DiaDoPlano(3, [_parada(1, "Hotel B", "hospedagem"), _parada(2, "B", lugar=b)]), dias[3]]
     viagem = SimpleNamespace(id_lugar_aeroporto_chegada=None, id_lugar_aeroporto_saida=None)
     contexto = construir_contexto(sem_local, _mapa(h1, a, b), viagem)
-    assert contexto.planos[4].hospedagem is None and contexto.planos[4].ida is None  # nunca o hotel antigo no lugar do novo
+    assert contexto.planos[4].hospedagem is None and contexto.planos[4].retorno is None  # nunca o hotel antigo no lugar do novo
+    assert contexto.planos[4].ida is None  # D2: a noite 3 é do hotel sem coordenada: o dia 4 não sai do hotel antigo
     assert "não tem local confirmado" in contexto.avisos_do_dia(contexto.planos[4])[0]
 
 
@@ -1169,7 +1186,9 @@ def test_N1_hotel_sem_lugar_repetido_pelo_nome_tambem_e_continuacao_e_outro_luga
     h1, h2 = _lugar("Hotel 1", "-22.97", "-43.18"), _lugar("Hotel 2", "-22.80", "-43.30")
     dias = [DiaDoPlano(1, [_parada(1, "Hotel 1", "hospedagem", h1), _parada(2, "A", lugar=a)]),
             DiaDoPlano(2, [_parada(1, "Hotel 2", "hospedagem", h2), _parada(2, "A", lugar=a)])]
-    assert planejar_dias(dias, _mapa(h1, h2, a))[1].fim_motivo == "termina_na_ultima_atividade_troca_de_cidade"
+    troca = planejar_dias(dias, _mapa(h1, h2, a))
+    assert troca[1].fim_motivo == "retorna_a_hospedagem" and troca[1].destino.nome == "Hotel 1"
+    assert troca[2].origem.nome == "Hotel 1"  # o último dia não tem pernoite: usa o hotel da véspera nas duas pontas
 
 
 def test_N3_dia_sem_hotel_vigente_antes_do_primeiro_hotel_diz_sem_hospedagem():
@@ -1181,7 +1200,7 @@ def test_N3_dia_sem_hotel_vigente_antes_do_primeiro_hotel_diz_sem_hospedagem():
     planos = planejar_dias(dias, _mapa(a, b, hotel))
     assert planos[2].fim_motivo == "termina_na_ultima_atividade_sem_hospedagem" and planos[2].retorno is None
     assert planos[1].fim_motivo == "termina_na_ultima_atividade_sem_hospedagem"
-    assert planos[4].fim_motivo == "termina_na_ultima_atividade_ultimo_dia"
+    assert planos[4].fim_motivo == "retorna_a_hospedagem"  # D2: o último dia também volta ao hotel (o do dia 3)
 
 
 def _contexto_rio_e_sp_com_hotel_so_no_rio():
@@ -1321,7 +1340,8 @@ def test_R1_hotel_repetido_no_meio_ou_no_fim_do_dia_2_nao_tira_a_ida_do_dia_2():
     assert planos[2].hospedagem.numero_do_dia == 1  # a faixa começa na PRIMEIRA ocorrência
     assert planos[2].inicio_motivo == "sai_da_hospedagem" and planos[2].ida is not None and planos[2].origem.tipo == "hospedagem"
     assert planos[2].fim_motivo == "retorna_a_hospedagem" and planos[2].trechos_extras == ["ida", "retorno"]
-    assert planos[3].inicio_motivo == "sai_da_hospedagem" and planos[3].fim_motivo == "termina_na_hospedagem" and planos[3].retorno is None
+    assert planos[3].inicio_motivo == "sai_da_hospedagem" and planos[3].fim_motivo == "retorna_a_hospedagem"
+    assert all(p.tipo_da_parada != "hospedagem" for p in (planos[3].primeira, planos[3].ultima))  # o hotel repetido não é atividade
     assert planos[4].hospedagem.numero_do_dia == 1 and planos[4].ida is not None
 
 
@@ -1332,8 +1352,9 @@ def test_R1_hotel_repetido_como_primeira_ou_ultima_parada_do_dia_nao_pede_trecho
             DiaDoPlano(2, [_parada(1, "Hotel", "hospedagem", hotel), _parada(2, "A", lugar=a), _parada(3, "Hotel", "hospedagem", hotel)]),
             DiaDoPlano(3, [_parada(1, "A", lugar=a), _parada(2, "A", lugar=a)])]
     dia2 = planejar_dias(dias, _mapa(hotel, a))[2]
-    assert dia2.inicio_motivo == "comeca_na_hospedagem" and dia2.ida is None
-    assert dia2.fim_motivo == "termina_na_hospedagem" and dia2.retorno is None
+    # D2: a parada repetida do hotel não é atividade nem waypoint: as pontas são o hotel, ida/retorno continuam existindo
+    assert dia2.inicio_motivo == "sai_da_hospedagem" and dia2.ida is not None and dia2.primeira.nome_da_parada == "A"
+    assert dia2.fim_motivo == "retorna_a_hospedagem" and dia2.retorno is not None and dia2.ultima.nome_da_parada == "A"
 
 
 def test_R1_o_hotel_novo_continua_sendo_troca_e_assume_a_faixa():
@@ -1345,7 +1366,8 @@ def test_R1_o_hotel_novo_continua_sendo_troca_e_assume_a_faixa():
             DiaDoPlano(4, [_parada(1, "A", lugar=a), _parada(2, "A", lugar=a)])]
     planos = planejar_dias(dias, _mapa(h1, h2, a))
     assert planos[2].hospedagem.numero_do_dia == 1  # o hotel repetido no dia 2 não reabre a faixa
-    assert planos[2].fim_motivo == "termina_na_ultima_atividade_troca_de_cidade"  # o dia 3 tem OUTRO hotel
+    assert planos[2].fim_motivo == "retorna_a_hospedagem" and planos[2].destino.nome == "Hotel 1"  # a noite 2 ainda é do hotel 1
+    assert planos[3].origem.nome == "Hotel 1" and planos[3].destino.nome == "Hotel 2"
     assert planos[4].hospedagem.parada.nome_da_parada == "Hotel 2"
 
 
@@ -1472,27 +1494,25 @@ def test_G3_trocar_o_hotel_so_apaga_trechos_das_paradas_cujo_lugar_mudou(monkeyp
     assert apagados == [[_PARADA]]  # só a parada que mudou de lugar; a "ida aeroporto → 1ª atividade" de outra parada fica
 
 
-def test_G3_a_ida_do_aeroporto_ao_primeiro_compromisso_sobrevive_a_troca_do_hotel_no_roteiro_completo():
-    galeao = _lugar_orm(uuid.uuid4(), "-22.81", "-43.25", "Galeão")
+def test_G3_a_ida_gravada_do_hotel_some_quando_o_hotel_troca_no_roteiro_completo():
     novo_hotel = _lugar_orm(uuid.uuid4(), "-22.99", "-43.20", "Hotel Novo")
-    servico, (d1, d2), ids, (hotel, a, b) = _servico_do_roteiro(viagem_extra={"id_lugar_aeroporto_chegada": galeao.id}, lugares_extra=[galeao, novo_hotel])
-    # dia 1: a 1ª atividade é A (o hotel é a 2ª parada); a ida do aeroporto vai a A
+    servico, (d1, d2), ids, (hotel, a, b) = _servico_do_roteiro(lugares_extra=[novo_hotel])
     primeira = _parada_orm(d1.id, 1, ids["a"], "A", "atracao")
     hotel.ordem_no_dia = 2
     por_dia = {d1.id: [primeira, hotel], d2.id: [a, b]}
     servico._paradas.listar.side_effect = lambda dia, **_k: por_dia[dia]
-    ida = SimpleNamespace(id_do_dia=d1.id, papel="ida", id_parada=primeira.id, id_lugar=galeao.id, tipo_do_ponto="aeroporto_de_chegada",
-                          transporte="carro", distancia_em_metros=21000, tempo_em_segundos=2400, data_calculo=_INSTANTE)
+    ida = SimpleNamespace(id_do_dia=d1.id, papel="ida", id_parada=primeira.id, id_lugar=ids["hotel"], tipo_do_ponto="hospedagem",
+                          transporte="carro", distancia_em_metros=6400, tempo_em_segundos=1080, data_calculo=_INSTANTE)
     servico._trechos.listar_dos_dias.return_value = [ida]
     antes = asyncio.run(servico.buscar(_CONTA, _VIAGEM, _PROPOSTA))
-    assert antes.dias[0].trecho_de_ida.distancia_em_metros == 21000 and antes.dias[0].hospedagem_do_dia.nome == "Hotel"
+    assert antes.dias[0].trecho_de_ida.distancia_em_metros == 6400 and antes.dias[0].hospedagem_do_dia.nome == "Hotel"
 
     hotel.id_lugar = novo_hotel.id  # a troca do hotel (a confirmação também marca 'informada')
     hotel.origem_da_hospedagem = "informada"
     depois = asyncio.run(servico.buscar(_CONTA, _VIAGEM, _PROPOSTA))
     assert depois.dias[0].hospedagem_do_dia.latitude == Decimal("-22.99") and depois.dias[0].hospedagem_do_dia.origem == "informada"
-    assert depois.dias[0].trecho_de_ida is not None and depois.dias[0].trecho_de_ida.origem.tipo == "aeroporto_de_chegada"
-    assert depois.dias[0].trecho_de_ida.destino.nome == "A" and depois.dias[0].trecho_de_ida.distancia_em_metros == 21000  # continua válida
+    assert depois.dias[0].trecho_de_ida is None  # a medição era do hotel antigo: não vale para o novo (recalcular)
+
 
 
 # ---------- defeito da bateria real: esquemas da ferramenta de ponta a ponta (sem mockar a validação) ----------

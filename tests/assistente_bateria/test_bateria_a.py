@@ -612,15 +612,17 @@ def test_A29_argumentos_invalidos_voltam_como_erro_ao_modelo_que_repara_e_so_ent
 # A30–A33 · "sim", pendências, idempotência, atomicidade
 # ---------------------------------------------------------------------------------------------------------------
 
-def test_A30_sim_nunca_chega_ao_modelo_nem_executa():
+def test_A30_sim_nunca_executa_e_com_cartao_pendente_nunca_chega_ao_modelo():
     async def cenario():
         async with a.cena() as c:
             proibido = ModeloProibido()
             antes = c.snap()
-            s = await c.falar("sim", modelo=proibido)                              # sem pendência
-            assert proibido.chamadas == 0
-            assert "nenhuma alteração foi executada" in a.fala_do(s).lower()
+            # Tarefa 16 (C2): sem cartão pendente "sim" é conversa (aceite de uma oferta) e vai ao modelo com o histórico;
+            # nada é criado nem executado.
+            s = await c.falar("sim", final("pergunta", "Certo."))
+            assert s.plano is not None and s.plano.pode_executar is False
             v0(c, antes)
+            assert c.pendentes() == []
             s2 = await c.falar("tira a torre", propor(item(operacao="remover_atividade", numero_do_dia=1, nome_da_parada="Torre de Belém")), final("alteracao", "Preparei."))
             p = cartao(s2)
             com_pendencia = c.snap()

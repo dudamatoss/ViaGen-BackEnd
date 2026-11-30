@@ -45,6 +45,10 @@ Enviar dados da viagem e preferências que alterem o roteiro. Não enviar e-mail
 
 Limitar reparos, escalada de modelo, chamadas de ferramenta e orçamento diário. Registrar uso de tokens. Orçar pelo preço cheio e tratar cache como economia eventual.
 
+### D19. Busca na web do assistente (aprovada pela responsável em 26/11/2026, Tarefa 16)
+
+Busca hospedada da OpenAI (`web_search`) em **chamada isolada**, atrás de flag desligada por padrão, 1 por turno, cache e cota diária por conta. Texto da web é dado, nunca instrução. Detalhes, custo e limites: `docs/ai/14-busca-web-do-assistente.md`.
+
 ## Adiadas
 
 ### D9. LangGraph

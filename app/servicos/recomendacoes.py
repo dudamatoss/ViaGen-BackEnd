@@ -30,6 +30,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 
 from app.esquemas.pesquisa_lugar import ResultadoDePesquisa
+from app.validacao import url_https_valida
 
 _registro = logging.getLogger("viagen.ia")
 
@@ -78,12 +79,18 @@ class Candidato:
     # Tarefa 12: tipos do Google, só para conferir que o lugar escolhido é mesmo hospedagem ou aeroporto.
     tipos: tuple[str, ...] = ()
     tipo_principal: str | None = None
+    # Tarefa 16 (M1): site oficial do Google (`websiteUri`, https já validado). Serve de fonte quando a busca web está desligada.
+    site: str | None = None
     # D18: veio de pesquisa por ÁREA ("um hotel no Leblon"); `opcoes_da_area` são os nomes da lista mostrada à pessoa.
     por_area: bool = False
     opcoes_da_area: tuple[str, ...] = ()
 
     def com_numero(self, numero: int) -> "Candidato":
         return Candidato(**{**self.__dict__, "numero": numero})
+
+
+def _site_https(site: str | None) -> str | None:
+    return url_https_valida(site)
 
 
 def candidatos_da_pesquisa(
@@ -123,6 +130,7 @@ def candidatos_da_pesquisa(
                 horarios=horarios,
                 tipos=tuple(getattr(resultado, "_tipos", None) or ()),
                 tipo_principal=resultado.tipo_principal,
+                site=_site_https(resultado.site),
             )
         )
     return tuple(candidatos[:limite])
@@ -260,9 +268,21 @@ def registrar_ausencia(ref: str) -> None:
     _registro.info("candidato nao encontrado ref=%s", ref)
 
 
+_ganchos_de_esquecimento: list = []
+
+
+def ao_esquecer_a_viagem(gancho) -> None:
+    """Registra uma função `f(id_da_viagem)` chamada quando a conversa/viagem é excluída (ex.: cache da busca web)."""
+
+    if gancho not in _ganchos_de_esquecimento:
+        _ganchos_de_esquecimento.append(gancho)
+
+
 def esquecer_da_viagem(id_da_viagem: uuid.UUID) -> None:
     """Apaga a lista de todas as contas desta viagem. Chamado ao excluir a conversa ou a viagem."""
 
+    for gancho in _ganchos_de_esquecimento:
+        gancho(id_da_viagem)
     for chave in [chave for chave in _guardados if chave[0] == id_da_viagem]:
         _guardados.pop(chave, None)
         _exibicoes.pop(chave, None)

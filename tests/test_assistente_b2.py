@@ -506,19 +506,20 @@ def test_atividade_que_cruza_a_meia_noite_pergunta_e_nao_derruba_o_turno(monkeyp
 # ---------- invariantes de segurança ----------
 
 
-def test_sim_digitado_nao_chama_o_modelo_nem_cria_cartao(monkeypatch):
+def test_sim_digitado_sem_cartao_e_conversa_e_nunca_executa_nem_cria_cartao(monkeypatch):
+    """Tarefa 16 (C2): sem cartão aguardando, "sim" vai ao modelo com o histórico (aceite de uma oferta); nada é executado."""
+
     memoria = _cenario(monkeypatch)
 
     async def roteiro(_executar):
-        raise AssertionError("'sim' não pode chegar ao modelo")
+        return _saida("Certo.", "pergunta")
 
     modelo = _Modelo(roteiro)
     resultado = _falar(_servico(memoria, modelo), "sim")
 
-    assert modelo.chamadas == []
-    assert resultado.plano.codigo == "confirmacao_insuficiente" and resultado.plano.pode_executar is False
-    assert resultado.chamada is None and resultado.mensagem_do_assistente is not None
-    assert "Nenhuma alteração foi executada" in resultado.mensagem_do_assistente.texto_da_mensagem
+    assert len(modelo.chamadas) == 1
+    assert resultado.plano.pode_executar is False and resultado.plano.executada is False
+    assert resultado.mensagem_do_assistente is not None
 
 
 def test_ia_nunca_grava_roteiro_e_a_confirmacao_e_o_botao(monkeypatch):
@@ -1203,7 +1204,7 @@ class _RespostaHttp:
         return None
 
 
-def test_pesquisa_do_assistente_pede_nota_preco_e_horario_sem_telefone_site_nem_foto(monkeypatch):
+def test_pesquisa_do_assistente_pede_nota_preco_horario_e_site_sem_telefone_nem_foto(monkeypatch):
     pedidos = []
 
     class _Cliente:
@@ -1236,7 +1237,9 @@ def test_pesquisa_do_assistente_pede_nota_preco_e_horario_sem_telefone_site_nem_
     assert mascara == _MASCARA_DO_ASSISTENTE
     for campo in ("places.rating", "places.userRatingCount", "places.priceLevel", "places.regularOpeningHours"):
         assert campo in mascara
-    for campo in ("phone", "Phone", "website", "photos"):
+    # Tarefa 16 (M1): `places.websiteUri` está na MESMA faixa Enterprise (ver docs/integracao-google-maps.md): link oficial.
+    assert "places.websiteUri" in mascara
+    for campo in ("phone", "Phone", "photos"):
         assert campo not in mascara
     assert "includedType" not in pedidos[0][1]  # B4.4: o tipo é filtrado no servidor, não enviado
     assert resultados[0].avaliacao == 4.5 and resultados[0].faixa_de_preco == "PRICE_LEVEL_MODERATE"
@@ -1247,7 +1250,7 @@ def test_a_identificacao_nao_pede_nota_nem_horario_e_o_assistente_nao_pede_foto_
     from app.mapas.pesquisa import _MASCARA_DA_IDENTIFICACAO, _MASCARA_DO_ASSISTENTE
 
     assert "places.rating" not in _MASCARA_DA_IDENTIFICACAO and "places.regularOpeningHours" not in _MASCARA_DA_IDENTIFICACAO
-    for proibido in ("places.photos.name", "places.websiteUri", "places.internationalPhoneNumber"):
+    for proibido in ("places.photos.name", "places.internationalPhoneNumber", "places.nationalPhoneNumber"):
         assert proibido not in _MASCARA_DO_ASSISTENTE
 
 
