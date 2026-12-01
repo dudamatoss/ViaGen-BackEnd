@@ -27,7 +27,7 @@ from urllib.parse import urlsplit
 from app.configuracao import Configuracao
 from app.erros import LimiteExcedido
 from app.ia.erros import ErroDaOpenAI
-from app.validacao import url_https_valida
+from app.validacao import url_https_valida, url_sem_rastreio
 
 _registro = logging.getLogger("viagen.ia")
 
@@ -57,6 +57,8 @@ class BuscaWebIndisponivel(Exception):
 class FonteWeb:
     titulo: str
     url: str
+    # T17: de onde veio o link. `web` = busca na web (revalidada); `google_maps` = `websiteUri` do lugar (Places), nunca "site oficial".
+    origem: str = "web"
 
 
 @dataclass(frozen=True)
@@ -106,13 +108,14 @@ def limpar(texto: object, limite: int) -> str:
     return " ".join(_CONTROLE.sub(" ", texto).split())[:limite].strip()
 
 
-def fonte_valida(titulo: object, url: object) -> FonteWeb | None:
+def fonte_valida(titulo: object, url: object, origem: str = "web") -> FonteWeb | None:
     """Só `https`, com domínio, sem credencial na URL e sem espaço. Qualquer outra coisa (javascript:, data:, http:) sai."""
 
     valida = url_https_valida(url)
     if valida is None:
         return None
-    return FonteWeb(titulo=limpar(titulo, LIMITE_DO_TITULO) or (urlsplit(valida).hostname or ""), url=valida)
+    valida = url_sem_rastreio(valida)  # P3: ?utm_source=openai e afins não vão para a tela nem para o histórico
+    return FonteWeb(titulo=limpar(titulo, LIMITE_DO_TITULO) or (urlsplit(valida).hostname or ""), url=valida, origem=origem)
 
 
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
@@ -199,22 +202,36 @@ MAXIMO_DE_ULTIMAS = 3
 
 
 def nucleo_da_consulta(consulta: str) -> frozenset[str]:
-    from app.ia.verificacao import _LIGACAO, _TIPOS_GENERICOS
+    """Palavras que definem o assunto. T17 (A2): os TIPOS (torre, palácio, museu…) e os ANOS (4 dígitos) ficam: é o tipo que
+    distingue "Torre de Belém" de "Palácio de Belém", e o ano, "Louvre 2025" de "Louvre 2026"."""
+
+    from app.ia.verificacao import _LIGACAO
 
     nucleo: set[str] = set()
     for token in chave_da_consulta(consulta).split():
         token = _SINONIMOS.get(token, token)
-        if token in _LIGACAO or token in _TIPOS_GENERICOS or token in _RUIDO or token.isdigit():
+        if token in _LIGACAO or token in _RUIDO or (token.isdigit() and not _ANO.fullmatch(token)):
             continue
         nucleo.add(token)
     return frozenset(nucleo)
 
 
+_ANO = re.compile(r"(?:19|20)\d{2}")
+
+
 def _mesmo_assunto(novo: frozenset[str], antigo: frozenset[str], geograficos: frozenset[str]) -> bool:
-    menor, maior = (novo, antigo) if len(novo) <= len(antigo) else (antigo, novo)
-    if len(menor) < 2 or not menor <= maior:
+    """Mesma pergunta sobre o MESMO lugar. A nova não pode acrescentar nada à consulta original (nem outro lugar, nem outro ano);
+    o que a original tinha a mais só pode ser cidade/país da viagem. Tipos diferentes (torre × palácio) nunca se juntam."""
+
+    from app.ia.verificacao import _TIPOS_GENERICOS
+
+    tipos_novo, tipos_antigo = novo & _TIPOS_GENERICOS, antigo & _TIPOS_GENERICOS
+    if tipos_novo - tipos_antigo:
+        return False  # a nova não acrescenta tipo ("Belém" → "Palácio de Belém"); a original pode ter tipo a mais, que só restringe
+    nucleo_novo, nucleo_antigo = novo - _TIPOS_GENERICOS, antigo - _TIPOS_GENERICOS
+    if len(nucleo_novo) < 2 or not nucleo_novo <= nucleo_antigo:
         return False
-    return (maior - menor) <= geograficos
+    return (nucleo_antigo - nucleo_novo) <= geograficos
 
 
 def reaproveitar_ultima(id_da_viagem: uuid.UUID, id_do_usuario: uuid.UUID, consulta: str, geograficos: frozenset[str] = frozenset()) -> ResultadoDaBuscaWeb | None:

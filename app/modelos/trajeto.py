@@ -53,6 +53,7 @@ class Trajeto(Base):
             "tempo_em_segundos IS NULL OR tempo_em_segundos >= 0",
             name="trajetos_tempo",
         ),
+        CheckConstraint("assinatura IS NULL OR assinatura ~ '^[0-9a-f]{16}$'", name="trajetos_assinatura"),
         UniqueConstraint("id_saida", name="indice_unico_saida_do_trajeto"),
         UniqueConstraint("id_chegada", name="indice_unico_chegada_do_trajeto"),
     )
@@ -73,6 +74,8 @@ class Trajeto(Base):
         server_default=text("'rotas_do_google'"),
     )
     data_calculo: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+    # T17: impressão digital (16 hex) do trecho medido. Nula nas linhas anteriores: valem pelos ids consecutivos.
+    assinatura: Mapped[str | None] = mapped_column(Text)
     parada_saida: Mapped["Parada"] = relationship(
         "Parada",
         foreign_keys="Trajeto.id_saida",

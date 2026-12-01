@@ -15,6 +15,8 @@ from app.esquemas.hospedagem import (
     HospedagemDoRoteiro,
     LugarDoRoteiro as _Lugar,
     ParadaDaHospedagem,
+    SituacaoDoDeslocamento,
+    SituacaoDoTrechoSaida,
 )
 from app.esquemas.roteiro_completo import (
     DeslocamentoDoRoteiro,
@@ -36,13 +38,19 @@ from app.repositorios.viagem import ViagemRepository
 from app.repositorios.paginacao import listar_todas
 from app.mapas.identificacao import AMBIGUO, destino_da_parada
 from app.servicos.base import Servico
-from app.servicos.disponibilidade_de_deslocamento import aviso_de_horarios_sobrepostos
+from app.servicos.disponibilidade_de_deslocamento import aviso_de_horarios_sobrepostos, avaliar_dia
+from app.servicos.situacao_do_roteiro import (
+    SituacaoDoTrecho,
+    resumo_do_dia,
+    situacao_do_extra,
+    situacao_dos_deslocamentos_entre_paradas,
+)
 from app.servicos.hospedagem_do_dia import (
     DiaDoPlano,
     aeroporto_para_esquema,
     hospedagem_para_esquema,
     origem_efetiva,
-    chave_do_hotel,
+    cabe_na_faixa,
     construir_contexto,
     ponto_para_esquema,
     trecho_para_esquema,
@@ -129,7 +137,12 @@ class RoteiroCompletoServico(Servico):
         return await listar_todas(listar, alvo, limite)
 
 
-def _parada(parada, lugar, trajeto) -> ParadaDoRoteiro:
+def _parada(parada, lugar, trajeto, medida=None) -> ParadaDoRoteiro:
+    situacao_do_deslocamento = (
+        None
+        if medida is None
+        else SituacaoDoDeslocamento(id_chegada=medida[0], situacao=medida[1].situacao, motivo=medida[1].motivo)
+    )
     return ParadaDoRoteiro(
         id=parada.id,
         ordem_no_dia=parada.ordem_no_dia,
@@ -147,16 +160,25 @@ def _parada(parada, lugar, trajeto) -> ParadaDoRoteiro:
         dicas=parada.dicas,
         origem_da_hospedagem=origem_efetiva(parada) if parada.tipo_da_parada == "hospedagem" else None,
         lugar=None if lugar is None else LugarDoRoteiro.model_validate(lugar, from_attributes=True),
-        deslocamento=(
-            None
-            if trajeto is None
-            else DeslocamentoDoRoteiro(
-                id_chegada=trajeto.id_chegada,
-                transporte=trajeto.transporte,
-                distancia_em_metros=trajeto.distancia_em_metros,
-                tempo_em_segundos=trajeto.tempo_em_segundos,
-            )
-        ),
+        deslocamento=_deslocamento(trajeto, medida),
+        situacao_do_deslocamento=situacao_do_deslocamento,
+    )
+
+
+def _deslocamento(trajeto, medida) -> DeslocamentoDoRoteiro | None:
+    """T17: `deslocamento` só existe quando vale para o plano atual (`calculado`), como sempre significou. Os demais
+    estados vão no campo paralelo `situacao_do_deslocamento`; o valor antigo nunca é devolvido."""
+
+    if medida is None or trajeto is None:
+        return None
+    id_chegada, situacao = medida
+    if situacao.situacao != "calculado":
+        return None
+    return DeslocamentoDoRoteiro(
+        id_chegada=id_chegada,
+        transporte=trajeto.transporte,
+        distancia_em_metros=trajeto.distancia_em_metros,
+        tempo_em_segundos=trajeto.tempo_em_segundos,
     )
 
 
@@ -174,16 +196,36 @@ def _avisos_do_dia(contexto, plano, paradas_ordenadas) -> list[str]:
 
 
 def _dia(dia, paradas, lugares, trajetos, plano, gravados, contexto) -> DiaDoRoteiro:
-    ida = gravados.get((dia.id, "ida"))
-    retorno = gravados.get((dia.id, "retorno"))
     ordenadas = sorted(paradas, key=lambda item: (item.ordem_no_dia, str(item.id)))
+    medidas = situacao_dos_deslocamentos_entre_paradas(ordenadas, lugares, trajetos)
+    situacoes: list[SituacaoDoTrecho] = [situacao for _chegada, situacao in medidas.values()]
+    extras = {}
+    situacoes_dos_extras: dict[str, SituacaoDoTrechoSaida] = {}
+    passa_do_limite = _passa_do_limite(plano)
+    pendente_de_calculo = any(item.situacao in ("desatualizado", "sem_dados") for item in situacoes)
+    for papel in ("chegada", "ida", "retorno"):
+        linha = gravados.get((dia.id, papel))
+        situacao = situacao_do_extra(papel, linha, plano)
+        if situacao is not None and passa_do_limite and situacao.situacao != "calculado":
+            situacao = SituacaoDoTrecho("sem_dados", "limite_de_paradas")  # nunca sai desse estado: não conta como recalculável
+        elif situacao is not None and situacao.situacao != "calculado":
+            pendente_de_calculo = True
+        if situacao is not None:
+            situacoes.append(situacao)
+            situacoes_dos_extras[papel] = SituacaoDoTrechoSaida(situacao=situacao.situacao, motivo=situacao.motivo)
+        extras[papel] = _trecho_gravado(papel, linha, plano, situacao)
+    avaliacao = avaliar_dia(
+        dia.id, dia.numero_do_dia, paradas, lugares, trechos_extras=len(plano.trechos_extras),
+        so_chegada=plano.chegada is not None and not plano.sequencia,
+    )
+    recalculavel = pendente_de_calculo and avaliacao.disponibilidade.pode_calcular
     return DiaDoRoteiro(
         id=dia.id,
         numero_do_dia=dia.numero_do_dia,
         data_dia=dia.data_dia,
         titulo_do_dia=dia.titulo_do_dia,
         paradas=[
-            _parada(p, lugares.get(p.id_lugar) if p.id_lugar else None, trajetos.get(p.id))
+            _parada(p, lugares.get(p.id_lugar) if p.id_lugar else None, trajetos.get(p.id), medidas.get(p.id))
             for p in ordenadas
         ],
         hospedagem_do_dia=hospedagem_para_esquema(plano.hospedagem),
@@ -191,20 +233,21 @@ def _dia(dia, paradas, lugares, trajetos, plano, gravados, contexto) -> DiaDoRot
         destino_do_dia=ponto_para_esquema(plano.destino),
         inicio_do_dia_motivo=plano.inicio_motivo,
         fim_do_dia_motivo=plano.fim_motivo,
-        trecho_de_ida=_trecho_gravado("ida", ida, plano),
-        trecho_de_retorno=_trecho_gravado("retorno", retorno, plano),
+        trecho_de_chegada=extras["chegada"],
+        trecho_de_ida=extras["ida"],
+        trecho_de_retorno=extras["retorno"],
+        situacao_dos_trechos_extras=situacoes_dos_extras,
+        recalculavel=recalculavel,
+        situacao_dos_deslocamentos=resumo_do_dia(situacoes),
+        assinatura_da_rota=plano.assinatura,
         avisos=_avisos_do_dia(contexto, plano, ordenadas),
     )
 
 
-def _trecho_gravado(papel: str, linha, plano):
-    """Só vale o trecho gravado que ainda corresponde ao plano (mesma parada e mesmo ponto); senão é antigo e some."""
+def _trecho_gravado(papel: str, linha, plano, situacao: SituacaoDoTrecho | None):
+    """Trecho extra com a situação. Sem medida válida o valor não sai: o trecho previsto e ausente vem como `sem_dados`."""
 
-    if linha is None:
-        return None
-    ponto = plano.ida if papel == "ida" else plano.retorno
-    parada = plano.primeira if papel == "ida" else plano.ultima
-    if ponto is None or parada is None or linha.id_parada != parada.id or linha.id_lugar != ponto.id_lugar:
+    if situacao is None or situacao.situacao != "calculado" or linha is None:
         return None
     return trecho_para_esquema(
         papel,
@@ -216,26 +259,33 @@ def _trecho_gravado(papel: str, linha, plano):
     )
 
 
+def _passa_do_limite(plano) -> bool:
+    """Mesma conta do cálculo (`DeslocamentoServico`): com hotel/aeroporto, no máximo 25 pontos intermediários na chamada."""
+
+    extras = int(plano.chegada is not None and plano.chegada_hotel is not None and plano.ida is not None) + int(plano.ida is not None) + int(plano.retorno is not None)
+    return bool(plano.sequencia) and (plano.ida is not None or plano.retorno is not None) and len(plano.sequencia) + extras - 2 > 25
+
+
 def _hospedagens(dias, lugares, destinos) -> list[HospedagemDoRoteiro]:
     """Um item por hotel em período contíguo (Tarefa 16), inclusive o sem local confirmado (lugar nulo).
 
     O gerador deveria criar a parada de hotel só no 1º dia de cada cidade, mas roteiros antigos e edições repetem o mesmo
-    hotel em vários dias. A chave é a identidade do hotel (`id_lugar`; sem lugar, o nome normalizado, nunca similaridade):
-    ocorrências consecutivas da mesma chave viram UM item, com a 1ª parada e os `dias` em que ele vale. O mesmo hotel depois
+    hotel em vários dias. A identidade é `mesmo_hotel` (mesmo lugar; com um lado sem lugar, nome normalizado e cidade; nunca similaridade):
+    ocorrências consecutivas do mesmo hotel viram UM item, com a 1ª parada e os `dias` em que ele vale. O mesmo hotel depois
     de outro diferente é um período novo.
     """
 
     ordenados = sorted(dias, key=lambda item: item.numero_do_dia)
     periodos: list[tuple[Any, int, list[int]]] = []  # (1ª parada, dia dela, [])
-    chaves: list[Any] = []
+    faixa: list[Any] = []
     for dia in ordenados:
         for parada in sorted(dia.paradas, key=lambda item: (item.ordem_no_dia, str(item.id))):
             if parada.tipo_da_parada != "hospedagem":
                 continue
-            chave = chave_do_hotel(parada)
-            if chaves and chaves[-1] == chave:
-                continue  # o mesmo hotel repetido em seguida: continua o período
-            chaves.append(chave)
+            if faixa and cabe_na_faixa(faixa, parada, faixa[-1]):
+                faixa.append(parada)  # o mesmo hotel repetido em seguida: continua o período
+                continue
+            faixa = [parada]
             periodos.append((parada, dia.numero_do_dia, []))
     ultimo_dia = ordenados[-1].numero_do_dia if ordenados else 0
     resultado: list[HospedagemDoRoteiro] = []

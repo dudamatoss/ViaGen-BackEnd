@@ -8,7 +8,7 @@ campos de cada contrato.
 import ipaddress
 import re
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
 from pydantic import BaseModel, ConfigDict, model_validator
 from pydantic_core import PydanticCustomError
@@ -16,6 +16,22 @@ from pydantic_core import PydanticCustomError
 
 LIMITE_DA_URL_EXTERNA = 500
 _IPV4_ABREVIADO = re.compile(r"^(?:0x[0-9a-f]+|\d+)(?:\.(?:0x[0-9a-f]+|\d+))*$", re.IGNORECASE)
+
+
+def url_sem_rastreio(url: str) -> str:
+    """Tira os parâmetros de rastreamento `utm_*` (e `fbclid`/`gclid`) da URL; o resto da URL fica igual."""
+
+    try:
+        partes = urlsplit(url)
+    except ValueError:
+        return url
+    if not partes.query:
+        return url
+    mantidos = [par for par in partes.query.split("&") if par and par.split("=", 1)[0].lower() not in _RASTREIO and not par.lower().startswith("utm_")]
+    return urlunsplit(partes._replace(query="&".join(mantidos)))
+
+
+_RASTREIO = frozenset({"fbclid", "gclid", "mc_cid", "mc_eid"})
 
 
 def url_https_valida(url: object) -> str | None:

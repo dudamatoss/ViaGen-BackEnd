@@ -51,7 +51,7 @@ from app.ia.prompts.saida import ConsultaGeografica
 from app.ia.validacao import cidade_da_viagem, lugar_verificado_aceito
 from app.ia.verificacao import _sublista as _contido
 from app.ia.verificacao import _tokens_normais as tokens_do_nome
-from app.ia.verificacao import equivalentes, nomes_do_texto, nomes_geograficos
+from app.ia.verificacao import equivalentes, nomes_do_texto, nomes_geograficos, termos_do_texto
 from app.ia.viabilidade import checar_viabilidade
 from app.mapas.erros import ErroDoGoogleMaps, RespostaDoGoogleMapsInesperada
 from app.mapas.pesquisa import corpo_para_log, filtrar_por_categoria
@@ -301,14 +301,21 @@ class ExecutorDeFerramentas:
         buscar_na_web=None,
         escopo: tuple[Any, Any] | None = None,
         citavel: str | None = None,
+        mensagem_anterior_da_pessoa: str = "",
     ) -> None:
         self._configuracao = configuracao
         # Tarefa 16: busca web (flag), escopo (viagem, conta) do cache e texto de onde a pessoa já citou nomes na conversa.
         self._buscar_na_web = buscar_na_web or _buscar_na_web_padrao
         self._escopo = escopo
         self.citavel = citavel if citavel is not None else mensagem
+        self.mensagem_anterior_da_pessoa = mensagem_anterior_da_pessoa  # só a fala anterior DA PESSOA (gate do filtro de valor)
         self.buscas_web = 0
         self.fontes: list[FonteWeb] = []
+        # T17: sites que o Google Maps informou (`websiteUri`) para os lugares cujos detalhes o modelo pediu neste turno. Viram fonte
+        # clicável rotulada "Site informado pelo Google Maps" (nunca "site oficial"), sem busca web e sem custo novo.
+        self.sites_do_mapa: list[tuple[str, FonteWeb]] = []  # (nome do lugar, fonte)
+        self.termos_da_fonte: frozenset[str] = frozenset()  # tokens do resumo da busca deste turno (só com fonte web válida)
+        self.resumo_da_fonte = ""  # resumo da busca web deste turno (só para conferir os valores da fala com a fonte)
         self.nomes_da_fonte: tuple[str, ...] = ()  # nomes próprios que aparecem no resumo da busca (só para frase atribuída à fonte)
         self.consultado_em = None
         self.busca_web_falhou = False
@@ -718,7 +725,7 @@ class ExecutorDeFerramentas:
             _registro.info("busca web indisponivel motivo=%s", str(erro)[:60])
             return _erro(
                 "Não foi possível confirmar em fontes externas agora. Diga isso com clareza, sem inventar o dado; se o lugar "
-                "tiver site oficial em detalhes_do_lugar, indique-o."
+                "tiver site informado pelo Google Maps em detalhes_do_lugar, diga que ele está logo abaixo."
             )
         # T23: defesa em profundidade. O buscador (injetado ou futuro) pode devolver fonte insegura ou demais: o servidor
         # revalida cada URL (https) e corta em 3 antes de entregar; fonte inválida sai sem derrubar o turno.
@@ -747,6 +754,8 @@ class ExecutorDeFerramentas:
         if novo:
             guardar_ultima(self._escopo[0], self._escopo[1], args.consulta, replace(resultado, assunto=tuple(assunto)))
         self.nomes_da_fonte = tuple(nomes_do_texto(resultado.resumo))
+        self.resumo_da_fonte = resultado.resumo or ""
+        self.termos_da_fonte = termos_do_texto(resultado.resumo or "")
         return _observacao_web(replace(resultado, fontes=tuple(validas)))  # P1: o modelo só vê as fontes revalidadas
 
     def _detalhes(self, args: ArgumentosDeDetalhes) -> str:
@@ -757,7 +766,11 @@ class ExecutorDeFerramentas:
         if candidato.horarios:
             dados["horarios"] = list(candidato.horarios)
         if candidato.site:
-            dados["site_oficial"] = candidato.site  # link do Google (https); não é o preço nem o horário confirmados
+            # link que o Google Maps informou (https): NÃO é "oficial", nem bilheteria, nem o preço ou o horário confirmados
+            dados["site_informado_pelo_google_maps"] = candidato.site
+            fonte = fonte_valida(f"{candidato.nome} — site (Google Maps)", candidato.site, origem="google_maps")
+            if fonte is not None and all(fonte.url != existente.url for _nome, existente in self.sites_do_mapa):
+                self.sites_do_mapa.append((candidato.nome, fonte))
         return _json(dados)
 
     def _encaixar_na_folga(self, operacoes, resultado):

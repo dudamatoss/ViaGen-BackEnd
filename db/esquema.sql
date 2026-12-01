@@ -12,6 +12,8 @@
 -- viagens ganhou aeroportos e horas de voo, paradas ganhou origem_da_hospedagem, nasceu trechos_da_hospedagem
 -- e confirmacoes aceita o tipo ajustar_saida.
 -- Em 25 de novembro de 2026 (Tarefa 14; migration 2026-11-25-confirmacoes-indices.sql), confirmacoes ganhou 3 índices.
+-- Em 30 de novembro de 2026 (Tarefa 17; migration 2026-11-30-t17-chegada-assinatura-fontes.sql), trechos_da_hospedagem aceita o papel
+-- 'chegada', trajetos e trechos_da_hospedagem ganharam assinatura e mensagens ganhou fontes e fontes_consultadas_em.
 
 BEGIN;
 
@@ -343,6 +345,8 @@ CREATE TABLE trajetos (
     tempo_em_segundos integer,
     servico text NOT NULL DEFAULT 'rotas_do_google',
     data_calculo timestamptz,
+    assinatura text,
+    CONSTRAINT trajetos_assinatura CHECK (assinatura IS NULL OR assinatura ~ '^[0-9a-f]{16}$'),
     CONSTRAINT trajetos_pontas_diferentes CHECK (id_saida <> id_chegada),
     CONSTRAINT trajetos_distancia CHECK (
         distancia_em_metros IS NULL OR distancia_em_metros >= 0
@@ -369,7 +373,9 @@ CREATE TABLE trechos_da_hospedagem (
     tempo_em_segundos integer,
     servico text NOT NULL DEFAULT 'rotas_do_google',
     data_calculo timestamptz,
-    CONSTRAINT trechos_da_hospedagem_papel CHECK (papel IN ('ida', 'retorno')),
+    assinatura text,
+    CONSTRAINT trechos_da_hospedagem_papel CHECK (papel IN ('chegada', 'ida', 'retorno')),
+    CONSTRAINT trechos_da_hospedagem_assinatura CHECK (assinatura IS NULL OR assinatura ~ '^[0-9a-f]{16}$'),
     CONSTRAINT trechos_da_hospedagem_ponto CHECK (
         tipo_do_ponto IN ('hospedagem', 'aeroporto_de_chegada', 'aeroporto_de_saida')
     ),
@@ -405,6 +411,17 @@ CREATE TABLE mensagens (
     quem_escreveu text NOT NULL,
     texto_da_mensagem text NOT NULL,
     data_envio timestamptz NOT NULL DEFAULT now(),
+    fontes jsonb,
+    fontes_consultadas_em date,
+    CONSTRAINT mensagens_fontes CHECK (
+        (fontes IS NULL AND fontes_consultadas_em IS NULL)
+        OR (
+            fontes IS NOT NULL
+            AND jsonb_typeof(fontes) = 'array'
+            AND jsonb_array_length(fontes) BETWEEN 1 AND 3
+            AND quem_escreveu = 'assistente'
+        )
+    ),
     CONSTRAINT mensagens_ordem CHECK (ordem_da_mensagem > 0),
     CONSTRAINT mensagens_quem CHECK (quem_escreveu IN ('usuario', 'assistente')),
     CONSTRAINT indice_unico_ordem_da_mensagem UNIQUE (id_da_conversa, ordem_da_mensagem)

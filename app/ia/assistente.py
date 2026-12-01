@@ -747,6 +747,9 @@ class AssistenteServico:
             # Nomes que a conversa recente já citou (pergunta anterior, oferta do assistente): "procure" depois de "quanto
             # custa o ingresso do Louvre?" pode repetir o nome em frase de busca/negativa, sem virar fato verificado.
             citavel="\n".join([*(fala.texto for fala in historico[-6:]), mensagem]),
+            mensagem_anterior_da_pessoa=next(
+                (fala.texto for fala in reversed(historico) if fala.quem_escreveu == "usuario" and fala.texto != mensagem), ""
+            ),
         )
         uso: UsoDoTurno | None = None
         # D-F1: "Sim", "Pode", "Isso mesmo" só são confirmação solta quando NÃO há pergunta pendente. Havendo (por
@@ -959,6 +962,13 @@ class AssistenteServico:
                 quem_escreveu="assistente",
                 texto_da_mensagem=texto,
                 data_envio=agora,
+                # T17: os links acompanham a fala no histórico (só os do servidor: busca web revalidada ou site do Google Maps).
+                fontes=(
+                    [{"titulo": f.titulo, "url": f.url, "origem": f.origem} for f in resposta.fontes]
+                    if resposta.fontes and not resposta.com_cartao
+                    else None
+                ),
+                fontes_consultadas_em=resposta.consultado_em if resposta.fontes and not resposta.com_cartao else None,
             )
             await mensagens.adicionar(fala)
             chamada = None
@@ -1035,7 +1045,7 @@ class AssistenteServico:
                 intencao=resposta.intencao,
                 lugares=[_lugar_recomendado(item) for item in resposta.lugares],
                 id_da_lista=id_da_lista,
-                fontes=[FonteDoTurno(titulo=f.titulo, url=f.url) for f in resposta.fontes],
+                fontes=[FonteDoTurno(titulo=f.titulo, url=f.url, origem=f.origem) for f in resposta.fontes],
                 consultado_em=resposta.consultado_em,
             )
 

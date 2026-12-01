@@ -168,4 +168,4 @@ class Confirmacao(Base):
     # B3: plano composto. Nulo = confirmação de uma operação, nas colunas acima (linhas antigas). Com valor =
     # array de 1 a 8 operações já resolvidas (mesmas chaves de `OperacaoPlanejada`), executadas em ordem e
     # em uma só transação.
-    operacoes: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB)
+    operacoes: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB(none_as_null=True))

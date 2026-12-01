@@ -38,8 +38,26 @@ class PontoDoDia(EsquemaSaida):
     )
 
 
+class SituacaoDoTrechoSaida(EsquemaSaida):
+    """Situação de um trecho do dia, em campo PARALELO ao trecho: o trecho em si só existe quando `calculado` (T17).
+
+    `calculado` (medida válida para o plano atual), `sem_dados` (o plano prevê o trecho e não há medida) ou `desatualizado`
+    (há medida gravada que não vale mais: o valor antigo nunca é devolvido). `motivo`: nao_calculado, pontos_mudaram,
+    ordem_mudou ou limite_de_paradas.
+    """
+
+    situacao: str
+    motivo: str | None = None
+
+
+class SituacaoDoDeslocamento(SituacaoDoTrechoSaida):
+    """Situação do trecho entre a parada e a próxima atividade da rota (`id_chegada`)."""
+
+    id_chegada: Identificador
+
+
 class TrechoExtra(EsquemaSaida):
-    """Trecho `ida` (início do dia) ou `retorno` (fim do dia). A polilinha só vem no cálculo do dia."""
+    """Trecho `chegada` (aeroporto → hotel, dia 1), `ida` (início do dia) ou `retorno` (fim do dia). A polilinha só vem no cálculo do dia."""
 
     papel: str
     origem: PontoDoDia

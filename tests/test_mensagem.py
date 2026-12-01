@@ -34,6 +34,8 @@ def test_tabela_e_colunas_seguem_o_esquema():
         "quem_escreveu",
         "texto_da_mensagem",
         "data_envio",
+        "fontes",  # Tarefa 17
+        "fontes_consultadas_em",
     ]
     assert Mensagem.__table__.indexes == set()
 

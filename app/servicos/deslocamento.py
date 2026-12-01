@@ -46,6 +46,8 @@ from app.servicos.identificacao_de_parada import TETO_DA_ASSOCIACAO_EM_SEGUNDOS,
 from app.servicos.locomocao_da_viagem import TRANSPORTE_PADRAO
 from app.servicos.hospedagem_do_dia import (
     DiaDoPlano,
+    assinatura_do_trecho,
+    chave_do_lugar,
     PlanoDoDia,
     PontoDoPlano,
     ContextoDoPlano,
@@ -53,6 +55,7 @@ from app.servicos.hospedagem_do_dia import (
     ponto_para_esquema,
     trecho_para_esquema,
 )
+from app.servicos.situacao_do_roteiro import CALCULADO, SEM_DADOS, SituacaoDoTrecho, alvo_do_extra, resumo_do_dia
 from app.servicos.trajeto import _saida
 
 # T14-05: a identificação feita no clique tem o mesmo teto de tempo da associação da geração e da confirmação
@@ -115,6 +118,7 @@ class DeslocamentoServico(Servico):
         avaliacao = avaliar_dia(
             id_do_dia, getattr(dia, "numero_do_dia", 0), paradas, lugares,
             trechos_extras=len(plano_previo.trechos_extras) if plano_previo else 0,
+            so_chegada=_so_chegada(plano_previo),
         )
         if avaliacao.disponibilidade.codigo_calcular is not None:
             raise _recusa(avaliacao, "calcular")
@@ -125,12 +129,15 @@ class DeslocamentoServico(Servico):
         # (zero requisições a mais). A identificação acima já pode ter ligado lugares: o plano é montado depois dela.
         contexto = await self._contexto_do_plano(id_do_solicitante, id_da_viagem, id_da_proposta)
         plano = contexto.planos.get(getattr(dia, "numero_do_dia", 0))
+        # A assinatura dos trechos usa lugar + coordenada: relê os lugares depois da identificação (pode ter ligado/atualizado algum).
+        lugares = {lugar.id: lugar for lugar in await self._lugares.buscar_por_ids(_ids_de_lugar(paradas))}
+        solo_chegada = _so_chegada(plano)  # dia 1 só com check-in: mede aeroporto → hotel
         # D10: uma atividade só também mede ida e retorno (a hospedagem ou o aeroporto fecham o trecho).
         cadeias = [
             cadeia for cadeia in _cadeias(paradas, locais, minimo=1)
             if len(cadeia) >= 2 or _extra_da_cadeia(plano, "ida", cadeia[0][0]) or _extra_da_cadeia(plano, "retorno", cadeia[-1][0])
         ]
-        if not cadeias:
+        if not cadeias and not solo_chegada:
             faltantes = [
                 parada.nome_da_parada
                 for parada, ponto in zip(paradas, locais, strict=True)
@@ -151,17 +158,20 @@ class DeslocamentoServico(Servico):
             avisos.append(sobrepostos)  # D20: o cliente substitui os avisos do dia pelos do cálculo; o aviso não pode sumir
         foto = _foto_das_paradas(paradas)  # o que o cálculo vai medir; conferido de novo depois do lock (E5-R3)
         pares: list[tuple[Parada, Parada, TrechoMedido]] = []
-        extras: list[tuple[str, PontoDoPlano, Parada, TrechoMedido]] = []
+        extras: list[tuple[str, PontoDoPlano, uuid.UUID, TrechoMedido]] = []
         for indice, cadeia in enumerate(cadeias):
             pontos = [ponto for _parada, ponto in cadeia]
             ida = _extra_da_cadeia(plano, "ida", cadeia[0][0])
             retorno = _extra_da_cadeia(plano, "retorno", cadeia[-1][0])
-            if (ida or retorno) and len(pontos) + bool(ida) + bool(retorno) - 2 > _INTERMEDIARIOS_NO_MAXIMO:
+            # T17: aeroporto de chegada → hotel (dia 1). Só existe junto da `ida` (hotel → 1ª atividade): o hotel vira
+            # waypoint da MESMA chamada, sem requisição a mais.
+            chegada = _extra_da_cadeia(plano, "chegada", cadeia[0][0]) if ida else None
+            if (ida or retorno) and len(pontos) + bool(chegada) + bool(ida) + bool(retorno) - 2 > _INTERMEDIARIOS_NO_MAXIMO:
                 # D8: com hospedagem/aeroporto o teto é de 25 atividades por cadeia. Acima disso o dia é medido como
                 # antes (sem os trechos extras) e a pessoa é avisada; nunca recusa o que já era possível.
                 avisos.append("O dia tem muitas atividades; o trecho da hospedagem ou do aeroporto não foi medido.")
-                ida = retorno = None
-            sequencia = [*([ida[1]] if ida else []), *pontos, *([retorno[1]] if retorno else [])]
+                chegada = ida = retorno = None
+            sequencia = [*([chegada[1]] if chegada else []), *([ida[1]] if ida else []), *pontos, *([retorno[1]] if retorno else [])]
             await self._soltar_a_conexao()
             medidas = await calcular_no_google(
                 configuracao,
@@ -174,21 +184,44 @@ class DeslocamentoServico(Servico):
             if len(medidas) != len(sequencia) - 1:
                 raise CalculoDeRotaRecusado("O Google não devolveu um trecho para cada parada seguida.")
             posicao = 0
-            if ida:
-                extras.append(("ida", ida[0], cadeia[0][0], medidas[0]))
+            if chegada:
+                extras.append(("chegada", chegada[0], plano.chegada_hotel.id_da_parada, medidas[0]))
                 posicao = 1
+            if ida:
+                extras.append(("ida", ida[0], cadeia[0][0].id, medidas[posicao]))
+                posicao += 1
             for passo in range(len(cadeia) - 1):
                 pares.append((cadeia[passo][0], cadeia[passo + 1][0], medidas[posicao + passo]))
             if retorno:
-                extras.append(("retorno", retorno[0], cadeia[-1][0], medidas[-1]))
+                extras.append(("retorno", retorno[0], cadeia[-1][0].id, medidas[-1]))
+        if solo_chegada:
+            await self._soltar_a_conexao()
+            ponto_de_chegada = _ponto_do_plano(plano.chegada)
+            ponto_do_hotel = _ponto_do_plano(plano.chegada_hotel)
+            if ponto_de_chegada is not None and ponto_do_hotel is not None:
+                (medida_da_chegada,) = await calcular_no_google(
+                    configuracao, ponto_de_chegada, ponto_do_hotel, [], transporte, incluir_linha=True
+                )
+                extras.append(("chegada", plano.chegada, plano.chegada_hotel.id_da_parada, medida_da_chegada))
         if plano is not None and plano.ida is not None and not any(papel == "ida" for papel, *_ in extras) and not any("muitas atividades" in a for a in avisos):
             avisos.append("A primeira atividade do dia não tem local confirmado; o trecho de saída da hospedagem não foi medido.")
         if plano is not None and plano.retorno is not None and not any(papel == "retorno" for papel, *_ in extras) and not any("muitas atividades" in a for a in avisos):
             avisos.append("A última atividade do dia não tem local confirmado; o trecho de retorno não foi medido.")
         await bloquear_proposta(self._propostas, id_da_proposta)  # T14-71: só depois do Google, nunca durante
+        # A sessão não expira os objetos no commit (`expire_on_commit=False`): sem isto as releituras abaixo devolveriam do mapa
+        # de identidade a viagem (aeroporto), as paradas de OUTROS dias (hotel) e os lugares como estavam antes do Google. Depois
+        # do expire_all, `_exigir_roteiro_igual` e a leitura do plano recarregam tudo o que este método usa em seguida.
+        self._sessao.expire_all()
         await self._exigir_roteiro_igual(id_do_dia, foto, paradas)  # E5-R3
-        gravados = await self._substituir_dia(paradas, pares, transporte)
-        trechos_extras = await self._gravar_extras(id_do_dia, extras, transporte)
+        # T17: hotel ou aeroporto trocados durante a chamada ao Google não passam despercebidos: o plano depois do lock
+        # precisa ter a mesma assinatura do plano medido, senão nada é gravado (409 `roteiro_mudou`).
+        depois = (await self._contexto_do_plano(id_do_solicitante, id_da_viagem, id_da_proposta)).planos.get(
+            getattr(dia, "numero_do_dia", 0)
+        )
+        if (depois.assinatura if depois else None) != (plano.assinatura if plano else None):
+            raise ExecucaoRecusada(MENSAGEM_ROTEIRO_MUDOU_NO_CALCULO, "roteiro_mudou")
+        gravados = await self._substituir_dia(paradas, pares, transporte, lugares)
+        trechos_extras = await self._gravar_extras(id_do_dia, extras, transporte, plano)
         await self.concluir()
         return CalculoDoDia(
             trechos=[
@@ -199,10 +232,32 @@ class DeslocamentoServico(Servico):
             destino_do_dia=ponto_para_esquema(plano.destino) if plano else None,
             inicio_do_dia_motivo=plano.inicio_motivo if plano else None,
             fim_do_dia_motivo=plano.fim_motivo if plano else None,
+            trecho_de_chegada=_extra_para_resposta("chegada", plano, extras, trechos_extras),
             trecho_de_ida=_extra_para_resposta("ida", plano, extras, trechos_extras),
             trecho_de_retorno=_extra_para_resposta("retorno", plano, extras, trechos_extras),
+            situacao_dos_deslocamentos=_situacao_do_calculo(plano, extras, avisos),
+            assinatura_da_rota=plano.assinatura if plano else None,
             avisos=list(dict.fromkeys(avisos)),
         )
+
+    async def assinaturas_dos_dias(
+        self,
+        id_do_solicitante: uuid.UUID,
+        id_da_viagem: uuid.UUID,
+        id_da_proposta: uuid.UUID,
+    ) -> dict[uuid.UUID, str | None]:
+        """`assinatura_da_rota` de cada dia (na ordem dos dias), pelo que está no banco agora. Só leitura, sem Google.
+
+        A execução do assistente compara a de antes com a de depois (e depois da identificação) para recalcular só os dias
+        cujo plano mudou.
+        """
+
+        contexto = await self._contexto_do_plano(id_do_solicitante, id_da_viagem, id_da_proposta)
+        dias = await listar_todas(self._dias.listar, id_da_proposta, DiaRoteiroRepository.LIMITE_MAXIMO)
+        return {
+            dia.id: (contexto.planos[dia.numero_do_dia].assinatura if dia.numero_do_dia in contexto.planos else None)
+            for dia in sorted(dias, key=lambda item: item.numero_do_dia)
+        }
 
     async def disponibilidade_do_dia(
         self,
@@ -240,7 +295,8 @@ class DeslocamentoServico(Servico):
         lugares = {lugar.id: lugar for lugar in await self._lugares.buscar_por_ids(_ids_de_lugar(paradas))}
         plano = contexto.planos.get(dia.numero_do_dia) if contexto is not None else None
         disponibilidade = avaliar_dia(
-            id_do_dia, dia.numero_do_dia, paradas, lugares, trechos_extras=len(plano.trechos_extras) if plano else 0
+            id_do_dia, dia.numero_do_dia, paradas, lugares, trechos_extras=len(plano.trechos_extras) if plano else 0,
+            so_chegada=_so_chegada(plano),
         ).disponibilidade
         if plano is not None and disponibilidade.pode_calcular:
             disponibilidade = disponibilidade.model_copy(update={"trechos_extras_previstos": plano.trechos_extras})
@@ -251,13 +307,14 @@ class DeslocamentoServico(Servico):
         paradas: list[Parada],
         pares: list[tuple[Parada, Parada, TrechoMedido]],
         transporte: str,
+        lugares: dict | None = None,
     ) -> list[Trajeto]:
         atuais = await self._trajetos.listar_por_saidas([parada.id for parada in paradas])
         for trajeto in atuais:
             await self._trajetos.excluir(trajeto.id)
         gravados = []
         for saida, chegada, medida in pares:
-            linha = Trajeto(id_saida=saida.id, id_chegada=chegada.id)
+            linha = Trajeto(id_saida=saida.id, id_chegada=chegada.id, assinatura=_assinatura_do_par(saida, chegada, lugares))
             _medir(linha, medida, transporte)
             await self._trajetos.adicionar(linha)
             gravados.append(linha)
@@ -287,8 +344,9 @@ class DeslocamentoServico(Servico):
     async def _gravar_extras(
         self,
         id_do_dia: uuid.UUID,
-        extras: list[tuple[str, PontoDoPlano, Parada, TrechoMedido]],
+        extras: list[tuple[str, PontoDoPlano, uuid.UUID, TrechoMedido]],
         transporte: str,
+        plano: PlanoDoDia | None = None,
     ) -> dict[str, TrechoDaHospedagem]:
         """Substitui os trechos extras do dia (apaga o que ficou antigo, mesmo sem trecho novo)."""
 
@@ -297,16 +355,17 @@ class DeslocamentoServico(Servico):
             TrechoDaHospedagem(
                 id_do_dia=id_do_dia,
                 papel=papel,
-                id_parada=parada.id,
+                id_parada=id_da_parada,
                 id_lugar=ponto.id_lugar,
                 tipo_do_ponto=ponto.tipo,
+                assinatura=(alvo_do_extra(papel, plano) or (None, None, None))[2] if plano is not None else None,
                 transporte=transporte,
                 distancia_em_metros=medida.distancia_em_metros,
                 tempo_em_segundos=medida.tempo_em_segundos,
                 servico="rotas_do_google",
                 data_calculo=agora,
             )
-            for papel, ponto, parada, medida in extras
+            for papel, ponto, id_da_parada, medida in extras
         ]
         await self._trechos_da_hospedagem.substituir_do_dia(id_do_dia, novos)
         return {trecho.papel: trecho for trecho in novos}
@@ -402,8 +461,8 @@ def _extra_da_cadeia(plano: PlanoDoDia | None, papel: str, parada: Parada) -> tu
 
     if plano is None:
         return None
-    if papel == "ida":
-        ponto, alvo = plano.ida, plano.primeira
+    if papel in ("ida", "chegada"):
+        ponto, alvo = (plano.ida if papel == "ida" else plano.chegada), plano.primeira
     else:
         ponto, alvo = plano.retorno, plano.ultima
     if ponto is None or alvo is None or alvo.id != parada.id:
@@ -418,7 +477,7 @@ def _extra_para_resposta(papel, plano, extras, gravados):
     medido = next((item for item in extras if item[0] == papel), None)
     if medido is None or plano is None:
         return None
-    _papel, _ponto, _parada, medida = medido
+    _papel, _ponto, _id_da_parada, medida = medido
     linha = gravados.get(papel)
     return trecho_para_esquema(
         papel,
@@ -507,3 +566,38 @@ def _resposta(transporte: str, medida: TrechoMedido, trajeto: Trajeto) -> Trecho
         polilinha=medida.polilinha,
         trajeto=_saida(trajeto),
     )
+
+
+def _situacao_do_calculo(plano: PlanoDoDia | None, extras: list, avisos: list[str]) -> str | None:
+    """`calculado` quando todo trecho previsto foi medido; `sem_dados` quando algum não pôde ser (o aviso diz qual)."""
+
+    if plano is None or plano.assinatura is None:
+        return None
+    medidos = {item[0] for item in extras}
+    faltou = [papel for papel in plano.trechos_extras if papel not in medidos]
+    return resumo_do_dia([SituacaoDoTrecho(SEM_DADOS if faltou else CALCULADO)])
+
+
+def _so_chegada(plano: PlanoDoDia | None) -> bool:
+    """Dia 1 com aeroporto de chegada e hotel, sem atividade localizada: só há o trecho aeroporto → hotel."""
+
+    return plano is not None and plano.chegada is not None and not plano.sequencia
+
+
+def _ponto_do_plano(ponto: PontoDoPlano | None) -> Ponto | None:
+    if ponto is None:
+        return None
+    try:
+        return ponto_de(ponto.latitude, ponto.longitude)
+    except CoordenadasAusentes:
+        return None
+
+
+def _assinatura_do_par(saida: Parada, chegada: Parada, lugares: dict | None) -> str | None:
+    """Assinatura do trecho entre duas paradas (lugar + coordenada de cada uma). Sem o lugar, nada a assinar."""
+
+    lugares = lugares or {}
+    lugar_saida, lugar_chegada = lugares.get(saida.id_lugar), lugares.get(chegada.id_lugar)
+    if lugar_saida is None or lugar_chegada is None:
+        return None
+    return assinatura_do_trecho(chave_do_lugar(lugar_saida), chave_do_lugar(lugar_chegada))

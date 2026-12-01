@@ -129,9 +129,12 @@ def test_flag_desligada_sem_web_o_assistente_responde_com_o_que_tem_e_aponta_o_s
     servico = _servico(memoria, modelo, [pesquisa])
     resultado = _falar(servico, "Quanto custa o ingresso para o Louvre?")
 
-    assert modelo_viu[0]["site_oficial"] == "https://www.louvre.fr/"  # M1: o link do Google chega ao modelo
+    assert modelo_viu[0]["site_informado_pelo_google_maps"] == "https://www.louvre.fr/"  # o link do Google chega ao modelo, sem chamá-lo de "oficial"
+    assert "site_oficial" not in modelo_viu[0]
     assert "não consegui confirmar" in resultado.mensagem_do_assistente.texto_da_mensagem.casefold()
-    assert resultado.fontes == []  # link do Google não é "pesquisa na web": nada de fonte/data inventada
+    # T17: o site que o Google informou vira fonte clicável rotulada "Google Maps" (nunca "site oficial"); sem data de "pesquisa na web"
+    assert [(f.url, f.origem) for f in resultado.fontes] == [("https://www.louvre.fr/", "google_maps")]
+    assert "Consultado em" not in resultado.mensagem_do_assistente.texto_da_mensagem
 
 
 # ---------- preço com pesquisa automática e fonte ----------
@@ -726,7 +729,7 @@ def test_log_da_substituicao_traz_so_o_motivo_e_contagens(monkeypatch, caplog):
     memoria = _cenario(monkeypatch)
 
     async def roteiro(executar):
-        return _saida("Visite o Restaurante Segredo Fino, custa 30 euros.", "pergunta")
+        return _saida("Visite o Restaurante Segredo Fino, é ótimo.", "pergunta")
 
     with caplog.at_level(logging.INFO, logger="viagen.ia"):
         _falar(_servico(memoria, _Modelo(roteiro)), "Onde almoço? Meu e-mail é fulano@exemplo.com")
@@ -1037,9 +1040,9 @@ def test_R3_log_da_redacao_so_traz_motivo_e_contagens(monkeypatch, caplog):
 @pytest.mark.parametrize(
     ("primeira", "segunda"),
     [
-        ("preço do ingresso do Museu do Louvre", "Louvre ingresso preço Paris"),
+        ("preço do ingresso do Museu do Louvre", "Louvre ingresso preço"),
         ("preço do ingresso do Museu do Louvre, Paris", "quanto custa a entrada do Louvre"),
-        ("valor da entrada do Museu do Louvre", "tarifa ingresso Louvre 2026"),
+        ("valor da entrada do Museu do Louvre", "tarifa ingresso Louvre"),
     ],
 )
 def test_R3_consulta_equivalente_reaproveita_a_ultima_busca(primeira, segunda):

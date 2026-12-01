@@ -44,3 +44,23 @@ def _sem_busca_de_alternativas_de_verdade(monkeypatch, request):
         return []
 
     monkeypatch.setattr("app.servicos.alternativas_reais.pesquisar_no_google", _vazio)
+
+
+@pytest.fixture(autouse=True)
+def _sem_leitura_das_assinaturas_nos_duples_de_sessao(request):
+    """T17: a execução do assistente lê a assinatura da rota de cada dia (antes e depois). Os testes com dublê de sessão não
+    têm essas consultas: eles recebem "nenhuma assinatura" (só valem os dias das operações). Os testes da assinatura usam
+    `@pytest.mark.assinaturas_reais`."""
+
+    if request.node.get_closest_marker("assinaturas_reais"):
+        yield
+        return
+
+    from unittest.mock import patch
+
+    async def vazio(self, *_args, **_kwargs):
+        return {}
+
+    # `patch` (e não `monkeypatch`): alguns testes chamam `monkeypatch.undo()` no meio e não podem desfazer este stub.
+    with patch("app.servicos.deslocamento.DeslocamentoServico.assinaturas_dos_dias", vazio):
+        yield

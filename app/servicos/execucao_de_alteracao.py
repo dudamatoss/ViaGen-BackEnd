@@ -3,6 +3,7 @@
 import copy
 import logging
 import uuid
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
@@ -10,7 +11,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.configuracao import Configuracao
 from app.erros import (
+    AcaoIndisponivel,
     CalculoDeRotaRecusado,
+    Conflito,
     CoordenadasAusentes,
     ExecucaoRecusada,
     RecursoNaoEncontrado,
@@ -62,8 +65,21 @@ _MOTIVO_COTA = " O limite de consultas ao mapa foi atingido."
 _MOTIVO_MAPA = " O mapa não respondeu a todas as consultas."
 _MOTIVO_BANCO = " Não foi possível salvar a confirmação do local."
 _CALCULO_INDISPONIVEL = (
-    "Os deslocamentos afetados foram retirados. O cálculo pode ser tentado de novo."
+    "Os deslocamentos afetados precisam ser recalculados. O cálculo pode ser tentado de novo."
 )
+_DIAS_NO_MAXIMO_POR_EXECUCAO = 5  # teto de dias medidos (1 chamada ao Routes por cadeia) em uma confirmação
+_SO_PONTAS = frozenset({"definir_hospedagem", "definir_aeroporto_chegada", "definir_aeroporto_saida"})
+
+
+@dataclass
+class _Medicao:
+    """O que o recálculo da execução fez: o estado, a frase e os dias medidos, pendentes e com falha."""
+
+    estado: str
+    aviso: str
+    recalculados: list[uuid.UUID] = field(default_factory=list)
+    desatualizados: list[uuid.UUID] = field(default_factory=list)
+    com_falha: list[uuid.UUID] = field(default_factory=list)
 
 
 # Operações que trazem um lugar a validar contra a viagem (a hospedagem e os aeroportos entram como as demais).
@@ -243,6 +259,10 @@ class ExecucaoDeAlteracao:
                     item.id_do_lugar
                 ):
                     raise ExecucaoRecusada(MENSAGEM_LUGAR, "lugar")
+            # T17: a assinatura da rota de cada dia ANTES da alteração; depois (e depois da identificação) só os dias cujo plano
+            # mudou são recalculados.
+            assinaturas_antes = await DeslocamentoServico(sessao).assinaturas_dos_dias(id_do_usuario, id_da_viagem, linha.id_proposta)
+            so_pontas = all(item.tipo in _SO_PONTAS for item in operacoes)
             try:
                 # Plano composto: todas as operações sobre cópias, em ordem, e uma só sincronização.
                 # Qualquer recusa levanta antes de gravar e o conjunto inteiro é descartado (tudo ou nada).
@@ -251,7 +271,9 @@ class ExecucaoDeAlteracao:
                     if linha.operacoes is not None
                     else aplicar(operacoes[0], alvos)
                 )
-                if efeito.retirar_trajetos:
+                if efeito.retirar_trajetos and not so_pontas:
+                    # Hotel e aeroporto só mudam as pontas do dia: os trajetos entre atividades continuam válidos (a leitura
+                    # segura confere a assinatura). Nada é retirado nesse caso.
                     await self._retirar_trajetos(sessao, paradas_orm, efeito.afetados)
                 await self._sincronizar(sessao, paradas_orm, efeito)
                 await self._aplicar_na_viagem(sessao, id_da_viagem, operacoes)
@@ -277,11 +299,7 @@ class ExecucaoDeAlteracao:
             except IntegrityError:
                 raise ExecucaoRecusada(MENSAGEM_ORDEM, "ordem") from None
             plano = plano_da_linha(linha, executada=True)
-            ids_para_medir = [
-                dia.id
-                for dia in efeito.dias
-                if dia.id in efeito.afetados and len(dia.paradas) >= 2
-            ]
+            dias_das_paradas = [dia.id for dia in efeito.dias if dia.id in efeito.afetados] if not so_pontas else []
             retirar = efeito.retirar_trajetos
             id_proposta = linha.id_proposta
             existentes = {parada.id for parada in paradas_orm}
@@ -299,13 +317,13 @@ class ExecucaoDeAlteracao:
             }
             novas.extend(sorted(substituidas, key=str))
         sem_local, motivo_do_mapa = await self._identificar(id_da_viagem, novas, substituidas)
-        deslocamentos, aviso = await self._medir(
-            id_do_usuario,
-            id_da_viagem,
-            id_proposta,
-            ids_para_medir,
-            retirar,
-        )
+        # M4: o plano "depois" é lido DEPOIS da identificação (uma parada nova ganha lugar e muda a rota do dia).
+        async with self._fabrica() as sessao_depois:
+            assinaturas_depois = await DeslocamentoServico(sessao_depois).assinaturas_dos_dias(id_do_usuario, id_da_viagem, id_proposta)
+        mudaram = [identificador for identificador, assinatura in assinaturas_depois.items() if assinaturas_antes.get(identificador) != assinatura]
+        ids_para_medir = [i for i in assinaturas_depois if i in mudaram or i in dias_das_paradas]
+        medicao = await self._medir_dias(id_do_usuario, id_da_viagem, id_proposta, ids_para_medir, retirar)
+        deslocamentos, aviso = medicao.estado, medicao.aviso
         if sem_local:
             nomes = ", ".join(sem_local)
             mensagem = f"{mensagem} Não foi possível confirmar o local no mapa: {nomes}.{motivo_do_mapa or ''}"
@@ -317,7 +335,14 @@ class ExecucaoDeAlteracao:
             # M7: o aviso de local não confirmado ou de falha do mapa vem depois do commit. Sem isto ele
             # sumia ao recarregar a conversa, que guardava só "foi aplicada".
             await self._completar_fala(id_da_fala, mensagem)
-        return ResultadoDaExecucao(plano=plano, deslocamentos=deslocamentos, mensagem=mensagem)
+        return ResultadoDaExecucao(
+            plano=plano,
+            deslocamentos=deslocamentos,
+            mensagem=mensagem,
+            dias_recalculados=medicao.recalculados,
+            dias_desatualizados=medicao.desatualizados,
+            dias_com_falha=medicao.com_falha,
+        )
 
     async def _aplicar_na_viagem(self, sessao, id_da_viagem, operacoes) -> None:
         """Aeroporto, hora do voo e antecedência vão para `viagens`. Hora só entra se a pessoa a disse (nunca presumida)."""
@@ -619,19 +644,51 @@ class ExecucaoDeAlteracao:
         return fala
 
     async def _medir(self, id_do_usuario, id_da_viagem, id_proposta, dias, retirar):
+        medicao = await self._medir_dias(id_do_usuario, id_da_viagem, id_proposta, dias, retirar)
+        return medicao.estado, medicao.aviso
+
+    async def _medir_dias(self, id_do_usuario, id_da_viagem, id_proposta, dias, retirar) -> _Medicao:
+        """Recalcula só os dias que mudaram (1 chamada ao Routes por cadeia), em sequência e com teto por execução.
+
+        Dia sem o que medir (`AcaoIndisponivel`) não é falha nem entra em `dias_desatualizados`: nunca sairia desse estado.
+        Falha do Google ou roteiro que mudou durante o cálculo: o dia fica em `dias_desatualizados` (e `dias_com_falha`).
+        """
+
         if not retirar:
-            return "preservados", "Os horários mudaram. Os deslocamentos deste dia continuam válidos."
+            return _Medicao("preservados", "Os horários mudaram. Os deslocamentos deste dia continuam válidos.")
         if not dias:
-            return "removidos", _CALCULO_INDISPONIVEL
-        try:
-            for id_do_dia in dias:
+            return _Medicao("preservados", "Os deslocamentos já estavam de acordo com o roteiro.")
+        medicao = _Medicao("calculados", "Os deslocamentos afetados foram calculados de novo.")
+        for posicao, id_do_dia in enumerate(dias):
+            if posicao >= _DIAS_NO_MAXIMO_POR_EXECUCAO:
+                medicao.desatualizados.append(id_do_dia)  # acima do teto: fica para o cálculo manual do dia
+                continue
+            try:
                 await self._medir_dia(id_do_usuario, id_da_viagem, id_proposta, id_do_dia)
-        except (CalculoDeRotaRecusado, CoordenadasAusentes) as erro:
-            return "removidos", str(erro)
-        except Exception:
-            _registro.warning("recalculo de deslocamento indisponivel")
-            return "removidos", _CALCULO_INDISPONIVEL
-        return "calculados", "Os deslocamentos afetados foram calculados de novo."
+                medicao.recalculados.append(id_do_dia)
+            except AcaoIndisponivel:
+                continue  # nada mensurável neste dia (faltam locais): sem chamada ao Google, sem falha
+            except (ExecucaoRecusada, Conflito):
+                # O roteiro mudou durante o cálculo (nada foi gravado) ou outro cálculo do mesmo dia está em andamento: o dia fica
+                # desatualizado SEM falha, para o cliente tentar de novo depois.
+                medicao.desatualizados.append(id_do_dia)
+            except (CalculoDeRotaRecusado, CoordenadasAusentes) as erro:
+                medicao.desatualizados.append(id_do_dia)
+                medicao.com_falha.append(id_do_dia)
+                medicao.aviso = str(erro)
+            except Exception:
+                _registro.warning("recalculo de deslocamento indisponivel")
+                medicao.desatualizados.append(id_do_dia)
+                medicao.com_falha.append(id_do_dia)
+                medicao.aviso = _CALCULO_INDISPONIVEL
+        if medicao.desatualizados:
+            medicao.estado = "removidos"  # há dia afetado sem valor exibível (nada foi apagado por isso)
+            if not medicao.com_falha:
+                medicao.aviso = _CALCULO_INDISPONIVEL
+        elif not medicao.recalculados:
+            medicao.estado = "removidos"
+            medicao.aviso = "Os deslocamentos afetados precisam de locais confirmados para serem calculados."
+        return medicao
 
     async def _medir_dia(self, id_do_usuario, id_da_viagem, id_proposta, id_do_dia) -> None:
         if self._calcular is not None:

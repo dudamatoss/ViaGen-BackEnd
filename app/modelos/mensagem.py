@@ -1,10 +1,11 @@
 """Mapeamento da tabela `mensagens`. Não cria a tabela."""
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 
 from sqlalchemy import (
     CheckConstraint,
+    Date,
     ForeignKeyConstraint,
     Integer,
     PrimaryKeyConstraint,
@@ -12,7 +13,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
-from sqlalchemy.dialects.postgresql import TIMESTAMP, UUID
+from sqlalchemy.dialects.postgresql import JSONB, TIMESTAMP, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.persistencia import Base
@@ -43,6 +44,11 @@ class Mensagem(Base):
             "quem_escreveu IN ('usuario', 'assistente')",
             name="mensagens_quem",
         ),
+        CheckConstraint(
+            "(fontes IS NULL AND fontes_consultadas_em IS NULL) OR (fontes IS NOT NULL AND jsonb_typeof(fontes) = 'array' "
+            "AND jsonb_array_length(fontes) BETWEEN 1 AND 3 AND quem_escreveu = 'assistente')",
+            name="mensagens_fontes",
+        ),
         UniqueConstraint(
             "id_da_conversa",
             "ordem_da_mensagem",
@@ -64,6 +70,10 @@ class Mensagem(Base):
         nullable=False,
         server_default=text("now()"),
     )
+    # T17: links que acompanham a fala do assistente ([{titulo, url, origem}], 1 a 3) e a data da consulta (do servidor).
+    # none_as_null: sem fonte grava SQL NULL (e não o JSON `null`, que violaria o CHECK mensagens_fontes), como `paradas.destaques`.
+    fontes: Mapped[list[dict] | None] = mapped_column(JSONB(none_as_null=True))
+    fontes_consultadas_em: Mapped[date | None] = mapped_column(Date)
     conversa: Mapped["Conversa"] = relationship(back_populates="mensagens")
     geracoes: Mapped[list["Geracao"]] = relationship(
         "Geracao",

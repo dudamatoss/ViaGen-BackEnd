@@ -11,7 +11,10 @@ Ponto sem coordenada nunca vira origem nem destino: o dia degrada para a primeir
 
 from __future__ import annotations
 
+import hashlib
 import math
+import re
+import unicodedata
 import uuid
 from dataclasses import dataclass
 from decimal import Decimal
@@ -76,10 +79,42 @@ class PlanoDoDia:
     ponto_da_ultima: PontoDoPlano | None = None
     # D12: o hotel da faixa existe mas fica a mais de 100 km das paradas do dia (outra cidade): o dia fica sem hospedagem.
     hospedagem_distante: bool = False
+    # T17: aeroporto de chegada (só no dia 1, com coordenada). `chegada` é a ponta do trecho aeroporto → hotel (existe só
+    # quando o dia 1 tem hotel; sem hotel o aeroporto é a própria `ida`, aeroporto → 1ª atividade).
+    chegada: PontoDoPlano | None = None
+    chegada_hotel: PontoDoPlano | None = None  # o hotel do dia 1, destino do trecho `chegada` (aeroporto → hotel)
+    chegada_distante: bool = False
+    # Chave (lugar + coordenada) das atividades localizadas, na ordem do dia: base da assinatura da rota.
+    sequencia: tuple[str, ...] = ()
+
+    @property
+    def assinatura(self) -> str | None:
+        """Impressão digital da rota do dia (16 hex): exatamente o que vai ao Routes (modo, preferência, pontas, ordem, coordenadas).
+
+        Entram: origem e destino do dia, o ponto do aeroporto de chegada e se o hotel é waypoint (trecho `chegada`), a `ida`, as
+        atividades localizadas na ordem e o `retorno`. Nula quando o dia não tem o que medir. Não usa rede nem banco.
+        """
+
+        if not self.sequencia and self.chegada is None:
+            return None
+        partes = [
+            MODO_DO_ROUTES,
+            PREFERENCIA_DO_ROUTES,
+            "origem", chave_do_ponto(self.origem),
+            "chegada", chave_do_ponto(self.chegada),
+            "hotel_waypoint", "1" if self.chegada is not None and self.chegada_hotel is not None else "0",
+            "ida", chave_do_ponto(self.ida),
+            *self.sequencia,
+            "retorno", chave_do_ponto(self.retorno),
+            "destino", chave_do_ponto(self.destino),
+        ]
+        return hashlib.sha256("|".join(partes).encode()).hexdigest()[:16]
 
     @property
     def trechos_extras(self) -> list[str]:
         previstos = []
+        if self.chegada is not None:
+            previstos.append("chegada")
         if self.ida is not None:
             previstos.append("ida")
         if self.retorno is not None:
@@ -93,6 +128,71 @@ class DiaDoPlano:
 
     numero_do_dia: int
     paradas: Sequence[Any]
+
+
+def chave_geo(id_lugar: Any, latitude: Any, longitude: Any) -> str:
+    """Lugar + coordenada (6 casas, como `numeric(9,6)`): mudar a coordenada do mesmo lugar muda a chave (M2)."""
+
+    def _c(valor: Any) -> str:
+        return "?" if valor is None else f"{float(valor):.6f}"
+
+    return f"{id_lugar}@{_c(latitude)},{_c(longitude)}"
+
+
+def chave_do_lugar(lugar: Any) -> str:
+    return chave_geo(getattr(lugar, "id", None), getattr(lugar, "latitude", None), getattr(lugar, "longitude", None))
+
+
+def chave_do_ponto(ponto: "PontoDoPlano | None") -> str:
+    return "-" if ponto is None else f"{ponto.tipo}:{chave_geo(ponto.id_lugar, ponto.latitude, ponto.longitude)}"
+
+
+# O que o cálculo manda ao Routes (`mapas/deslocamento.montar_rota`, meio sempre carro): só isto entra na assinatura.
+MODO_DO_ROUTES = "DRIVE"
+PREFERENCIA_DO_ROUTES = "TRAFFIC_UNAWARE"
+
+
+def assinatura_do_trecho(chave_da_origem: str, chave_do_destino: str) -> str:
+    """Impressão digital (16 hex) de um trecho medido: modo, preferência, e origem/destino (lugar + coordenada)."""
+
+    partes = [MODO_DO_ROUTES, PREFERENCIA_DO_ROUTES, chave_da_origem, chave_do_destino]
+    return hashlib.sha256("|".join(partes).encode()).hexdigest()[:16]
+
+
+def normalizar_nome(texto: str | None) -> str:
+    """Minúsculas, sem acento, sem pontuação e sem espaço repetido: só para decidir "é o mesmo hotel" sem lugar."""
+
+    sem_acento = "".join(c for c in unicodedata.normalize("NFD", texto or "") if unicodedata.category(c) != "Mn")
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", sem_acento.casefold()).split())
+
+
+def mesmo_hotel(a: Any, b: Any) -> bool:
+    """ÚNICA regra de "é o mesmo hotel" (planejar_dias, hospedagens do roteiro e troca de hotel).
+
+    Dois lados com lugar: o mesmo `id_lugar` (o `id_google` é único no banco). Algum lado sem lugar: o mesmo nome
+    normalizado (sem acento) e a mesma cidade (cidade ausente não impede). Dois lugares diferentes nunca se juntam por nome.
+    Nunca funde nem apaga parada: só decide a identidade.
+    """
+
+    lugar_a, lugar_b = getattr(a, "id_lugar", None), getattr(b, "id_lugar", None)
+    if lugar_a is not None and lugar_b is not None:
+        return lugar_a == lugar_b
+    nome = normalizar_nome(getattr(a, "nome_da_parada", None))
+    if not nome or nome != normalizar_nome(getattr(b, "nome_da_parada", None)):
+        return False
+    cidade_a, cidade_b = normalizar_nome(getattr(a, "cidade", None)), normalizar_nome(getattr(b, "cidade", None))
+    return not cidade_a or not cidade_b or cidade_a == cidade_b
+
+
+def cabe_na_faixa(faixa: Sequence[Any], parada: Any, vizinha: Any) -> bool:
+    """`parada` continua a faixa do mesmo hotel? Precisa ser o `mesmo_hotel` da vizinha E não ter lugar diferente de nenhum lugar
+    já presente na faixa. `mesmo_hotel` sozinho não é transitivo (lugar X ~ sem lugar ~ lugar Y): sem esta conferência a faixa
+    juntaria duas unidades diferentes e a troca de hotel alteraria a outra."""
+
+    if not mesmo_hotel(vizinha, parada):
+        return False
+    lugar = getattr(parada, "id_lugar", None)
+    return lugar is None or all(getattr(membro, "id_lugar", None) in (None, lugar) for membro in faixa)
 
 
 def origem_efetiva(parada: Any) -> str:
@@ -200,8 +300,8 @@ def planejar_dias(
     - destino = hotel da noite d (no último dia não há pernoite: o hotel da noite d-1).
 
     Hotel único: Hotel → atividades → Hotel em todos os dias. Troca de hotel no dia d: sai do antigo e termina no novo.
-    Aeroporto, check-in e check-out NÃO são pontas da rota diária (`aeroporto_*` ficam só por compatibilidade de
-    assinatura). A parada de hospedagem nunca é atividade da rota. Hotel sem coordenada não vira ponta (o dia usa a
+    Aeroporto de saída (último dia, P11) e de chegada (dia 1, T17) são pontas quando têm coordenada; check-in e check-out
+    não. A parada de hospedagem nunca é atividade da rota. Hotel sem coordenada não vira ponta (o dia usa a
     atividade) e hotel a mais de 100 km das paradas do dia (D12) também não.
     """
 
@@ -211,6 +311,7 @@ def planejar_dias(
     todas = _hospedagens(ordenados, lugares)
     ultimo_dia = ordenados[-1].numero_do_dia
     ponto_do_aeroporto_de_saida = ponto_de_aeroporto(aeroporto_de_saida, TIPO_AEROPORTO_DE_SAIDA)
+    ponto_do_aeroporto_de_chegada = ponto_de_aeroporto(aeroporto_de_chegada, TIPO_AEROPORTO_DE_CHEGADA)
     planos: dict[int, PlanoDoDia] = {}
     for posicao, dia in enumerate(ordenados):
         numero = dia.numero_do_dia
@@ -221,8 +322,20 @@ def planejar_dias(
         # P11: o hotel "do dia" é o que a rota usa. Último dia não tem pernoite: vale o da véspera (o cartão e a rota coincidem).
         hotel_do_dia = (da_vespera or da_noite) if numero == ultimo_dia and posicao > 0 else da_noite
         if not localizadas:
-            # Sem atividade localizada não há o que medir: o dia só informa o hotel da faixa (sem origem, destino nem trecho).
-            planos[numero] = PlanoDoDia(numero, hotel_do_dia, None, None, None, None)
+            # Sem atividade localizada não há o que medir entre atividades: o dia só informa o hotel da faixa. Exceção (T17): dia 1
+            # com aeroporto de chegada e hotel localizados mede aeroporto → hotel (o dia típico de chegada só tem o check-in).
+            if (
+                posicao == 0
+                and ponto_do_aeroporto_de_chegada is not None
+                and hotel_do_dia is not None
+                and _distancia_entre(ponto_do_aeroporto_de_chegada, hotel_do_dia.ponto) <= LIMITE_DE_VIZINHANCA_EM_KM
+            ):
+                planos[numero] = PlanoDoDia(
+                    numero, hotel_do_dia, ponto_do_aeroporto_de_chegada, hotel_do_dia.ponto, "chega_pelo_aeroporto", "termina_na_hospedagem",
+                    chegada=ponto_do_aeroporto_de_chegada, chegada_hotel=hotel_do_dia.ponto,
+                )
+            else:
+                planos[numero] = PlanoDoDia(numero, hotel_do_dia, None, None, None, None)
             continue
         saida_hospedagem = da_vespera
         chegada_hospedagem = hotel_do_dia
@@ -238,9 +351,22 @@ def planejar_dias(
             origem, inicio_motivo, ida = saida_hospedagem.ponto, "sai_da_hospedagem", saida_hospedagem.ponto
         else:
             origem, inicio_motivo, ida = ponto_primeira, "comeca_na_primeira_atividade", None
+        chegada_ponto, chegada_hotel, chegada_distante = None, None, False
+        if posicao == 0 and ponto_do_aeroporto_de_chegada is not None:
+            # T17: o aeroporto de chegada é a ponta inicial do dia 1. Com hotel: aeroporto → hotel → atividades (trecho `chegada`
+            # + `ida`); sem hotel: aeroporto → 1ª atividade (a própria `ida`). Aeroporto a mais de 100 km das atividades
+            # (outra cidade) não vira ponta: o dia segue como na D2.
+            if _perto_do_ponto(ponto_do_aeroporto_de_chegada, localizadas, lugares):
+                origem, inicio_motivo = ponto_do_aeroporto_de_chegada, "chega_pelo_aeroporto"
+                if saida_hospedagem is not None:
+                    chegada_ponto, chegada_hotel = ponto_do_aeroporto_de_chegada, saida_hospedagem.ponto
+                else:
+                    ida = ponto_do_aeroporto_de_chegada
+            else:
+                chegada_distante = True
         if chegada_hospedagem is not None:
             # Dia da troca (o hotel da véspera é outro, ou não há hotel de saída): o dia TERMINA no hotel novo, não "volta" a ele.
-            volta = da_vespera is not None and chave_do_hotel(da_vespera.parada) == chave_do_hotel(chegada_hospedagem.parada)
+            volta = da_vespera is not None and mesmo_hotel(da_vespera.parada, chegada_hospedagem.parada)
             destino, fim_motivo, retorno = (
                 chegada_hospedagem.ponto, "retorna_a_hospedagem" if volta else "termina_na_hospedagem", chegada_hospedagem.ponto
             )
@@ -264,6 +390,10 @@ def planejar_dias(
             ponto_da_primeira=ponto_primeira,
             ponto_da_ultima=ponto_ultima,
             hospedagem_distante=distante,
+            chegada=chegada_ponto,
+            chegada_hotel=chegada_hotel,
+            chegada_distante=chegada_distante,
+            sequencia=tuple(chave_do_lugar(lugares[p.id_lugar]) for p in localizadas),
         )
     return planos
 
@@ -296,7 +426,17 @@ def _distancia_em_km(lat1: float, lon1: float, lat2: float, lon2: float) -> floa
 
 
 def _perto_do_hotel(hospedagem: HospedagemDoPlano, localizadas: Sequence[Any], lugares: dict[uuid.UUID, Any]) -> bool:
-    latitude, longitude = hospedagem.ponto.latitude, hospedagem.ponto.longitude
+    return _perto_do_ponto(hospedagem.ponto, localizadas, lugares)
+
+
+def _distancia_entre(a: PontoDoPlano, b: PontoDoPlano) -> float:
+    if None in (a.latitude, a.longitude, b.latitude, b.longitude):
+        return 0.0
+    return _distancia_em_km(float(a.latitude), float(a.longitude), float(b.latitude), float(b.longitude))
+
+
+def _perto_do_ponto(ponto: PontoDoPlano, localizadas: Sequence[Any], lugares: dict[uuid.UUID, Any]) -> bool:
+    latitude, longitude = ponto.latitude, ponto.longitude
     if latitude is None or longitude is None:
         return True
     return any(
@@ -304,14 +444,6 @@ def _perto_do_hotel(hospedagem: HospedagemDoPlano, localizadas: Sequence[Any], l
         <= LIMITE_DE_VIZINHANCA_EM_KM
         for p in localizadas
     )
-
-
-def chave_do_hotel(parada: Any) -> Any:
-    """Identidade do hotel: o lugar (id/place_id) quando tem; sem lugar, o nome. Repetir o mesmo hotel não muda nada."""
-
-    if parada.id_lugar is not None:
-        return ("lugar", parada.id_lugar)
-    return ("nome", " ".join((parada.nome_da_parada or "").casefold().split()))
 
 
 def _hospedagem_do_dia(
@@ -325,11 +457,11 @@ def _hospedagem_do_dia(
         return None
     # R1: numa sequência de ocorrências consecutivas do MESMO hotel (roteiro antigo que o repetiu), a faixa começa na
     # PRIMEIRA: a pessoa já dormia nele, então o dia seguinte sai dele mesmo que a repetição esteja no meio ou no fim do dia.
-    chave = chave_do_hotel(vigentes[-1][1])
     inicio = len(vigentes) - 1
-    while inicio > 0 and chave_do_hotel(vigentes[inicio - 1][1]) == chave:
+    while inicio > 0 and cabe_na_faixa([item[1] for item in vigentes[inicio:]], vigentes[inicio - 1][1], vigentes[inicio][1]):
         inicio -= 1
-    return vigentes[inicio][2]
+    # A 1ª ocorrência da faixa pode ser a repetição sem lugar (sem coordenada): vale a primeira LOCALIZADA da mesma faixa.
+    return next((item[2] for item in vigentes[inicio:] if item[2] is not None), None)
 
 
 # ---- conversão para os contratos da API --------------------------------------------------------------------------
@@ -401,7 +533,11 @@ def trecho_para_esquema(
 
     from app.esquemas.hospedagem import TrechoExtra
 
-    if papel == "ida":
+    if papel == "chegada":
+        if plano.chegada is None or plano.chegada_hotel is None:
+            return None
+        origem, destino = plano.chegada, plano.chegada_hotel
+    elif papel == "ida":
         if plano.ida is None or plano.ponto_da_primeira is None:
             return None
         origem, destino = plano.ida, plano.ponto_da_primeira
@@ -444,7 +580,18 @@ class ContextoDoPlano:
         if plano.hospedagem is None and any(numero <= plano.numero_do_dia for numero, _ in self.hospedagens_sem_local):
             avisos.append("A hospedagem do dia não tem local confirmado; o dia começa na primeira atividade.")
         if plano.numero_do_dia == self.ultimo_dia and self.saida_sem_local:
-            avisos.append("O aeroporto de saída não tem local confirmado; o último dia termina no hotel.")
+            # B1: a frase diz onde o último dia termina de fato (sem hotel, na última atividade).
+            avisos.append(
+                "O aeroporto de saída não tem local confirmado; o último dia termina no hotel."
+                if plano.hospedagem is not None
+                else "O aeroporto de saída não tem local confirmado; o último dia termina na última atividade."
+            )
+        if plano.numero_do_dia == self.primeiro_dia and plano.origem is not None and (self.chegada_sem_local or plano.chegada_distante):
+            comeco = "no hotel" if plano.hospedagem is not None and plano.inicio_motivo == "sai_da_hospedagem" else "na primeira atividade"
+            motivo = "fica longe das atividades do dia" if plano.chegada_distante else "não tem local confirmado"
+            avisos.append(
+                f"O aeroporto de chegada {motivo}; o dia {plano.numero_do_dia} começa {comeco}."
+            )
         if plano.hospedagem_distante:
             avisos.append("Sem hospedagem definida nesta cidade; peça ao assistente para incluir o hotel.")
         return avisos

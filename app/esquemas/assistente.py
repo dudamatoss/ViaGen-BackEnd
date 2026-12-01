@@ -75,6 +75,10 @@ class FonteDoTurno(EsquemaSaida):
 
     titulo: str
     url: str
+    origem: Literal["google_maps", "web"] = Field(
+        default="web",
+        description="`web` = pesquisa na web; `google_maps` = site que o Google Maps informou para o lugar (nunca \"site oficial\"). Tarefa 17, aditivo.",
+    )
 
 
 class LugarRecomendado(EsquemaSaida):
@@ -142,7 +146,7 @@ class TurnoDoAssistenteSaida(EsquemaSaida):
     fontes: list[FonteDoTurno] = Field(
         default_factory=list,
         max_length=3,
-        description="Fontes (https) da pesquisa na web feita neste turno, no máximo 3 (aditivo). Vazia quando não houve pesquisa. Não é gravada no histórico.",
+        description="Fontes (https) deste turno, no máximo 3 (aditivo): da pesquisa na web e/ou o site que o Google Maps informou. Vazia sem fonte. Desde a Tarefa 17 também ficam gravadas na fala (`mensagens.fontes`).",
     )
     consultado_em: date | None = Field(
         default=None,

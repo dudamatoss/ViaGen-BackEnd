@@ -34,6 +34,9 @@ class SessaoComTransacao:
     def in_transaction(self) -> bool:
         return self.aberta
 
+    def expire_all(self) -> None:  # T17: o cálculo recarrega a sessão antes de reler o plano depois do lock
+        pass
+
     async def commit(self) -> None:
         self.aberta = False
         self.commits += 1

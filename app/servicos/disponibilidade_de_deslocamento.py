@@ -186,6 +186,7 @@ def avaliar_dia(
     paradas: Sequence[Parada],
     lugares: dict[uuid.UUID, Lugar],
     trechos_extras: int = 0,
+    so_chegada: bool = False,
 ) -> ResultadoDaDisponibilidade:
     paradas = sorted(paradas, key=lambda parada: (parada.ordem_no_dia, str(parada.id)))
     estados = [estado_da_parada(parada, lugares) for parada in paradas]
@@ -202,7 +203,7 @@ def avaliar_dia(
     pares = sum(len(bloco) - 1 for bloco in blocos)
 
     # D10: com hospedagem/aeroporto fechando o dia, uma atividade localizável já tem o que medir (ida e retorno).
-    so_extras = trechos_extras > 0 and any(_potencial(estado) for estado in estados_da_rota)
+    so_extras = (trechos_extras > 0 and any(_potencial(estado) for estado in estados_da_rota)) or so_chegada
     codigo_calcular: str | None = None
     if atividades < 2 and not so_extras:
         codigo_calcular = "dia_com_menos_de_duas_paradas"

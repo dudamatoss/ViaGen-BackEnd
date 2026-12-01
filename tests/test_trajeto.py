@@ -34,6 +34,7 @@ def test_tabela_e_colunas_seguem_o_esquema():
         "tempo_em_segundos",
         "servico",
         "data_calculo",
+        "assinatura",  # Tarefa 17
     ]
     assert Trajeto.__table__.indexes == set()
 

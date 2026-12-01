@@ -260,6 +260,7 @@ O caminho entre duas paradas seguidas do mesmo dia: distância, tempo e meio de 
 | `tempo_em_segundos` | `integer` | — | não | — | `CHECK (>= 0)` quando não nulo |
 | `servico` | `text` | — | sim | `rotas_do_google` | quem mediu. O padrão é o Google Rotas |
 | `data_calculo` | `timestamptz` | — | não | — | quando essa distância e esse tempo foram calculados |
+| `assinatura` | `text` | — | não | — | Tarefa 17. `CHECK`: 16 caracteres hexadecimais. Hash do que foi enviado ao Routes (modo, preferência e, de cada ponta, lugar e coordenada com 6 casas). Nula = medida anterior: vale pelos ids consecutivos |
 
 `CHECK (id_saida <> id_chegada)`.
 
@@ -267,14 +268,14 @@ Cada parada tem no máximo um trajeto de saída e um de chegada, porque as duas 
 
 ## `trechos_da_hospedagem`
 
-Os dois trechos que fecham o dia em torno da hospedagem ou do aeroporto: `ida` (do início do dia, saindo da hospedagem ou do aeroporto de chegada, até a primeira parada) e `retorno` (da última parada até a hospedagem ou o aeroporto de saída). Não cabe em `trajetos`, que liga duas paradas e tem chaves únicas por parada. Tabela da Tarefa 12, migration `2026-11-23-hospedagem-aeroportos-trechos.sql`.
+Os trechos que fecham o dia em torno da hospedagem ou do aeroporto: `chegada` (Tarefa 17, só no dia 1: do aeroporto de chegada até o hotel), `ida` (do início do dia, saindo da hospedagem ou do aeroporto de chegada, até a primeira parada) e `retorno` (da última parada até a hospedagem ou o aeroporto de saída). Não cabe em `trajetos`, que liga duas paradas e tem chaves únicas por parada. Tabela da Tarefa 12, migration `2026-11-23-hospedagem-aeroportos-trechos.sql`.
 
 | Coluna | Tipo | Chave | Obrigatório | Padrão | Restrição |
 | --- | --- | --- | --- | --- | --- |
 | `id` | `uuid` | PK | sim | `gen_random_uuid()` | — |
 | `id_do_dia` | `uuid` | FK `dias_roteiro.id` | sim | — | `ON DELETE CASCADE`. Dia a que o trecho pertence |
-| `papel` | `text` | — | sim | — | `CHECK`: `ida` ou `retorno`. Com `id_do_dia`, forma a chave única `indice_unico_trecho_do_dia`: um trecho de cada papel por dia |
-| `id_parada` | `uuid` | FK `paradas.id` | sim | — | `ON DELETE CASCADE`. Em `ida`, a primeira parada do dia (destino do trecho). Em `retorno`, a última (origem do trecho) |
+| `papel` | `text` | — | sim | — | `CHECK`: `chegada`, `ida` ou `retorno`. Com `id_do_dia`, forma a chave única `indice_unico_trecho_do_dia`: um trecho de cada papel por dia |
+| `id_parada` | `uuid` | FK `paradas.id` | sim | — | `ON DELETE CASCADE`. Em `ida`, a primeira parada do dia (destino do trecho). Em `retorno`, a última (origem do trecho). Em `chegada`, a parada do hotel do dia 1 (destino do trecho) |
 | `id_lugar` | `uuid` | FK `lugares.id` | sim | — | `ON DELETE RESTRICT`. O outro ponto do trecho: a hospedagem ou o aeroporto, com coordenada de `lugares`. Em `ida` é a origem; em `retorno`, o destino |
 | `tipo_do_ponto` | `text` | — | sim | — | `CHECK`: `hospedagem`, `aeroporto_de_chegada` ou `aeroporto_de_saida`. Diz o que `id_lugar` representa neste dia |
 | `transporte` | `text` | — | não | — | `carro` nos trechos novos |
@@ -282,6 +283,7 @@ Os dois trechos que fecham o dia em torno da hospedagem ou do aeroporto: `ida` (
 | `tempo_em_segundos` | `integer` | — | não | — | `CHECK (>= 0)` quando não nulo |
 | `servico` | `text` | — | sim | `rotas_do_google` | quem mediu |
 | `data_calculo` | `timestamptz` | — | não | — | quando foi calculado |
+| `assinatura` | `text` | — | não | — | Tarefa 17. `CHECK`: 16 caracteres hexadecimais. Hash do que foi enviado ao Routes (modo, preferência e, de cada ponta, lugar e coordenada com 6 casas). Nula = medida anterior: vale pelos ids do plano |
 
 Índices `indice_trecho_da_hospedagem_parada` e `indice_trecho_da_hospedagem_lugar`. Como em `trajetos`, não há coluna com o desenho da linha: a polilinha volta só na resposta do cálculo do dia. O backend apaga e recalcula o trecho quando a ordem, o horário ou o hotel do dia mudam; excluir o dia ou a parada apaga o trecho em cascata.
 
@@ -308,6 +310,8 @@ Cada fala que aparece no chat: o que a pessoa escreveu ou o que o assistente res
 | `quem_escreveu` | `text` | — | sim | — | `usuario` se a pessoa escreveu, `assistente` se o ViaGen respondeu |
 | `texto_da_mensagem` | `text` | — | sim | — | texto exibido no chat |
 | `data_envio` | `timestamptz` | — | sim | `now()` | momento em que a mensagem foi gravada |
+| `fontes` | `jsonb` | — | não | — | Tarefa 17. Só em fala do assistente: lista de 1 a 3 itens `{titulo, url, origem}` (`origem`: `google_maps` ou `web`; `url` https). Nula na fala sem fonte. `CHECK mensagens_fontes` |
+| `fontes_consultadas_em` | `date` | — | não | — | Tarefa 17. Data (do servidor) em que as fontes foram obtidas. Só existe junto de `fontes` |
 
 Único `(id_da_conversa, ordem_da_mensagem)`.
 

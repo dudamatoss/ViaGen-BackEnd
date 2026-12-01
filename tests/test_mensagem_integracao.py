@@ -69,6 +69,8 @@ TIPOS = {
     "quem_escreveu": "text",
     "texto_da_mensagem": "text",
     "data_envio": "timestamp with time zone",
+    "fontes": "jsonb",
+    "fontes_consultadas_em": "date",
 }
 
 
@@ -110,6 +112,7 @@ def test_mapeamento_confere_com_a_tabela_mensagens():
             "mensagens_id_da_conversa_fkey",
             "mensagens_ordem",
             "mensagens_quem",
+            "mensagens_fontes",  # Tarefa 17
             "indice_unico_ordem_da_mensagem",
         }
         assert por_nome["mensagens_pkey"] == "PRIMARY KEY (id)"
@@ -120,6 +123,8 @@ def test_mapeamento_confere_com_a_tabela_mensagens():
         assert "ordem_da_mensagem > 0" in por_nome["mensagens_ordem"]
         assert "usuario" in por_nome["mensagens_quem"]
         assert "assistente" in por_nome["mensagens_quem"]
+        assert "jsonb_array_length(fontes) >= 1" in por_nome["mensagens_fontes"] and "jsonb_array_length(fontes) <= 3" in por_nome["mensagens_fontes"]
+        assert "quem_escreveu = 'assistente'" in por_nome["mensagens_fontes"] and "fontes_consultadas_em IS NULL" in por_nome["mensagens_fontes"]
         assert por_nome["indice_unico_ordem_da_mensagem"] == (
             "UNIQUE (id_da_conversa, ordem_da_mensagem)"
         )

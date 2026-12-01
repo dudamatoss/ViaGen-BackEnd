@@ -6,6 +6,9 @@ A geração, quando vem no cadastro, é só o identificador. O vínculo fica
 em `geracoes.id_mensagem`.
 """
 
+from datetime import date
+from typing import Literal
+
 from pydantic import Field, field_validator
 from pydantic_core import PydanticCustomError
 
@@ -80,6 +83,14 @@ class AtualizacaoDeMensagem(EsquemaAtualizacao):
         return _recusar_nulo(valor, "string_type")
 
 
+class FonteDaMensagem(EsquemaSaida):
+    """Fonte (link https) que acompanha a fala do assistente. O servidor revalida o `https` ao ler (Tarefa 17)."""
+
+    titulo: str
+    url: str
+    origem: Literal["google_maps", "web"] = "web"
+
+
 class MensagemSaida(EsquemaSaida):
     """Mensagem devolvida. Não inclui a conversa nem a geração."""
 
@@ -89,3 +100,11 @@ class MensagemSaida(EsquemaSaida):
     quem_escreveu: str
     texto_da_mensagem: str
     data_envio: Instante = Field(description="Momento em que a mensagem foi gravada.")
+    fontes: list[FonteDaMensagem] = Field(
+        default_factory=list,
+        max_length=3,
+        description="Links que acompanham a fala do assistente (Tarefa 17, aditivo). Vazia na fala sem fonte e na do usuário.",
+    )
+    fontes_consultadas_em: date | None = Field(
+        default=None, description="Data (AAAA-MM-DD, do servidor) em que as fontes foram obtidas. Nula sem fontes."
+    )

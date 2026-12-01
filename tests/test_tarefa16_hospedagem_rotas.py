@@ -100,12 +100,12 @@ def test_hotel_unico_em_quatro_dias_hotel_nas_duas_pontas_em_todos():
         assert plano.ponto_da_primeira.nome == "A" and plano.ponto_da_ultima.nome == "B"
 
 
-def test_aeroporto_de_chegada_nunca_e_ponta_e_o_de_saida_so_no_ultimo_dia():
+def test_aeroporto_de_chegada_e_ponta_do_dia_1_e_o_de_saida_so_no_ultimo_dia():  # T17: a chegada passou a ser ponta
     hotel, a = _lugar("Hotel", "-22.97", "-43.18"), _lugar("A")
     galeao = _lugar("Galeão", "-22.81", "-43.25")
     dias = [DiaDoPlano(1, [_parada(1, "Hotel", "hospedagem", hotel), _parada(2, "A", lugar=a)]), DiaDoPlano(2, [_parada(1, "A", lugar=a)])]
     planos = planejar_dias(dias, _mapa(hotel, a, galeao), galeao, galeao)
-    assert planos[1].origem.tipo == "hospedagem" and planos[1].destino.tipo == "hospedagem"  # dia 1 não sai do aeroporto
+    assert planos[1].origem.tipo == "aeroporto_de_chegada" and planos[1].destino.tipo == "hospedagem"  # T17: dia 1 sai do aeroporto, passa no hotel
     assert planos[2].origem.tipo == "hospedagem" and planos[2].destino.tipo == "aeroporto_de_saida"  # P11
 
 

@@ -199,6 +199,7 @@ def _servico() -> tuple[DeslocamentoServico, AsyncMock]:
     sessao = AsyncMock()
     sessao.in_transaction = MagicMock(return_value=False)  # T14-06: sem transação aberta, nada é confirmado antes do Google
     sessao.expire = MagicMock()  # E5-R3: método síncrono do AsyncSession
+    sessao.expire_all = MagicMock()  # T17: idem; recarrega tudo antes de reler o plano depois do lock
     servico = DeslocamentoServico(sessao)
     servico._viagens = AsyncMock()
     servico._propostas = AsyncMock()

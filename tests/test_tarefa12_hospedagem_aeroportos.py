@@ -141,15 +141,18 @@ def test_ultimo_dia_tambem_termina_no_hotel():
     assert ultimo.destino.tipo == "hospedagem" and ultimo.destino.nome == "Hotel"
 
 
-def test_aeroporto_so_e_ponta_no_ultimo_dia_p11():
+def test_aeroporto_de_chegada_e_ponta_do_dia_1_e_o_de_saida_do_ultimo_dia_p11_t17():
     dias, lugares, hotel = _tres_dias_no_rio()
     galeao = _lugar("Aeroporto Internacional do Galeão", "-22.81", "-43.25")
     planos = planejar_dias(dias, lugares, galeao, galeao)
 
     primeiro, meio, ultimo = planos[1], planos[2], planos[3]
-    for plano in (primeiro, meio):  # D2: hotel nas duas pontas; o aeroporto de CHEGADA nunca é ponta
-        assert plano.origem.tipo == "hospedagem" and plano.destino.tipo == "hospedagem"
-        assert plano.ida.id_lugar == hotel.id and plano.retorno.id_lugar == hotel.id
+    # T17: o dia 1 começa no aeroporto de chegada e passa pelo hotel (trecho `chegada` + `ida`); termina no hotel
+    assert primeiro.origem.tipo == "aeroporto_de_chegada" and primeiro.inicio_motivo == "chega_pelo_aeroporto"
+    assert primeiro.chegada.id_lugar == galeao.id and primeiro.ida.id_lugar == hotel.id and primeiro.destino.tipo == "hospedagem"
+    # D2: nos dias do meio o hotel continua nas duas pontas
+    assert meio.origem.tipo == "hospedagem" and meio.destino.tipo == "hospedagem" and meio.chegada is None
+    assert meio.ida.id_lugar == hotel.id and meio.retorno.id_lugar == hotel.id
     # P11: último dia com aeroporto de saída localizado: hotel da véspera → atividades → aeroporto
     assert ultimo.origem.tipo == "hospedagem" and ultimo.inicio_motivo == "sai_da_hospedagem" and ultimo.ida.id_lugar == hotel.id
     assert ultimo.destino.tipo == "aeroporto_de_saida" and ultimo.fim_motivo == "termina_no_aeroporto"
@@ -157,7 +160,7 @@ def test_aeroporto_so_e_ponta_no_ultimo_dia_p11():
     assert ultimo.hospedagem.parada.nome_da_parada == "Hotel"  # o cartão do dia é o hotel que a rota usa
 
 
-def test_aeroporto_sem_coordenada_nunca_vira_ponto():
+def test_aeroporto_sem_coordenada_nunca_vira_ponto():  # T17: o aviso do dia 1 passa a dizer que a chegada não foi usada
     dias, lugares, _hotel = _tres_dias_no_rio()
     sem_coordenada = _lugar("Aeroporto sem local", None, None)
     planos = planejar_dias(dias, lugares, sem_coordenada, sem_coordenada)
@@ -167,7 +170,7 @@ def test_aeroporto_sem_coordenada_nunca_vira_ponto():
     viagem = SimpleNamespace(id_lugar_aeroporto_chegada=sem_coordenada.id, id_lugar_aeroporto_saida=sem_coordenada.id)
     contexto = construir_contexto(dias, {**lugares, sem_coordenada.id: sem_coordenada}, viagem)
     assert contexto.chegada_sem_local and contexto.saida_sem_local
-    assert contexto.avisos_do_dia(contexto.planos[1]) == []  # o aeroporto de chegada nunca é ponta
+    assert contexto.avisos_do_dia(contexto.planos[1]) == ["O aeroporto de chegada não tem local confirmado; o dia 1 começa no hotel."]
     assert contexto.avisos_do_dia(contexto.planos[3]) == ["O aeroporto de saída não tem local confirmado; o último dia termina no hotel."]
 
 
@@ -430,7 +433,9 @@ def test_roteiro_completo_com_aeroportos_e_hora_nunca_presumida():
     assert saida.hora is None  # a pessoa não disse: nunca inventada
     assert saida.antecedencia_em_minutos == 180 and saida.antecedencia_e_padrao is True
     # P11: o aeroporto de saída é o destino do ÚLTIMO dia; a origem é o hotel da véspera; o de chegada não é ponta
-    assert roteiro.dias[0].origem_do_dia is None  # o dia 1 do cenário só tem a parada do hotel: sem atividade, sem rota
+    # T17 (A3): o dia 1 só tem o hotel, mas com aeroporto de chegada localizado há o trecho aeroporto → hotel
+    assert roteiro.dias[0].origem_do_dia.tipo == "aeroporto_de_chegada" and roteiro.dias[0].destino_do_dia.tipo == "hospedagem"
+    assert roteiro.dias[0].trecho_de_chegada is None and roteiro.dias[0].situacao_dos_trechos_extras["chegada"].situacao == "sem_dados"
     assert roteiro.dias[1].origem_do_dia.tipo == "hospedagem" and roteiro.dias[1].destino_do_dia.tipo == "aeroporto_de_saida"
     assert roteiro.dias[1].fim_do_dia_motivo == "termina_no_aeroporto"
     assert roteiro.dias[1].destino_do_dia.id_da_parada is None and roteiro.dias[1].destino_do_dia.numero_do_dia_da_parada is None

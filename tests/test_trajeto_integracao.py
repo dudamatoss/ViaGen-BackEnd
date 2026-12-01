@@ -71,6 +71,7 @@ TIPOS = {
     "tempo_em_segundos": "integer",
     "servico": "text",
     "data_calculo": "timestamp with time zone",
+    "assinatura": "text",  # Tarefa 17
 }
 
 
@@ -125,6 +126,7 @@ def test_mapeamento_confere_com_a_tabela_trajetos():
             "trajetos_pontas_diferentes",
             "trajetos_distancia",
             "trajetos_tempo",
+            "trajetos_assinatura",  # Tarefa 17
         }
         assert por_nome["trajetos_pkey"] == "PRIMARY KEY (id)"
         assert "REFERENCES paradas(id) ON DELETE CASCADE" in por_nome["trajetos_id_saida_fkey"]
@@ -136,6 +138,7 @@ def test_mapeamento_confere_com_a_tabela_trajetos():
         assert "id_saida <> id_chegada" in por_nome["trajetos_pontas_diferentes"]
         assert "distancia_em_metros >= 0" in por_nome["trajetos_distancia"]
         assert "tempo_em_segundos >= 0" in por_nome["trajetos_tempo"]
+        assert "assinatura IS NULL" in por_nome["trajetos_assinatura"] and "[0-9a-f]{16}" in por_nome["trajetos_assinatura"]
 
         definicoes = {linha["indexname"]: linha["indexdef"] for linha in indices}
         assert set(definicoes) == {

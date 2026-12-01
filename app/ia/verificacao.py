@@ -42,6 +42,22 @@ _COMUNS = frozenset(
         "dia", "dias", "feira", "manha", "tarde", "noite", "brasil",
     }
 )
+# T17 (prova real): siglas e partes físicas de uma atração NÃO são comuns em geral ("Recomendo o Cúpula", "O bar ID é excelente" são
+# estabelecimentos inventados). Só são aceitas quando o TURNO TEM FONTE WEB e o token (ou seu equivalente deste mapa bilíngue curto) aparece
+# no resumo da busca, e a frase não tem tipo de estabelecimento, elogio nem verbo de recomendação.
+_TERMOS_DA_FONTE: dict[str, frozenset[str]] = {
+    "piramide": frozenset({"piramide", "pyramid", "pyramide"}), "eee": frozenset({"eee", "eea"}), "ue": frozenset({"ue", "eu"}),
+    "eua": frozenset({"eua", "usa", "us"}), "iva": frozenset({"iva", "vat"}), "patio": frozenset({"patio", "courtyard"}),
+    "cupula": frozenset({"cupula", "dome"}), "portico": frozenset({"portico", "portal"}), "esplanada": frozenset({"esplanada", "esplanade"}),
+    "obelisco": frozenset({"obelisco", "obelisk"}), "fachada": frozenset({"fachada", "facade"}), "saguao": frozenset({"saguao", "lobby", "hall"}),
+    "onu": frozenset({"onu", "un"}), "oms": frozenset({"oms", "who"}), "qr": frozenset({"qr"}), "pmr": frozenset({"pmr"}),
+    "unesco": frozenset({"unesco"}), "cpf": frozenset({"cpf"}), "rg": frozenset({"rg"}), "id": frozenset({"id"}), "cep": frozenset({"cep"}),
+    "eur": frozenset({"eur"}), "usd": frozenset({"usd"}), "brl": frozenset({"brl"}), "gbp": frozenset({"gbp"}), "chf": frozenset({"chf"}),
+    "aed": frozenset({"aed"}),
+}
+_VERBOS_E_SINAIS_DE_RECOMENDACAO = frozenset(
+    "jante jantar almoce almoco drinks drink brunch recomendo experimente nota avaliacao estrelas va vamos reserve".split()
+)
 _PALAVRA = re.compile(r"[^\W\d_][\w'’-]*|\d+", re.UNICODE)
 # Dois-pontos e ponto e vírgula NÃO terminam frase: "Recomendo: Skye." tem um nome depois do ":".
 _FIM_DE_FRASE = re.compile(r"[.!?]\s*$|\n")
@@ -68,6 +84,8 @@ _INICIOS_COMUNS = frozenset(
     confira passe comece termine inclua remova troque mude ajuste adicione retire mova prepare preparei separei
     encontrei achei trouxe listei mostrei explico explicação explicacao resposta pergunta lista sugestões sugestoes
     atividade atividades parada paradas lugar lugares estabelecimento estabelecimentos região regiao bairro cidade
+    menores maiores adultos crianças criancas residentes estudantes visitantes turistas idosos jovens cidadãos cidadaos pessoas
+    grupos portadores gratuito gratuita ingresso ingressos entrada entradas
     """.split()
 )
 
@@ -314,6 +332,8 @@ def nomes_geograficos(contexto: ContextoDaViagem, candidatos: tuple[Candidato, .
 def _permitida(corrida: tuple[str, ...], conhecidas: set[tuple[str, ...]]) -> bool:
     if all(item in _COMUNS for item in corrida):
         return True
+    if all(item in _COMUNS or item in _CONECTORES for item in corrida) and any(item in _COMUNS for item in corrida):
+        return True  # "Residentes do UE": palavra comum + conector + sigla comum (sem nome próprio no meio)
     # O nome inteiro (ou um trecho contíguo dele: "Museu" em "Museu de Arte") precisa constar.
     # Nunca o contrário: um nome maior que a cidade não é a cidade.
     if any(_sublista(corrida, conhecida) for conhecida in conhecidas):
@@ -465,12 +485,29 @@ def nomes_do_texto(texto: str, limite: int = 40) -> tuple[str, ...]:
     return tuple(achados)
 
 
+def termos_do_texto(texto: str) -> frozenset[str]:
+    """Palavras do texto (sem pontuação, sem acento, minúsculas): os termos do resumo da busca para conferir siglas e partes físicas."""
+
+    return frozenset(item for achado in _PALAVRA.finditer(texto or "") for item in _tokens_normais(achado.group()))
+
+
+def _frase_de_estabelecimento(sentenca: str) -> bool:
+    """A frase tem tipo de estabelecimento, elogio/qualidade, nota ou verbo de recomendação (nome desses termos continua barrado)."""
+
+    normais = _tokens_normais(sentenca)
+    return (
+        any(item in _CATEGORIAS_DE_LUGAR or item in _TIPOS_GENERICOS or item in _VERBOS_E_SINAIS_DE_RECOMENDACAO for item in normais)
+        or _QUALIDADE.search(_sem_acento_simples(sentenca)) is not None
+    )
+
+
 def nomes_proprios_nao_verificados(
     texto: str,
     contexto: ContextoDaViagem,
     candidatos: tuple[Candidato, ...] = (),
     mensagem_da_pessoa: str = "",
     nomes_extras: tuple[str, ...] = (),
+    termos_da_fonte: frozenset[str] = frozenset(),
 ) -> list[str]:
     """Sequências de nome próprio do texto que o servidor não conhece. Vazio = nada a barrar.
 
@@ -502,6 +539,14 @@ def nomes_proprios_nao_verificados(
         # para os nomes extras da dica: senão "Cantina Roma é a melhor pizzaria." passaria só porque Roma é a cidade.
         conhecidas_do_resto = base_sem_extras | citados if busca else base_sem_extras
         normal = tuple(_tokens_normais(" ".join(corrida)))
+        if (
+            len(normal) == 1
+            and termos_da_fonte
+            and normal[0] in _TERMOS_DA_FONTE
+            and _TERMOS_DA_FONTE[normal[0]] & termos_da_fonte
+            and not _frase_de_estabelecimento(_sentenca_em(texto, palavras[i].start()))
+        ):
+            continue  # sigla/parte física que a FONTE da busca deste turno traz, em frase sem estabelecimento nem elogio
         if normal and not _permitida(normal, conhecidas):
             ignorar = False
             if comeca_frase:

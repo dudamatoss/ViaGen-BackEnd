@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.erros import Conflito, RecursoNaoEncontrado
-from app.esquemas.mensagem import AtualizacaoDeMensagem, CadastroDeMensagem, MensagemSaida
+from app.esquemas.mensagem import AtualizacaoDeMensagem, CadastroDeMensagem, FonteDaMensagem, MensagemSaida
 from app.modelos.conversa import Conversa
 from app.modelos.geracao import Geracao
 from app.modelos.mensagem import Mensagem
@@ -174,7 +174,30 @@ def _marcar_conversa(conversa: Conversa) -> None:
     conversa.data_atualizacao = datetime.now(timezone.utc)
 
 
+def _fontes(mensagem: Mensagem) -> list[FonteDaMensagem]:
+    """Fontes gravadas, revalidadas: só `https` com domínio; item inválido ou fora do formato sai sem derrubar a leitura."""
+
+    from app.validacao import url_https_valida, url_sem_rastreio
+
+    itens = getattr(mensagem, "fontes", None)
+    if not isinstance(itens, list):
+        return []
+    fontes: list[FonteDaMensagem] = []
+    for item in itens[:3]:
+        if not isinstance(item, dict):
+            continue
+        url = url_https_valida(item.get("url"))
+        url = url_sem_rastreio(url) if url else None  # fala gravada antes da limpeza de utm_*
+        titulo = item.get("titulo")
+        if url is None or not isinstance(titulo, str) or not titulo.strip():
+            continue
+        origem = item.get("origem") if item.get("origem") in ("google_maps", "web") else "web"
+        fontes.append(FonteDaMensagem(titulo=titulo.strip()[:200], url=url, origem=origem))
+    return fontes
+
+
 def _saida(mensagem: Mensagem) -> MensagemSaida:
+    fontes = _fontes(mensagem)
     return MensagemSaida(
         id=mensagem.id,
         id_da_conversa=mensagem.id_da_conversa,
@@ -182,4 +205,6 @@ def _saida(mensagem: Mensagem) -> MensagemSaida:
         quem_escreveu=mensagem.quem_escreveu,
         texto_da_mensagem=mensagem.texto_da_mensagem,
         data_envio=mensagem.data_envio,
+        fontes=fontes,
+        fontes_consultadas_em=getattr(mensagem, "fontes_consultadas_em", None) if fontes else None,
     )

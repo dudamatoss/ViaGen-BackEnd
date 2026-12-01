@@ -77,6 +77,8 @@ def test_contrato_aceita_os_dois_remetentes_e_rejeita_o_resto():
         "quem_escreveu",
         "texto_da_mensagem",
         "data_envio",
+        "fontes",  # Tarefa 17
+        "fontes_consultadas_em",
     }
     with pytest.raises(ValidationError):
         _cadastro(quem_escreveu="Usuário")

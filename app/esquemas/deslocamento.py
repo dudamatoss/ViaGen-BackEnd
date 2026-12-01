@@ -45,8 +45,11 @@ class CalculoDoDia(EsquemaSaida):
     destino_do_dia: PontoDoDia | None = None
     inicio_do_dia_motivo: str | None = None
     fim_do_dia_motivo: str | None = None
+    trecho_de_chegada: TrechoExtra | None = None
     trecho_de_ida: TrechoExtra | None = None
     trecho_de_retorno: TrechoExtra | None = None
+    situacao_dos_deslocamentos: str | None = None
+    assinatura_da_rota: str | None = None
     avisos: list[str] = Field(default_factory=list)
 
 
@@ -89,7 +92,7 @@ class DisponibilidadeDoDia(EsquemaSaida):
     paradas_sem_localizacao: list[ParadaSemLocalizacao] = Field(default_factory=list)
     trechos_extras_previstos: list[str] = Field(
         default_factory=list,
-        description="`ida` e/ou `retorno` que o cálculo vai medir a mais (hospedagem ou aeroporto). Vazio quando não se aplica.",
+        description="`chegada`, `ida` e/ou `retorno` que o cálculo vai medir a mais (hospedagem ou aeroporto). Vazio quando não se aplica.",
     )
 
 

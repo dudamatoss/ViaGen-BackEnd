@@ -38,6 +38,8 @@ def test_papeis_e_campos():
         "quem_escreveu",
         "texto_da_mensagem",
         "data_envio",
+        "fontes",  # Tarefa 17
+        "fontes_consultadas_em",
     }
 
 
@@ -174,6 +176,8 @@ def test_saida_serializa_conversa_ordem_e_envio():
         "quem_escreveu": "usuario",
         "texto_da_mensagem": "Olá",
         "data_envio": "2026-11-03T19:00:00Z",
+        "fontes": [],
+        "fontes_consultadas_em": None,
     }
 
     with pytest.raises(ValidationError) as ingenuo:

@@ -8,6 +8,7 @@ from datetime import date, time
 from app.erros import ExecucaoRecusada
 from app.esquemas.alteracao import OperacaoPlanejada
 from app.esquemas.parada import TIPOS_SEM_LUGAR
+from app.servicos.hospedagem_do_dia import cabe_na_faixa
 
 MENSAGEM_ROTEIRO_MUDOU = "O roteiro mudou desde este plano. A alteração não foi aplicada."
 MENSAGEM_JA_EXECUTADA = "Esta alteração já foi executada."
@@ -103,7 +104,10 @@ def aplicar(operacao: OperacaoPlanejada, dias: list[DiaAlvo]) -> EfeitoDaAlterac
     if operacao.tipo in ("definir_aeroporto_chegada", "definir_aeroporto_saida"):
         # Aeroporto e hora do voo são da viagem, não de um dia: a execução grava em `viagens`. Nenhuma parada muda;
         # o dia (1º ou último) fica "afetado" só para o trecho de ida/retorno ser recalculado.
-        dia = _exigir_dia(copia, operacao.id_do_dia)
+        # T17: o aeroporto de chegada é do dia 1 e o de saída, do último dia, qualquer que seja o `id_do_dia` informado.
+        _exigir_dia(copia, operacao.id_do_dia)
+        ordenados = sorted(copia, key=lambda item: item.numero_do_dia)
+        dia = ordenados[0] if operacao.tipo == "definir_aeroporto_chegada" else ordenados[-1]
         return EfeitoDaAlteracao(copia, [dia.id], True)
     raise ExecucaoRecusada(MENSAGEM_INVALIDA, "invalida")
 
@@ -233,12 +237,6 @@ def _adicionar(operacao: OperacaoPlanejada, dias: list[DiaAlvo]) -> EfeitoDaAlte
     return EfeitoDaAlteracao(dias, [dia.id], True)
 
 
-def _chave_do_hotel(parada: ParadaAlvo) -> tuple[str, object]:
-    if parada.id_lugar is not None:
-        return ("lugar", parada.id_lugar)
-    return ("nome", " ".join((parada.nome_da_parada or "").casefold().split()))
-
-
 def _paradas_do_mesmo_hotel(dias: list[DiaAlvo], alvo: ParadaAlvo) -> list[ParadaAlvo]:
     """Outras paradas de hospedagem do MESMO hotel que formam, com `alvo`, uma sequência contígua de hospedagens."""
 
@@ -250,13 +248,12 @@ def _paradas_do_mesmo_hotel(dias: list[DiaAlvo], alvo: ParadaAlvo) -> list[Parad
     ]
     if not any(parada is alvo for parada in todas):
         return []
-    chave = _chave_do_hotel(alvo)
     posicao = next(i for i, parada in enumerate(todas) if parada is alvo)
     inicio = posicao
-    while inicio > 0 and _chave_do_hotel(todas[inicio - 1]) == chave:
+    while inicio > 0 and cabe_na_faixa(todas[inicio : posicao + 1], todas[inicio - 1], todas[inicio]):
         inicio -= 1
     fim = posicao
-    while fim + 1 < len(todas) and _chave_do_hotel(todas[fim + 1]) == chave:
+    while fim + 1 < len(todas) and cabe_na_faixa(todas[inicio : fim + 1], todas[fim + 1], todas[fim]):
         fim += 1
     return [parada for parada in todas[inicio : fim + 1] if parada is not alvo]
 

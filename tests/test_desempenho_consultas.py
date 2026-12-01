@@ -89,6 +89,12 @@ def _roteiro(dias_n: int):
 def medir_roteiro_completo(dias_n: int) -> tuple[int, str]:
     servico, repositorios = _roteiro(dias_n)
     corpo = asyncio.run(servico.buscar(_CONTA, _VIAGEM, _PROPOSTA)).para_json()
+    # T17: os campos NOVOS (aditivos) saem da conta: o hash prova que os campos que já existiam não mudaram.
+    for dia in corpo["dias"]:
+        for novo in ("trecho_de_chegada", "situacao_dos_trechos_extras", "recalculavel", "situacao_dos_deslocamentos", "assinatura_da_rota"):
+            dia.pop(novo)
+        for parada in dia["paradas"]:
+            parada.pop("situacao_do_deslocamento")
     texto = json.dumps(corpo, sort_keys=True, default=str, ensure_ascii=False)
     return _consultas(*repositorios), hashlib.sha256(texto.encode()).hexdigest()
 

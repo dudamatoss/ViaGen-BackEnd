@@ -15,6 +15,8 @@ from app.esquemas.hospedagem import (
     HospedagemDoRoteiro,
     LugarDoRoteiro,
     PontoDoDia,
+    SituacaoDoDeslocamento,
+    SituacaoDoTrechoSaida,
     TrechoExtra,
 )
 from app.esquemas.parada import TipoDaParada
@@ -67,7 +69,10 @@ class ParadaDoRoteiro(EsquemaSaida):
     destaques: list[str] | None = None
     dicas: list[str] | None = None
     lugar: LugarDoRoteiro | None = None
-    deslocamento: DeslocamentoDoRoteiro | None = None
+    deslocamento: DeslocamentoDoRoteiro | None = None  # só quando o trecho está `calculado` (T17)
+    situacao_do_deslocamento: SituacaoDoDeslocamento | None = Field(
+        default=None, description="Situação do trecho até a próxima atividade da rota (calculado, sem_dados ou desatualizado)."
+    )
     origem_da_hospedagem: str | None = Field(
         default=None,
         description="Só em parada de hospedagem: sugerida ou informada (nulo no banco vale sugerida).",
@@ -85,8 +90,25 @@ class DiaDoRoteiro(EsquemaSaida):
     destino_do_dia: PontoDoDia | None = None
     inicio_do_dia_motivo: str | None = None
     fim_do_dia_motivo: str | None = None
+    trecho_de_chegada: TrechoExtra | None = Field(default=None, description="Só no dia 1 com aeroporto de chegada e hotel: aeroporto → hotel. Só quando calculado.")
     trecho_de_ida: TrechoExtra | None = None
     trecho_de_retorno: TrechoExtra | None = None
+    situacao_dos_trechos_extras: dict[str, SituacaoDoTrechoSaida] = Field(
+        default_factory=dict,
+        description="Situação de cada trecho extra que o plano prevê (`chegada`, `ida`, `retorno`). O trecho em si só vem quando `calculado`.",
+    )
+    recalculavel: bool = Field(
+        default=False,
+        description="Há trecho desatualizado ou ainda não calculado e dá para calcular (dados suficientes, sem passar do limite). Só informa o botão manual; o recálculo automático vem de `dias_desatualizados` da execução.",
+    )
+    situacao_dos_deslocamentos: str | None = Field(
+        default=None,
+        description="Resumo do dia: desatualizado > sem_dados > calculado. Nulo quando o dia não prevê trecho nenhum.",
+    )
+    assinatura_da_rota: str | None = Field(
+        default=None,
+        description="Impressão digital opaca da rota do dia (16 hex). O cliente só a compara com a do cálculo que guardou.",
+    )
     avisos: list[str] = Field(default_factory=list, description="Avisos do dia: hotel/aeroporto sem local ou fora da cidade e horários de atividades que se sobrepõem.")
 
 

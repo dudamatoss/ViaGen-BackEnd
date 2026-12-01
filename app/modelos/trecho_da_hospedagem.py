@@ -22,6 +22,7 @@ from app.persistencia import Base
 class TrechoDaHospedagem(Base):
     """Trecho que fecha o dia em torno da hospedagem ou do aeroporto (Tarefa 12).
 
+    `chegada` (T17, dia 1) sai do aeroporto de chegada, `id_lugar`, até o hotel do dia, `id_parada`.
     `ida` sai de `id_lugar` (hospedagem ou aeroporto de chegada) até a primeira parada, `id_parada`.
     `retorno` sai da última parada, `id_parada`, até `id_lugar` (hospedagem ou aeroporto de saída).
     No máximo um de cada papel por dia. Não cabe em `trajetos`, que liga duas paradas e tem chaves
@@ -52,7 +53,11 @@ class TrechoDaHospedagem(Base):
             onupdate="NO ACTION",
             ondelete="RESTRICT",
         ),
-        CheckConstraint("papel IN ('ida', 'retorno')", name="trechos_da_hospedagem_papel"),
+        CheckConstraint("papel IN ('chegada', 'ida', 'retorno')", name="trechos_da_hospedagem_papel"),
+        CheckConstraint(
+            "assinatura IS NULL OR assinatura ~ '^[0-9a-f]{16}$'",
+            name="trechos_da_hospedagem_assinatura",
+        ),
         CheckConstraint(
             "tipo_do_ponto IN ('hospedagem', 'aeroporto_de_chegada', 'aeroporto_de_saida')",
             name="trechos_da_hospedagem_ponto",
@@ -89,3 +94,5 @@ class TrechoDaHospedagem(Base):
         server_default=text("'rotas_do_google'"),
     )
     data_calculo: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+    # T17: impressão digital (16 hex) do trecho medido. Nula nas linhas anteriores: valem pelos ids do plano.
+    assinatura: Mapped[str | None] = mapped_column(Text)
