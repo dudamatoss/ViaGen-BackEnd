@@ -707,7 +707,10 @@ def test_geracao_recebe_o_questionario_sem_locomocao_nem_pedagio():
     assert "sempre de carro" in instrucoes
     assert "por pessoa" in instrucoes
     assert "não o total da viagem" in instrucoes
-    assert "ponto_nao_incluido" in instrucoes
+    # T18: ponto escolhido pela pessoa é obrigatório; o aviso "ponto_nao_incluido" deixou de existir na geração.
+    assert "ponto_nao_incluido" not in instrucoes
+    assert "pontos_obrigatorios" in instrucoes and "ref_do_ponto" in instrucoes
+    assert "lugares_reais" in instrucoes and "ref_do_lugar" in instrucoes
     assert "Estimativa de planejamento" in instrucoes
     assert "evitar_pedagios" not in instrucoes
     assert "ponto_nao_incluido" not in INSTRUCOES_DO_ASSISTENTE

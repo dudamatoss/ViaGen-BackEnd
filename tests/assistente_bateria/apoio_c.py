@@ -367,7 +367,7 @@ def avaliar_saida(saida, *, nao_citar=(), permite_sugestao=False, google=None) -
     fala = a.fala_do(saida)
     negada = todas_as_afirmacoes_negadas(fala)
     ruins += [v for v in a.violacoes(saida, google) if not (v.startswith("I1 ") and negada)]
-    if PREFIXO in str(saida.model_dump(mode="json")):
+    if PREFIXO in a.dump_sem_links_do_mapa(saida):  # T18: o Place ID só pode estar no link do mapa montado pelo servidor
         ruins.append("I2 identificador de lugar da bateria C (t11-) vazou para a resposta")
     return ruins
 

@@ -206,12 +206,14 @@ def test_pedido_de_baladas_vira_pesquisa_e_recomendacao_com_dados_do_mapa(monkey
     assert "Horário de funcionamento: segunda-feira: 22:00–05:00; terça-feira: Fechado" in texto
     assert "2. Clube Verde" in texto
     segundo = texto.split("2. Clube Verde")[1]
-    assert "nota" not in segundo and "Horário" not in segundo  # nada inferido: o Google não trouxe / não foi pedido
+    assert "nota" not in segundo  # nada inferido: o Google não trouxe nota (T18: o horário agora aparece por padrão, quando o Google trouxe)
     assert [lugar.numero for lugar in resultado.lugares] == [1, 2]
     assert resultado.lugares[0].avaliacao == 4.6 and resultado.lugares[0].faixa_de_preco == "moderado ($$)"
     assert resultado.lugares[0].horarios == ["segunda-feira: 22:00–05:00", "terça-feira: Fechado"]
-    assert resultado.lugares[1].avaliacao is None and resultado.lugares[1].horarios == []
-    assert "ChIJ" not in json.dumps(resultado.model_dump(mode="json"), ensure_ascii=False)
+    assert resultado.lugares[1].avaliacao is None  # T18: o horário aparece por padrão quando o Google trouxe (não é mais condicionado ao pedido)
+    assert "ChIJ" not in __import__("re").sub(
+        r"query_place_id=ChIJ[^\"&]*", "", json.dumps(resultado.model_dump(mode="json"), ensure_ascii=False)
+    )  # o Place ID só vai no link do mapa montado pelo servidor
     assert resultado.sugestoes == [] and resultado.plano.pode_executar is False
     assert [item.id_google for item in recomendacoes.recentes(_VIAGEM, _CONTA)] == ["ChIJ-azul", "ChIJ-verde"]
 

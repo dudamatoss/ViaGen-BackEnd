@@ -11,6 +11,7 @@ from pydantic import Field, field_validator
 from pydantic_core import PydanticCustomError
 
 from app.esquemas.base import EsquemaAtualizacao, EsquemaCadastro, EsquemaSaida
+from app.esquemas.pendencia import Conflito, ObrigatorioSaida, Pendencia
 from app.esquemas.tipos import Identificador, Instante
 
 _ORIGENS = frozenset({"planejamento_inicial", "ajuste_do_assistente"})
@@ -113,3 +114,10 @@ class GeracaoSaida(EsquemaSaida):
     data_pedido: Instante = Field(description="Quando a pessoa pediu para gerar.")
     data_inicio: Instante | None
     data_fim: Instante | None
+    # T18 (aditivos, derivados na leitura): rascunho completo? O que falta? Nulo quando a tentativa não tem rascunho.
+    completa: bool | None = Field(default=None, description="Sem pendências nem ponto obrigatório sem janela (T18).")
+    pendencias: list[Pendencia] = Field(default_factory=list)
+    total_de_locais: int | None = None
+    locais_confirmados: int | None = None
+    obrigatorios: list[ObrigatorioSaida] = Field(default_factory=list, description="Só no GET de uma tentativa.")
+    conflitos: list[Conflito] = Field(default_factory=list, description="Só no GET de uma tentativa (sem alternativas).")

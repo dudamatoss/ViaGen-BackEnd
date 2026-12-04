@@ -1572,7 +1572,7 @@ def _bar_com_horarios():
 
 
 @pytest.mark.parametrize("mensagem,aparece", [
-    (None, False),                                                   # mensagem real de RE1: não pediu horário
+    (None, True),                                                    # mensagem real de RE1: não pediu horário (T18: aparece por padrão)
     ("Indica um bar que esteja aberto agora.", True),
     ("Indica um bar e me diz a que horas ele fecha.", True),
 ])

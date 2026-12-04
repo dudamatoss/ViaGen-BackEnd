@@ -142,6 +142,19 @@ class LimiteExcedido(Exception):
         self.espera = espera
 
 
+class ConflitoComCodigo(Exception):
+    """409 com código próprio (T18): `geracao_incompleta`, `nada_a_retomar`, `ponto_obrigatorio`. A mensagem é fixa e segura."""
+
+    def __init__(self, codigo: str, mensagem: str, extras: dict[str, Any] | None = None) -> None:
+        super().__init__(mensagem)
+        self.codigo = codigo
+        self.extras = extras or {}
+
+
+class RetomadasEsgotadas(LimiteExcedido):
+    """429 `retomadas_esgotadas` (T18, M9): a pessoa já retomou este rascunho o máximo de vezes em 24 h."""
+
+
 class LimiteDeNegocio(Exception):
     """O pedido passa de um limite de negócio (422), como o teto de destinos de uma viagem."""
 
@@ -286,6 +299,20 @@ async def tratar_conflito(_pedido: Request, _erro: Exception) -> JSONResponse:
     return resposta_erro(409, "conflito", MENSAGEM_CONFLITO)
 
 
+async def tratar_conflito_com_codigo(_pedido: Request, erro: Exception) -> JSONResponse:
+    return resposta_erro(
+        409, getattr(erro, "codigo", "conflito"), str(erro) or MENSAGEM_CONFLITO, extras=getattr(erro, "extras", None)
+    )
+
+
+async def tratar_retomadas_esgotadas(_pedido: Request, erro: Exception) -> JSONResponse:
+    resposta = resposta_erro(429, "retomadas_esgotadas", str(erro) or MENSAGEM_LIMITE_EXCEDIDO)
+    espera = getattr(erro, "espera", None)
+    if espera:
+        resposta.headers["Retry-After"] = str(int(espera))
+    return resposta
+
+
 async def tratar_execucao_recusada(_pedido: Request, erro: Exception) -> JSONResponse:
     return resposta_erro(409, "execucao_recusada", str(erro), motivo=getattr(erro, "motivo", None))
 
@@ -374,6 +401,8 @@ def registrar_tratadores(aplicacao: FastAPI) -> None:
     aplicacao.add_exception_handler(CoordenadasAusentes, tratar_coordenadas_ausentes)
     aplicacao.add_exception_handler(CalculoDeRotaRecusado, tratar_calculo_recusado)
     aplicacao.add_exception_handler(Conflito, tratar_conflito)
+    aplicacao.add_exception_handler(ConflitoComCodigo, tratar_conflito_com_codigo)
+    aplicacao.add_exception_handler(RetomadasEsgotadas, tratar_retomadas_esgotadas)
     aplicacao.add_exception_handler(DadosInvalidos, tratar_dados_invalidos)
     aplicacao.add_exception_handler(SenhaAtualIncorreta, tratar_senha_atual_incorreta)
     aplicacao.add_exception_handler(LimiteExcedido, tratar_limite_excedido)

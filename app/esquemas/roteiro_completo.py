@@ -9,6 +9,7 @@ from decimal import Decimal
 from pydantic import Field
 
 from app.esquemas.base import EsquemaSaida
+from app.esquemas.pendencia import Conflito
 from app.esquemas.hospedagem import (
     AeroportoDaViagem,
     HospedagemDoDia,
@@ -77,6 +78,11 @@ class ParadaDoRoteiro(EsquemaSaida):
         default=None,
         description="Só em parada de hospedagem: sugerida ou informada (nulo no banco vale sugerida).",
     )
+    origem: str | None = Field(
+        default=None,
+        description="T18, derivado: `solicitado_pelo_cliente` (ponto escolhido em Pontos turísticos) ou `sugerido_pelo_viagen`; nulo em hospedagem, chegada, deslocamento, livre e dado antigo.",
+    )
+    obrigatoria: bool = Field(default=False, description="T18, derivado: ponto escolhido pela pessoa; não sai sem confirmação.")
 
 
 class DiaDoRoteiro(EsquemaSaida):
@@ -124,3 +130,12 @@ class RoteiroCompleto(EsquemaSaida):
     destinos: list[DestinoDoRoteiro]
     dias: list[DiaDoRoteiro]
     hospedagens: list[HospedagemDoRoteiro] = Field(default_factory=list)
+    completa: bool | None = Field(
+        default=None,
+        description="T18, derivado: nenhum local sem lugar válido e nenhum ponto obrigatório fora do roteiro. O FE marca rascunho incompleto (telas e PDF).",
+    )
+    quantidade_de_pendencias: int = Field(default=0, description="T18: paradas que exigem lugar e ainda não têm lugar válido.")
+    conflitos: list[Conflito] = Field(
+        default_factory=list,
+        description="T18 (v2.3): conflitos persistidos do rascunho (`sem_janela`, `horario_funcionamento`, `distancia`), sem alternativas. `distancia` é informativo.",
+    )

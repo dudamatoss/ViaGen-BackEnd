@@ -3,7 +3,7 @@
 A posse percorre a cadeia no serviço: conta, viagem, proposta, dia, parada e trajeto.
 """
 
-from fastapi import APIRouter, Depends
+from fastapi import Query, APIRouter, Depends
 
 from app.autenticacao import obter_usuario_atual
 from app.esquemas.parada import AtualizacaoDeParada, CadastroDeParada, ParadaSaida
@@ -100,6 +100,10 @@ async def atualizar_parada(
     id_do_dia: Identificador,
     id_da_parada: Identificador,
     dados: AtualizacaoDeParada,
+    confirmar_remocao_de_obrigatorio: bool = Query(
+        default=False,
+        description="T18: confirma trocar o tipo ou o lugar de um ponto escolhido pela pessoa (senão 409 `ponto_obrigatorio`).",
+    ),
     usuario: UsuarioSaida = Depends(obter_usuario_atual),
     servico: ParadaServico = Depends(obter_servico_de_parada),
 ) -> ParadaSaida:
@@ -112,6 +116,7 @@ async def atualizar_parada(
         id_do_dia,
         id_da_parada,
         dados,
+        confirmar_remocao_de_obrigatorio=confirmar_remocao_de_obrigatorio,
     )
 
 
@@ -126,9 +131,20 @@ async def excluir_parada(
     id_da_proposta: Identificador,
     id_do_dia: Identificador,
     id_da_parada: Identificador,
+    confirmar_remocao_de_obrigatorio: bool = Query(
+        default=False,
+        description="T18: confirma remover um ponto escolhido pela pessoa (senão 409 `ponto_obrigatorio`).",
+    ),
     usuario: UsuarioSaida = Depends(obter_usuario_atual),
     servico: ParadaServico = Depends(obter_servico_de_parada),
 ) -> None:
     """Apaga a parada. As outras mantêm a ordem."""
 
-    await servico.excluir(usuario.id, id_da_viagem, id_da_proposta, id_do_dia, id_da_parada)
+    await servico.excluir(
+        usuario.id,
+        id_da_viagem,
+        id_da_proposta,
+        id_do_dia,
+        id_da_parada,
+        confirmar_remocao_de_obrigatorio=confirmar_remocao_de_obrigatorio,
+    )

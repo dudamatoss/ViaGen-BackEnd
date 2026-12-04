@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from urllib.parse import urlsplit
 
+from app.mapas.pesquisa import rotulo_do_tipo
 from app.esquemas.alteracao import PlanoDeAlteracao
 from app.ia.busca_web import FonteWeb
 from app.ia.ferramentas import ExecutorDeFerramentas, preco_legivel
@@ -28,10 +29,11 @@ from app.ia.verificacao import (
     nomes_proprios_nao_verificados,
 )
 from app.servicos.contexto_da_viagem import ContextoDaViagem
+from app.ia.link_do_mapa import url_do_lugar
 from app.servicos.recomendacoes import Candidato, limpar_texto
 
 _registro = logging.getLogger("viagen.ia")
-MAXIMO_DE_LUGARES = 4  # D3: no máximo 4 itens por resposta
+MAXIMO_DE_LUGARES = 3  # D3 (era 4): no máximo 3 por resposta; `mensagens.fontes` guarda 1 a 3 links (CHECK, T18)
 LIMITE_DO_MOTIVO = 200
 RESPOSTA_SEM_ALTERACAO = (
     "Ainda não alterei o seu roteiro. Posso preparar a alteração se você me disser o que mudar "
@@ -265,11 +267,34 @@ def _numero_pt(valor: float) -> str:
     return f"{valor:.1f}".replace(".", ",")
 
 
+def _horarios_resumidos(horarios: tuple[str, ...]) -> list[str]:
+    """Agrupa dias seguidos com o mesmo horário ("segunda-feira a sexta-feira: 12:30 – 22:00"). Sem dia reconhecível, devolve como veio."""
+
+    pares = []
+    for linha in horarios:
+        dia, separador, horas = linha.partition(": ")
+        if not separador:
+            return list(horarios)
+        pares.append((dia.strip(), horas.strip()))
+    if len(pares) > 1 and len({h for _d, h in pares}) == 1:
+        return [f"todos os dias: {pares[0][1]}"]
+    grupos: list[list[tuple[str, str]]] = []
+    for par in pares:
+        if grupos and grupos[-1][-1][1] == par[1]:
+            grupos[-1].append(par)
+        else:
+            grupos.append([par])
+    return [
+        f"{grupo[0][0]}: {grupo[0][1]}" if len(grupo) == 1 else f"{grupo[0][0]} a {grupo[-1][0]}: {grupo[0][1]}" for grupo in grupos
+    ]
+
+
 def linhas_do_lugar(lugar: LugarExibido) -> list[str]:
     """Texto do lugar com os dados do Google que existem. Campo ausente não aparece (nada é inferido)."""
 
     candidato = lugar.candidato
-    titulo = candidato.nome if not candidato.categoria else f"{candidato.nome} ({candidato.categoria})"
+    categoria = rotulo_do_tipo(candidato.categoria)  # nunca o código cru do Google ("tourist_attraction")
+    titulo = candidato.nome if not categoria else f"{candidato.nome} ({categoria})"
     if candidato.endereco:
         titulo = f"{titulo} — {candidato.endereco}"
     linhas = [f"{lugar.numero}. {titulo}"]
@@ -285,7 +310,8 @@ def linhas_do_lugar(lugar: LugarExibido) -> list[str]:
     if fatos:
         linhas.append("   " + " · ".join(fatos))
     if lugar.horarios:
-        linhas.append("   Horário de funcionamento: " + "; ".join(lugar.horarios))
+        # Os 7 dias vão estruturados no cartão (`horarios`); no texto da fala, uma linha com os dias iguais agrupados.
+        linhas.append("   Horário de funcionamento: " + "; ".join(_horarios_resumidos(lugar.horarios)))
     if lugar.motivo:
         linhas.append(f"   Por quê: {lugar.motivo}")
     return linhas
@@ -672,8 +698,8 @@ def _lugares_exibidos(
                 numero=candidato.numero if da_lista_vigente else len(exibidos) + 1,
                 candidato=candidato,
                 motivo=motivo,
-                # R-6: horário de funcionamento só aparece se a pessoa perguntou (o modelo marcava sem ser pedido)
-                horarios=candidato.horarios if escolhido.mostrar_horarios and _pediu_horario(executor.mensagem) else (),
+                # T18: o horário de funcionamento (só o que o Google trouxe) aparece por padrão em recomendação de estabelecimento
+                horarios=candidato.horarios,
             )
         )
     return exibidos
@@ -794,7 +820,11 @@ def montar_resposta(
     texto_do_modelo = texto not in (RESPOSTA_SEM_NOMES, RESPOSTA_SEM_ALTERACAO, RESPOSTA_SO_RECOMENDACAO) and RESPOSTA_SEM_RESULTADO not in texto
     if lugares:
         texto = f"{texto}\n\n{texto_dos_lugares(lugares)}" if texto != RESPOSTA_SEM_NOMES else texto_dos_lugares(lugares)
-    fontes = fontes_do_turno if texto_do_modelo else ()
+        if plano is None:
+            texto = f"{texto}\n\n{frase_de_oferta(lugares)}"  # T18: fecha oferecendo, sem botão nem cartão (frase do servidor)
+    fontes = _fontes_persistidas(
+        fontes_do_turno if texto_do_modelo else (), _links_dos_lugares(lugares)
+    )
     da_web = tuple(fonte for fonte in fontes if fonte.origem == "web")
     do_mapa = [(nome, fonte) for nome, fonte in executor.sites_do_mapa if fonte in fontes]
     if da_web and executor.consultado_em is not None:
@@ -803,7 +833,9 @@ def montar_resposta(
         avisos.append(AVISO_SEM_FONTE)
     if do_mapa:
         texto = f"{texto}\n{linha_do_site_do_mapa(do_mapa, executor.mensagem, bool(da_web))}"
-    data_das_fontes = (executor.consultado_em if da_web else date.today()) if fontes else None
+    # T18 (C2): a data de consulta é de fonte web ou de site do Google Maps; o link do lugar não tem data (nunca "consultado em").
+    com_data = any(fonte.origem in ("web", "google_maps") for fonte in fontes)
+    data_das_fontes = (executor.consultado_em if da_web else date.today()) if com_data else None
     intencao = saida.intencao
     if lugares:
         intencao = "recomendacao"
@@ -830,6 +862,64 @@ def montar_resposta(
         fontes=fontes,
         consultado_em=data_das_fontes,
     )
+
+
+def frase_de_oferta(lugares: list[LugarExibido]) -> str:
+    """"Se quiser, posso adicionar este café ao seu roteiro." (T18): escrita pelo servidor, nunca pelo modelo; só oferece, não propõe."""
+
+    if len(lugares) > 1:
+        return "Se quiser, posso adicionar algum deles ao seu roteiro."
+    categoria = _sem_acento((lugares[0].candidato.categoria or "").casefold())
+    for trecho, rotulo in (
+        ("cafe", "este café"),
+        ("restaurante", "este restaurante"),
+        ("bar", "este bar"),
+        ("pub", "este bar"),
+        ("museu", "este museu"),
+        ("parque", "este parque"),
+        ("hotel", "este hotel"),
+        ("pousada", "esta pousada"),
+    ):
+        if trecho in categoria:
+            return f"Se quiser, posso adicionar {rotulo} ao seu roteiro."
+    return "Se quiser, posso adicionar este lugar ao seu roteiro."
+
+
+def _links_dos_lugares(lugares: list[LugarExibido]) -> tuple[FonteWeb, ...]:
+    """Um link do Maps por lugar exibido (só o que tem Place ID válido), na ordem em que aparecem."""
+
+    links = []
+    for lugar in lugares:
+        url = url_do_lugar(lugar.candidato.nome, lugar.candidato.endereco, lugar.candidato.id_google)
+        if url is not None:
+            links.append(FonteWeb(titulo=lugar.candidato.nome, url=url, origem="mapa_do_lugar"))
+    return tuple(links)
+
+
+def _fontes_persistidas(fontes_do_turno: tuple[FonteWeb, ...], links: tuple[FonteWeb, ...]) -> tuple[FonteWeb, ...]:
+    """Até 3 fontes (CHECK de `mensagens.fontes`): links de lugar, fonte web e site do Google Maps (T18, C2).
+
+    Quando o texto traz dado da web, 1 vaga é RESERVADA para a fonte web e os links de lugar caem para 2 (o lugar sem link
+    persistido segue com `url_do_mapa` em `lugares[]` no turno e só perde o link ao recarregar). Um site do mesmo lugar
+    (`google_maps`) nunca ocupa a vaga de outro link de lugar: só entra no que sobrar. Sem URL repetida."""
+
+    web = [f for f in fontes_do_turno if f.origem == "web"]
+    sites = [f for f in fontes_do_turno if f.origem != "web"]
+    reservada = 1 if web else 0
+    escolhidas: list[FonteWeb] = list(links[: 3 - reservada])
+    escolhidas += web[: max(reservada, 3 - len(escolhidas))]
+    for site in sites:
+        if len(escolhidas) >= 3:
+            break
+        if all(site.url != existente.url for existente in escolhidas):
+            escolhidas.append(site)
+    vistas: set[str] = set()
+    finais = []
+    for fonte in escolhidas[:3]:
+        if fonte.url not in vistas:
+            vistas.add(fonte.url)
+            finais.append(fonte)
+    return tuple(finais)
 
 
 def _fontes_do_turno(executor: ExecutorDeFerramentas) -> tuple[FonteWeb, ...]:

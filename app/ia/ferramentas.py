@@ -25,6 +25,14 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from app.configuracao import Configuracao
 from app.esquemas.alteracao import PlanoDeAlteracao
+from app.ia.composto.tipos import plano_de_pergunta
+from app.ia.obrigatorios import (
+    CODIGO_PONTO_OBRIGATORIO,
+    OPCAO_MANTER_OBRIGATORIO,
+    OPCAO_REMOVER_OBRIGATORIO,
+    nomes_das_obrigatorias_atingidas,
+)
+from app.ia.trava_de_inclusao import MENSAGEM_DA_TRAVA, deve_recusar
 from app.ia.busca_web import (
     MAXIMO_DE_FONTES,
     BuscaWebIndisponivel,
@@ -39,6 +47,7 @@ from app.ia.busca_web import observacao as _observacao_web
 from app.ia.composto.escopo import guarda_de_escopo, guarda_de_troca
 from app.ia.composto.hospedagem import plano_inviavel_por_cidade
 from app.ia.composto.linguagem import normalizar_escolha_da_chegada
+from app.mapas.texto import normalizar
 from app.ia.composto.planejamento import planejar_operacoes
 from app.ia.composto.tipos import OPERACOES_DO_PEDIDO, ItemDeOperacao
 from app.ia.consulta import pedido_de_pesquisa
@@ -77,6 +86,7 @@ NOME_WEB = "pesquisar_na_web"
 
 MAXIMO_DE_FERRAMENTAS_POR_TURNO = 6
 MAXIMO_DE_PESQUISAS_POR_TURNO = 2
+RAIO_DO_PERTO_DE_EM_METROS = 1500  # T18: "perto de X" = busca num raio curto em volta do lugar de referência
 MAXIMO_DE_BUSCAS_WEB_POR_TURNO = 1
 
 CATEGORIAS = (
@@ -150,13 +160,20 @@ FERRAMENTAS: list[dict[str, Any]] = [
         "parameters": {
             "type": "object",
             "additionalProperties": False,
-            "required": ["categoria", "texto", "cidade", "numero_do_dia", "ordem_no_dia"],
+            "required": ["categoria", "texto", "cidade", "numero_do_dia", "ordem_no_dia", "perto_de"],
             "properties": {
                 "categoria": {"type": _nulavel("string"), "enum": [*CATEGORIAS, None]},
                 "texto": {"type": _nulavel("string"), "description": "Só o NOME do lugar ou um assunto curto ('Museu do Azulejo', 'música ao vivo'). Nunca 'perto do hotel', dia, horário ou pedido inteiro: proximidade vai em numero_do_dia/ordem_no_dia."},
                 "cidade": {"type": _nulavel("string"), "description": "Cidade da viagem onde buscar."},
                 "numero_do_dia": {"type": _nulavel("integer"), "description": "Dia do roteiro: busca perto das atividades dele."},
                 "ordem_no_dia": {"type": _nulavel("integer"), "description": "Atividade do dia (ordem) como ponto de referência."},
+                "perto_de": {
+                    "type": _nulavel("string"),
+                    "description": (
+                        "Lugar de referência para 'perto de X' (T18): o ref de um lugar já pesquisado/mostrado (b1, r2…) ou o nome de uma "
+                        "atividade/ponto turístico da viagem. A busca é num raio curto em volta dele. Nulo se não houver referência."
+                    ),
+                },
             },
         },
     },
@@ -212,6 +229,7 @@ class ArgumentosDePesquisa(_Argumentos):
     cidade: str | None = None
     numero_do_dia: int | None = None
     ordem_no_dia: int | None = None
+    perto_de: str | None = None  # T18: ref (b*/r*) ou nome de uma atividade/ponto da viagem
 
 
 class ArgumentosDeDetalhes(_Argumentos):
@@ -359,6 +377,12 @@ class ExecutorDeFerramentas:
         self.hospedagem_distante: str | None = None
         # Município vizinho que a pessoa pediu ("hotel em Niterói"): a pesquisa de hospedagem/aeroporto vai a ele.
         self.municipio_pedido: str | None = None
+        # T18 (B4): estado que a trava de inclusão lê (o assistente preenche): a lista foi mostrada no turno anterior (oferta
+        # registrada pelo servidor), o turno veio de um clique estruturado, há pergunta pendente respondida.
+        self.remocao_de_obrigatorio_confirmada = False  # T18 (B3-ii): a pessoa escolheu "Remover mesmo assim"
+        self.oferta_de_inclusao = False
+        self.pedido_por_clique = False
+        self.ha_pergunta_pendente = False
 
     # ----- revisão da resposta final -----
 
@@ -498,6 +522,29 @@ class ExecutorDeFerramentas:
         _registro.info("pesquisa tentativa=%s brutos=%d filtrados=%d", tentativa, len(brutos), len(filtrados))
         return filtrados
 
+    def _referencia_do_perto_de(self, perto_de: str) -> tuple[Any, Any] | None:
+        """Coordenada do lugar de referência de "perto de X" (T18), SEM nova consulta: candidato já pesquisado (ref `b*`/`r*`) ou
+        atividade/ponto turístico da viagem com coordenada gravada. Nada é estimado."""
+
+        ref = (perto_de or "").strip().casefold()
+        candidato = self.resolver(ref) if ref[:1] in ("b", "r") and ref[1:].isdigit() else None
+        if candidato is not None and candidato.latitude is not None and candidato.longitude is not None:
+            return candidato.latitude, candidato.longitude
+        alvo = normalizar(perto_de)
+        if not alvo:
+            return None
+        lugares = [
+            (parada.nome_da_parada, parada.lugar)
+            for dia in (self._contexto.proposta.dias if self._contexto.proposta is not None else [])
+            for parada in dia.paradas
+        ] + [(ponto.nome, ponto.lugar) for destino in self._contexto.destinos for ponto in destino.pontos]
+        for nome, lugar in lugares:
+            if lugar is not None and lugar.latitude is not None and lugar.longitude is not None and (
+                normalizar(nome) == alvo or normalizar(lugar.nome_do_lugar) == alvo
+            ):
+                return lugar.latitude, lugar.longitude
+        return None
+
     async def _pesquisar_lugares(self, args: ArgumentosDePesquisa) -> str:
         if self.pesquisas >= MAXIMO_DE_PESQUISAS_POR_TURNO:
             return _erro("Limite de pesquisas por turno atingido. Use os candidatos que já tem.")
@@ -550,6 +597,16 @@ class ExecutorDeFerramentas:
         pedido = pedido_de_pesquisa(self._contexto, consulta, args.cidade, cidade_externa_aceita=vizinha_possivel)
         if isinstance(pedido, str):
             return _erro(pedido)
+        if args.perto_de:
+            referencia = self._referencia_do_perto_de(args.perto_de)
+            if referencia is None:
+                return _erro(
+                    "Não achei no mapa o lugar de referência (perto_de). Pesquise o nome dele antes (pesquisar_lugares, só o nome) "
+                    "e use o ref devolvido (b1…) em perto_de, ou pergunte qual é."
+                )
+            pedido = pedido.model_copy(
+                update={"latitude": referencia[0], "longitude": referencia[1], "raio_metros": RAIO_DO_PERTO_DE_EM_METROS}
+            )
         self.pesquisas += 1
         aviso = None
         if self.plano_recusado is not None and self.plano_recusado.codigo == "lugar_desconhecido":
@@ -803,6 +860,7 @@ class ExecutorDeFerramentas:
     def _propor(self, args: ArgumentosDeProposta) -> str:
         if self.plano is not None:
             return _erro("Já há uma alteração preparada neste turno. Prepare uma por vez; responda à pessoa.")
+        houve_antes = self.houve_proposta
         if not self.rodada_forcada:
             self.houve_proposta = True  # novo pedido de alteração (mesmo recusado) cancela a pendente anterior
         # R-1: a escolha de `se_nao_couber` é da pessoa; a do modelo sem apoio na mensagem é descartada.
@@ -828,6 +886,18 @@ class ExecutorDeFerramentas:
                     update={"avisos": [*resultado.plano.avisos, *avisos_de_viabilidade]}
                 )
         plano = resultado.plano
+        if plano.situacao == "validada" and not self.remocao_de_obrigatorio_confirmada:
+            # T18 (B3-ii): ponto escolhido pela pessoa não sai nem é trocado sem confirmação explícita e motivo.
+            atingidas = nomes_das_obrigatorias_atingidas(self._contexto, plano.operacoes)
+            if atingidas:
+                pergunta = (
+                    f"{atingidas[0]} foi escolhido por você em Pontos turísticos. "
+                    "Quer removê-lo ou trocá-lo mesmo assim? Ele deixa de ser uma prioridade da viagem."
+                )
+                plano = plano_de_pergunta(
+                    CODIGO_PONTO_OBRIGATORIO, pergunta, [OPCAO_REMOVER_OBRIGATORIO, OPCAO_MANTER_OBRIGATORIO]
+                )
+                resultado.plano = plano
         if plano.codigo == "lugar_desconhecido" and (self.pesquisas > 0 or self.busca_anterior):
             # D7: a busca JÁ foi feita neste turno e não trouxe o lugar; "ainda não foi pesquisado" seria inverídico.
             pergunta = "Não encontrei esse lugar no mapa com essa busca. Quer tentar com outro nome ou informar a cidade?"
@@ -840,6 +910,20 @@ class ExecutorDeFerramentas:
             and self._contexto.proposta is not None
             and operacoes_executaveis(plano) is not None
         ):
+            if deve_recusar(
+                args.operacoes,
+                self._mensagem,
+                oferta_de_inclusao=self.oferta_de_inclusao,
+                por_clique=self.pedido_por_clique,
+                pergunta_pendente=self.ha_pergunta_pendente,
+                hotel_escolhido=self.escolha_de_hotel is not None or self.escolha_forcada,
+                encaixe_automatico=self.encaixe_automatico,
+            ):
+                # T18 (B4): sugestão de estabelecimento não vira cartão sem pedido de inclusão (verbo, aceite da oferta ou clique).
+                # Roda só quando o plano viraria cartão: as demais recusas (viabilidade, escopo, lugar desconhecido) seguem as de sempre.
+                _registro.info("trava de inclusao: sugestao sem pedido de inclusao")
+                self.houve_proposta = houve_antes  # uma recomendação não cancela o cartão pendente da pessoa
+                return _erro(MENSAGEM_DA_TRAVA)
             self.plano = plano
             self.houve_proposta = True  # plano novo de fato validado: substitui a pendente (gravar_plano a cancela)
             self.plano_recusado = None
@@ -903,6 +987,11 @@ class ExecutorDeFerramentas:
                 "horário pedido (use deslocamento/alterar_horarios só no que for preciso para caber) e mantenha as "
                 "outras operações que ela pediu de fato (por exemplo, a remoção que ela citou). Se não couber sem "
                 "mexer em uma parada que ela não citou, responda com a pergunta devolvida: nada foi preparado."
+            )
+        elif plano.codigo == CODIGO_PONTO_OBRIGATORIO:
+            dica = (
+                "Esse local foi escolhido pela pessoa em Pontos turísticos. Responda com a pergunta devolvida e não chame "
+                "propor_alteracao de novo: a decisão é dela (Remover mesmo assim ou Manter como está)."
             )
         elif plano.codigo == "lugar_desconhecido":
             dica = (

@@ -278,7 +278,7 @@ async def _caso_google_falha(fabrica, monkeypatch):
 def test_falha_do_google_mantem_o_rascunho_sem_lugares_e_avisa(fabrica_real, monkeypatch):
     resultado, (propostas, geracoes) = asyncio.run(_caso_google_falha(fabrica_real, monkeypatch))
 
-    assert resultado.geracao.status_geracao == "concluida"
+    assert resultado.geracao.status_geracao == "bloqueada"
     assert [(p.status_exibicao, p.atual) for p in propostas] == [("rascunho", False)]
     assert all(p.id_lugar is None for dia in resultado.dias for p in dia.paradas)
     assert any("mapa" in aviso.lower() for aviso in resultado.avisos)

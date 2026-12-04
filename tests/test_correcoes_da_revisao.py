@@ -160,7 +160,7 @@ def test_sem_tempo_no_orcamento_nao_ha_segunda_chamada_e_o_aviso_diz_isso(monkey
     resultado = _gerar(monkeypatch, memoria, substituir)
 
     assert substituir.chamadas == []
-    assert resultado.geracao.status_geracao == "concluida"
+    assert resultado.geracao.status_geracao == "bloqueada"
     assert any("não deixou espaço" in aviso for aviso in resultado.avisos)
     assert [c.ordem_da_chamada for c in memoria.chamadas] == [1]  # nenhuma chamada 2 gasta
 

@@ -31,6 +31,14 @@ Todas têm padrão seguro e ficam em `app/configuracao.py`, classe `Limites` (he
 | `VIAGEN_LIMITE_GERACOES_DIA` | 5 | gerações de roteiro por usuário em 24 h |
 | `VIAGEN_LIMITE_GERACOES_SIMULTANEAS` | 1 | gerações de roteiro em andamento por usuário |
 | `VIAGEN_LIMITE_GOOGLE_CHAMADAS_DIA` | 100 | **chamadas reais ao Google** por usuário em 24 h (ver 1.2) |
+| `VIAGEN_ORCAMENTO_GOOGLE_POR_PARADA` | 4 | T18: orçamento de requisições ao Google **de uma geração** = este valor × paradas que exigem lugar + 20 (a recuperação soma `valor × vagas + 10`). Não gasta a cota de 100/dia da pessoa |
+| `VIAGEN_LIMITE_GOOGLE_GERACAO_DIA` | 1500 | T18: teto diário do tráfego do Google **feito pela geração**, por usuário (categoria `google_geracao`); `VIAGEN_LIMITE_GERACOES_DIA` continua sendo o freio de abuso da geração em si |
+| `VIAGEN_GOOGLE_CONCORRENCIA` | 5 | T18: consultas simultâneas ao Google por associação de lugares (1 a 10; 1 = em sequência) |
+| `VIAGEN_GOOGLE_TENTATIVAS_EXTRAS` | 2 | T18: repetições de falha **transitória** (timeout, conexão, 5xx, 429 do Google) na identificação de lugares; 0 desliga. Nunca em 4xx, cota ou recusa |
+| `VIAGEN_GOOGLE_CACHE_SEGUNDOS` | 21600 | T18: validade, só em memória, de uma resolução de lugar já aceita (0 desliga) |
+| `VIAGEN_GOOGLE_FALHAS_PARA_ABRIR` | 8 | T18: disjuntor do Google. Depois de K falhas transitórias (timeout, conexão, 5xx, 429) **consecutivas**, sem nenhuma resposta do Google no meio, a geração/retomada para de consultar: nenhuma requisição sai, nada gasta o orçamento, as paradas restantes ficam "não consultadas" (`google_indisponivel`) e a geração termina `bloqueada`, retomável. Resposta do Google (inclusive 4xx e "sem resultado") zera a contagem; falhas esparsas (ex.: 10%) não disparam. 0 desliga |
+| `VIAGEN_LIMITE_RETOMADAS_DIA` | 3 | T18: retomadas de um mesmo rascunho bloqueado em 24 h (429 `retomadas_esgotadas`). Contador em **memória do processo**: zera no restart e, com mais de um worker, vale **por worker** |
+| `VIAGEN_DISTANCIA_EM_LINHA_RETA_KM` | 80 | T18: ponto obrigatório a mais que isto, **em linha reta**, de outro local do mesmo dia gera o conflito informativo `distancia` (nunca é tempo de viagem; sem Routes) |
 | `VIAGEN_LIMITE_BUSCA_WEB_DIA` | 15 | buscas na web do assistente por usuário em 24 h (só com `VIAGEN_BUSCA_WEB_ATIVA=true`, desligada por padrão; ver `docs/ai/14-busca-web-do-assistente.md`) |
 
 ### 1.2 Resposta de limite

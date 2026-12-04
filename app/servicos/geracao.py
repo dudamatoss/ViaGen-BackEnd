@@ -9,12 +9,13 @@ from app.erros import Conflito, RecursoNaoEncontrado
 from app.esquemas.geracao import AtualizacaoDeGeracao, CadastroDeGeracao, GeracaoSaida
 from app.modelos.geracao import Geracao
 from app.repositorios.conversa import ConversaRepository
-from app.repositorios.geracao import GeracaoRepository
+from app.repositorios.geracao import PREFIXO_DE_RETOMADA, GeracaoRepository
 from app.repositorios.mensagem import MensagemRepository
 from app.repositorios.proposta import PropostaRepository
 from app.repositorios.viagem import ViagemRepository
 from app.servicos.base import Servico
 from app.servicos.acesso import exigir_viagem_da_conta
+from app.servicos.pendencias import BaseDaViagem, carregar_base_da_viagem, situacao_da_proposta
 
 
 class GeracaoServico(Servico):
@@ -65,7 +66,27 @@ class GeracaoServico(Servico):
         janela_em_curso: float | None = None,
     ) -> GeracaoSaida:
         geracao = await self._da_conta(id_do_solicitante, id_da_viagem, id_da_geracao)
-        return _saida(geracao, janela_em_curso)
+        return await self._enriquecer(_saida(geracao, janela_em_curso), geracao, completo=True)
+
+    async def _enriquecer(
+        self, saida: GeracaoSaida, geracao: Geracao, *, completo: bool, base: BaseDaViagem | None = None
+    ) -> GeracaoSaida:
+        """T18: `completa`, `pendencias` e contagens recomputadas na leitura (sem coluna, sem Google). Só para tentativas
+        de planejamento com rascunho; no GET de uma tentativa também `obrigatorios` e `conflitos` (sem alternativas)."""
+
+        if geracao.origem != "planejamento_inicial" or geracao.id_proposta_gerada is None:
+            return saida
+        situacao = await situacao_da_proposta(self._sessao, geracao.id_da_viagem, geracao.id_proposta_gerada, base=base)
+        campos = {
+            "completa": situacao.completa,
+            "pendencias": situacao.pendencias,
+            "total_de_locais": situacao.total_de_locais,
+            "locais_confirmados": situacao.locais_confirmados,
+        }
+        if completo:
+            campos["obrigatorios"] = situacao.obrigatorios
+            campos["conflitos"] = situacao.conflitos
+        return saida.model_copy(update=campos)
 
     async def listar(
         self,
@@ -82,7 +103,16 @@ class GeracaoServico(Servico):
             limite=limite,
             deslocamento=deslocamento,
         )
-        return [_saida(geracao, janela_em_curso) for geracao in geracoes]
+        # BE-9: destinos e pontos são da viagem: uma leitura só, e só se alguma tentativa tem rascunho.
+        base = (
+            await carregar_base_da_viagem(self._sessao, id_da_viagem)
+            if any(g.origem == "planejamento_inicial" and g.id_proposta_gerada is not None for g in geracoes)
+            else None
+        )
+        return [
+            await self._enriquecer(_saida(geracao, janela_em_curso), geracao, completo=False, base=base)
+            for geracao in geracoes
+        ]
 
     async def atualizar(
         self,
@@ -183,6 +213,20 @@ def _saida(geracao: Geracao, janela_em_curso: float | None = None) -> GeracaoSai
     """
 
     if janela_em_curso is not None and _interrompida(geracao, janela_em_curso):
+        if (geracao.codigo_erro or "").startswith(PREFIXO_DE_RETOMADA):
+            # T18 (C4): retomada que não terminou volta a ser a tentativa bloqueada de antes (continua elegível).
+            return GeracaoSaida(
+                id=geracao.id,
+                id_da_viagem=geracao.id_da_viagem,
+                origem=geracao.origem,
+                id_mensagem=geracao.id_mensagem,
+                status_geracao="bloqueada",
+                id_proposta_gerada=geracao.id_proposta_gerada,
+                codigo_erro=geracao.codigo_erro[len(PREFIXO_DE_RETOMADA):],
+                data_pedido=geracao.data_pedido,
+                data_inicio=geracao.data_inicio,
+                data_fim=geracao.data_fim,
+            )
         return GeracaoSaida(
             id=geracao.id,
             id_da_viagem=geracao.id_da_viagem,

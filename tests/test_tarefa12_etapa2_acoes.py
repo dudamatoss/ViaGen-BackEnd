@@ -510,7 +510,7 @@ def test_E2_rota_do_turno_digitado_traz_id_da_lista_e_mantem_a_fala_do_usuario(m
     corpo = resposta.json()
     assert resposta.status_code == 201 and corpo["mensagem_do_usuario"]["quem_escreveu"] == "usuario"
     assert corpo["acao_registrada"] is None and uuid.UUID(corpo["id_da_lista"]) == recomendacoes.id_da_lista_vigente(_VIAGEM, _CONTA)
-    assert [lugar["numero"] for lugar in corpo["lugares"]] == [1, 2] and "ChIJ" not in resposta.text
+    assert [lugar["numero"] for lugar in corpo["lugares"]] == [1, 2] and "ChIJ" not in __import__("re").sub(r"query_place_id=ChIJ[^\"&]*", "", resposta.text)  # T18: o Place ID só vai no link do mapa
 
 
 # ---------- P1, P3, P4, P12: o prompt ----------

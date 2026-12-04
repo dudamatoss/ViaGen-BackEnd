@@ -24,7 +24,7 @@ from tests.test_ia_geracao_roteiro import (
     _uso,
 )
 
-_SEM_LOCAL = '1 atividade(s) ficaram sem local confirmado e aparecem como "Local não confirmado".'
+_SEM_LOCAL = "Este roteiro está INCOMPLETO: 1 local(is) não foi(ram) confirmado(s) no mapa."  # T18: fim honesto (antes: "Local não confirmado")
 
 
 def _identificar(monkeypatch, confirmar: set[str], *, cota: bool = False, falhas: int = 0):
@@ -161,14 +161,17 @@ def test_falha_final_deixa_a_atividade_original_sem_lugar_e_avisa(monkeypatch):
 
     resultado = _gerar(monkeypatch, memoria, substituir)
 
-    assert len(substituir.chamadas) == 1  # uma única rodada (D2)
+    # T18: até 3 rodadas (antes, uma só: D2). A 2ª repete a vaga, a IA devolve a mesma sugestão já tentada (que o servidor
+    # recusa por já ter falhado) e o laço PARA: exatamente 2 chamadas, e a 2ª já traz o nome tentado em `nomes_ja_usados`.
+    assert len(substituir.chamadas) == 2
+    assert "Museu de Arte da Bahia" in substituir.chamadas[1]["entrada"][-1]["content"]
     segunda = resultado.dias[0].paradas[1]
     assert segunda.nome_da_parada == "Elevador Lacerda"  # volta ao que era
     assert segunda.id_lugar is None
     persistida = next(p for p in memoria.paradas if p.id == segunda.id)
     assert persistida.nome_da_parada == "Elevador Lacerda" and persistida.id_lugar is None
     assert persistida.atividade_principal == "Passear pelo mercado e conhecer o artesanato local"
-    assert _SEM_LOCAL in resultado.avisos
+    assert resultado.avisos[0].startswith(_SEM_LOCAL)
 
 
 def test_falha_da_openai_na_segunda_tentativa_nao_derruba_o_roteiro(monkeypatch):
@@ -178,9 +181,9 @@ def test_falha_da_openai_na_segunda_tentativa_nao_derruba_o_roteiro(monkeypatch)
 
     resultado = _gerar(monkeypatch, memoria, substituir)
 
-    assert resultado.geracao.status_geracao == "concluida"
+    assert resultado.geracao.status_geracao == "bloqueada"
     assert resultado.dias[0].paradas[1].id_lugar is None
-    assert _SEM_LOCAL in resultado.avisos
+    assert resultado.avisos[0].startswith(_SEM_LOCAL)
     assert [(c.ordem_da_chamada, c.resultado) for c in memoria.chamadas] == [(1, "concluida"), (2, "falhou")]
 
 
@@ -202,7 +205,7 @@ def test_sugestao_que_nao_obedece_o_pedido_e_descartada(monkeypatch, ruim):
 
     assert consultadas == [["Mercado Modelo", "Elevador Lacerda"]]  # nada foi reidentificado
     assert resultado.dias[0].paradas[1].nome_da_parada == "Elevador Lacerda"
-    assert _SEM_LOCAL in resultado.avisos
+    assert resultado.avisos[0].startswith(_SEM_LOCAL)
 
 
 # --- Google falhando: sinalizar, não engolir -------------------------------------------------------
@@ -216,9 +219,9 @@ def test_cota_do_google_avisa_e_nao_gasta_a_openai_a_toa(monkeypatch):
     resultado = _gerar(monkeypatch, memoria, substituir)
 
     assert substituir.chamadas == []  # repetir só falharia de novo
-    assert resultado.geracao.status_geracao == "concluida"
+    assert resultado.geracao.status_geracao == "bloqueada"
     assert any("limite de consultas ao mapa" in aviso for aviso in resultado.avisos)
-    assert any("sem local confirmado" in aviso for aviso in resultado.avisos)
+    assert any("INCOMPLETO" in aviso for aviso in resultado.avisos)
 
 
 def test_falha_do_mapa_avisa_sem_segunda_tentativa(monkeypatch):
@@ -322,7 +325,7 @@ def test_avisos_do_sistema_vem_antes_dos_do_modelo(monkeypatch):
     avisos = resultado.avisos
     posicao = {nome: next((i for i, a in enumerate(avisos) if trecho in a), None) for nome, trecho in {
         "mapa": "O mapa não respondeu",
-        "sem_local": "sem local confirmado",
+        "sem_local": "INCOMPLETO",
         "texto": "não consegue verificar",
         "modelo": "Confirme o horário no local.",
         "candidato": "Confira o horário antes de sair de casa.",
@@ -340,5 +343,6 @@ def test_aviso_de_falta_de_tempo_tambem_vem_antes(monkeypatch):
 
     resultado = _gerar(monkeypatch, memoria, _substitutas())
 
-    assert "não deixou espaço" in resultado.avisos[0] or "sem local" in resultado.avisos[0]
+    assert "INCOMPLETO" in resultado.avisos[0]  # T18: o fim honesto vem primeiro
+    assert "não deixou espaço" in resultado.avisos[1]
     assert resultado.avisos.index("Confirme o horário no local.") > 1

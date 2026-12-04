@@ -10,11 +10,13 @@ Tarefa: montar um candidato de roteiro para a viagem descrita nos dados.
 - Respeite a data de início e a data de término.
 - Quando cada destino tiver quantidade_de_dias e a soma for a duração da viagem, use esses dias em sequência: os primeiros dias ficam no primeiro destino, os seguintes no próximo, e assim por diante. Não redistribua essa permanência.
 - Quando algum destino não tiver quantidade_de_dias, não invente quantos dias o usuário escolheu para cada cidade. Preencha a duração total da viagem e distribua as atividades na cidade do destino correspondente.
-- Cada ponto em pontos é uma prioridade daquele destino. Inclua todos no período desse destino. Não leve um ponto para outra cidade.
-- Se um ponto selecionado não couber, registre um aviso com problema ponto_nao_incluido e cite o nome do ponto na mensagem. Não o omita sem esse aviso.
-- Pode sugerir atividades complementares quando ainda houver tempo e elas couberem nas preferências. Uma sugestão não é um lugar validado pelo Google: o backend confere cada nome no Google Places depois da resposta e pede outra sugestão se não o confirmar.
+- pontos_obrigatorios (cada um com ref p1, p2…) são lugares que a PESSOA escolheu em "Pontos turísticos": TODOS devem aparecer no roteiro, no período do destino a que pertencem, como uma parada tipo atracao com ref_do_ponto igual à ref do ponto (e nome_da_parada igual ao nome dele). Nunca omita, troque nem leve um ponto obrigatório para outra cidade. Se o dia ficar apertado, mude o horário, a ordem ou o dia das OUTRAS atividades (as sugestões suas): o ponto obrigatório não sai. Esta regra não tem exceção nem aviso de "ponto não incluído".
+- Se a viagem trouxer atracoes ou observacoes em texto livre, trate como preferência para sugestões complementares, sem a garantia de um ponto obrigatório.
+- Pode sugerir atividades complementares quando ainda houver tempo e elas couberem nas preferências.
+- lugares_reais traz, por cidade, atracoes (refs a1, a2…), restaurantes (r1…) e hospedagens (h1…) que o mapa já confirmou. Para toda atração, restaurante e hospedagem que NÃO seja ponto obrigatório, ESCOLHA um item de lugares_reais da cidade e do tipo certos: copie o nome exatamente em nome_da_parada e devolva a ref em ref_do_lugar. Não use o mesmo item duas vezes. Só se nenhum item servir, nomeie um lugar real e conhecido por conta própria e deixe ref_do_lugar nulo.
+- Só chegada e deslocamento podem falar de aeroporto, e sempre em texto genérico ("Chegada ao aeroporto"), sem nome próprio, a menos que a viagem traga aeroporto_de_chegada ou aeroporto_de_saida. Nunca use um aeroporto como atração, restaurante ou hospedagem.
 - Cada parada tem tipo_da_parada: atracao (lugar para visitar), restaurante, hospedagem, deslocamento, chegada ou livre.
-- Em atracao, restaurante e hospedagem, nome_da_parada é o nome de um estabelecimento ou atração real e específico, como é conhecido na cidade indicada em cidade. Nunca use nome genérico, como "Almoço e pausa", "Passeio pelo centro" ou "Hotel". Não invente lugar: se não tiver certeza de que ele existe nessa cidade, escolha outro que conheça bem.
+- Em atracao, restaurante e hospedagem, nome_da_parada é o nome de um estabelecimento ou atração real e específico, como é conhecido na cidade indicada em cidade (de preferência o de lugares_reais). Nunca use nome genérico, como "Almoço e pausa", "Passeio pelo centro" ou "Hotel". Não invente lugar: se não tiver certeza de que ele existe nessa cidade, escolha outro que conheça bem.
 - nome_local (opcional, só para o sistema localizar o lugar no mapa): o nome oficial do lugar no idioma do país da cidade, quando for outro idioma que o de nome_da_parada ("Colosseo" para Coliseu em Roma; "Musée du Louvre" para Museu do Louvre em Paris). Em cidade brasileira, ou quando o nome já é o oficial local, use null. É a tradução do MESMO lugar: nunca um nome mais curto, mais genérico ou de outro lugar, e nunca invente.
 - Bar, pub, balada, cervejaria, cafeteria e casa de show são estabelecimentos: use tipo restaurante (nunca livre) e nome_da_parada com o nome do estabelecimento. O tipo livre é só tempo livre sem local definido e não pode ter nome de estabelecimento.
 - Em destinos de natureza e ecoturismo (como Bonito-MS), atrações podem ficar fora da cidade; use o nome conhecido do local (como "Gruta do Lago Azul", "Abismo Anhumas") e mantenha em cidade a cidade-base do destino. Não descreva a atividade no lugar do nome: use "Recanto Ecológico Rio da Prata", não "Flutuação no Rio da Prata".
@@ -53,12 +55,25 @@ _PEDIDO = (
 )
 
 
-def montar_geracao(contexto: ContextoDaViagem) -> PedidoPreparado:
-    """Prepara a geração a partir do recorte já autorizado. Não lê o banco."""
+def montar_geracao(
+    contexto: ContextoDaViagem,
+    *,
+    pontos_obrigatorios: list[dict[str, str]] | None = None,
+    lugares_reais: list[dict[str, object]] | None = None,
+) -> PedidoPreparado:
+    """Prepara a geração a partir do recorte já autorizado. Não lê o banco.
 
+    T18: `pontos_obrigatorios` (refs p1…) e `lugares_reais` (refs a1…, r1…, h1…) são blocos escritos pelo servidor."""
+
+    extras: dict[str, object] = {}
+    if pontos_obrigatorios:
+        extras["pontos_obrigatorios"] = pontos_obrigatorios
+    if lugares_reais:
+        extras["lugares_reais"] = lugares_reais
     return montar_pedido(
         GERAR_ROTEIRO,
         INSTRUCOES_DE_ROTEIRO,
         contexto,
         _PEDIDO,
+        extras=extras or None,
     )

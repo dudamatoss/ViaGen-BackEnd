@@ -38,7 +38,7 @@ Você é o assistente do ViaGen, especializado em planejamento de viagens.
 DESCRICAO_DO_CANDIDATO = """\
 O candidato, quando presente, tem quantidade_de_dias, quantidade_de_viajantes, data_de_inicio, data_de_termino, moeda, faixa_de_orcamento, dias e avisos.
 Cada dia tem numero_do_dia, data_dia, titulo_do_dia e paradas.
-Cada parada tem ordem_no_dia, nome_da_parada, cidade, pais, hora_de_inicio, hora_de_fim, comentario, deslocamento, tipo_da_parada, atividade_principal, descricao, destaques, dicas e nome_local.
+Cada parada tem ordem_no_dia, nome_da_parada, cidade, pais, hora_de_inicio, hora_de_fim, comentario, deslocamento, tipo_da_parada, atividade_principal, descricao, destaques, dicas, nome_local, ref_do_ponto e ref_do_lugar.
 tipo_da_parada é atracao, restaurante, hospedagem, deslocamento, chegada ou livre. atividade_principal é a frase curta do que a pessoa fará. descricao explica o local. destaques e dicas são listas curtas de texto. Todos podem ser nulos fora da geração. nome_local é opcional: o nome do lugar no idioma local, só para localizá-lo no mapa.
 O deslocamento, quando houver, tem transporte, distancia_em_metros e tempo_em_segundos. Ele é estimativa, não medição confirmada. Pode ser nulo.
 Na geração de roteiro, hora_de_inicio, hora_de_fim, comentario, tipo_da_parada e atividade_principal são obrigatórios. Em outros pedidos, hora e comentário podem ser nulos quando o dado não existir.
@@ -116,6 +116,7 @@ def montar_pedido(
     complemento: str,
     historico: list[Fala] | None = None,
     estado: dict[str, Any] | None = None,
+    extras: dict[str, Any] | None = None,
 ) -> PedidoPreparado:
     """Junta as instruções reutilizáveis ao recorte. O complemento fica na entrada.
 
@@ -127,7 +128,7 @@ def montar_pedido(
     texto = texto_de_usuario(complemento)
     falas = _falas(historico)
     entrada = [
-        TrechoDeEntrada(papel="usuario", texto=_bloco_de_contexto(contexto, estado)),
+        TrechoDeEntrada(papel="usuario", texto=_bloco_de_contexto(contexto, estado, extras)),
     ]
     entrada.extend(TrechoDeEntrada(papel=fala.quem_escreveu, texto=fala.texto) for fala in falas)
     entrada.append(TrechoDeEntrada(papel="usuario", texto=texto))
@@ -173,10 +174,14 @@ def _falas(historico: list[Fala] | None) -> list[Fala]:
     return saida
 
 
-def _bloco_de_contexto(contexto: ContextoDaViagem, estado: dict[str, Any] | None = None) -> str:
+def _bloco_de_contexto(
+    contexto: ContextoDaViagem, estado: dict[str, Any] | None = None, extras: dict[str, Any] | None = None
+) -> str:
     dados = dados_do_contexto(contexto)
     if estado:
         dados["estado_da_conversa"] = _limpar(estado)
+    if extras:
+        dados.update(extras)  # T18: blocos do servidor (pontos_obrigatorios, lugares_reais); nunca texto de pessoa
     corpo = json.dumps(dados, ensure_ascii=False, separators=(",", ":"))
     return (
         "Dados registrados desta viagem, em JSON. "

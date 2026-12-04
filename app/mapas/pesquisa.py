@@ -14,7 +14,7 @@ from app.esquemas.lugar import (
 )
 from app.esquemas.pesquisa_lugar import FotoDeLugar, PedidoDePesquisa, ResultadoDePesquisa
 from app.localidades.catalogo_de_paises import CATALOGO_DE_PAISES
-from app.mapas.cliente import classificar_falha, obter_cliente
+from app.mapas.cliente import classificar_falha, enviar, obter_cliente
 from app.mapas.erros import RespostaDoGoogleMapsInesperada
 from app.mapas.texto import sem_acento
 from app.mapas.tipos import BALADA, BAR, HOSPEDAGEM
@@ -60,6 +60,19 @@ _MASCARA_DA_IDENTIFICACAO = ",".join(
         "places.primaryType",
     )
 )
+# T18 (R2, autorizada pela responsável): a identificação feita PELA GERAÇÃO também pede o horário de funcionamento
+# (`regularOpeningHours`, faixa Enterprise do Text Search: o custo por busca sobe de Pro para Enterprise). Serve para
+# detectar conflito de funcionamento com dado verificado. As demais identificações (confirmação, cálculo de deslocamento)
+# seguem com a máscara mínima. Valores em dólar: tabela oficial do Google na data da cobrança; não são calculados aqui.
+_MASCARA_DA_GERACAO = _MASCARA_DA_IDENTIFICACAO + ",places.regularOpeningHours"
+
+
+def _mascara_da_busca(pedido: PedidoDePesquisa, para_identificacao: bool) -> str:
+    if not para_identificacao:
+        return _MASCARA_DO_ASSISTENTE
+    return _MASCARA_DA_GERACAO if getattr(pedido, "com_horario", False) else _MASCARA_DA_IDENTIFICACAO
+
+
 _MASCARA_DO_DETALHE = ",".join(
     (
         "id",
@@ -180,6 +193,7 @@ class PedidoDeIdentificacao(PedidoDePesquisa):
 
     idioma: str | None = None
     codigo_de_regiao: str | None = None
+    com_horario: bool = False  # T18/R2: só a identificação da geração pede `regularOpeningHours`
 
 
 def montar_consulta(pedido: PedidoDePesquisa) -> dict[str, object]:
@@ -345,13 +359,13 @@ async def pesquisar_no_google(
 
     cliente = obter_cliente(configuracao)
     try:
-        resposta = await cliente.post(
+        resposta = await enviar(
+            cliente,
+            "post",
             _URL_DA_BUSCA,
-            headers={
-                "X-Goog-FieldMask": _MASCARA_DA_IDENTIFICACAO
-                if para_identificacao
-                else _MASCARA_DO_ASSISTENTE
-            },
+            tipo="places_texto",
+            repetir=para_identificacao,  # a pessoa espera a pesquisa do assistente: sem repetição escondida
+            headers={"X-Goog-FieldMask": _mascara_da_busca(pedido, para_identificacao)},
             json=montar_consulta(pedido),
         )
         resposta.raise_for_status()
@@ -412,8 +426,13 @@ async def autocompletar_lugar(
     cliente = obter_cliente(configuracao)
     try:
         with consulta_interna():
-            resposta = await cliente.post(
-                _URL_DO_AUTOCOMPLETE, headers={"X-Goog-FieldMask": _MASCARA_DO_AUTOCOMPLETE}, json=corpo
+            resposta = await enviar(
+                cliente,
+                "post",
+                _URL_DO_AUTOCOMPLETE,
+                tipo="places_autocomplete",
+                headers={"X-Goog-FieldMask": _MASCARA_DO_AUTOCOMPLETE},
+                json=corpo,
             )
         resposta.raise_for_status()
         dados = resposta.json()
@@ -445,14 +464,55 @@ async def autocompletar_lugar(
     return saida
 
 
+async def horarios_do_lugar(configuracao: Configuracao, id_google: str) -> list[str] | None:
+    """Horário de funcionamento (7 linhas, pt-BR) de um Place ID. Só a geração usa (R2): serve a detectar dia fechado.
+
+    Leitura de detalhe só com `regularOpeningHours` (faixa Enterprise). Falha ou lugar sem horário devolve `None`/erro de mapas."""
+
+    cliente = obter_cliente(configuracao)
+    endereco = f"https://places.googleapis.com/v1/places/{quote(id_google, safe='')}?languageCode=pt-BR"
+    try:
+        resposta = await enviar(
+            cliente, "get", endereco, tipo="places_detalhe", headers={"X-Goog-FieldMask": "id,regularOpeningHours,location"}
+        )
+        if resposta.status_code == 404:
+            return None
+        resposta.raise_for_status()
+        corpo = resposta.json()
+    except (TypeError, ValueError):
+        raise RespostaDoGoogleMapsInesperada() from None
+    except Exception as erro:
+        raise classificar_falha(erro) from None
+    if not isinstance(corpo, dict):
+        raise RespostaDoGoogleMapsInesperada()
+    _guardar_coordenada(configuracao, id_google, corpo.get("location"))
+    return _horarios(corpo.get("regularOpeningHours"))
+
+
+def _guardar_coordenada(configuracao: Configuracao, id_google: str, local: object) -> None:
+    """Coordenada do ponto, vinda do mesmo detalhe do horário, só em memória (mesma validade do cache de horários)."""
+
+    from app.mapas.cache import cache_de_coordenadas
+
+    if not isinstance(local, dict):
+        return
+    latitude, longitude = _numero(local.get("latitude")), _numero(local.get("longitude"))
+    if latitude is None or longitude is None or not (-90 <= latitude <= 90 and -180 <= longitude <= 180):
+        return
+    cache_de_coordenadas.guardar(id_google, (latitude, longitude), float(getattr(configuracao, "viagen_google_cache_segundos", 21600)))
+
+
 async def detalhar_lugar(configuracao: Configuracao, id_google: str) -> CadastroDeLugar:
     """Lê só o que a tabela `lugares` pode guardar. Não pede horário, foto nem avaliação."""
 
     cliente = obter_cliente(configuracao)
     endereco = f"https://places.googleapis.com/v1/places/{quote(id_google, safe='')}"
     try:
-        resposta = await cliente.get(
+        resposta = await enviar(
+            cliente,
+            "get",
             endereco,
+            tipo="places_detalhe",
             headers={"X-Goog-FieldMask": _MASCARA_DO_DETALHE},
         )
         if resposta.status_code == 404:
@@ -571,7 +631,34 @@ def _categoria(item: dict[str, object]) -> str | None:
     exibicao = _texto_nomeado(item.get("primaryTypeDisplayName"))
     if exibicao is not None:
         return exibicao
-    return _texto(item.get("primaryType"))
+    return rotulo_do_tipo(_texto(item.get("primaryType")), estrito=True)
+
+
+_ROTULOS_DE_TIPO = {
+    "tourist_attraction": "ponto turístico", "cafe": "café", "coffee_shop": "café", "restaurant": "restaurante", "bar": "bar",
+    "museum": "museu", "park": "parque", "church": "igreja", "hotel": "hotel", "lodging": "hospedagem", "bakery": "padaria",
+    "art_gallery": "galeria de arte", "shopping_mall": "shopping", "market": "mercado", "night_club": "casa noturna",
+    "historical_landmark": "marco histórico", "cultural_landmark": "marco cultural", "natural_feature": "atração natural",
+    "historical_place": "local histórico", "beach": "praia", "plaza": "praça", "zoo": "zoológico", "aquarium": "aquário",
+    "monument": "monumento", "store": "loja", "pub": "bar", "pizza_restaurant": "pizzaria", "brazilian_restaurant": "restaurante brasileiro",
+    "seafood_restaurant": "restaurante de frutos do mar", "fast_food_restaurant": "lanchonete", "ice_cream_shop": "sorveteria",
+}
+
+
+def rotulo_do_tipo(tipo: str | None, estrito: bool = False) -> str | None:
+    """Tipo do Google em português para a pessoa ler. `estrito` (o `primaryType` cru): fora do dicionário = nulo ("library",
+    "stadium"). Sem `estrito` (texto já exibido, possivelmente o nome de exibição do Google): só some o que tem cara de código."""
+
+    if not tipo:
+        return None
+    if tipo in _ROTULOS_DE_TIPO:
+        return _ROTULOS_DE_TIPO[tipo]
+    if estrito:
+        return None
+    return None if "_" in tipo or (tipo.isascii() and tipo.isalpha() and tipo.islower() and tipo not in _PALAVRAS_EM_PT) else tipo
+
+
+_PALAVRAS_EM_PT = frozenset({"restaurante", "museu", "parque", "igreja", "hotel", "bar", "padaria", "praia", "mercado", "loja", "pousada", "teatro", "cinema", "hostel", "monumento", "farmacia"})
 
 
 def _numero(valor: object) -> float | None:

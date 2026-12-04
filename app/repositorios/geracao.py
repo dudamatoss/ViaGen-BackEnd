@@ -10,6 +10,9 @@ from app.modelos.geracao import Geracao
 
 _ABERTOS = ("pendente", "em_andamento")
 _ORIGEM_INICIAL = "planejamento_inicial"
+# T18 (C4): enquanto uma retomada roda, `codigo_erro` guarda `retomando_<código de origem>`. Se o processo cair, a janela
+# vence e a tentativa VOLTA a ser a bloqueada de antes (elegível de novo), em vez de virar `falhou`.
+PREFIXO_DE_RETOMADA = "retomando_"
 
 
 def aplicar_planejamento_em_curso(
@@ -31,8 +34,12 @@ def aplicar_planejamento_em_curso(
             continue
         inicio = geracao.data_inicio or geracao.data_pedido
         if inicio < desde:
-            geracao.status_geracao = "falhou"
-            geracao.codigo_erro = "tentativa_interrompida"
+            if (geracao.codigo_erro or "").startswith(PREFIXO_DE_RETOMADA):
+                geracao.status_geracao = "bloqueada"
+                geracao.codigo_erro = geracao.codigo_erro[len(PREFIXO_DE_RETOMADA):]
+            else:
+                geracao.status_geracao = "falhou"
+                geracao.codigo_erro = "tentativa_interrompida"
             geracao.data_fim = agora
             continue
         if aberta is None or _marco(geracao) > _marco(aberta):

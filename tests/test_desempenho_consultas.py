@@ -51,7 +51,7 @@ def _mundo(dias_n: int):
         hora_de_chegada=None, hora_de_saida=None, antecedencia_da_saida_em_minutos=None,
     )
     proposta = SimpleNamespace(id=_PROPOSTA, numero_da_proposta=1, status_exibicao="exibida", atual=True, data_inicio=date(2026, 12, 1), quantidade_de_dias=dias_n)
-    destino = SimpleNamespace(ordem_do_destino=1, nome_destino="Lisboa", cidade="Lisboa", pais="Portugal", sigla_do_pais="PT", quantidade_de_dias=dias_n, id_lugar=None)
+    destino = SimpleNamespace(id=_id(5, 1), id_da_viagem=_VIAGEM, id_google_cidade=None, ordem_do_destino=1, nome_destino="Lisboa", cidade="Lisboa", pais="Portugal", sigla_do_pais="PT", quantidade_de_dias=dias_n, id_lugar=None)
     dias, por_dia, trajetos = [], {}, []
     for d in range(1, dias_n + 1):
         dia = SimpleNamespace(id=_id(10, d), numero_do_dia=d, data_dia=date(2026, 12, d), titulo_do_dia=f"Dia {d}")
@@ -83,6 +83,10 @@ def _roteiro(dias_n: int):
     servico._lugares.buscar_por_ids.return_value = []
     servico._trajetos.listar_por_saidas.return_value = trajetos
     servico._trechos.listar_dos_dias.return_value = []
+    # T18 (BE-8/BE-9): a situação do rascunho roda DE VERDADE aqui; ela lê só `pontos_destino` e `avisos_roteiro` (o resto vem
+    # do que o serviço já carregou). Essas duas idas ao banco passam pela sessão, e o teste as conta.
+    vazio = SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: []))
+    servico._sessao.execute = AsyncMock(return_value=vazio)
     return servico, [getattr(servico, n) for n in nomes]
 
 
@@ -90,13 +94,17 @@ def medir_roteiro_completo(dias_n: int) -> tuple[int, str]:
     servico, repositorios = _roteiro(dias_n)
     corpo = asyncio.run(servico.buscar(_CONTA, _VIAGEM, _PROPOSTA)).para_json()
     # T17: os campos NOVOS (aditivos) saem da conta: o hash prova que os campos que já existiam não mudaram.
+    for novo in ("completa", "quantidade_de_pendencias", "conflitos"):  # T18: campos aditivos do roteiro
+        corpo.pop(novo)
     for dia in corpo["dias"]:
         for novo in ("trecho_de_chegada", "situacao_dos_trechos_extras", "recalculavel", "situacao_dos_deslocamentos", "assinatura_da_rota"):
             dia.pop(novo)
         for parada in dia["paradas"]:
             parada.pop("situacao_do_deslocamento")
+            parada.pop("origem")  # T18: aditivos da parada
+            parada.pop("obrigatoria")
     texto = json.dumps(corpo, sort_keys=True, default=str, ensure_ascii=False)
-    return _consultas(*repositorios), hashlib.sha256(texto.encode()).hexdigest()
+    return _consultas(*repositorios) + servico._sessao.execute.await_count, hashlib.sha256(texto.encode()).hexdigest()
 
 
 def medir_trajeto_do_dia(paradas_n: int) -> tuple[int, str]:
@@ -126,12 +134,15 @@ def medir_trajeto_do_dia(paradas_n: int) -> tuple[int, str]:
     return _consultas(servico._paradas, servico._trajetos), hashlib.sha256(texto.encode()).hexdigest()
 
 
+@pytest.mark.guardas_t18_reais
 @pytest.mark.parametrize("dias", [1, 5, 10])
 def test_roteiro_completo_nao_faz_uma_consulta_por_dia(dias):
     consultas, _ = medir_roteiro_completo(dias)
-    assert consultas == 8  # viagem, proposta, destinos, dias, paradas, lugares, trajetos, trechos: constante
+    # viagem, proposta, destinos, dias, paradas, lugares, trajetos, trechos + (T18) pontos_destino e avisos_roteiro: constante
+    assert consultas == 10
 
 
+@pytest.mark.guardas_t18_reais
 def test_roteiro_completo_devolve_o_mesmo_json_de_antes():
     # hashes gravados na medição ANTES da mudança (metricas/e3-be-p1-antes.txt)
     assert {n: medir_roteiro_completo(n)[1] for n in (1, 5, 10)} == _HASH_ROTEIRO
@@ -143,6 +154,8 @@ def test_trajeto_do_dia_nao_faz_uma_consulta_por_parada(paradas):
     assert consultas == 3  # uma página de paradas, os trajetos dela de uma vez e a parada de chegada: constante
 
 
+# Hashes gravados ANTES da T14/E3 e mantidos: os campos aditivos da T17 e da T18 saem da conta em `medir_roteiro_completo`,
+# então o hash prova que NENHUM campo que já existia mudou de valor (a situação do rascunho roda de verdade neste teste).
 _HASH_ROTEIRO = {
     1: "b95dcbfa9800e5998074627190bbf5b80965a2fe93d28ea2bfcf59f3a503dcfb",
     5: "91786b325726c060cf3435c8bceff1d3647ab3239824d1181e39cde8fd6b48f6",

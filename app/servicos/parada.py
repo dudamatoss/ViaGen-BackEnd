@@ -4,7 +4,7 @@ import uuid
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.erros import RecursoNaoEncontrado
+from app.erros import ConflitoComCodigo, RecursoNaoEncontrado
 from app.esquemas.parada import AtualizacaoDeParada, CadastroDeParada, ParadaSaida
 from app.modelos.parada import Parada
 from app.repositorios.dia_roteiro import DiaRoteiroRepository
@@ -15,6 +15,7 @@ from app.repositorios.viagem import ViagemRepository
 from app.servicos.base import Servico
 from app.servicos.hospedagem_do_dia import origem_efetiva
 from app.servicos.acesso import bloquear_proposta, exigir_dia_da_conta
+from app.servicos.pendencias import obrigatoriedade_da_parada
 
 
 class ParadaServico(Servico):
@@ -91,6 +92,7 @@ class ParadaServico(Servico):
         id_do_dia: uuid.UUID,
         id_da_parada: uuid.UUID,
         dados: AtualizacaoDeParada,
+        confirmar_remocao_de_obrigatorio: bool = False,
     ) -> ParadaSaida:
         await exigir_dia_da_conta(self._viagens, self._propostas, self._dias, id_do_solicitante, id_da_viagem, id_da_proposta, id_do_dia)
         await bloquear_proposta(self._propostas, id_da_proposta)  # T14-71
@@ -102,6 +104,13 @@ class ParadaServico(Servico):
         alteracoes = dados.campos_informados()
         if not alteracoes:
             return _saida(parada)
+        deixa_de_ser_ponto = ("tipo_da_parada" in alteracoes and alteracoes["tipo_da_parada"] != parada.tipo_da_parada) or (
+            "id_lugar" in alteracoes and alteracoes["id_lugar"] != parada.id_lugar
+        )
+        if deixa_de_ser_ponto and not confirmar_remocao_de_obrigatorio:
+            # BE-12: dar à parada obrigatória o lugar CERTO (o do ponto) é o que resolve a pendência: não pede confirmação.
+            novo_lugar = alteracoes.get("id_lugar") if "id_lugar" in alteracoes and "tipo_da_parada" not in alteracoes else None
+            await self._exigir_que_nao_seja_obrigatoria(id_da_viagem, id_da_proposta, parada, novo_lugar)
         trocou_o_local = (
             "nome_da_parada" in alteracoes and alteracoes["nome_da_parada"] != parada.nome_da_parada
         ) or ("id_lugar" in alteracoes and alteracoes["id_lugar"] != parada.id_lugar)
@@ -133,15 +142,39 @@ class ParadaServico(Servico):
         id_da_proposta: uuid.UUID,
         id_do_dia: uuid.UUID,
         id_da_parada: uuid.UUID,
+        confirmar_remocao_de_obrigatorio: bool = False,
     ) -> None:
         await exigir_dia_da_conta(self._viagens, self._propostas, self._dias, id_do_solicitante, id_da_viagem, id_da_proposta, id_do_dia)
         await bloquear_proposta(self._propostas, id_da_proposta)  # T14-71
         if not await self._paradas.pertence_ao_dia(id_da_parada, id_do_dia):
             raise RecursoNaoEncontrado()
+        if not confirmar_remocao_de_obrigatorio:
+            parada = await self._paradas.buscar_do_dia(id_da_parada, id_do_dia)
+            if parada is not None:
+                await self._exigir_que_nao_seja_obrigatoria(id_da_viagem, id_da_proposta, parada)
         removida = await self._paradas.excluir(id_da_parada)
         if removida is None:
             raise RecursoNaoEncontrado()
         await self.concluir()
+
+    async def _exigir_que_nao_seja_obrigatoria(
+        self,
+        id_da_viagem: uuid.UUID,
+        id_da_proposta: uuid.UUID,
+        parada: Parada,
+        novo_id_lugar: uuid.UUID | None = None,
+    ) -> None:
+        """T18 (B3-ii): ponto escolhido pela pessoa não sai nem deixa de ser ponto sem confirmação explícita. Remover uma
+        duplicata (outra parada com o mesmo ponto) não pede confirmação."""
+
+        obrigatoria, ha_duplicata = await obrigatoriedade_da_parada(
+            self._sessao, id_da_viagem, id_da_proposta, parada, novo_id_lugar
+        )
+        if obrigatoria and not ha_duplicata:
+            raise ConflitoComCodigo(
+                "ponto_obrigatorio",
+                "Este local foi escolhido por você em Pontos turísticos. Para removê-lo ou trocá-lo, confirme explicitamente.",
+            )
 
     async def pertence(
         self,

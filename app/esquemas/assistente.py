@@ -75,9 +75,12 @@ class FonteDoTurno(EsquemaSaida):
 
     titulo: str
     url: str
-    origem: Literal["google_maps", "web"] = Field(
+    origem: Literal["google_maps", "web", "mapa_do_lugar"] = Field(
         default="web",
-        description="`web` = pesquisa na web; `google_maps` = site que o Google Maps informou para o lugar (nunca \"site oficial\"). Tarefa 17, aditivo.",
+        description=(
+            "`web` = pesquisa na web; `google_maps` = site que o Google Maps informou para o lugar (nunca \"site oficial\"); "
+            "`mapa_do_lugar` (T18) = link do Google Maps que abre o lugar recomendado, montado pelo servidor (sem data de consulta). Aditivo."
+        ),
     )
 
 
@@ -95,7 +98,17 @@ class LugarRecomendado(EsquemaSaida):
     avaliacao: float | None = None
     quantidade_de_avaliacoes: int | None = None
     faixa_de_preco: str | None = None
-    horarios: list[str] = Field(default_factory=list, description="Horário de funcionamento, só se foi pedido.")
+    horarios: list[str] = Field(
+        default_factory=list,
+        description="Horário de funcionamento (até 7 linhas do Google), por padrão em recomendação, só se o Google trouxe (T18).",
+    )
+    url_do_mapa: str | None = Field(
+        default=None,
+        description=(
+            "Link do Google Maps que abre o lugar exato (T18), montado pelo servidor a partir do Place ID. Nulo se não houver Place ID "
+            "válido. Persistido em `mensagens.fontes` (origem `mapa_do_lugar`), nunca no texto da fala."
+        ),
+    )
     motivo: str | None = None
 
 

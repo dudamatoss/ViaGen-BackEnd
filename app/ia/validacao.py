@@ -1,6 +1,7 @@
 """Conferência do candidato contra a viagem. Não grava e não chama modelo."""
 
 import logging
+import re
 from dataclasses import dataclass
 from datetime import date, time, timedelta
 
@@ -86,8 +87,13 @@ def validar_candidato(
     *,
     exigir_conteudo: bool = True,
     parcial: bool = False,
+    estrito_com_pontos: bool = False,
+    pontos_dispensados: frozenset[str] = frozenset(),
 ) -> None:
     """Confere fidelidade ao pedido. Não altera o candidato e não publica.
+
+    `estrito_com_pontos` (geração, T18): ponto escolhido pela pessoa ausente é erro, nunca "justificado" por aviso; só os
+    `pontos_dispensados` (nome normalizado de ponto sem janela, tratado como conflito pelo servidor) ficam de fora.
 
     `parcial=True` é para o candidato já saneado por `sanear_candidato`, que tratou parada a parada o
     dia ralo e o tipo ausente: aqui esses dois não derrubam mais a geração.
@@ -129,7 +135,7 @@ def validar_candidato(
         raise CandidatoRejeitado("destino_ausente")
     _conferir_destinos(contexto, candidato.dias)
     _conferir_permanencia(contexto, candidato.dias)
-    _conferir_pontos(contexto, candidato.dias, candidato.avisos)
+    _conferir_pontos(contexto, candidato.dias, candidato.avisos, estrito_com_pontos, pontos_dispensados)
     _conferir_ritmo(candidato.dias, exigir_conteudo, parcial)
 
 
@@ -246,12 +252,20 @@ class ParadaDescartada:
 
 
 _CODIGO_DO_MOTIVO = {
+    "aeroporto": "aeroporto_nao_informado",
     "cidade": "destino_extra",
     "permanencia": "permanencia_divergente",
     "horario": "horario_ausente",
     "sobreposicao": "horarios_sobrepostos",
     "tipo": "tipo_ausente",
 }
+
+
+_AEROPORTO = re.compile(r"\b(aeroporto|airport|a[eé]roport|aeropuerto|flughafen|aeroporti?)\b", re.IGNORECASE)
+
+
+def _cita_aeroporto(nome: str | None) -> bool:
+    return bool(nome and _AEROPORTO.search(nome))
 
 
 def _destino_do_dia(contexto: ContextoDaViagem, numero: int, mapa) -> DestinoDoContexto | None:
@@ -279,6 +293,9 @@ def sanear_candidato(
     """
 
     candidato = saida.candidato
+    aeroporto_informado = (
+        contexto.viagem.aeroporto_de_chegada is not None or contexto.viagem.aeroporto_de_saida is not None
+    )
     todas = [parada for dia in candidato.dias for parada in dia.paradas]
     if not candidato.dias or not todas:
         return saida, []  # `validar_candidato` recusa com resposta_incompleta
@@ -302,12 +319,19 @@ def sanear_candidato(
                 motivo = "permanencia"
             elif mantidas and mantidas[-1].hora_de_fim is not None and inicio < mantidas[-1].hora_de_fim:
                 motivo = "sobreposicao"
+            elif (
+                not aeroporto_informado
+                and parada.tipo_da_parada in ("atracao", "restaurante", "hospedagem")
+                and _cita_aeroporto(parada.nome_da_parada)
+            ):
+                # T18 (M8): a pessoa não informou aeroporto; a IA não escolhe um por ela como "atração".
+                motivo = "aeroporto"
             elif exigir_conteudo and parada.tipo_da_parada is None:
                 # D3: na geração toda parada tem tipo. Sem tipo não há como exigir que o Google a
                 # classifique, e ela cairia na associação por nome. Sai do roteiro (sem vaga: não há tipo).
                 motivo = "tipo"
             if motivo is not None:
-                alvo = destino if motivo in {"cidade", "permanencia"} else None
+                alvo = destino if motivo in {"cidade", "permanencia", "aeroporto"} else None
                 descartes.append(
                     ParadaDescartada(
                         numero_do_dia=dia.numero_do_dia,
@@ -386,12 +410,18 @@ def _conferir_pontos(
     contexto: ContextoDaViagem,
     dias: list[DiaCandidato],
     avisos: list[AvisoDoCandidato],
+    estrito: bool = False,
+    dispensados: frozenset[str] = frozenset(),
 ) -> None:
     mapa = dias_por_destino(contexto)
     for destino in contexto.destinos:
         for ponto in destino.pontos:
             if _ponto_incluido(ponto.nome, destino, dias, mapa):
                 continue
+            if estrito:
+                if _normalizar(ponto.nome) in dispensados:
+                    continue
+                raise CandidatoRejeitado("ponto_omitido")
             if not _ponto_justificado(ponto.nome, avisos):
                 raise CandidatoRejeitado("ponto_omitido")
 

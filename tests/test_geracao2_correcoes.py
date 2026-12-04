@@ -255,7 +255,7 @@ def test_geracao_filtra_os_avisos_do_modelo_e_mantem_os_do_sistema(monkeypatch):
 
     texto = " | ".join(resultado.avisos)
     assert "backend" not in texto and "Google Places" not in texto and "preferências do viajante" not in texto
-    assert any("sem local confirmado" in a for a in resultado.avisos)  # aviso do sistema segue
+    assert any("INCOMPLETO" in a for a in resultado.avisos)  # T18: o aviso do sistema segue, agora como fim honesto
     assert "Faltou o horário preferido para dormir." in resultado.avisos
 
 
@@ -574,3 +574,39 @@ def test_nenhum_outro_tipo_recebe_o_ponto_da_pessoa_nem_com_nome_igual(tipo):
     por_id = {destino.id: destino}
 
     assert ponto_da_parada(_atracao("Lago Negro", tipo), [ponto], por_id) is None
+
+
+# --- T18 rodada 6: ponto fora da região, sem `Lugar` persistido (caminho real do FE: só o id_google) -----------------------------
+
+
+def test_ponto_da_pessoa_fora_da_regiao_tem_motivo_lugar_incompativel_e_nao_nao_encontrado(monkeypatch):
+    from decimal import Decimal
+
+    from app.esquemas.lugar import CadastroDeLugar
+    from tests.test_identificacao_de_parada import _ponto
+
+    destino = _destino()
+    ponto = _ponto(destino, "Pico Distante", "ChIJ-distante")
+    servico, _sessao, lugares, _paradas = _identificacao(destino, ponto)
+    parada = _atracao("Pico Distante")
+    dados = CadastroDeLugar(
+        id_google="ChIJ-distante", nome_do_lugar="Pico Distante", endereco_completo="Outra Cidade, Brasil",
+        cidade="Outra Cidade", pais="Brasil", sigla_do_pais="BR", latitude=Decimal("-24.50"), longitude=Decimal("-44.90"),
+        tipo_busca="busca_de_texto_no_google",
+    )
+    dados._tipos = ["point_of_interest", "tourist_attraction"]
+    dados._tipo_principal = "tourist_attraction"
+
+    async def viewport(*_a, **_k):
+        return _RIO
+
+    async def detalhe(*_a, **_k):
+        return dados  # o Google ENCONTROU o lugar
+
+    monkeypatch.setattr("app.servicos.identificacao_de_parada.retangulo_da_cidade", viewport)
+    monkeypatch.setattr("app.servicos.identificacao_de_parada.detalhar_lugar", detalhe)
+
+    resultado = asyncio.run(servico.associar(_VIAGEM, [parada]))
+
+    assert resultado.confirmadas == [] and resultado.motivos[parada.id] == "lugar_incompativel"
+    lugares.adicionar.assert_not_awaited()

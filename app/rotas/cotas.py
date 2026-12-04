@@ -23,11 +23,17 @@ from app.limitador import (
     CATEGORIA_BUSCA_WEB,
     CATEGORIA_GERACAO,
     CATEGORIA_GOOGLE,
+    CATEGORIA_GOOGLE_GERACAO,
     Limitador,
 )
 from app.ia.busca_web import definir_cobranca_da_busca, restaurar_cobranca_da_busca
 from app.mapas.erros import CotaDoGoogleExcedida
-from app.mapas.uso import definir_cobranca, restaurar_cobranca
+from app.mapas.uso import (
+    definir_cobranca,
+    definir_cobranca_da_geracao,
+    restaurar_cobranca,
+    restaurar_cobranca_da_geracao,
+)
 from app.servicos.cota import ORIGEM_DO_ASSISTENTE, ORIGEM_DO_ROTEIRO, contar_geracoes_recentes
 
 
@@ -43,6 +49,25 @@ def _cobrar_google_do(pedido: Request, usuario: UsuarioSaida):
     def cobrar() -> None:
         try:
             limitador.consumir(identificador, CATEGORIA_GOOGLE, limite)
+        except LimiteExcedido as erro:
+            raise CotaDoGoogleExcedida(erro.espera) from None
+
+    return cobrar
+
+
+def _cobrar_google_da_geracao_do(pedido: Request, usuario: UsuarioSaida):
+    """T18 (M3): teto DIÁRIO do tráfego do Google feito pela geração (categoria própria, padrão 1500).
+
+    Só é usado depois que a geração define o seu orçamento por parada (`mapas/uso.py`). A cota diária de 100 da pessoa
+    não é gasta por esse tráfego; `geracoes_dia` continua sendo o freio de abuso da geração em si."""
+
+    limite = pedido.app.state.configuracao.viagen_limite_google_geracao_dia
+    limitador = _limitador(pedido)
+    identificador = str(usuario.id)
+
+    def cobrar() -> None:
+        try:
+            limitador.consumir(identificador, CATEGORIA_GOOGLE_GERACAO, limite)
         except LimiteExcedido as erro:
             raise CotaDoGoogleExcedida(erro.espera) from None
 
@@ -131,6 +156,16 @@ async def cota_do_assistente(
             pass
 
 
+async def _e_retomada(pedido: Request) -> bool:
+    """O corpo opcional do POST de geração traz `retomar_pendencias: true`? Leitura sem consumir o corpo."""
+
+    try:
+        corpo = await pedido.json()
+    except Exception:  # noqa: BLE001 - sem corpo ou corpo inválido: é geração do zero (a rota valida o corpo depois)
+        return False
+    return isinstance(corpo, dict) and corpo.get("retomar_pendencias") is True
+
+
 async def cota_da_geracao(
     pedido: Request,
     usuario: UsuarioSaida = Depends(obter_usuario_atual),
@@ -139,19 +174,27 @@ async def cota_da_geracao(
 
     limites = pedido.app.state.configuracao
     limitador = _limitador(pedido)
+    retomada = await _e_retomada(pedido)
     with limitador.geracao_em_andamento(str(usuario.id)):
-        uso = await contar_geracoes_recentes(
-            pedido.app.state.fabrica_de_sessoes, usuario.id, ORIGEM_DO_ROTEIRO
-        )
-        limitador.consumir(
-            str(usuario.id),
-            CATEGORIA_GERACAO,
-            limites.viagen_limite_geracoes_dia,
-            ja_usado=uso.total,
-            espera_do_banco=uso.espera,
-        )
+        if not retomada:
+            # T18: a retomada de um rascunho bloqueado não gasta `geracoes_dia` (tem teto próprio, por rascunho).
+            uso = await contar_geracoes_recentes(
+                pedido.app.state.fabrica_de_sessoes, usuario.id, ORIGEM_DO_ROTEIRO
+            )
+            limitador.consumir(
+                str(usuario.id),
+                CATEGORIA_GERACAO,
+                limites.viagen_limite_geracoes_dia,
+                ja_usado=uso.total,
+                espera_do_banco=uso.espera,
+            )
         marca = definir_cobranca(_cobrar_google_do(pedido, usuario))
+        marca_da_geracao = definir_cobranca_da_geracao(_cobrar_google_da_geracao_do(pedido, usuario))
         try:
             yield
         finally:
             _soltar(marca)
+            try:
+                restaurar_cobranca_da_geracao(marca_da_geracao)
+            except ValueError:
+                pass

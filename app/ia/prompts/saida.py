@@ -111,6 +111,11 @@ class ParadaCandidata(EsquemaSaida):
     # Tarefa 13 (M2): nome oficial do lugar no idioma local ("Colosseo", "Gruta do Lago Azul"). Opcional e só
     # interno (BE <-> OpenAI): ajuda a busca no Google; nunca é exibido nem gravado.
     nome_local: str | None = None
+    # T18 (BE-A2): referências do SERVIDOR (internas, BE <-> OpenAI; nunca expostas no contrato HTTP). `ref_do_ponto` (p1…) liga a
+    # parada a um ponto que a pessoa escolheu em Pontos turísticos; `ref_do_lugar` (a1…, r1…, h1…) a um lugar real já
+    # validado pelo mapa. Ausente = a IA nomeou por conta própria (segue pela identificação normal).
+    ref_do_ponto: str | None = None
+    ref_do_lugar: str | None = None
 
     @field_validator("hora_de_inicio", "hora_de_fim", mode="before")
     @classmethod

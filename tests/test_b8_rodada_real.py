@@ -357,7 +357,8 @@ def _candidato_com_horario():
                      latitude=None, longitude=None, horarios=("segunda-feira: 18:00–23:00", "terça-feira: Fechado"))
 
 
-@pytest.mark.parametrize(("mensagem", "mostra"), [("Indica um bar bom perto do hotel.", False), ("Indica um bar e diz o horário de funcionamento", True), ("A que horas abre?", True), ("Esse bar fecha tarde?", True)])
+@pytest.mark.parametrize(("mensagem", "mostra"), [("Indica um bar bom perto do hotel.", True), ("Indica um bar e diz o horário de funcionamento", True), ("A que horas abre?", True), ("Esse bar fecha tarde?", True)])
+# T18: o horário de funcionamento (se o Google trouxe) aparece por padrão em recomendação, mesmo sem a pessoa pedir.
 def test_R6_horario_de_funcionamento_so_aparece_se_a_pessoa_pediu(mensagem, mostra):
     contexto = _mundo_lisboa()
     executor = ExecutorDeFerramentas(configuracao=None, contexto=contexto, mensagem=mensagem, recentes=(), pesquisar=None)

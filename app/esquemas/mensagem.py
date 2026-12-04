@@ -88,7 +88,7 @@ class FonteDaMensagem(EsquemaSaida):
 
     titulo: str
     url: str
-    origem: Literal["google_maps", "web"] = "web"
+    origem: Literal["google_maps", "web", "mapa_do_lugar"] = "web"
 
 
 class MensagemSaida(EsquemaSaida):

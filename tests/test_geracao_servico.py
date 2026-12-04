@@ -84,6 +84,12 @@ def test_contrato_aceita_os_codigos_do_banco():
         "data_pedido",
         "data_inicio",
         "data_fim",
+        "completa",
+        "pendencias",
+        "total_de_locais",
+        "locais_confirmados",
+        "obrigatorios",
+        "conflitos",
     }
     with pytest.raises(ValidationError):
         _cadastro(origem="inicial")

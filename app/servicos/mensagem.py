@@ -191,7 +191,7 @@ def _fontes(mensagem: Mensagem) -> list[FonteDaMensagem]:
         titulo = item.get("titulo")
         if url is None or not isinstance(titulo, str) or not titulo.strip():
             continue
-        origem = item.get("origem") if item.get("origem") in ("google_maps", "web") else "web"
+        origem = item.get("origem") if item.get("origem") in ("google_maps", "web", "mapa_do_lugar") else "web"
         fontes.append(FonteDaMensagem(titulo=titulo.strip()[:200], url=url, origem=origem))
     return fontes
 

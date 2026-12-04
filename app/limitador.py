@@ -36,6 +36,8 @@ MENSAGEM_SIMULTANEA = "Já existe uma geração de roteiro em andamento. Aguarde
 CATEGORIA_ASSISTENTE = "assistente"
 CATEGORIA_GERACAO = "geracao"
 CATEGORIA_GOOGLE = "google"
+CATEGORIA_RETOMADA = "retomada"  # T18: retomadas por rascunho (chave: usuário:proposta)
+CATEGORIA_GOOGLE_GERACAO = "google_geracao"  # T18: teto diário do tráfego do Google feito PELA geração
 CATEGORIA_BUSCA_WEB = "busca_web"
 
 

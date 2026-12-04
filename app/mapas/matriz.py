@@ -2,7 +2,7 @@
 
 from app.configuracao import Configuracao
 from app.erros import CalculoDeRotaRecusado
-from app.mapas.cliente import classificar_falha, obter_cliente
+from app.mapas.cliente import classificar_falha, enviar, obter_cliente
 from app.mapas.deslocamento import Ponto, segundos_da_duracao, waypoint_do_ponto
 from app.mapas.erros import RespostaDoGoogleMapsInesperada
 
@@ -98,7 +98,7 @@ async def calcular_matriz_no_google(
     )
     cliente = obter_cliente(configuracao)
     try:
-        resposta = await cliente.post(_URL, headers={"X-Goog-FieldMask": mascara}, json=corpo)
+        resposta = await enviar(cliente, "post", _URL, tipo="routes", repetir=False, headers={"X-Goog-FieldMask": mascara}, json=corpo)
         resposta.raise_for_status()
         conteudo = resposta.json()
     except (TypeError, ValueError):

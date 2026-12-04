@@ -69,7 +69,25 @@ class Limites(BaseSettings):
     viagen_limite_assistente_turnos_dia: int = Field(default=30, ge=1, le=100000)
     viagen_limite_geracoes_dia: int = Field(default=5, ge=1, le=100000)
     viagen_limite_geracoes_simultaneas: int = Field(default=1, ge=1, le=100)
+    # T18 (M9): retomadas de um mesmo rascunho em 24 h. Contador em MEMÓRIA do processo: zera no restart e, com mais de um
+    # worker, vale POR worker (documentado em docs/limites.md e no contrato).
+    viagen_limite_retomadas_dia: int = Field(default=3, ge=1, le=100)
     viagen_limite_google_chamadas_dia: int = Field(default=100, ge=1, le=100000)
+    # T18 (BE-A1): geração. O tráfego do Google da geração tem orçamento PRÓPRIO por geração (por parada que exige lugar +
+    # base) e teto diário próprio; não gasta a cota de 100/dia da pessoa, que continua valendo para pesquisa, rota e assistente.
+    viagen_orcamento_google_por_parada: int = Field(default=4, ge=1, le=20)
+    viagen_limite_google_geracao_dia: int = Field(default=1500, ge=1, le=100000)
+    # Consultas simultâneas ao Google por associação de lugares (4 a 6 recomendado), repetições de falha transitória
+    # (timeout, 5xx, 429 do Google; 0 desliga) e validade em memória das resoluções (0 desliga o cache).
+    viagen_google_concorrencia: int = Field(default=5, ge=1, le=10)
+    viagen_google_tentativas_extras: int = Field(default=2, ge=0, le=3)
+    viagen_google_cache_segundos: int = Field(default=21600, ge=0, le=86400)
+    # T18 (disjuntor): depois de K falhas transitórias CONSECUTIVAS ao Google, sem nenhum sucesso no meio, a geração para de
+    # consultar (as paradas restantes ficam "não consultadas" e a geração termina bloqueada, retomável). 0 desliga.
+    viagen_google_falhas_para_abrir: int = Field(default=8, ge=0, le=100)
+    # T18 (acréscimo do Maestro): ponto obrigatório a mais que isto, EM LINHA RETA, dos demais locais do dia gera o conflito
+    # `distancia` (informativo; nunca é tempo de viagem). Sem Routes e sem custo.
+    viagen_distancia_em_linha_reta_km: int = Field(default=80, ge=5, le=1000)
     # Tarefa 16 (D1): busca web do assistente. Desligada por padrão; custo e limites em docs/ai/14-busca-web-do-assistente.md.
     viagen_busca_web_ativa: bool = False
     viagen_limite_busca_web_dia: int = Field(default=15, ge=1, le=100000)

@@ -75,6 +75,7 @@ from app.ia.prompts.saida import SaidaDoTurno
 from app.ia.prompts.turno import montar_turno
 from app.ia.turno import RespostaDoTurno
 from app.ia.turno import montar_resposta as montar_resposta_do_turno
+from app.ia.link_do_mapa import url_do_lugar
 from app.esquemas.assistente import LugarRecomendado
 from app.ia.ferramentas import preco_legivel
 from app.servicos import recomendacoes
@@ -610,7 +611,9 @@ class AssistenteServico:
         from app.ia.composto.tipos import ItemDeOperacao
         from app.ia.ferramentas import ArgumentosDeProposta
 
-        if pendente is None or not pendente.itens or pendente.codigo not in ("inclusao_sem_horario", "escopo_nao_pedido", "troca_nao_pedida"):
+        if pendente is None or not pendente.itens or pendente.codigo not in (
+            "inclusao_sem_horario", "escopo_nao_pedido", "troca_nao_pedida", "ponto_obrigatorio"
+        ):
             return None
         try:
             itens = [ItemDeOperacao(**dados) for dados in pendente.itens]
@@ -625,6 +628,8 @@ class AssistenteServico:
             junto = f"{pendente.mensagem}. {rotulo}" if pendente.mensagem else rotulo
             tentativa = self._novo_executor(executor, contexto, junto)
             tentativa.semear(pendente)
+            if pendente.codigo == "ponto_obrigatorio":
+                tentativa.remocao_de_obrigatorio_confirmada = _normal(rotulo).startswith("remover")  # T18: consentimento explícito
             tentativa._propor(ArgumentosDeProposta(operacoes=itens))
         except Exception:
             _registro.warning("reaplicacao da opcao nao foi possivel")
@@ -831,6 +836,10 @@ class AssistenteServico:
                 executor.dia_do_encaixe = acao.numero_do_dia
             ultima = next((f.texto for f in reversed(historico) if f.quem_escreveu != "usuario"), None) if historico and historico[-1].quem_escreveu != "usuario" else None
             exibida_agora = recomendacoes.lista_exibida_no_ultimo_turno(id_da_viagem, id_do_solicitante)
+            # T18 (B4): a trava de inclusão lê o estado, não a `intencao` do modelo.
+            executor.oferta_de_inclusao = exibida_agora is not None
+            executor.pedido_por_clique = acao is not None
+            executor.ha_pergunta_pendente = pergunta_pendente
             sem_verbo = None if acao is not None or confirmacao_solta(mensagem) else escolha_sem_verbo(candidatos, mensagem, exibida_agora)
             if sem_verbo is not None:
                 # P2: "a terceira" digitada, sem verbo: pergunta fixa com dois botões (incluir / ver detalhes) em vez de texto livre.
@@ -1669,6 +1678,7 @@ def _lugar_recomendado(item) -> LugarRecomendado:
         quantidade_de_avaliacoes=candidato.quantidade_de_avaliacoes,
         faixa_de_preco=preco_legivel(candidato.faixa_de_preco),
         horarios=list(item.horarios),
+        url_do_mapa=url_do_lugar(candidato.nome, candidato.endereco, candidato.id_google),
         motivo=item.motivo,
     )
 

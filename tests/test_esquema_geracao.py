@@ -47,6 +47,12 @@ def test_papeis_e_campos():
         "data_pedido",
         "data_inicio",
         "data_fim",
+        "completa",
+        "pendencias",
+        "total_de_locais",
+        "locais_confirmados",
+        "obrigatorios",
+        "conflitos",
     }
 
 
@@ -208,6 +214,12 @@ def test_saida_serializa_viagem_proposta_e_instantes():
         "data_pedido": "2026-11-03T19:00:00Z",
         "data_inicio": "2026-11-03T19:00:00Z",
         "data_fim": None,
+        "completa": None,
+        "pendencias": [],
+        "total_de_locais": None,
+        "locais_confirmados": None,
+        "obrigatorios": [],
+        "conflitos": [],
     }
 
     with pytest.raises(ValidationError) as aninhada:

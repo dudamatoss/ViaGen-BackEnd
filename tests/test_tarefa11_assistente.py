@@ -508,7 +508,7 @@ def test_D12_dia_sem_cidade_conhecida_nao_gera_aviso_de_outro_lugar():
 def test_B1_prompt_diz_no_maximo_4_lugares_e_ensina_manter():
     from app.ia.prompts.turno import INSTRUCOES_DO_TURNO
 
-    assert "no máximo 4, na ordem" in INSTRUCOES_DO_TURNO and "no máximo 5" not in INSTRUCOES_DO_TURNO
+    assert "no máximo 3, na ordem" in INSTRUCOES_DO_TURNO and "no máximo 5" not in INSTRUCOES_DO_TURNO
 
 
 def test_A1_dois_turnos_pelo_executor_pergunta_resposta_e_cartao():

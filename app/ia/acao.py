@@ -110,6 +110,7 @@ _CODIGOS_COM_DESISTENCIA = frozenset(
     {
         "inviavel_geografico", "hospedagem_invalida", "aeroporto_invalido", "cidade_nao_confirmada", "hospedagem_ambigua",
         "hospedagem_escolha", "escopo_nao_pedido", "troca_nao_pedida", "inclusao_sem_horario", "opcao_sem_verbo",
+        "ponto_obrigatorio",
     }
 )
 

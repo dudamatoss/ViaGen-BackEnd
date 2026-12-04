@@ -34,6 +34,15 @@ async def _regiao_do_destino(
 ) -> Regiao | None:
     if not place_id:
         return None
+    contexto = contexto_em_cache(place_id)  # T18: viewport lido há pouco (6 h) não é pedido de novo
+    if contexto is not None:
+        return Regiao(
+            centro=contexto.centro,
+            retangulo=contexto.retangulo,
+            estado=contexto.estado,
+            estado_sigla=contexto.estado_sigla,
+            sigla_do_pais=contexto.sigla_do_pais or sigla,
+        )
     try:
         retangulo = await retangulo_da_cidade(obter_cliente(configuracao), place_id)
     except RecursoNaoEncontrado:
@@ -101,18 +110,20 @@ async def _buscar(
     tipo: str,
     categoria: str,
     usados: set[str],
+    limite: int = 8,
 ) -> list[ResultadoDePesquisa]:
     cidade, pais = str(vaga.get("cidade") or ""), str(vaga.get("pais") or "")
     centro = regiao.centro_efetivo
     pedido = PedidoDeIdentificacao(
         destino=", ".join(parte for parte in (cidade, regiao.estado, pais) if parte)[:120],
         categoria=categoria,
-        limite=8,
+        limite=limite,
         idioma="pt-BR",
         codigo_de_regiao=regiao.sigla_do_pais,
         latitude=Decimal(str(round(centro[0], 6))) if centro else None,
         longitude=Decimal(str(round(centro[1], 6))) if centro else None,
         raio_metros=RAIO_DO_VIES_EM_METROS if centro else None,
+        com_horario=True,  # T18/R2: só a rodada de recuperação da GERAÇÃO usa esta lista
     )
     resultados = await pesquisar_no_google(configuracao, pedido, para_identificacao=True)
     referencia = SimpleNamespace(tipo_da_parada=tipo, cidade=cidade, pais=pais, nome_da_parada="")

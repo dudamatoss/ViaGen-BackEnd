@@ -562,6 +562,8 @@ def _avisos(
             continue
         if aviso.id_parada is not None and aviso.id_parada not in paradas:
             continue
+        if aviso.problema.startswith(("pendencia_", "conflito_")):
+            continue  # T18 (BE-6): estado da geração (pode estar obsoleto); não ajuda nem deve confundir a IA do assistente
         proprios.append(aviso)
     proprios.sort(key=lambda aviso: (aviso.data_criacao, aviso.id))
     return [

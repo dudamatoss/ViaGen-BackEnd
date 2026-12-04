@@ -1,8 +1,10 @@
 """Associa coordenada real à parada antes do cálculo. Não inventa ponto nem muda a ordem."""
 
+import asyncio
 import logging
 import time
 import uuid
+from contextlib import asynccontextmanager
 from decimal import Decimal
 from dataclasses import dataclass, field
 from typing import TypeGuard
@@ -21,8 +23,11 @@ from app.esquemas.lugar import (
 )
 from app.esquemas.parada import TIPOS_SEM_LUGAR
 from app.esquemas.pesquisa_lugar import ResultadoDePesquisa
+from app.mapas import medicao
+from app.mapas.cache import VALIDADE_PADRAO_EM_SEGUNDOS, cache_de_buscas, cache_de_detalhes
 from app.mapas.cliente import obter_cliente
 from app.mapas.deslocamento import Ponto, ponto_de
+from app.mapas.uso import com_prazo
 from app.mapas.erros import (
     ChaveDoGoogleMapsAusente,
     CotaDoGoogleExcedida,
@@ -51,7 +56,7 @@ from app.mapas.resolucao import (
     alvos_do_nome,
     plano_de_consultas,
 )
-from app.mapas.texto import similaridade_de_nome
+from app.mapas.texto import normalizar, similaridade_de_nome
 from app.modelos.destino import Destino
 from app.modelos.lugar import Lugar
 from app.modelos.parada import Parada
@@ -86,6 +91,16 @@ class ResultadoDaAssociacao:
     falhas_do_google: int = 0
     # O prazo da associação acabou: o restante ficou sem consulta (teto de tempo do POST de geração).
     tempo_esgotado: bool = False
+    # T18: distingue quem NÃO foi consultado (cota, timeout, 5xx, prazo: vale tentar de novo) de quem o Google RESPONDEU e
+    # não confirmou (recusada: outra tentativa igual dará o mesmo). `nao_confirmadas` continua sendo a soma das duas.
+    nao_consultadas: list[Parada] = field(default_factory=list)
+    recusadas: list[Parada] = field(default_factory=list)
+    # parada -> motivo: nao_encontrado, ambiguo, fora_da_cidade, google_indisponivel, cota ou tempo.
+    motivos: dict[uuid.UUID, str] = field(default_factory=dict)
+
+
+class _PrazoDaAssociacao(Exception):
+    """Interno: o teto de tempo da associação passou antes de uma consulta paralela sair. Não é falha do Google."""
 
 
 class IdentificacaoDeParada:
@@ -104,6 +119,7 @@ class IdentificacaoDeParada:
         *,
         sem_transacao_no_google: bool = False,
         so_resolver: bool = False,
+        com_horario: bool = False,
     ) -> "IdentificacaoDeParada":
         """Monta com os repositórios da sessão. Ponto único de montagem (geração, cálculo, assistente).
 
@@ -118,6 +134,7 @@ class IdentificacaoDeParada:
             configuracao,
             sem_transacao_no_google=sem_transacao_no_google,
             so_resolver=so_resolver,
+            com_horario=com_horario,
         )
 
     def __init__(
@@ -131,8 +148,11 @@ class IdentificacaoDeParada:
         *,
         sem_transacao_no_google: bool = False,
         so_resolver: bool = False,
+        com_horario: bool = False,
     ) -> None:
-        """`so_resolver` (T14-06 entrega 2): só descobre o lugar de cada parada, sem gravar em `paradas`. Serve para
+        """`com_horario` (T18/R2): a busca de texto pede `regularOpeningHours` (só a identificação da geração).
+
+        `so_resolver` (T14-06 entrega 2): só descobre o lugar de cada parada, sem gravar em `paradas`. Serve para
         paradas que ainda não valem (cópias fora da sessão, a 2ª rodada da geração): o lugar do catálogo (`lugares`) é
         gravado, a ligação fica em `ligacoes` e quem chamou aplica depois, numa transação curta e travada. Exige
         `sem_transacao_no_google`.
@@ -144,6 +164,7 @@ class IdentificacaoDeParada:
         Não serve para quem tem escrita **pendente que não deve valer** (a gravação do rascunho da geração)."""
 
         self._sessao = sessao
+        self._com_horario = com_horario
         self._sem_transacao_no_google = sem_transacao_no_google or so_resolver
         self._so_resolver = so_resolver
         self.ligacoes: dict[uuid.UUID, Lugar] = {}  # `so_resolver`: parada -> lugar a ligar
@@ -172,6 +193,21 @@ class IdentificacaoDeParada:
         # A5/D13: paradas que NÃO tiveram resposta válida (cota, timeout, 5xx, prazo): não entram no registro de
         # "identificação que falhou". Só a falha definitiva (resposta válida sem resultado único) é registrada.
         self.nao_consultadas: set[uuid.UUID] = set()
+        self._puladas_por_tempo: set[uuid.UUID] = set()
+        self._cota_na_fase_paralela = False
+        self._sem_tempo: set[tuple] = set()  # consultas paralelas que não saíram por falta de prazo
+        # T18: consultas em paralelo (`_pre_buscar`). A sessão do banco NUNCA é usada enquanto elas rodam: antes da espera
+        # a transação é fechada e depois cada parada é resolvida em sequência, na ordem original, só com o banco.
+        self._concorrencia = max(1, int(getattr(configuracao, "viagen_google_concorrencia", 5)))
+        self._semaforo = asyncio.Semaphore(self._concorrencia)
+        self._paralelo = False
+        self._erros: dict[tuple, ErroDoGoogleMaps] = {}  # falha de uma consulta paralela, repetida na fase em sequência
+        self._preparadas: set[uuid.UUID] = set()  # paradas cuja rede já foi resolvida (ou falhou) na fase paralela
+        self._ambiguas: set[tuple[str, str, str]] = set()
+        self.motivos: dict[uuid.UUID, str] = {}
+        self._validade_do_cache = float(
+            getattr(configuracao, "viagen_google_cache_segundos", VALIDADE_PADRAO_EM_SEGUNDOS)
+        )
 
     async def locais(
         self,
@@ -224,6 +260,12 @@ class IdentificacaoDeParada:
                 resultado.confirmadas.append(parada.id)
             elif exige_lugar(parada.tipo_da_parada, parada.nome_da_parada):
                 resultado.nao_confirmadas.append(parada)
+                if parada.id in self.nao_consultadas:
+                    resultado.nao_consultadas.append(parada)
+                    resultado.motivos[parada.id] = self.motivos.get(parada.id, "google_indisponivel")
+                else:
+                    resultado.recusadas.append(parada)
+                    resultado.motivos[parada.id] = self.motivos.get(parada.id, "nao_encontrado")
         # D13: a falha definitiva na geração também alimenta a disponibilidade (erro de serviço não, A5).
         registrar_falha_de_identificacao(
             [p.id for p in resultado.nao_confirmadas if p.id not in self.nao_consultadas]
@@ -304,12 +346,146 @@ class IdentificacaoDeParada:
         destinos = await self._destinos_da_viagem(id_da_viagem)
         por_id = {destino.id: destino for destino in destinos}
         selecionados = await self._pontos.listar_dos_destinos(list(por_id))
+        await self._pre_buscar(pendentes, destinos, por_id, selecionados)
         for parada, ligado in pendentes:
             if parada.tipo_da_parada in TIPOS_SEM_LUGAR:
                 continue
             lugar = await self._resolver(parada, ligado, destinos, por_id, selecionados)
             if lugar is not None and _tem_par(lugar):
                 prontos[parada.id] = lugar
+
+    async def _pre_buscar(
+        self,
+        pendentes: list[tuple[Parada, Lugar | None]],
+        destinos: list[Destino],
+        por_id: dict[uuid.UUID, Destino],
+        selecionados: list[PontoDestino],
+    ) -> None:
+        """T18: faz em PARALELO (até `viagen_google_concorrencia` consultas ao mesmo tempo) a espera de rede de todas as
+        paradas pendentes e guarda as respostas nos mesmos caches da fase seguinte.
+
+        Regras que mantêm o resultado igual ao da execução em sequência:
+        - nenhuma operação de banco roda durante a espera: a transação é fechada antes (`_soltar`) e o planejamento do que
+          consultar (que lê `lugares`) termina antes de a primeira consulta sair;
+        - esta fase só consulta e memoriza; quem liga lugar, grava e decide é a fase em sequência (`_completar`), na ordem
+          original das paradas, com as mesmas regras (`_resolver`);
+        - falha de uma consulta é guardada e repetida lá (`_erros`), onde é contada e classificada como sempre;
+        - consulta que não saiu por falta de prazo marca a parada como `tempo` (não consultada), sem tentar de novo.
+        """
+
+        if self._concorrencia <= 1 or len(pendentes) < 2:
+            return
+        if self._cota_esgotada or (self._ate is not None and time.monotonic() >= self._ate):
+            return
+        await self._soltar()
+        # 1) Planejamento (banco, sem rede): o que cada parada precisa consultar.
+        plano: list[tuple[Parada, tuple[str, object], Destino | None]] = []
+        regioes: dict[str, Destino] = {}
+        for parada, ligado in pendentes:
+            if parada.tipo_da_parada in TIPOS_SEM_LUGAR:
+                continue
+            if ligado is None and dispensa_lugar(parada.tipo_da_parada, parada.nome_da_parada):
+                continue
+            destino = destino_da_parada(parada, destinos) if destinos else None
+            if destino is AMBIGUO or (destinos and destino is None):
+                continue
+            if destino is not None and destino.id_google_cidade:
+                regioes.setdefault(destino.id_google_cidade, destino)
+            if ligado is not None:
+                plano.append((parada, ("detalhe", ligado.id_google), destino))
+                continue
+            ponto = ponto_da_parada(parada, selecionados, por_id)
+            if ponto is AMBIGUO:
+                continue
+            if isinstance(ponto, PontoDestino):
+                existente = await self._lugares.buscar_por_id_google(ponto.id_google)
+                if existente is not None and _tem_par(existente):
+                    continue  # já está no catálogo: a fase em sequência liga sem consultar
+                plano.append((parada, ("detalhe", ponto.id_google), destino))
+                continue
+            plano.append((parada, ("busca", (parada.nome_da_parada, parada.cidade, parada.pais)), destino))
+        await self._soltar()  # a leitura do planejamento abriu transação: nenhuma fica aberta durante a espera paralela
+        self._paralelo = True
+        tarefas: list = []
+        try:
+            # 2) Contexto geográfico de cada cidade (uma consulta por cidade, em paralelo).
+            await self._juntar([self._pre_regiao(destino) for destino in regioes.values()])
+            # 3) Buscas e detalhes, sem repetir a mesma consulta.
+            vistas: set[tuple] = set()
+            preparadas: list[Parada] = []
+            for parada, (tipo, alvo), destino in plano:
+                codigo = destino.id_google_cidade if destino is not None else None
+                if codigo and codigo in self._falhas_de_regiao:
+                    preparadas.append(parada)  # a fase em sequência repete a falha da região e classifica
+                    continue
+                regiao = self._regioes.get(codigo) if codigo else None
+                preparadas.append(parada)
+                chave = (tipo, alvo)
+                if chave in vistas:
+                    continue
+                vistas.add(chave)
+                if tipo == "detalhe":
+                    tarefas.append(self._pre_detalhe(str(alvo)))
+                else:
+                    tarefas.append(self._pre_busca(parada, regiao))
+            # A primeira consulta sai SOZINHA (sonda): se a cota acabou, a chave foi recusada ou o Google caiu, o lote inteiro
+            # não sai em rajada para falhar do mesmo jeito. Passando a sonda, as demais seguem em paralelo.
+            if tarefas:
+                await self._juntar(tarefas[:1])
+                if self._cota_na_fase_paralela:
+                    preparadas = preparadas[:1]  # as demais ficam para a fase em sequência: `cota`, sem consulta
+                else:
+                    await self._juntar(tarefas[1:])
+        finally:
+            self._paralelo = False
+            for trabalho in tarefas:
+                trabalho.close()  # o que não chegou a começar (cota, chave recusada) não fica como corrotina esquecida
+        for parada, alvo, _destino in plano:
+            if alvo in self._sem_tempo:
+                self._puladas_por_tempo.add(parada.id)
+        self._preparadas.update(p.id for p in preparadas if p.id not in self._puladas_por_tempo)
+
+    async def _juntar(self, trabalhos: list) -> None:
+        """`gather` que espera TODAS as tarefas terminarem (nenhuma fica solta na sessão) e só então propaga o erro fatal
+        (chave ausente ou recusada: configuração quebrada não se esconde)."""
+
+        if not trabalhos:
+            return
+        resultados = await asyncio.gather(*trabalhos, return_exceptions=True)
+        for resultado in resultados:
+            if isinstance(resultado, BaseException):
+                raise resultado
+
+    async def _pre_regiao(self, destino: Destino) -> None:
+        try:
+            await self._regiao(destino)
+        except (ChaveDoGoogleMapsAusente, CredenciaisDoGoogleMapsRecusadas):
+            raise
+        except (ErroDoGoogleMaps, _PrazoDaAssociacao):
+            pass  # `_falhas_de_regiao` guardou; a fase em sequência repete a falha em cada parada da cidade
+
+    async def _pre_detalhe(self, id_google: str) -> None:
+        try:
+            await self._detalhe(id_google)
+        except (ChaveDoGoogleMapsAusente, CredenciaisDoGoogleMapsRecusadas):
+            raise
+        except ErroDoGoogleMaps as erro:
+            self._cota_na_fase_paralela = self._cota_na_fase_paralela or isinstance(erro, CotaDoGoogleExcedida)
+            self._erros[("detalhe", id_google)] = erro
+        except _PrazoDaAssociacao:
+            self._sem_tempo.add(("detalhe", id_google))
+
+    async def _pre_busca(self, parada: Parada, regiao: Regiao | None) -> None:
+        chave = (parada.nome_da_parada, parada.cidade, parada.pais)
+        try:
+            await self._busca(parada, regiao)
+        except (ChaveDoGoogleMapsAusente, CredenciaisDoGoogleMapsRecusadas):
+            raise
+        except ErroDoGoogleMaps as erro:
+            self._cota_na_fase_paralela = self._cota_na_fase_paralela or isinstance(erro, CotaDoGoogleExcedida)
+            self._erros[("busca", chave)] = erro
+        except _PrazoDaAssociacao:
+            self._sem_tempo.add(("busca", chave))
 
     async def _resolver(
         self,
@@ -319,13 +495,23 @@ class IdentificacaoDeParada:
         por_id: dict[uuid.UUID, Destino],
         selecionados: list[PontoDestino],
     ) -> Lugar | None:
-        if self._cota_esgotada:
+        # Parada já resolvida na fase paralela (`_preparadas`) não precisa de rede: cota/tempo esgotados não a impedem de
+        # ser confirmada com o que já foi respondido. Só o que ainda dependeria de uma consulta nova é cortado aqui.
+        preparada = parada.id in self._preparadas
+        if self._cota_esgotada and not preparada:
             # Sem mais consultas depois da cota: cada uma falharia do mesmo jeito.
             self.nao_consultadas.add(parada.id)
+            self.motivos[parada.id] = "cota"
             return None
-        if self._ate is not None and time.monotonic() >= self._ate:
+        if self._ate is not None and time.monotonic() >= self._ate and not preparada:
             self._tempo_esgotado = True
             self.nao_consultadas.add(parada.id)
+            self.motivos[parada.id] = "tempo"
+            return None
+        if parada.id in self._puladas_por_tempo:
+            self._tempo_esgotado = True
+            self.nao_consultadas.add(parada.id)
+            self.motivos[parada.id] = "tempo"
             return None
         try:
             return await self._resolver_lugar(parada, ligado, destinos, por_id, selecionados)
@@ -334,8 +520,13 @@ class IdentificacaoDeParada:
                 raise
             if isinstance(erro, ErroDoGoogleMaps):
                 self.nao_consultadas.add(parada.id)
-                self._falhas_do_google += 1
-                self._cota_esgotada = self._cota_esgotada or isinstance(erro, CotaDoGoogleExcedida)
+                esgotou = isinstance(erro, CotaDoGoogleExcedida)
+                if not (esgotou and self._cota_esgotada):
+                    # Cota já registrada: as demais paradas que esbarraram nela em paralelo não somam outra falha (como na
+                    # execução em sequência, em que a cota esgotada impedia a consulta seguinte).
+                    self._falhas_do_google += 1
+                self._cota_esgotada = self._cota_esgotada or esgotou
+                self.motivos[parada.id] = "cota" if esgotou else "google_indisponivel"
                 _registro.warning("identificacao de parada falhou no google tipo=%s", type(erro).__name__)
             return None
 
@@ -351,18 +542,24 @@ class IdentificacaoDeParada:
             return None
         destino = destino_da_parada(parada, destinos) if destinos else None
         if destino is AMBIGUO:
+            self.motivos[parada.id] = "ambiguo"
             return None
         if destinos and destino is None:
+            self.motivos[parada.id] = "fora_da_cidade"
             return None
         regiao = await self._regiao(destino)
         if ligado is not None:
             return await self._completar_ligado(parada, ligado, regiao)
         ponto = ponto_da_parada(parada, selecionados, por_id)
         if ponto is AMBIGUO:
+            self.motivos[parada.id] = "ambiguo"
             return None
         if isinstance(ponto, PontoDestino):
             return await self._por_place_id(parada, ponto.id_google, regiao)
-        return await self._por_busca(parada, regiao)
+        lugar = await self._por_busca(parada, regiao)
+        if lugar is None and (parada.nome_da_parada, parada.cidade, parada.pais) in self._ambiguas:
+            self.motivos[parada.id] = "ambiguo"
+        return lugar
 
     async def _completar_ligado(
         self,
@@ -388,10 +585,15 @@ class IdentificacaoDeParada:
         existente = await self._lugares.buscar_por_id_google(id_google)
         if existente is not None and _tem_par(existente):
             if not _coordenada_aceita(existente, parada, retangulo, regiao=regiao, ponto_da_pessoa=True):
+                self.motivos[parada.id] = "lugar_incompativel"  # o lugar existe, mas está fora da região do destino
                 return None
             return await self._ligar(parada, existente, da_pessoa=True)
         dados = await self._detalhe(id_google)
-        if dados is None or not cadastro_aceito(dados, parada, retangulo, ponto_da_pessoa=True, regiao=regiao):
+        if dados is None:
+            return None
+        if not cadastro_aceito(dados, parada, retangulo, ponto_da_pessoa=True, regiao=regiao):
+            # O Google ENCONTROU o lugar (detalhe já lido, sem requisição extra); a região é que não o aceita: não é "não encontrado".
+            self.motivos[parada.id] = "lugar_incompativel"
             return None
         return await self._gravar(parada, dados, existente, da_pessoa=True)
 
@@ -476,6 +678,8 @@ class IdentificacaoDeParada:
     async def _soltar(self) -> None:
         """T14-06: fecha a transação (e devolve a conexão) antes de esperar o Google. Sem efeito fora do modo."""
 
+        if self._paralelo:
+            return  # T18: durante as consultas em paralelo a sessão não é tocada (já foi fechada antes)
         if self._sem_transacao_no_google and self._sessao.in_transaction():
             await self._sessao.commit()
             self._alterou = False
@@ -483,13 +687,35 @@ class IdentificacaoDeParada:
     async def _detalhe(self, id_google: str) -> CadastroDeLugar | None:
         if id_google in self._detalhes:
             return self._detalhes[id_google]
+        erro = self._erros.get(("detalhe", id_google))
+        if erro is not None:
+            raise erro  # a falha da fase paralela é contada e classificada na fase em sequência
+        em_cache = cache_de_detalhes.obter(id_google)
+        if em_cache is not None:
+            medicao.contar_cache()
+            dados = em_cache.model_copy(deep=True)
+            self._detalhes[id_google] = dados
+            return dados
         await self._soltar()
         try:
-            dados = await detalhar_lugar(self._configuracao, id_google)
+            async with self._permitir():
+                dados = await detalhar_lugar(self._configuracao, id_google)
         except RecursoNaoEncontrado:
             dados = None
         self._detalhes[id_google] = dados
+        if dados is not None:
+            cache_de_detalhes.guardar(id_google, dados.model_copy(deep=True), self._validade_do_cache)
         return dados
+
+    @asynccontextmanager
+    async def _permitir(self):
+        """Uma vaga das consultas simultâneas ao Google. Na fase paralela, depois do prazo da associação não sai consulta."""
+
+        async with self._semaforo:
+            if self._paralelo and self._ate is not None and time.monotonic() >= self._ate:
+                raise _PrazoDaAssociacao()
+            with com_prazo(self._ate):  # BE-13: a espera do retry respeita o teto de tempo da associação
+                yield
 
     async def _busca(self, parada: Parada, regiao: Regiao | None) -> ResultadoDePesquisa | None:
         """Resolve o nome da parada em um lugar do Google por tentativas progressivas (ver `mapas/resolucao.py`).
@@ -503,6 +729,9 @@ class IdentificacaoDeParada:
         chave = (parada.nome_da_parada, parada.cidade, parada.pais)
         if chave in self._buscas:
             return self._buscas[chave]
+        erro_da_fase_paralela = self._erros.get(("busca", chave))
+        if erro_da_fase_paralela is not None:
+            raise erro_da_fase_paralela  # contada e classificada pela fase em sequência (`_resolver`)
         retangulo = _retangulo_de(regiao)
         nome_local = getattr(parada, "nome_local", None)
         estrangeiro = bool(regiao and regiao.sigla_do_pais and regiao.sigla_do_pais.upper() != "BR")
@@ -516,13 +745,30 @@ class IdentificacaoDeParada:
                 self._buscas[chave] = escolhido
                 self.origens[chave] = "candidato"
                 return escolhido
+        # T18: resolução já aceita há pouco (mesma cidade, mesmo tipo): revalida com as mesmas regras e poupa a consulta.
+        chave_do_cache = self._chave_do_cache(parada, nome_local, retangulo)
+        guardado = cache_de_buscas.obter(chave_do_cache)
+        if guardado is not None:
+            reaproveitado = resultado_unico(
+                [guardado.model_copy(deep=True)], parada, retangulo, regiao=regiao, alvos=alvos, coordenadas=self._coordenadas
+            )
+            if reaproveitado is not None:
+                medicao.contar_cache()
+                self._buscas[chave] = reaproveitado
+                self.origens[chave] = "cache"
+                return reaproveitado
         coletados: dict[str, ResultadoDePesquisa] = {}
         escolhido: ResultadoDePesquisa | None = None
         ambiguo = False
         for indice, consulta in enumerate(plano_de_consultas(parada.nome_da_parada, nome_local, regiao)):
             if indice > 0 and not self._pode_tentar_mais():
                 break
-            resultados = await self._consultar(parada, consulta, regiao, alvos)
+            try:
+                resultados = await self._consultar(parada, consulta, regiao, alvos)
+            except _PrazoDaAssociacao:
+                if indice == 0:
+                    raise
+                break  # prazo no meio das tentativas: segue com o que já foi coletado (passada branda)
             for resultado in resultados:
                 coletados.setdefault(resultado.id_google, resultado)
             motivos: list[str] = []
@@ -534,6 +780,7 @@ class IdentificacaoDeParada:
                 break
             if "ambiguo" in motivos:
                 ambiguo = True  # lugares distintos com o mesmo nome: nenhuma outra tentativa os desempata
+                self._ambiguas.add(chave)
                 break
         if escolhido is None and coletados and not ambiguo:
             # Passada branda só quando não houve ambiguidade (m4): desfazer um empate por um filtro seria escolher.
@@ -553,8 +800,22 @@ class IdentificacaoDeParada:
                 self.origens[chave] = "branda"
         if escolhido is not None:
             _registro.info("identificacao confirmou por tentativa=%s", self.origens.get(chave))
+            cache_de_buscas.guardar(chave_do_cache, escolhido.model_copy(deep=True), self._validade_do_cache)
         self._buscas[chave] = escolhido
         return escolhido
+
+    @staticmethod
+    def _chave_do_cache(parada: Parada, nome_local: str | None, retangulo: Retangulo | None) -> tuple:
+        """Nome, cidade, país, tipo e a cidade do Google (viewport): o mesmo texto em outra cidade não reaproveita."""
+
+        return (
+            normalizar(parada.nome_da_parada),
+            normalizar(nome_local or ""),
+            normalizar(parada.cidade),
+            normalizar(parada.pais),
+            getattr(parada, "tipo_da_parada", None) or "",
+            retangulo,
+        )
 
     def _pode_tentar_mais(self) -> bool:
         if self._cota_esgotada:
@@ -579,9 +840,12 @@ class IdentificacaoDeParada:
         if consulta.autocomplete:
             return await self._por_autocomplete(parada, consulta, regiao, alvos)
         await self._soltar()
-        return await pesquisar_no_google(
-            self._configuracao, _pedido_de_identificacao(consulta, destino, regiao), para_identificacao=True
-        )
+        async with self._permitir():
+            return await pesquisar_no_google(
+                self._configuracao,
+                _pedido_de_identificacao(consulta, destino, regiao, com_horario=self._com_horario),
+                para_identificacao=True,
+            )
 
     async def _por_autocomplete(
         self,
@@ -595,15 +859,16 @@ class IdentificacaoDeParada:
 
         centro = regiao.centro_efetivo if regiao else None
         await self._soltar()
-        sugestoes = await autocompletar_lugar(
-            self._configuracao,
-            f"{consulta.texto} {parada.cidade}",
-            idioma=consulta.idioma,
-            sigla_do_pais=regiao.sigla_do_pais if regiao else None,
-            latitude=centro[0] if centro else None,
-            longitude=centro[1] if centro else None,
-            raio_metros=RAIO_DO_VIES_EM_METROS,
-        )
+        async with self._permitir():
+            sugestoes = await autocompletar_lugar(
+                self._configuracao,
+                f"{consulta.texto} {parada.cidade}",
+                idioma=consulta.idioma,
+                sigla_do_pais=regiao.sigla_do_pais if regiao else None,
+                latitude=centro[0] if centro else None,
+                longitude=centro[1] if centro else None,
+                raio_metros=RAIO_DO_VIES_EM_METROS,
+            )
         referencias = (parada.nome_da_parada, *alvos)
         pontuadas = sorted(
             ((max(similaridade_de_nome(r, s.nome, (parada.cidade,)) for r in referencias), s) for s in sugestoes),
@@ -640,9 +905,22 @@ class IdentificacaoDeParada:
             return self._regioes[codigo]
         if codigo in self._falhas_de_regiao:
             raise self._falhas_de_regiao[codigo]
+        em_cache = contexto_em_cache(codigo)  # T18: o viewport lido há pouco (6 h) não é pedido de novo ao Google
+        if em_cache is not None:
+            medicao.contar_cache()
+            regiao = Regiao(
+                centro=em_cache.centro,
+                retangulo=em_cache.retangulo,
+                estado=em_cache.estado,
+                estado_sigla=em_cache.estado_sigla,
+                sigla_do_pais=em_cache.sigla_do_pais or getattr(destino, "sigla_do_pais", None),
+            )
+            self._regioes[codigo] = regiao
+            return regiao
         await self._soltar()
         try:
-            retangulo = await retangulo_da_cidade(obter_cliente(self._configuracao), codigo)
+            async with self._permitir():
+                retangulo = await retangulo_da_cidade(obter_cliente(self._configuracao), codigo)
         except RecursoNaoEncontrado:
             self._regioes[codigo] = None
             return None
@@ -704,7 +982,9 @@ def _retangulo_de(regiao: Regiao | None) -> Retangulo | None:
     return regiao.retangulo if regiao is not None else None
 
 
-def _pedido_de_identificacao(consulta, destino: str, regiao: Regiao | None) -> PedidoDeIdentificacao:
+def _pedido_de_identificacao(
+    consulta, destino: str, regiao: Regiao | None, *, com_horario: bool = False
+) -> PedidoDeIdentificacao:
     centro = regiao.centro_efetivo if regiao else None
     return PedidoDeIdentificacao(
         texto=consulta.texto[:200],
@@ -715,6 +995,7 @@ def _pedido_de_identificacao(consulta, destino: str, regiao: Regiao | None) -> P
         latitude=Decimal(str(round(centro[0], 6))) if centro else None,
         longitude=Decimal(str(round(centro[1], 6))) if centro else None,
         raio_metros=RAIO_DO_VIES_EM_METROS if centro else None,
+        com_horario=com_horario,
     )
 
 

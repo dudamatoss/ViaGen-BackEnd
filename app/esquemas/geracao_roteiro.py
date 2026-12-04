@@ -5,11 +5,13 @@ O corpo não escolhe o dono. A proposta, quando vem, é o rascunho gravado.
 """
 
 from datetime import date
+from typing import Literal
 
-from pydantic import Field
+from pydantic import ConfigDict, Field
 
-from app.esquemas.base import EsquemaSaida
+from app.esquemas.base import EsquemaCadastro, EsquemaSaida
 from app.esquemas.chamada_ia import ChamadaIAResumo
+from app.esquemas.pendencia import Ajuste, Conflito, Diagnostico, ObrigatorioSaida, Pendencia
 from app.esquemas.geracao import GeracaoSaida
 from app.esquemas.parada import TipoDaParada
 from app.esquemas.proposta import PropostaSaida
@@ -35,6 +37,10 @@ class ParadaGerada(EsquemaSaida):
     descricao: str | None = None
     destaques: list[str] | None = None
     dicas: list[str] | None = None
+    origem: Literal["solicitado_pelo_cliente", "sugerido_pelo_viagen"] | None = Field(
+        default=None, description="Derivado na leitura (T18): ponto escolhido pela pessoa × sugestão do ViaGen."
+    )
+    obrigatoria: bool = Field(default=False, description="Ponto escolhido pela pessoa em Pontos turísticos (T18).")
 
 
 class DiaGerado(EsquemaSaida):
@@ -70,3 +76,23 @@ class GeracaoDeRoteiroSaida(EsquemaSaida):
             "cliente recarrega o roteiro da proposta (aditivo)."
         ),
     )
+
+    completa: bool | None = Field(
+        default=None,
+        description="T18: sem pendências e sem ponto obrigatório sem janela. Nulo quando não há rascunho.",
+    )
+    pendencias: list[Pendencia] = Field(default_factory=list)
+    obrigatorios: list[ObrigatorioSaida] = Field(default_factory=list)
+    conflitos: list[Conflito] = Field(default_factory=list)
+    ajustes: list[Ajuste] = Field(default_factory=list)
+    diagnostico: Diagnostico = Field(default_factory=Diagnostico)
+
+
+class PedidoDeGeracaoDeRoteiro(EsquemaCadastro):
+    """Corpo opcional do POST de geração (T18). Sem corpo = gerar do zero; `retomar_pendencias` é explícito.
+
+    Campo desconhecido é ignorado (o POST nunca recebeu corpo e o dono continua sendo o token), nunca vira 422."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    retomar_pendencias: bool = False

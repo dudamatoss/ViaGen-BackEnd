@@ -4,7 +4,7 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from app.configuracao import Configuracao
 from app.erros import CalculoDeRotaRecusado, CoordenadasAusentes
-from app.mapas.cliente import classificar_falha, obter_cliente
+from app.mapas.cliente import classificar_falha, enviar, obter_cliente
 from app.mapas.erros import RespostaDoGoogleMapsInesperada, RotaDoGoogleNaoEncontrada
 
 _URL = "https://routes.googleapis.com/directions/v2:computeRoutes"
@@ -100,7 +100,7 @@ async def calcular_no_google(
     )
     cliente = obter_cliente(configuracao)
     try:
-        resposta = await cliente.post(_URL, headers={"X-Goog-FieldMask": mascara}, json=corpo)
+        resposta = await enviar(cliente, "post", _URL, tipo="routes", repetir=False, headers={"X-Goog-FieldMask": mascara}, json=corpo)
         resposta.raise_for_status()
         conteudo = resposta.json()
     except (TypeError, ValueError):

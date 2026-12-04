@@ -20,6 +20,7 @@ from app.repositorios.proposta import PropostaRepository
 from app.repositorios.viagem import ViagemRepository
 from app.repositorios.paginacao import listar_todas
 from app.servicos.base import Servico
+from app.servicos.pendencias import exigir_geracao_completa
 from app.servicos.acesso import bloquear_proposta, exigir_viagem_da_conta
 
 _STATUS_VISIVEL = frozenset({"aprovado", "aprovado_com_ressalvas"})
@@ -128,6 +129,9 @@ class PropostaServico(Servico):
         )
         if proposta.atual and status not in _STATUS_VISIVEL:
             raise Conflito()
+        if status in _STATUS_VISIVEL and status != proposta.status_exibicao:
+            # T18 (M5): aprovar um rascunho de geração incompleta (pendências ou ponto obrigatório sem janela) é recusado.
+            await exigir_geracao_completa(self._sessao, id_da_viagem, id_da_proposta)
         alteracoes = dados.campos_informados()
         if not alteracoes:
             return _saida(proposta)
@@ -171,6 +175,8 @@ class PropostaServico(Servico):
     ) -> PropostaSaida:
         proposta = await self._da_conta(id_do_solicitante, id_da_viagem, id_da_proposta)
         await bloquear_proposta(self._propostas, id_da_proposta)  # T14-71
+        # T18 (M5): rascunho de geração incompleta responde 409 `geracao_incompleta` (e não o `conflito` genérico de status).
+        await exigir_geracao_completa(self._sessao, id_da_viagem, id_da_proposta)
         if proposta.status_exibicao not in _STATUS_VISIVEL:
             raise Conflito()
         if proposta.atual:

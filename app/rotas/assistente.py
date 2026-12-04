@@ -9,19 +9,22 @@ sessões curtas na fábrica da aplicação para a espera do modelo ficar fora
 do banco.
 """
 
-from fastapi import APIRouter, Depends, Request
+import uuid
+
+from fastapi import APIRouter, Body, Depends, Request
 
 from app.rotas.cotas import cota_da_geracao
 from app.rotas.cotas import cota_do_assistente
 from app.autenticacao import obter_usuario_atual
 from app.configuracao import janela_de_geracao_em_curso
-from app.limitador import CATEGORIA_GERACAO
+from app.erros import LimiteExcedido, RetomadasEsgotadas
+from app.limitador import CATEGORIA_GERACAO, CATEGORIA_RETOMADA
 from app.esquemas.assistente import PedidoDoAssistente, TurnoDoAssistenteSaida
 from app.esquemas.aviso_roteiro import AvisoRoteiroSaida
 from app.esquemas.chamada_ia import ChamadaIASaida
 from app.esquemas.conversa import ConversaSaida
 from app.esquemas.geracao import GeracaoSaida
-from app.esquemas.geracao_roteiro import GeracaoDeRoteiroSaida
+from app.esquemas.geracao_roteiro import GeracaoDeRoteiroSaida, PedidoDeGeracaoDeRoteiro
 from app.esquemas.mensagem import MensagemSaida
 from app.esquemas.tipos import Identificador
 from app.esquemas.usuario import UsuarioSaida
@@ -218,19 +221,44 @@ async def gerar_roteiro(
     pedido: Request,
     usuario: UsuarioSaida = Depends(obter_usuario_atual),
     servico: GeracaoDeRoteiroServico = Depends(obter_geracao_de_roteiro),
+    corpo: PedidoDeGeracaoDeRoteiro | None = Body(default=None),
 ) -> GeracaoDeRoteiroSaida:
     """Pede um candidato à IA e grava rascunho só depois da validação.
 
-    Não recebe corpo. Depois de validar o rascunho, identifica os lugares das paradas no Google Places, dentro de
+    Corpo opcional (T18): `{"retomar_pendencias": true}` retoma o rascunho bloqueado (sem refazer o roteiro, 409
+    `nada_a_retomar` sem geração elegível, 429 `retomadas_esgotadas` depois de 3 por rascunho em 24 h). Sem corpo = gera do
+    zero. Depois de validar o rascunho, identifica os lugares das paradas no Google Places, dentro de
     um teto de tempo e da cota diária. O dono é o token. A proposta vigente não é substituída.
     """
 
+    limitador = pedido.app.state.limitador
+    retomar = isinstance(corpo, PedidoDeGeracaoDeRoteiro) and corpo.retomar_pendencias
+
+    def consumir_retomada(id_da_proposta: uuid.UUID) -> int:
+        limite = pedido.app.state.configuracao.viagen_limite_retomadas_dia
+        chave = f"{usuario.id}:{id_da_proposta}"
+        try:
+            limitador.consumir(chave, CATEGORIA_RETOMADA, limite)
+        except LimiteExcedido as erro:
+            raise RetomadasEsgotadas(
+                "Você já retomou este rascunho o máximo de vezes hoje. Ajuste os locais pendentes ou tente amanhã.",
+                erro.espera,
+            ) from None
+        return limitador.usos(chave, CATEGORIA_RETOMADA)
+
+    if not retomar:
+        return await servico.gerar(
+            usuario.id,
+            id_da_viagem,
+            ao_devolver_a_aberta=lambda: limitador.devolver(str(usuario.id), CATEGORIA_GERACAO),
+        )
+    # A retomada não consome `geracoes_dia` (`cota_da_geracao` já a dispensa): só o teto de retomadas por rascunho.
     return await servico.gerar(
         usuario.id,
         id_da_viagem,
-        ao_devolver_a_aberta=lambda: pedido.app.state.limitador.devolver(
-            str(usuario.id), CATEGORIA_GERACAO
-        ),
+        ao_devolver_a_aberta=lambda: None,
+        retomar_pendencias=True,
+        ao_retomar=consumir_retomada,
     )
 
 

@@ -423,12 +423,28 @@ def fala_do(saida) -> str:
     return m.texto_da_mensagem if m else ""
 
 
+def dump_sem_links_do_mapa(saida) -> str:
+    """JSON da saída SEM os links do Google Maps montados pelo servidor.
+
+    T18 (M7): o Place ID vai ao cliente SÓ dentro do link (`lugares[].url_do_mapa` e a fonte `mapa_do_lugar`); em qualquer
+    outro campo, e no texto da fala, continua proibido (e nunca vai à OpenAI)."""
+
+    dump = json.dumps(saida.model_dump(mode="json"), ensure_ascii=False)
+    for lugar in getattr(saida, "lugares", None) or []:
+        if getattr(lugar, "url_do_mapa", None):
+            dump = dump.replace(json.dumps(lugar.url_do_mapa, ensure_ascii=False)[1:-1], "")
+    for fonte in getattr(saida, "fontes", None) or []:
+        if getattr(fonte, "origem", None) == "mapa_do_lugar":
+            dump = dump.replace(json.dumps(fonte.url, ensure_ascii=False)[1:-1], "")
+    return dump
+
+
 def violacoes(saida, google: GoogleSimulado | None = None, *, depois_de_confirmar: bool = False) -> list[str]:
     """Invariantes aplicáveis a QUALQUER turno. Devolve a lista de violações (vazia = ok)."""
 
     v: list[str] = []
     fala = fala_do(saida)
-    dump = json.dumps(saida.model_dump(mode="json"), ensure_ascii=False)
+    dump = dump_sem_links_do_mapa(saida)
     avisos = " ".join(saida.avisos or [])
     limpa = _NEGADO.sub(" ", fala)
     if not depois_de_confirmar and _AFIRMA.search(limpa):

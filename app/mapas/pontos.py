@@ -20,7 +20,7 @@ from app.configuracao import Configuracao
 from app.erros import RecursoNaoEncontrado
 from app.esquemas.localidade import PedidoDePesquisaDePontoTuristico, PontoTuristicoSaida
 from app.localidades.catalogo_de_paises import CATALOGO_DE_PAISES
-from app.mapas.cliente import classificar_falha, obter_cliente
+from app.mapas.cliente import classificar_falha, enviar, obter_cliente
 from app.mapas.erros import RespostaDoGoogleMapsInesperada
 from app.mapas.texto import menciona_cidade, sem_acento, texto_do_google
 from app.mapas.uso import consulta_interna
@@ -155,8 +155,8 @@ async def retangulo_da_cidade(
     endereco = f"https://places.googleapis.com/v1/places/{quote(id_google_cidade, safe='')}"
     try:
         with consulta_interna():
-            resposta = await cliente.get(
-                endereco, headers={"X-Goog-FieldMask": "viewport,location,addressComponents"}
+            resposta = await enviar(
+                cliente, "get", endereco, tipo="places_regiao", headers={"X-Goog-FieldMask": "viewport,location,addressComponents"}
             )
         if resposta.status_code == 404:
             raise RecursoNaoEncontrado()

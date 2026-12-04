@@ -38,6 +38,7 @@ from app.repositorios.viagem import ViagemRepository
 from app.repositorios.paginacao import listar_todas
 from app.mapas.identificacao import AMBIGUO, destino_da_parada
 from app.servicos.base import Servico
+from app.servicos.pendencias import origem_da_parada, situacao_da_proposta
 from app.servicos.disponibilidade_de_deslocamento import aviso_de_horarios_sobrepostos, avaliar_dia
 from app.servicos.situacao_do_roteiro import (
     SituacaoDoTrecho,
@@ -115,7 +116,40 @@ class RoteiroCompletoServico(Servico):
         viagem_saida = ViagemDoRoteiro.model_validate(viagem, from_attributes=True).model_copy(
             update={"aeroporto_de_chegada": aeroporto_chegada, "aeroporto_de_saida": aeroporto_saida}
         )
+        # T18: `completa`, `quantidade_de_pendencias` e `origem`/`obrigatoria` das paradas, derivados do banco (sem Google).
+        situacao = await situacao_da_proposta(
+            self._sessao,
+            id_da_viagem,
+            id_da_proposta,
+            destinos=destinos,  # BE-9: reaproveita o que já foi lido
+            dias=dias,
+            paradas=todas,
+            lugares=lugares,
+        )
+        dias_saida = [
+            _dia(dia, paradas_por_dia[dia.id], lugares, trajetos, planos[dia.numero_do_dia], gravados, contexto)
+            for dia in sorted(dias, key=lambda item: (item.numero_do_dia, str(item.id)))
+        ]
+        dias_saida = [
+            dia.model_copy(
+                update={
+                    "paradas": [
+                        p.model_copy(
+                            update={
+                                "obrigatoria": p.id in situacao.ids_das_obrigatorias,
+                                "origem": origem_da_parada(p.tipo_da_parada, p.id in situacao.ids_das_obrigatorias),
+                            }
+                        )
+                        for p in dia.paradas
+                    ]
+                }
+            )
+            for dia in dias_saida
+        ]
         return RoteiroCompleto(
+            completa=situacao.completa,
+            quantidade_de_pendencias=len(situacao.pendencias),
+            conflitos=list(situacao.conflitos),
             id_da_viagem=viagem.id,
             id_da_proposta=proposta.id,
             numero_da_proposta=proposta.numero_da_proposta,
@@ -125,10 +159,7 @@ class RoteiroCompletoServico(Servico):
             quantidade_de_dias=proposta.quantidade_de_dias,
             viagem=viagem_saida,
             destinos=[DestinoDoRoteiro.model_validate(d, from_attributes=True) for d in destinos],
-            dias=[
-                _dia(dia, paradas_por_dia[dia.id], lugares, trajetos, planos[dia.numero_do_dia], gravados, contexto)
-                for dia in sorted(dias, key=lambda item: (item.numero_do_dia, str(item.id)))
-            ],
+            dias=dias_saida,
             hospedagens=_hospedagens(dias_do_plano, lugares, destinos),
         )
 

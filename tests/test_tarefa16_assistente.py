@@ -133,7 +133,9 @@ def test_flag_desligada_sem_web_o_assistente_responde_com_o_que_tem_e_aponta_o_s
     assert "site_oficial" not in modelo_viu[0]
     assert "não consegui confirmar" in resultado.mensagem_do_assistente.texto_da_mensagem.casefold()
     # T17: o site que o Google informou vira fonte clicável rotulada "Google Maps" (nunca "site oficial"); sem data de "pesquisa na web"
-    assert [(f.url, f.origem) for f in resultado.fontes] == [("https://www.louvre.fr/", "google_maps")]
+    assert [(f.url, f.origem) for f in resultado.fontes if f.origem == "google_maps"] == [("https://www.louvre.fr/", "google_maps")]
+    # T18: o link do Maps do lugar recomendado vem antes, sem data de consulta, e nunca ocupa a vaga do site informado
+    assert [f.origem for f in resultado.fontes] == ["mapa_do_lugar", "google_maps"]
     assert "Consultado em" not in resultado.mensagem_do_assistente.texto_da_mensagem
 
 

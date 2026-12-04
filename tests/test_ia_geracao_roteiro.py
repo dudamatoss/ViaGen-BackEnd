@@ -422,8 +422,8 @@ def test_viagem_propria_grava_rascunho_e_preserva_a_vigente(monkeypatch):
     resultado = _gerar(_servico(memoria, pedir))
 
     assert _pedidos == [(_CONTA, _VIAGEM)]
-    assert resultado.geracao.status_geracao == "concluida"
-    assert resultado.geracao.codigo_erro is None
+    assert resultado.geracao.status_geracao == "bloqueada"
+    assert resultado.geracao.codigo_erro == "locais_nao_confirmados"
     assert resultado.proposta is not None
     assert resultado.proposta.status_exibicao == "rascunho"
     assert resultado.proposta.atual is False
@@ -442,7 +442,7 @@ def test_viagem_propria_grava_rascunho_e_preserva_a_vigente(monkeypatch):
     # Tarefa 9: o Google não confirmou nenhuma das duas (sem chave nos testes) e a ligação por nome ao lugar
     # do destino não existe mais (A1): as duas ficam sem lugar e o aviso diz isso.
     # R1: o aviso do sistema vem antes do aviso do modelo.
-    assert "2 atividade(s) ficaram sem local confirmado" in resultado.avisos[0]
+    assert "Este roteiro está INCOMPLETO: 2 local(is)" in resultado.avisos[0]
     assert resultado.avisos[-1] == "Confirme o horário no local."
     chamada = resultado.chamada
     assert chamada is not None
@@ -537,7 +537,7 @@ def test_ausencia_declarada_acompanha_o_rascunho_completo(monkeypatch):
         return _uso(_saida_raiz(informacoes_ausentes=["Faltou informar as datas preferidas para as refeições."]))
 
     resultado = _gerar(_servico(memoria, pedir))
-    assert resultado.geracao.status_geracao == "concluida"
+    assert resultado.geracao.status_geracao == "bloqueada"
     assert resultado.proposta is not None
     # frase completa e útil ao viajante passa pelo filtro dos avisos do modelo
     assert "Faltou informar as datas preferidas para as refeições." in resultado.avisos
@@ -682,7 +682,7 @@ def test_falha_do_google_na_associacao_nao_derruba_o_rascunho(monkeypatch):
 
     resultado = _gerar(_servico(memoria, pedir))
 
-    assert resultado.geracao.status_geracao == "concluida"
+    assert resultado.geracao.status_geracao == "bloqueada"
     assert resultado.proposta is not None
     assert len(memoria.propostas) == 2
     assert memoria.dias and memoria.paradas
@@ -1041,7 +1041,8 @@ def test_endpoint_exige_token_e_usa_o_dono_do_token(monkeypatch):
     assert pedidos == [(_CONTA, _VIAGEM)]
     assert "chave-de-teste" not in resposta.text
     documento = cliente.app.openapi()["paths"]["/viagens/{id_da_viagem}/geracoes/roteiro"]["post"]
-    assert "requestBody" not in documento
+    # T18: o corpo é OPCIONAL (`{"retomar_pendencias": true}`); sem corpo continua gerando do zero.
+    assert documento["requestBody"].get("required", False) is False
     assert "401" in documento["responses"]
     assert "404" in documento["responses"]
 
@@ -1167,7 +1168,7 @@ def test_tentativa_antiga_sem_desfecho_libera_nova_geracao(monkeypatch):
     assert antiga.status_geracao == "falhou"
     assert antiga.codigo_erro == "tentativa_interrompida"
     assert resultado.geracao.id != antiga.id
-    assert resultado.geracao.status_geracao == "concluida"
+    assert resultado.geracao.status_geracao == "bloqueada"
     assert resultado.proposta is not None
     assert resultado.proposta.atual is False
 
@@ -1202,7 +1203,7 @@ def test_turno_do_assistente_nao_impede_a_geracao(monkeypatch):
 
     assert len(chamadas) == 1
     assert turno.status_geracao == "em_andamento"
-    assert resultado.geracao.status_geracao == "concluida"
+    assert resultado.geracao.status_geracao == "bloqueada"
 
 
 def test_geracao_concluida_nao_bloqueia_outro_pedido(monkeypatch):
@@ -1493,7 +1494,7 @@ def test_nivel_do_log_da_associacao_so_registra_o_tipo(monkeypatch, caplog, erro
     with caplog.at_level(logging.DEBUG, logger="viagen.ia"):
         resultado = _gerar(_servico(memoria, pedir))
 
-    assert resultado.geracao.status_geracao == "concluida"
+    assert resultado.geracao.status_geracao == "bloqueada"
     registros = [r for r in caplog.records if "associacao de lugar falhou" in r.getMessage()]
     assert [r.levelname for r in registros] == [nivel]
     assert registros[0].getMessage().endswith(f"tipo={erro}")
