@@ -3,7 +3,7 @@
 import asyncio
 import os
 import uuid
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import text
@@ -26,6 +26,9 @@ from app.servicos.usuario import UsuarioServico
 from app.servicos.viagem import ViagemServico
 from tests.test_auditoria_persistencia import BANCO, _contar_linhas, _garantir_banco
 from tests.apoio_de_conta import excluir_conta_de_teste
+
+# Relativa a hoje: a criação de viagem só aceita data de início a partir de ontem (datas fixas venciam).
+INICIO = date.today() + timedelta(days=30)
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -63,7 +66,7 @@ def _pedido() -> CadastroDeViagem:
         local_de_partida="São Paulo",
         quantidade_de_dias=4,
         quantidade_de_viajantes=2,
-        data_de_inicio=date(2026, 12, 1),
+        data_de_inicio=INICIO,
         faixa_de_orcamento="ate_3000",
     )
 
@@ -98,7 +101,7 @@ def test_vinculos_unicidade_e_cascata_no_banco_isolado():
                 proposta = await PropostaServico(sessao).cadastrar(
                     dona.id,
                     viagem.id,
-                    CadastroDeProposta(data_inicio=date(2026, 12, 1), quantidade_de_dias=4),
+                    CadastroDeProposta(data_inicio=INICIO, quantidade_de_dias=4),
                 )
                 servico = GeracaoServico(sessao)
 

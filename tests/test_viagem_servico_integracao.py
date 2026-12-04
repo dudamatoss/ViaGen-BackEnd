@@ -3,7 +3,7 @@
 import asyncio
 import os
 import uuid
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
@@ -18,6 +18,9 @@ from app.servicos.usuario import UsuarioServico
 from app.servicos.viagem import ViagemServico
 from tests.test_auditoria_persistencia import BANCO, _contar_linhas, _garantir_banco
 from tests.apoio_de_conta import excluir_conta_de_teste
+
+# Relativa a hoje: a criação de viagem só aceita data de início a partir de ontem (datas fixas venciam).
+INICIO = date.today() + timedelta(days=30)
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -55,7 +58,7 @@ def _pedido() -> CadastroDeViagem:
         local_de_partida="São Paulo",
         quantidade_de_dias=4,
         quantidade_de_viajantes=2,
-        data_de_inicio=date(2026, 12, 1),
+        data_de_inicio=INICIO,
         faixa_de_orcamento="até 3.000",
         atracoes="museus",
     )
@@ -92,7 +95,7 @@ def test_faixa_isolamento_e_ausencia_de_filhos_no_banco_isolado():
                             id_lugar_partida=uuid.uuid4(),
                             quantidade_de_dias=4,
                             quantidade_de_viajantes=2,
-                            data_de_inicio=date(2026, 12, 1),
+                            data_de_inicio=INICIO,
                             faixa_de_orcamento="até 3.000",
                         ),
                     )
@@ -133,7 +136,7 @@ def test_faixa_isolamento_e_ausencia_de_filhos_no_banco_isolado():
                         local_de_partida="Curitiba",
                         quantidade_de_dias=4,
                         quantidade_de_viajantes=2,
-                        data_de_inicio=date(2026, 12, 1),
+                        data_de_inicio=INICIO,
                         faixa_de_orcamento="Ainda não defini",
                     ),
                 )
@@ -147,7 +150,7 @@ def test_faixa_isolamento_e_ausencia_de_filhos_no_banco_isolado():
                             local_de_partida="Rio",
                             quantidade_de_dias=1,
                             quantidade_de_viajantes=1,
-                            data_de_inicio=date(2026, 12, 2),
+                            data_de_inicio=INICIO + timedelta(days=1),
                             faixa_de_orcamento="nao_definido",
                         ),
                     )
@@ -209,7 +212,7 @@ def test_orcamento_personalizado_persiste_e_respeita_o_dono():
                     local_de_partida="São Paulo",
                     quantidade_de_dias=4,
                     quantidade_de_viajantes=2,
-                    data_de_inicio=date(2026, 12, 1),
+                    data_de_inicio=INICIO,
                     faixa_de_orcamento="personalizado",
                     orcamento_por_pessoa="1999.99",
                 )
@@ -245,7 +248,7 @@ def test_orcamento_personalizado_persiste_e_respeita_o_dono():
                         local_de_partida="São Paulo",
                         quantidade_de_dias=4,
                         quantidade_de_viajantes=2,
-                        data_de_inicio=date(2026, 12, 1),
+                        data_de_inicio=INICIO,
                         faixa_de_orcamento="ate_1000",
                     ),
                 )

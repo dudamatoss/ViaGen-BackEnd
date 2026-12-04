@@ -21,6 +21,9 @@ from app.servicos.viagem import ViagemServico
 from tests.test_auditoria_persistencia import BANCO, _contar_linhas, _garantir_banco
 from tests.apoio_de_conta import excluir_conta_de_teste
 
+# Relativa a hoje: a criação de viagem só aceita data de início a partir de ontem (datas fixas venciam).
+INICIO = date.today() + timedelta(days=30)
+
 
 @pytest.fixture(scope="module", autouse=True)
 def banco_isolado():
@@ -57,7 +60,7 @@ def _pedido() -> CadastroDeViagem:
         local_de_partida="São Paulo",
         quantidade_de_dias=4,
         quantidade_de_viajantes=2,
-        data_de_inicio=date(2026, 12, 1),
+        data_de_inicio=INICIO,
         faixa_de_orcamento="ate_3000",
     )
 
@@ -65,7 +68,7 @@ def _pedido() -> CadastroDeViagem:
 def test_data_da_proposta_e_isolamento_no_banco_isolado():
     motor = criar_motor(_configuracao())
     fabrica = criar_fabrica_de_sessoes(motor)
-    inicio = date(2026, 12, 1)
+    inicio = INICIO
 
     async def limpar(identificadores: list[uuid.UUID]) -> None:
         async with fabrica() as sessao:
@@ -126,7 +129,7 @@ def test_data_da_proposta_e_isolamento_no_banco_isolado():
                         titulo_do_dia="Passeio",
                     ),
                 )
-                assert segundo.data_dia == date(2026, 12, 2)
+                assert segundo.data_dia == INICIO + timedelta(days=1)
                 primeiro = await servico.cadastrar(
                     dona.id,
                     viagem.id,

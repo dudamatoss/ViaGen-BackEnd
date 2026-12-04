@@ -7,7 +7,7 @@ voltam iguais, o CHECK do tipo vale e a parada antiga (campos nulos) continua le
 import asyncio
 import os
 import uuid
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import text
@@ -27,6 +27,9 @@ from app.servicos.usuario import UsuarioServico
 from app.servicos.viagem import ViagemServico
 from tests.apoio_de_conta import excluir_conta_de_teste
 from tests.test_auditoria_persistencia import BANCO, _contar_linhas, _garantir_banco
+
+# Relativa a hoje: a criação de viagem só aceita data de início a partir de ontem (datas fixas venciam).
+INICIO = date.today() + timedelta(days=30)
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -53,7 +56,7 @@ def _configuracao() -> Configuracao:
 def test_tipo_e_conteudo_persistem_e_a_parada_antiga_continua_legivel():
     motor = criar_motor(_configuracao())
     fabrica = criar_fabrica_de_sessoes(motor)
-    inicio = date(2026, 12, 1)
+    inicio = INICIO
 
     async def executar() -> None:
         conta_id = None

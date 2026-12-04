@@ -9,7 +9,7 @@ import asyncio
 import os
 import uuid
 from decimal import Decimal
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
 
 import psycopg
 import pytest
@@ -88,6 +88,8 @@ def _proibir_google(monkeypatch):
 async def _montar_viagem(fabrica):
     """Conta, viagem em Salvador, proposta de 2 dias com A (09:00) e B (11:00) no dia 1."""
 
+    # Data relativa a hoje: uma data fixa sai da faixa permitida quando o calendário passa dela.
+    inicio = date.today() + timedelta(days=30)
     async with fabrica() as sessao:
         dona = await UsuarioServico(sessao).cadastrar(
             CadastroDeUsuario(
@@ -102,14 +104,14 @@ async def _montar_viagem(fabrica):
             dona.id,
             CadastroDeViagem(
                 local_de_partida="Salvador", quantidade_de_dias=2, quantidade_de_viajantes=2,
-                data_de_inicio=date(2026, 12, 1), faixa_de_orcamento="ate_3000",
+                data_de_inicio=inicio, faixa_de_orcamento="ate_3000",
             ),
         )
         proposta = await PropostaServico(sessao).cadastrar(
-            dona.id, viagem.id, CadastroDeProposta(data_inicio=date(2026, 12, 1), quantidade_de_dias=2)
+            dona.id, viagem.id, CadastroDeProposta(data_inicio=inicio, quantidade_de_dias=2)
         )
         dia = await DiaRoteiroServico(sessao).cadastrar(
-            dona.id, viagem.id, proposta.id, CadastroDeDiaRoteiro(numero_do_dia=1, data_dia=date(2026, 12, 1))
+            dona.id, viagem.id, proposta.id, CadastroDeDiaRoteiro(numero_do_dia=1, data_dia=inicio)
         )
         paradas = ParadaServico(sessao)
         for ordem, (nome, inicio, fim) in enumerate([("Mercado", time(9), time(10)), ("Farol", time(11), time(12))], start=1):
