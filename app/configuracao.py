@@ -1,12 +1,14 @@
 """Configuração lida do ambiente. Não há credencial neste arquivo."""
 
-import re
 import ipaddress
+import json
+import re
 from functools import lru_cache
+from typing import Annotated
 from urllib.parse import urlsplit
 
 from pydantic import Field, ValidationError, field_validator, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 ALGORITMO_JWT = "HS256"
 MINUTOS_JWT = 30
@@ -156,7 +158,9 @@ class Configuracao(Limites):
     openai_timeout: float = PRAZO_PADRAO_OPENAI
     google_maps_api_key: str = Field(default="", repr=False)
     google_maps_timeout: float = PRAZO_PADRAO_MAPAS
-    viagen_cors_origens: list[str] = Field(default_factory=list)
+    # `NoDecode`: o texto cru da variável chega ao validador. Sem ele, o pydantic-settings tenta ler
+    # o valor como JSON antes, e o formato documentado (separado por vírgula) derruba a subida.
+    viagen_cors_origens: Annotated[list[str], NoDecode] = Field(default_factory=list)
 
     @field_validator("viagen_banco_host", "viagen_banco_nome", "viagen_banco_usuario")
     @classmethod
@@ -312,8 +316,21 @@ def janela_de_geracao_em_curso(configuracao: Configuracao) -> float:
 
 
 def _origens_cors(valor: object) -> list[str]:
-    """Aceita uma lista ou origens separadas por vírgula. Vazio não libera navegador."""
+    """Aceita uma lista, origens separadas por vírgula ou uma lista JSON de textos.
 
+    Vazio não libera navegador. A lista JSON (`["https://a.com"]`) é o formato que o
+    pydantic-settings aceitava antes do `NoDecode`; segue aceita por compatibilidade.
+    """
+
+    if isinstance(valor, str):
+        valor = valor.strip()
+        if valor.startswith("["):
+            try:
+                valor = json.loads(valor)
+            except ValueError:
+                raise ValueError("origem cors inválida") from None
+            if not all(isinstance(item, str) for item in valor):
+                raise ValueError("origem cors inválida")
     if valor is None or valor == "":
         return []
     if isinstance(valor, list):

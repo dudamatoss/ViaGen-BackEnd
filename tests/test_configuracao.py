@@ -182,6 +182,64 @@ def test_origens_cors_separam_e_recusam_curinga():
         Configuracao(_env_file=None, **_dados(viagen_cors_origens="http://localhost:3000/api"))
 
 
+_CASOS_CORS_TEXTO = [
+    ("", []),
+    ("https://a.com", ["https://a.com"]),
+    (" https://a.com/ ,  https://b.com:8443 ", ["https://a.com", "https://b.com:8443"]),
+    ('["https://a.com", "https://b.com"]', ["https://a.com", "https://b.com"]),
+    ("[]", []),
+]
+_CORS_RECUSADOS = ["*", "https://a.com,*", '["*"]', "https://a.com/api", "[https://a.com", "[1]"]
+
+
+def _ambiente_minimo(monkeypatch):
+    for nome, valor in _dados().items():
+        monkeypatch.setenv(nome.upper(), str(valor))
+
+
+@pytest.mark.parametrize(("texto", "esperado"), _CASOS_CORS_TEXTO)
+def test_origens_cors_pela_variavel_de_ambiente(monkeypatch, texto, esperado):
+    # O texto cru da variável precisa chegar ao validador (sem a leitura prévia como JSON).
+    _ambiente_minimo(monkeypatch)
+    monkeypatch.setenv("VIAGEN_CORS_ORIGENS", texto)
+
+    assert Configuracao(_env_file=None).viagen_cors_origens == esperado
+
+
+@pytest.mark.parametrize(("texto", "esperado"), _CASOS_CORS_TEXTO)
+def test_origens_cors_pelo_arquivo_env(monkeypatch, tmp_path, texto, esperado):
+    monkeypatch.delenv("VIAGEN_CORS_ORIGENS", raising=False)
+    arquivo = tmp_path / ".env"
+    linhas = [f"{nome.upper()}={valor}" for nome, valor in _dados().items()]
+    linhas.append(f"VIAGEN_CORS_ORIGENS='{texto}'")
+    arquivo.write_text("\n".join(linhas) + "\n", encoding="utf-8")
+    for nome in _dados():
+        monkeypatch.delenv(nome.upper(), raising=False)
+
+    assert Configuracao(_env_file=arquivo).viagen_cors_origens == esperado
+
+
+def test_origens_cors_ausente_pelo_ambiente_vira_lista_vazia(monkeypatch):
+    _ambiente_minimo(monkeypatch)
+    monkeypatch.delenv("VIAGEN_CORS_ORIGENS", raising=False)
+
+    assert Configuracao(_env_file=None).viagen_cors_origens == []
+
+
+@pytest.mark.parametrize("texto", _CORS_RECUSADOS)
+def test_origens_cors_invalidas_pelo_ambiente_sao_recusadas(monkeypatch, tmp_path, texto):
+    _ambiente_minimo(monkeypatch)
+    monkeypatch.setenv("VIAGEN_CORS_ORIGENS", texto)
+    with pytest.raises(ValidationError):
+        Configuracao(_env_file=None)
+
+    monkeypatch.delenv("VIAGEN_CORS_ORIGENS")
+    arquivo = tmp_path / ".env"
+    arquivo.write_text(f"VIAGEN_CORS_ORIGENS='{texto}'\n", encoding="utf-8")
+    with pytest.raises(ValidationError):
+        Configuracao(_env_file=arquivo)
+
+
 def test_repr_omite_o_segredo_jwt():
     configuracao = Configuracao(
         _env_file=None,
