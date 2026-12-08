@@ -872,7 +872,11 @@ class AssistenteServico:
                 pedido = montar_turno(contexto, mensagem, historico, estado)
                 _exigir_configuracao(self._configuracao)  # sobe como antes (integracao_indisponivel); a geração é fechada como falha
                 try:
-                    extras = {"revisar": executor.revisar} if self._turno is solicitar_turno else {}
+                    extras = (
+                        {"revisar": executor.revisar, "garantir_busca": executor.garantir_busca}
+                        if self._turno is solicitar_turno
+                        else {}
+                    )
                     uso = await self._turno(
                         self._configuracao,
                         instrucoes=pedido.instrucoes,
@@ -973,7 +977,7 @@ class AssistenteServico:
                 data_envio=agora,
                 # T17: os links acompanham a fala no histórico (só os do servidor: busca web revalidada ou site do Google Maps).
                 fontes=(
-                    [{"titulo": f.titulo, "url": f.url, "origem": f.origem} for f in resposta.fontes]
+                    [{"titulo": f.titulo, "url": f.url, "origem": f.origem, **({"oficial": True} if f.oficial else {})} for f in resposta.fontes]
                     if resposta.fontes and not resposta.com_cartao
                     else None
                 ),
@@ -1054,7 +1058,7 @@ class AssistenteServico:
                 intencao=resposta.intencao,
                 lugares=[_lugar_recomendado(item) for item in resposta.lugares],
                 id_da_lista=id_da_lista,
-                fontes=[FonteDoTurno(titulo=f.titulo, url=f.url, origem=f.origem) for f in resposta.fontes],
+                fontes=[FonteDoTurno(titulo=f.titulo, url=f.url, origem=f.origem, oficial=f.oficial) for f in resposta.fontes],
                 consultado_em=resposta.consultado_em,
             )
 

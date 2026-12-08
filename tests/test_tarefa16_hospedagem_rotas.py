@@ -137,13 +137,12 @@ def test_hotel_sem_coordenada_nao_vira_ponta_e_nada_e_inventado():
     assert plano.inicio_motivo == "comeca_na_primeira_atividade" and plano.fim_motivo == "termina_na_ultima_atividade_sem_hospedagem"
 
 
-def test_dia_sem_hospedagem_confirmada_entre_dias_com_hotel_fica_so_com_atividades():
+def test_T20_hotel_com_parada_no_dia_2_vale_tambem_no_dia_1_da_mesma_cidade():
     h, a, b = _lugar("Hotel", "-22.97", "-43.18"), _lugar("A"), _lugar("B", "-22.91")
     dias = [DiaDoPlano(1, [_parada(1, "A", lugar=a), _parada(2, "B", lugar=b)]),
             DiaDoPlano(2, [_parada(1, "Hotel", "hospedagem", h), _parada(2, "A", lugar=a)])]
     planos = planejar_dias(dias, _mapa(h, a, b))
-    assert planos[1].origem.tipo == "atividade" and planos[1].ida is None  # antes do 1º hotel: nada de hotel inventado
-    assert planos[1].destino.tipo == "atividade"
+    assert planos[1].origem.tipo == planos[1].destino.tipo == "hospedagem"  # T20 (C1)
     assert planos[2].destino.tipo == "hospedagem"
 
 

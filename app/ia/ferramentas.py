@@ -18,6 +18,7 @@ import json
 import logging
 import re
 import unicodedata
+from types import SimpleNamespace
 from dataclasses import replace
 from typing import Any, Literal
 
@@ -33,6 +34,7 @@ from app.ia.obrigatorios import (
     nomes_das_obrigatorias_atingidas,
 )
 from app.ia.trava_de_inclusao import MENSAGEM_DA_TRAVA, deve_recusar
+from app.ia.fonte_oficial import candidatos_do_assunto, classificar, dominios_do_lugar
 from app.ia.busca_web import (
     MAXIMO_DE_FONTES,
     BuscaWebIndisponivel,
@@ -43,6 +45,7 @@ from app.ia.busca_web import (
     reaproveitar_ultima,
 )
 from app.ia.busca_web import buscar_na_web as _buscar_na_web_padrao
+from app.ia.busca_web import cota_da_busca_esgotada
 from app.ia.busca_web import observacao as _observacao_web
 from app.ia.composto.escopo import guarda_de_escopo, guarda_de_troca
 from app.ia.composto.hospedagem import plano_inviavel_por_cidade
@@ -268,6 +271,66 @@ FERRAMENTA_WEB: dict[str, Any] = {
 }
 
 
+_PRECO_CLARO = re.compile(
+    r"\b(?:pre[cç]os?|ingressos?|bilhetes?|tickets?|tarifas?|quanto\s+(?:custa\w*|cobram?|pago|se\s+paga)|valor(?:es)?\s+d[aoe]s?)",
+    re.IGNORECASE,
+)
+# "quanto é / fica / sai" e "entrada para" só contam quando a frase não é sobre tempo ou distância.
+_PRECO_AMBIGUO = re.compile(
+    r"\b(?:quanto\s+(?:é|sai|fica|est[aá]|d[aá])\b|entradas?\s+(?:para|pr[ao]|d[aoe]|n[ao])\b)", re.IGNORECASE
+)
+_TEMPO_OU_DISTANCIA = re.compile(r"\b(?:tempo|dist[aâ]ncia|dura\w*|demora\w*|longe|km|quil[oô]metros?|horas?|minutos?)\b", re.IGNORECASE)
+_DA_PROPRIA_VIAGEM = re.compile(r"\b(?:or[cç]amento|minha\s+viagem|da\s+viagem|a\s+viagem)\b", re.IGNORECASE)
+_PALAVRAS_DE_PRECO = re.compile(
+    r"\b(?:pre[cç]os?|valor(?:es)?|quanto|custa\w*|ingressos?|entradas?|bilhetes?|tickets?|tarifas?|comprar?|onde|site|oficial|atual"
+    r"|hoje|qual|para|do|da|de|no|na|o|a|20\d\d)\b",
+    re.IGNORECASE,
+)
+
+
+def pede_preco_de_lugar(mensagem: str | None) -> bool:
+    """Preço ou ingresso. Orçamento da viagem, duração e distância ("quanto tempo") não contam."""
+
+    texto = mensagem or ""
+    if _DA_PROPRIA_VIAGEM.search(texto):
+        return False
+    if _PRECO_CLARO.search(texto):
+        return True
+    return _PRECO_AMBIGUO.search(texto) is not None and _TEMPO_OU_DISTANCIA.search(texto) is None
+
+
+# Palavras que vêm depois de "do/da/no…" e não nomeiam lugar.
+_NAO_NOMEIA_LUGAR = frozenset(
+    "viagem passeio tour total tudo dia noite hotel hospedagem gasolina combustivel comida refeicao almoco jantar cafe transporte "
+    "taxi carro aluguel voo passagem orcamento roteiro ingresso ingressos entrada entradas bilhete preco valor ticket pessoa adulto "
+    "crianca criancas adultos idosos estudantes estudante idoso bebes familia familias grupo grupos pessoas mesmo mesma local lugar "
+    "atracao museu igreja parque castelo estacionamento pedagio primeiro segundo ultimo".split()
+)
+# Preço que a busca forçada não tem como confirmar (a busca por iniciativa do modelo continua valendo).
+_FORA_DA_BUSCA_FORCADA = re.compile(
+    r"\b(?:voos?|passage(?:m|ns)|gasolina|combust[ií]ve(?:l|is)|t[aá]xis?|metr[oô]s?)\b", re.IGNORECASE
+)
+_DEPOIS_DE_PREPOSICAO = re.compile(r"\b(?:do|da|no|na|ao|pro|pra|para\s+[oa]|custa\s+[oa])\s+([a-z]{3,})")
+_NOME_PROPRIO = re.compile(r"(?<=\s)[A-ZÀ-Ý][\wÀ-ÿ]{2,}")
+
+
+def ha_lugar_nomeado(mensagem: str, conhecidos: tuple[str, ...], geograficos: frozenset[str]) -> bool:
+    """A mensagem aponta um lugar: do roteiro/pesquisa, nome próprio, ou "ingresso do <algo>" (cobre "o colisseo" digitado
+    em minúsculas). Cidade e palavra genérica não bastam."""
+
+    if candidatos_do_assunto([SimpleNamespace(nome=nome) for nome in conhecidos], (mensagem,), geograficos):
+        return True
+    normal = "".join(c for c in unicodedata.normalize("NFD", mensagem.casefold()) if not unicodedata.combining(c))
+    ignorar = _NAO_NOMEIA_LUGAR | geograficos
+    if any(palavra not in ignorar for palavra in _DEPOIS_DE_PREPOSICAO.findall(normal)):
+        return True
+    return any(
+        "".join(c for c in unicodedata.normalize("NFD", achado.group().casefold()) if not unicodedata.combining(c)) not in ignorar
+        for achado in _NOME_PROPRIO.finditer(mensagem)
+        if not mensagem[: achado.start()].casefold().rstrip().endswith(" para")  # "ingresso para Crianças" não é lugar
+    )
+
+
 def ferramentas_do_turno(configuracao: Configuracao) -> list[dict[str, Any]]:
     """As ferramentas oferecidas ao modelo neste turno: a busca web só existe com a flag ligada (D1)."""
 
@@ -337,6 +400,8 @@ class ExecutorDeFerramentas:
         self.nomes_da_fonte: tuple[str, ...] = ()  # nomes próprios que aparecem no resumo da busca (só para frase atribuída à fonte)
         self.consultado_em = None
         self.busca_web_falhou = False
+        self.busca_forcada = False
+        self._so_para_o_site: tuple[Candidato, ...] = ()  # busca escondida (C4): nunca vira opção exibida nem nome conhecido
         self._contexto = contexto
         self.contexto = contexto
         self._mensagem = mensagem
@@ -765,6 +830,9 @@ class ExecutorDeFerramentas:
         if self.buscas_web >= MAXIMO_DE_BUSCAS_WEB_POR_TURNO:
             return _erro("Limite de pesquisas na web por turno atingido. Responda com o que já tem.")
         geo_tokens = frozenset(t for nome in nomes_geograficos(self.contexto, self.todos_os_candidatos()) for t in nome)
+        if self.pergunta_de_preco() and not cota_da_busca_esgotada() and not self.dominios_do_assunto(args.consulta):
+            await self._procurar_o_site_do_lugar(args.consulta)  # C4: 1 consulta ao mapa, na cota, só com a busca web ligada
+        dominios = self.dominios_do_assunto(args.consulta)
         novo = False
         resultado: ResultadoDaBuscaWeb | None = reaproveitar_ultima(self._escopo[0], self._escopo[1], args.consulta, geo_tokens)
         if resultado is not None:
@@ -773,8 +841,9 @@ class ExecutorDeFerramentas:
             self.buscas_web += 1
         try:
             if resultado is None:
+                preferencia = {"dominios_oficiais": dominios} if dominios else {}
                 resultado = await self._buscar_na_web(
-                    self._configuracao, args.consulta, id_da_viagem=self._escopo[0], id_do_usuario=self._escopo[1]
+                    self._configuracao, args.consulta, id_da_viagem=self._escopo[0], id_do_usuario=self._escopo[1], **preferencia
                 )
                 novo = True
         except BuscaWebIndisponivel as erro:
@@ -786,7 +855,8 @@ class ExecutorDeFerramentas:
             )
         # T23: defesa em profundidade. O buscador (injetado ou futuro) pode devolver fonte insegura ou demais: o servidor
         # revalida cada URL (https) e corta em 3 antes de entregar; fonte inválida sai sem derrubar o turno.
-        validas = [f for f in (fonte_valida(f.titulo, f.url) for f in resultado.fontes) if f is not None][:MAXIMO_DE_FONTES]
+        revalidadas = [f for f in (fonte_valida(f.titulo, f.url) for f in resultado.fontes) if f is not None]
+        validas = classificar(revalidadas, dominios)[:MAXIMO_DE_FONTES]  # T20: o selo é sempre recalculado aqui
         if not validas:
             self.busca_web_falhou = True
             return _erro("Sem fonte verificável: diga que não conseguiu confirmar, sem inventar o dado.")
@@ -814,6 +884,74 @@ class ExecutorDeFerramentas:
         self.resumo_da_fonte = resultado.resumo or ""
         self.termos_da_fonte = termos_do_texto(resultado.resumo or "")
         return _observacao_web(replace(resultado, fontes=tuple(validas)))  # P1: o modelo só vê as fontes revalidadas
+
+    def pergunta_de_preco(self) -> bool:
+        """Gatilho do que é PAGO (rodada forçada e consulta ao mapa): `_pergunta_de_valor` da mensagem ATUAL, estreitado para
+        preço/ingresso (o gate da T17 também aceita "quanto tempo" e "comprar") e com um lugar nomeado."""
+
+        from app.ia.turno import _pergunta_de_valor  # turno.py importa este módulo
+
+        if _FORA_DA_BUSCA_FORCADA.search(self.mensagem) or not (
+            _pergunta_de_valor(self.mensagem) and pede_preco_de_lugar(self.mensagem)
+        ):
+            return False
+        nomes = [candidato.nome for candidato in self.todos_os_candidatos()]
+        if self.contexto.proposta is not None:
+            nomes += [p.nome_da_parada for dia in self.contexto.proposta.dias for p in dia.paradas]
+        nomes += [ponto.nome for destino in self.contexto.destinos for ponto in destino.pontos]
+        geo = frozenset(t for nome in nomes_geograficos(self.contexto, ()) for t in nome)
+        return ha_lugar_nomeado(self.mensagem, tuple(nomes), geo)
+
+    def dominios_do_assunto(self, consulta: str) -> tuple[str, ...]:
+        return dominios_do_lugar(self._candidatos_do_assunto(consulta))
+
+    def _candidatos_do_assunto(self, consulta: str = "") -> list[Candidato]:
+        candidatos = (*self.todos_os_candidatos(), *self._so_para_o_site)
+        geo = frozenset(t for nome in nomes_geograficos(self.contexto, ()) for t in nome)
+        return candidatos_do_assunto(candidatos, (consulta, self.mensagem), geo)
+
+    async def _procurar_o_site_do_lugar(self, consulta: str) -> None:
+        """Melhor esforço: não muda o que a pessoa vê quando falha ou não acha."""
+
+        assunto = " ".join(_PALAVRAS_DE_PRECO.sub(" ", consulta).split()).strip(" ,.?-")[:120]
+        if len(assunto) < 3 or self.hospedagem_distante is not None:
+            return
+        antes = (self.sem_resultado, list(self.avisos_do_servidor), self.plano_recusado, self.pedido_recusado)
+        vistos = dict(self.lugares_do_turno)
+        try:
+            await self._pesquisar_lugares(ArgumentosDePesquisa(texto=assunto))
+        except Exception as erro:  # noqa: BLE001 - sem o site, a resposta segue sem o selo
+            _registro.info("site do lugar nao obtido tipo=%s", type(erro).__name__)
+        self.sem_resultado, self.avisos_do_servidor, self.plano_recusado, self.pedido_recusado = antes
+        self._so_para_o_site = tuple(c for ref, c in self.lugares_do_turno.items() if ref not in vistos)
+        self.lugares_do_turno = vistos
+
+    def anexar_site_do_lugar_perguntado(self, *, mesmo_com_fonte: bool = False) -> None:
+        """Sem valor confirmado em pergunta de preço: o site que o mapa informa vai junto, mesmo sem `detalhes_do_lugar`."""
+
+        if (self.fontes and not mesmo_com_fonte) or self.sites_do_mapa or not pede_preco_de_lugar(self.mensagem):
+            return
+        for candidato in self._candidatos_do_assunto()[:1]:
+            fonte = fonte_valida(f"{candidato.nome} — site (Google Maps)", candidato.site, origem="google_maps")
+            if fonte is not None:
+                self.sites_do_mapa.append((candidato.nome, fonte))
+
+    def garantir_busca(self, _saida) -> tuple[str, str] | None:
+        """Pergunta de preço respondida sem pesquisar (com a busca ligada): uma rodada forçada, uma vez por turno."""
+
+        if not getattr(self._configuracao, "viagen_busca_web_ativa", False) or self._escopo is None:
+            return None
+        if self.busca_forcada or self.buscas_web or self.fontes or self.busca_web_falhou or cota_da_busca_esgotada():
+            return None
+        if not self.pergunta_de_preco():
+            return None
+        if self.houve_proposta or self.plano is not None or self.plano_recusado is not None:
+            return None
+        self.busca_forcada = True  # no máximo uma vez por turno
+        return (
+            "Aviso do sistema: a pessoa perguntou o preço ou o ingresso e você não pesquisou. Chame pesquisar_na_web agora com "
+            "o nome do lugar e a cidade, sem dado pessoal, e responda com o que a fonte trouxer."
+        ), NOME_WEB
 
     def _detalhes(self, args: ArgumentosDeDetalhes) -> str:
         candidato = self.resolver(args.ref)

@@ -501,6 +501,14 @@ def _frase_de_estabelecimento(sentenca: str) -> bool:
     )
 
 
+# T20 (PR3): rótulo de uma lista de preços. Só vale no COMEÇO de uma linha ou item e em frase sem elogio: "O bar Reserva é
+# ótimo" continua barrado.
+_ROTULOS_DE_PRECO = frozenset(
+    "inteira inteiro reduzida reduzidas reduzido gratuidade gratuidades reserva validade condicoes categorias cortesia taxa atencao".split()
+)
+_COMECO_DE_ITEM = re.compile(r"(?:^|\n)[ \t]*(?:(?:[-•*]|\d+[.)])[ \t]+)?(?:\*\*)?$")
+
+
 def nomes_proprios_nao_verificados(
     texto: str,
     contexto: ContextoDaViagem,
@@ -539,6 +547,15 @@ def nomes_proprios_nao_verificados(
         # para os nomes extras da dica: senão "Cantina Roma é a melhor pizzaria." passaria só porque Roma é a cidade.
         conhecidas_do_resto = base_sem_extras | citados if busca else base_sem_extras
         normal = tuple(_tokens_normais(" ".join(corrida)))
+        if (
+            len(normal) == 1
+            and normal[0] in _ROTULOS_DE_PRECO
+            and _COMECO_DE_ITEM.search(antes) is not None
+            and _QUALIDADE.search(_sem_acento_simples(_sentenca_em(texto, palavras[i].start()))) is None
+        ):
+            continue
+        if normal == ("uniao", "europeia"):
+            continue
         if (
             len(normal) == 1
             and termos_da_fonte

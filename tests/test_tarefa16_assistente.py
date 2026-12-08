@@ -1008,12 +1008,15 @@ def test_R3_sonda_bar_do_louvre_continua_barrado_mesmo_com_fonte(monkeypatch):
     assert "Bar do Louvre" not in texto and "22 euros" in texto
 
 
-def test_R3_se_todas_as_frases_tem_nome_barrado_vale_a_frase_fixa(monkeypatch):
+def test_R3_T20_se_todas_as_frases_de_preco_sao_barradas_vale_a_frase_do_servidor_com_a_fonte(monkeypatch):
     r = _responder_com_web(
         monkeypatch, "Museu do Louvre: 22 euros.",
         "Compre o Paris Museum Pass. Visite a Pirâmide do Louvre e o Restaurante Golpe Fino.",
     )
-    assert "Não posso citar estabelecimentos" in r.mensagem_do_assistente.texto_da_mensagem and r.fontes == []
+    texto = r.mensagem_do_assistente.texto_da_mensagem
+    # T20 (contrato 6.5): nada do que o modelo escreveu fica; a pessoa recebe a frase do servidor, a fonte e a data.
+    assert "Museum Pass" not in texto and "Golpe" not in texto and "Pirâmide" not in texto
+    assert texto.startswith("Não consegui confirmar o valor atual.") and "consultado em" in texto and r.fontes
 
 
 def test_R3_sem_fonte_valida_o_comportamento_seguro_continua(monkeypatch):

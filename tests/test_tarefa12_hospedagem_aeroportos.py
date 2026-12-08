@@ -1196,15 +1196,15 @@ def test_N1_hotel_sem_lugar_repetido_pelo_nome_tambem_e_continuacao_e_outro_luga
     assert troca[2].origem.nome == "Hotel 1"  # o último dia não tem pernoite: usa o hotel da véspera nas duas pontas
 
 
-def test_N3_dia_sem_hotel_vigente_antes_do_primeiro_hotel_diz_sem_hospedagem():
+def test_N3_T20_o_primeiro_hotel_da_cidade_vale_desde_o_inicio_dela():
     a, b, hotel = _lugar("A"), _lugar("B", "-22.91"), _lugar("Hotel", "-22.97", "-43.18")
     dias = [DiaDoPlano(1, [_parada(1, "A", lugar=a), _parada(2, "B", lugar=b)]),
             DiaDoPlano(2, [_parada(1, "A", lugar=a), _parada(2, "B", lugar=b)]),
             DiaDoPlano(3, [_parada(1, "Hotel", "hospedagem", hotel), _parada(2, "A", lugar=a)]),
             DiaDoPlano(4, [_parada(1, "A", lugar=a), _parada(2, "B", lugar=b)])]
     planos = planejar_dias(dias, _mapa(a, b, hotel))
-    assert planos[2].fim_motivo == "termina_na_ultima_atividade_sem_hospedagem" and planos[2].retorno is None
-    assert planos[1].fim_motivo == "termina_na_ultima_atividade_sem_hospedagem"
+    # T20 (C1): dentro do mesmo destino, o 1º hotel vale desde o 1º dia, mesmo que a parada esteja no dia 3.
+    assert planos[1].fim_motivo == planos[2].fim_motivo == "retorna_a_hospedagem"
     assert planos[4].fim_motivo == "retorna_a_hospedagem"  # D2: o último dia também volta ao hotel (o do dia 3)
 
 

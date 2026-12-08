@@ -89,6 +89,7 @@ class FonteDaMensagem(EsquemaSaida):
     titulo: str
     url: str
     origem: Literal["google_maps", "web", "mapa_do_lugar"] = "web"
+    oficial: bool = False  # T20: aditivo; mensagem antiga lê falso
 
 
 class MensagemSaida(EsquemaSaida):

@@ -82,6 +82,10 @@ class FonteDoTurno(EsquemaSaida):
             "`mapa_do_lugar` (T18) = link do Google Maps que abre o lugar recomendado, montado pelo servidor (sem data de consulta). Aditivo."
         ),
     )
+    oficial: bool = Field(
+        default=False,
+        description="T20: fonte da web no domínio que o Google Maps informa para o lugar perguntado. Só o servidor marca. Aditivo.",
+    )
 
 
 class LugarRecomendado(EsquemaSaida):

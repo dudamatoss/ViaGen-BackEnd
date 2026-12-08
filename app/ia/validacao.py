@@ -8,6 +8,7 @@ from datetime import date, time, timedelta
 from app.configuracao import limites
 from app.esquemas.tipos import somar_anos
 from app.servicos.contexto_da_viagem import ContextoDaViagem, DestinoDoContexto
+from app.ia.hospedagem_da_geracao import realocar_check_in
 from app.ia.prompts.saida import AvisoDoCandidato, DiaCandidato, ParadaCandidata, SaidaDeGeracao
 from app.mapas.identificacao import compativel as _compativel  # regra única de nome/cidade
 from app.servicos.lugar_da_viagem import (
@@ -303,6 +304,9 @@ def sanear_candidato(
         raise CandidatoRejeitado("dia_ralo")
     permitidas = _cidades_permitidas(contexto)
     mapa = dias_por_destino(contexto)
+    # T20: check-in da cidade seguinte escrito no último dia da anterior é movido, não descartado (depois da conferência de dia
+    # ralo: o dia de origem que ficar com uma parada segue como candidato parcial).
+    candidato = candidato.model_copy(update={"dias": realocar_check_in(candidato.dias, mapa)})
     descartes: list[ParadaDescartada] = []
     dias_novos = []
     for dia in sorted(candidato.dias, key=lambda item: item.numero_do_dia):

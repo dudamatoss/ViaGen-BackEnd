@@ -11,6 +11,7 @@ from pydantic import Field
 from app.esquemas.base import EsquemaSaida
 from app.esquemas.pendencia import Conflito
 from app.esquemas.hospedagem import (
+    DestinoSemHospedagem,
     AeroportoDaViagem,
     HospedagemDoDia,
     HospedagemDoRoteiro,
@@ -130,6 +131,9 @@ class RoteiroCompleto(EsquemaSaida):
     destinos: list[DestinoDoRoteiro]
     dias: list[DiaDoRoteiro]
     hospedagens: list[HospedagemDoRoteiro] = Field(default_factory=list)
+    destinos_sem_hospedagem: list[DestinoSemHospedagem] = Field(
+        default_factory=list, description="T20: destinos (blocos de dias) com pernoite e sem hospedagem. Derivado, sem gravar."
+    )
     completa: bool | None = Field(
         default=None,
         description="T18, derivado: nenhum local sem lugar válido e nenhum ponto obrigatório fora do roteiro. O FE marca rascunho incompleto (telas e PDF).",

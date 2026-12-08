@@ -21,6 +21,7 @@ from urllib.parse import urlsplit
 from app.mapas.pesquisa import rotulo_do_tipo
 from app.esquemas.alteracao import PlanoDeAlteracao
 from app.ia.busca_web import FonteWeb
+from app.ia.ferramentas import pede_preco_de_lugar
 from app.ia.ferramentas import ExecutorDeFerramentas, preco_legivel
 from app.ia.prompts.saida import IntencaoDoTurno, SaidaDoTurno
 from app.ia.verificacao import (
@@ -350,6 +351,62 @@ _REFERENCIA = re.compile(
 )
 
 
+# T20 (R-W3): frase que fala de preço, ingresso, categoria ou condição, e estabelecimentos que continuam exigindo atribuição.
+_FALA_DE_INGRESSO = re.compile(
+    r"\b(?:ingressos?|bilhetes?|entradas?|precos?|custa\w*|valor(?:es)?|inteira|reduzid\w+|meia|gratis|gratuit\w+|reserva|inclui\w*"
+    r"|eur|euros?|reais|dolares?|libras?)\b|€|£|\$"
+)
+_ESTABELECIMENTO_COMERCIAL = re.compile(
+    r"\b(?:restaurantes?|bar|bares|pub|balada|hotel|hoteis|pousadas?|hostel|lojas?|agencias?|cafeterias?|cafe|pizzarias?)\b"
+)
+# Sinais de revenda ou serviço (revisão B2): a frase com um deles só fica se atribuída à fonte. "pela/via <Nome>" = vendedor.
+_REVENDA = re.compile(r"\b(?:tours?|tickets?|sem\s+fila|fura[\s-]?fila|skip|com\s+guia|guiad[oa]s?|transfer|traslado|express)\b")
+_VENDIDO_POR = re.compile(r"\b(?:[Pp]el[oa]|[Vv]ia)\s+[A-ZÀ-Ý]")
+_ALEGA_OFICIAL = re.compile(
+    r"\b(sites?|porta(?:l|is)|ca(?:nal|nais)|bilheterias?|p[aá]ginas?|fontes?|lojas?|plataformas?)\s+ofici(?:al|ais)\b", re.IGNORECASE
+)
+
+
+def sem_alegar_oficial(texto: str) -> str:
+    def trocar(achado: re.Match[str]) -> str:
+        nome = achado.group(1)
+        normal = _sem_acento(nome)
+        feminino = normal.startswith(("bilheteria", "pagina", "fonte", "loja", "plataforma"))
+        plural = normal.endswith("s")
+        return f"{nome} consultad{'a' if feminino else 'o'}{'s' if plural else ''}"
+
+    return _ALEGA_OFICIAL.sub(trocar, texto)
+
+
+# T20 (PR1): a mesma palavra de lugar nos idiomas das fontes ("Fórum Romano" na fala, "Foro Romano" no site oficial). Lista
+# FECHADA de palavras genéricas e poucos nomes consagrados; o resto do nome continua tendo de ser igual.
+_MESMA_PALAVRA = {
+    variante: grupo[0]
+    for grupo in (
+        ("forum", "foro"), ("museu", "museo", "museum", "musee"), ("praca", "piazza", "plaza"), ("palacio", "palazzo", "palace", "palais"),
+        ("galeria", "galleria", "gallery", "galerie"), ("castelo", "castello", "castle"), ("igreja", "chiesa", "church"),
+        ("capela", "cappella", "chapel"), ("fonte", "fontana"), ("parque", "parco", "park"), ("jardim", "giardino"),
+        ("coliseu", "colosseo", "colosseum"), ("panteao", "pantheon"), ("palatino", "palatine"), ("romano", "roman"),
+    )
+    for variante in grupo
+}
+# Referência à fonte da frase que saiu: sem o antecedente, "a mesma fonte" fica solta.
+_MESMA_FONTE = re.compile(r"^(?:(segundo|conforme|de acordo com)\s+)?(?:a|essa|esta)\s+mesma\s+fonte\b", re.IGNORECASE)
+_FIM_DE_SENTENCA = re.compile(r"(?<![\s.][A-Z]\.)(?<=[.!?])\s+")  # "R.A.P. (…)" não é fim de frase
+
+
+def _sem_referencia_solta(frase: str) -> str:
+    def trocar(achado: re.Match[str]) -> str:
+        return f"{achado.group(1)} a fonte consultada" if achado.group(1) else "A fonte consultada"
+
+    return _MESMA_FONTE.sub(trocar, frase)
+
+
+def _tem_valor_em_moeda(texto: str) -> bool:
+    normal = _sem_acento(texto)
+    return _MOEDA.search(normal) is not None and re.search(r"\d", normal) is not None
+
+
 def _redigir_com_fonte(texto: str, contexto, conhecidos, executor) -> str | None:
     """Mantém as frases sem nome barrado e as que ATRIBUEM à fonte e só usam nomes que estão nela (sem elogio/qualidade/oferta).
 
@@ -361,12 +418,25 @@ def _redigir_com_fonte(texto: str, contexto, conhecidos, executor) -> str | None
 
     from app.ia.verificacao import _FATO_DO_LUGAR, _QUALIDADE, _sublista, _tokens_normais
 
-    da_fonte = [tuple(_tokens_normais(n)) for n in executor.nomes_da_fonte]
+    # Só com fonte OFICIAL no turno a tradução vale (não relaxa nada para fonte de terceiros).
+    traduz = _MESMA_PALAVRA if any(fonte.oficial for fonte in executor.fontes) else {}
+
+    def palavras(nome: str) -> tuple[str, ...]:
+        return tuple(traduz.get(token, token) for token in _tokens_normais(nome))
+
+    da_fonte = [palavras(n) for n in executor.nomes_da_fonte]
     mantidas: list[str] = []
+    linhas_das_mantidas: list[int] = []
     atribuidas: set[str] = set()
     removeu_a_anterior = False
     apos_atribuida = False  # a frase anterior foi mantida SÓ por ser atribuída à fonte (nome que só a fonte traz)
-    for frase in _sentencas(texto):
+    frases = [
+        (numero, frase)
+        for numero, linha in enumerate(texto.strip().split("\n"))
+        for frase in _FIM_DE_SENTENCA.split(linha.strip())
+        if frase
+    ]
+    for linha, frase in frases:
         normal = _sem_acento(frase)
         barrados = nomes_proprios_nao_verificados(frase, contexto, conhecidos, executor.citavel, executor.nomes_extras, executor.termos_da_fonte)
         if not barrados:
@@ -376,23 +446,83 @@ def _redigir_com_fonte(texto: str, contexto, conhecidos, executor) -> str | None
                 _QUALIDADE.search(normal) or _COMERCIAL.search(normal) or _FATO_DO_LUGAR.search(normal)
             ):
                 continue  # "Segundo o site, o X fica ao lado. Ele é excelente.": o elogio por pronome também é sobre o nome da fonte
+            if removeu_a_anterior:
+                frase = _sem_referencia_solta(frase)
             removeu_a_anterior = apos_atribuida = False
             mantidas.append(frase)
+            linhas_das_mantidas.append(linha)
             continue
-        nomes_na_fonte = all(any(_sublista(tuple(_tokens_normais(n)), f) for f in da_fonte) for n in barrados)
+        nomes_na_fonte = all(any(_sublista(palavras(n), f) for f in da_fonte) for n in barrados)
         sem_elogio = _QUALIDADE.search(normal) is None and _COMERCIAL.search(normal) is None
-        if _frase_atribui_a_fonte(frase) and nomes_na_fonte and sem_elogio:
+        # Decisão do Maestro (B2): sem atribuição, só quando o turno tem fonte OFICIAL e a frase não tem cara de revenda.
+        sobre_o_ingresso = (
+            any(fonte.oficial for fonte in executor.fontes)
+            and _REVENDA.search(normal) is None
+            and _VENDIDO_POR.search(frase) is None
+            and pede_preco_de_lugar(executor.mensagem)
+            and _FALA_DE_INGRESSO.search(normal) is not None
+            and _ESTABELECIMENTO_COMERCIAL.search(normal) is None
+        )
+        if (_frase_atribui_a_fonte(frase) or sobre_o_ingresso) and nomes_na_fonte and sem_elogio:
+            if removeu_a_anterior:
+                frase = _sem_referencia_solta(frase)
             mantidas.append(frase)
+            linhas_das_mantidas.append(linha)
             atribuidas.add(frase)
             removeu_a_anterior, apos_atribuida = False, True
         else:
             removeu_a_anterior, apos_atribuida = True, False
     if not mantidas:
         return None
-    restante = " ".join(frase for frase in mantidas if frase not in atribuidas)
+    restante = "\n".join(frase for frase in mantidas if frase not in atribuidas)  # cada uma como começo de linha, como foi conferida
     if restante and nomes_proprios_nao_verificados(restante, contexto, conhecidos, executor.citavel, executor.nomes_extras, executor.termos_da_fonte):
         return None  # o texto redigido, lido inteiro, ainda afirma sobre nome não verificado
-    return " ".join(mantidas)
+    # As quebras de linha do modelo (lista de categorias) são preservadas.
+    saida = mantidas[0]
+    for anterior, atual, frase in zip(linhas_das_mantidas, linhas_das_mantidas[1:], mantidas[1:]):
+        saida += ("\n" if atual != anterior else " ") + frase
+    return saida
+
+
+# T20 (PR2): condição que muda a decisão de ir. A frase é do servidor e fixa; o texto da fonte nunca é copiado.
+_FECHADO = r"(?:fechad\w+|closed|chius\w+)"
+_SEM_PRAZO = r"(?:ate\s+(?:novo\s+aviso|segunda\s+ordem)|por\s+tempo\s+indeterminado|until\s+further\s+notice|fino\s+a\s+nuovo\s+avviso)"
+_DATA = r"\d{1,2}(?:[/.]\d{1,2}(?:[/.]\d{2,4})?|\s+de\s+(?:janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro))"
+_CONDICOES_CRITICAS = (
+    (
+        re.compile(
+            r"\b(?:temporari\w+|temporarily|temporane\w+)\s+(?:fechad\w+|closed|chius\w+)"
+            r"|\b(?:fechad\w+|closed|chius\w+)\s+(?:temporari\w+|temporarily|temporane\w+)"
+            r"|\btemporary\s+closure\b|\bchiusura\s+temporanea\b"
+            # "fechada para o público até novo aviso", "fechado por tempo indeterminado" e período "de 10/01 a 20/02".
+            rf"|\b{_FECHADO}\b[^.;]{{0,30}}?\b{_SEM_PRAZO}"
+            rf"|\b{_FECHADO}\b[^.;]{{0,25}}?\b(?:de|do\s+dia|entre|from|dal)\s+{_DATA}\s+(?:a|e|ate|ao|to|al)\s+{_DATA}"
+        ),
+        "Atenção: a fonte consultada indica fechamento temporário (do local ou de parte dele). Confirme no site antes de ir.",
+    ),
+    (
+        re.compile(r"\b(?:esgotad\w+|sold\s+out|esaurit\w+)\b"),
+        "Atenção: a fonte consultada fala em ingressos esgotados. Confira a disponibilidade no site.",
+    ),
+    (
+        re.compile(r"\b(?:em\s+(?:reforma|obras|restauro|restauracao)|under\s+(?:renovation|restoration)|in\s+restauro)\b"),
+        "Atenção: a fonte consultada menciona obras ou restauração no local. Confirme no site o que está aberto.",
+    ),
+)
+# Só negação de verdade ("no" é a preposição "em + o": "No momento está fechada"). A vírgula encerra o alcance dela.
+_NEGACAO_ANTES = re.compile(r"\b(?:nao|nem|nunca|sem|not|non)\b[^.;:,]{0,25}$")
+
+
+def _afirma(padrao: re.Pattern[str], normal: str) -> bool:
+    return any(not _NEGACAO_ANTES.search(normal[: achado.start()]) for achado in padrao.finditer(normal))
+
+
+def condicoes_criticas_ausentes(resumo: str, texto: str) -> list[str]:
+    """Avisos das condições que o resumo da fonte afirma e a resposta não diz."""
+
+    do_resumo = _sem_acento((resumo or "").replace("*", ""))
+    da_fala = _sem_acento((texto or "").replace("*", ""))
+    return [aviso for padrao, aviso in _CONDICOES_CRITICAS if _afirma(padrao, do_resumo) and not _afirma(padrao, da_fala)]
 
 
 # T17: URL e domínio que o servidor não confirmou nunca ficam no texto do modelo (link só vem de `fontes[]`, do servidor). Qualquer host
@@ -485,6 +615,8 @@ _PERGUNTA_DE_VALOR = re.compile(
     r"de\s+graca|franca|pagar|pagam|desconto)\b"
 )
 RESPOSTA_SEM_VALOR = "Não consegui confirmar o valor atual."
+CONFIRA_NOS_LINKS = "Confira nos links abaixo."
+CONFIRA_FORA_DO_OFICIAL = "Confira nos links abaixo (não são do site oficial)."
 RESPOSTA_SEM_CANAL = "Não consegui confirmar onde comprar."
 _ITEM_DE_LISTA = re.compile(r"^(\s*(?:\d{1,2}[.)]|[-*•])\s+)(.*)$")
 
@@ -736,6 +868,7 @@ def montar_resposta(
         )
 
     lugares = _lugares_exibidos(saida, executor, contexto, avisos)
+    executor.anexar_site_do_lugar_perguntado()  # T20
     fontes_do_turno = _fontes_do_turno(executor)
     # T17: URL ou domínio que o servidor não confirmou sai do texto do modelo; link só vem de `fontes[]`.
     texto = remover_urls_nao_confirmadas(
@@ -753,6 +886,8 @@ def montar_resposta(
         )
     else:
         texto = conferir_valores_com_fonte(texto, executor.resumo_da_fonte)  # R5: o valor da fala tem de estar na fonte
+    if executor.fontes and not any(fonte.oficial for fonte in executor.fontes):
+        texto = sem_alegar_oficial(texto)  # T20: "oficial" só quando o servidor marcou a fonte do lugar perguntado
     conhecidos = executor.todos_os_candidatos()
     # T17: aviso ou lacuna do modelo que fala de site, link, preço ou confirmação não é publicado ("site oficial confirmado do Louvre"
     # lido como afirmação): essas frases são do servidor (`lacunas_do_servidor`). As perguntas e lacunas de planejamento do modelo
@@ -780,9 +915,22 @@ def montar_resposta(
                 "texto redigido motivo=nomes_nao_verificados_com_fonte nomes=%d frases_mantidas=%d fontes=%d",
                 len(barrados), len(_sentencas(redigido)), len(executor.fontes),
             )
+            if pede_preco_de_lugar(executor.mensagem) and _tem_valor_em_moeda(texto) and not _tem_valor_em_moeda(redigido):
+                # T20: a frase do preço caiu e outra ficou. A pessoa não pode receber resposta sem o valor e sem explicação.
+                convite = CONFIRA_NOS_LINKS if any(fonte.oficial for fonte in executor.fontes) else CONFIRA_FORA_DO_OFICIAL
+                redigido = f"{RESPOSTA_SEM_VALOR} {convite}\n{redigido}"
             texto = redigido
             avisos.append(AVISO_NOMES_NAO_VERIFICADOS)  # P2: o aviso só aparece quando uma frase com nome foi de fato retirada
         # senão: nada saiu (os nomes estão só em frases atribuídas à fonte): texto e avisos ficam como estão
+    elif barrados and not lugares and (executor.fontes or executor.busca_web_falhou) and pede_preco_de_lugar(executor.mensagem):
+        # T20 (contrato 6.5): houve busca de preço e nada da fala pôde ficar. Frase do servidor, com o link e a data; nunca a
+        # fala genérica sobre "estabelecimentos" (a busca já foi cobrada).
+        _registro.info("texto substituido motivo=preco_sem_frase_aproveitavel nomes=%d fontes=%d", len(barrados), len(executor.fontes))
+        executor.anexar_site_do_lugar_perguntado(mesmo_com_fonte=True)
+        fontes_do_turno = _fontes_do_turno(executor)
+        convite = CONFIRA_NOS_LINKS if any(fonte.oficial for fonte in fontes_do_turno) else CONFIRA_FORA_DO_OFICIAL
+        texto = f"{RESPOSTA_SEM_VALOR} {convite}" if fontes_do_turno else RESPOSTA_SEM_VALOR
+        avisos.append(AVISO_NOMES_NAO_VERIFICADOS)
     elif barrados:
         # Só o código do motivo e contagens: nunca o texto da conversa, nem os nomes barrados (podem ser dado da pessoa).
         _registro.info(
@@ -828,6 +976,8 @@ def montar_resposta(
     da_web = tuple(fonte for fonte in fontes if fonte.origem == "web")
     do_mapa = [(nome, fonte) for nome, fonte in executor.sites_do_mapa if fonte in fontes]
     if da_web and executor.consultado_em is not None:
+        for atencao in condicoes_criticas_ausentes(executor.resumo_da_fonte, texto):
+            texto = f"{texto}\n{atencao}"
         texto = f"{texto}\n{linha_da_fonte(da_web, executor.consultado_em)}"  # persiste no histórico mesmo sem os links
     elif executor.busca_web_falhou:
         avisos.append(AVISO_SEM_FONTE)

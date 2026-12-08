@@ -50,3 +50,10 @@ retenção zero (ver `docs/lgpd/mapeamento.md`, seção 7). Registrar na políti
 ## Como ligar (somente com autorização)
 `VIAGEN_BUSCA_WEB_ATIVA=true` (+ opcionais `VIAGEN_LIMITE_BUSCA_WEB_DIA`, `VIAGEN_BUSCA_WEB_CONTEXTO`). Validação real:
 descrever o cenário e o custo estimado à responsável e aguardar autorização.
+
+## Tarefa 20 (07/12/2026)
+- **Oficial:** só o servidor marca (`app/ia/fonte_oficial.py`): host da fonte igual ao do `websiteUri` do lugar perguntado, ou subdomínio; plataformas e revendedores nunca. Oficiais primeiro, entre até 10 citações; saem no máximo 3. Sem fonte oficial, "site oficial" no texto vira "site consultado".
+- **Busca garantida:** em pergunta de preço/ingresso, se o modelo for responder sem pesquisar, há uma rodada forçada (com a rodada de resposta depois). Continua 1 busca por turno e a mesma cota.
+- **Site do lugar:** se ele não está em cache, o servidor faz **1 consulta ao Places** (cota do Google). Custa a mais que antes: uma Text Search e, no pior caso, até duas rodadas extras do modelo.
+- **Sem valor confirmado:** o site informado pelo Google Maps vai em `fontes[]` mesmo sem `detalhes_do_lugar`.
+- Resumo da fonte até 2000 caracteres e saída até 2000 tokens. **Não validado com o provedor real** (só dublês).

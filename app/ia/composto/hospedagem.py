@@ -9,6 +9,7 @@ from typing import Callable
 from app.erros import ExecucaoRecusada
 from app.esquemas.alteracao import OperacaoPlanejada, PlanoDeAlteracao
 from app.ia.alteracao import _IMPACTO, _plano
+from app.servicos.blocos_de_destino import calcular_blocos
 from app.servicos.contexto_da_viagem import ContextoDaViagem, DiaDoContexto, ParadaDoContexto
 from app.ia.prompts.saida import ParametrosDeAlteracao, SaidaDeAlteracao
 from app.servicos.recomendacoes import Candidato
@@ -555,17 +556,28 @@ def _planejar_hospedagem(estado: ContextoDaViagem, item: ItemDeOperacao, candida
         return _pergunta("hospedagem_sem_lugar", "Qual é o hotel? Diga o nome para eu conferir no mapa.")
     dias = _dias_ordenados(estado)
     hospedagens = _hospedagens_do_estado(estado)
+    blocos = calcular_blocos(dias, estado.destinos)  # as paradas do contexto trazem `lugar`: a coordenada já vale
+    bloco_pedido = blocos.da_cidade(candidato.cidade, candidato.pais)
     dia: DiaDoContexto | None = None
     alvo: ParadaDoContexto | None = None
 
-    def cobre(numero: int, dia_alvo: DiaDoContexto) -> tuple[DiaDoContexto, ParadaDoContexto] | None:
-        """Hotel que vale no dia (D9: o último com dia ≤ ao dia), se for da cidade pedida ou da cidade do dia."""
+    def _do_bloco(bloco: int) -> list[tuple[DiaDoContexto, ParadaDoContexto]]:
+        return [(d, p) for d, p in hospedagens if blocos.da_hospedagem(p, d.numero_do_dia) == bloco]
 
-        vigentes = [(d, p) for d, p in hospedagens if d.numero_do_dia <= numero]
-        if not vigentes:
+    def cobre(numero: int, dia_alvo: DiaDoContexto) -> tuple[DiaDoContexto, ParadaDoContexto] | None:
+        """Hotel que vale no dia (D9: o último com dia ≤ ao dia; T20: só os do bloco do destino), se for da cidade pedida ou do dia."""
+
+        bloco = blocos.do_dia(numero)
+        do_bloco = _do_bloco(bloco)
+        if not do_bloco:
             return None
-        d, p = vigentes[-1]
-        da_cidade = _mesma_cidade(p.cidade, candidato.cidade) or any(_mesma_cidade(p.cidade, c) for c in _cidades_do_dia(dia_alvo))
+        vigentes = [(d, p) for d, p in do_bloco if d.numero_do_dia <= numero]
+        d, p = vigentes[-1] if vigentes else do_bloco[0]
+        da_cidade = (
+            bloco == bloco_pedido  # o hotel do bloco da cidade pedida, mesmo escrito em outro idioma ("Brussel")
+            or _mesma_cidade(p.cidade, candidato.cidade)
+            or any(_mesma_cidade(p.cidade, c) for c in _cidades_do_dia(dia_alvo))
+        )
         return (d, p) if da_cidade else None
 
     if item.numero_do_dia is not None:
@@ -578,10 +590,28 @@ def _planejar_hospedagem(estado: ContextoDaViagem, item: ItemDeOperacao, candida
         else:
             coberto = cobre(achado.numero_do_dia, achado)
             dia, alvo = coberto if coberto is not None else (achado, None)
+    elif bloco_pedido is not None:
+        # T20: a cidade pedida é um destino: quem decide é o BLOCO dela, nunca um dia de outra cidade que só a cita (a véspera
+        # com o jantar ou o check-in já em Bruxelas).
+        primeiro = next(d for d in dias if d.numero_do_dia == blocos.blocos[bloco_pedido].dias[0])
+        do_bloco = _do_bloco(bloco_pedido)
+        if do_bloco:
+            vigentes = [(d, p) for d, p in do_bloco if d.numero_do_dia <= primeiro.numero_do_dia]
+            dia, alvo = vigentes[-1] if vigentes else do_bloco[0]
+        else:
+            dia, alvo = primeiro, None
     else:
         dias_da_cidade = [d for d in dias if any(_mesma_cidade(candidato.cidade, c) for c in _cidades_do_dia(d))]
         if dias_da_cidade:
-            primeiro = dias_da_cidade[0]
+            # Destino-país: o dia em que a maior parte das atividades é na cidade pedida; uma só atividade na véspera não basta.
+            primeiro = next(
+                (
+                    d
+                    for d in dias_da_cidade
+                    if 2 * sum(_mesma_cidade(candidato.cidade, c) for c in _cidades_do_dia(d)) > len(_cidades_do_dia(d))
+                ),
+                dias_da_cidade[0],
+            )
             coberto = cobre(primeiro.numero_do_dia, primeiro)
             # Sem hotel que valha na cidade pedida, o novo entra no 1º dia dela (nunca troca o hotel de outra cidade).
             dia, alvo = coberto if coberto is not None else (primeiro, None)

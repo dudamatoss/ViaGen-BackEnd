@@ -84,6 +84,7 @@ def _cobrar_busca_web_do(pedido: Request, usuario: UsuarioSaida):
     def cobrar() -> None:
         limitador.consumir(identificador, CATEGORIA_BUSCA_WEB, limite)
 
+    cobrar.ha_folga = lambda: limitador.usos(identificador, CATEGORIA_BUSCA_WEB) < limite  # type: ignore[attr-defined]
     return cobrar
 
 

@@ -385,6 +385,7 @@ async def solicitar_turno(
     prazo_total: float = PRAZO_TOTAL_DO_TURNO,
     relogio=time.monotonic,
     revisar=None,
+    garantir_busca=None,
 ) -> UsoDoTurno:
     """Um turno do assistente: o modelo pede ferramentas, o backend as executa e devolve a observação.
 
@@ -403,12 +404,14 @@ async def solicitar_turno(
     usadas: list[str] = []
     inicio = relogio()
     forcar: str | None = None
-    revisou = False
-    for rodada in range(1, maximo_de_rodadas + 1):
+    revisou = garantiu = False
+    rodada, limite = 0, maximo_de_rodadas
+    while rodada < limite:
+        rodada += 1
         restante = prazo_total - (relogio() - inicio)
         # Prazo do turno esgotado: esta é a rodada final (sem ferramenta), com o tempo que sobrou (mínimo 10 s).
         # (Folga de 20 s: uma rodada de ferramentas pode incluir buscas no Google, que também gastam o prazo.)
-        ultima = rodada == maximo_de_rodadas or (rodada > 1 and restante <= 20.0)
+        ultima = rodada == limite or (rodada > 1 and restante <= 20.0)
         pedido: dict[str, object] = {
             "model": configuracao.openai_model,
             "instructions": instrucoes,
@@ -459,20 +462,27 @@ async def solicitar_turno(
             except Exception:
                 _registro.warning("resposta do turno ausente ou fora do contrato")
                 raise RespostaDaOpenAIInesperada() from None
+            correcao = None
             if revisar is not None and not revisou and rodada <= maximo_de_rodadas - 2 and restante > 40.0:
                 # Rodada extra (uma vez): a resposta afirmou algo que só a ferramenta pode fazer. O pedido de
                 # correção vem do servidor; a ferramenta é forçada; depois há ainda uma rodada final.
                 correcao = revisar(saida)
+                revisou = correcao is not None
+            if correcao is None and garantir_busca is not None and not garantiu and not ultima and restante > 40.0:
+                # T20: pergunta de preço sem pesquisa. Abre espaço para a rodada da ferramenta e a resposta final.
+                correcao = garantir_busca(saida)
                 if correcao is not None:
-                    revisou = True
-                    mensagem, ferramenta = correcao
-                    _registro.info("rodada extra forcando a ferramenta %s", ferramenta)
-                    # O aviso do servidor não entra como fala da pessoa: vem como mensagem de desenvolvedor, depois
-                    # da resposta que o motivou (para o modelo ver o que ele mesmo disse).
-                    itens.append({"role": "assistant", "content": saida.texto})
-                    itens.append({"role": "developer", "content": mensagem})
-                    forcar = ferramenta
-                    continue
+                    garantiu = True
+                    limite = max(limite, rodada + 2)
+            if correcao is not None:
+                mensagem, ferramenta = correcao
+                _registro.info("rodada extra forcando a ferramenta %s", ferramenta)
+                # O aviso do servidor não entra como fala da pessoa: vem como mensagem de desenvolvedor, depois
+                # da resposta que o motivou (para o modelo ver o que ele mesmo disse).
+                itens.append({"role": "assistant", "content": saida.texto})
+                itens.append({"role": "developer", "content": mensagem})
+                forcar = ferramenta
+                continue
             return UsoDoTurno(
                 modelo=modelo or configuracao.openai_model,
                 saida=saida,
@@ -590,16 +600,20 @@ async def _chamar(cliente: object, pedido: dict[str, object], formato: type[obje
     return await _resposta_do_corpo(envelope, formato)
 
 
-async def _resposta_do_corpo(envelope: object, formato: type[object]) -> object:
+async def corpo_do_envelope(envelope: object) -> object:
+    """JSON de um `with_raw_response`. O envelope do SDK instalado (`LegacyAPIResponse`) NÃO tem `.json()`: só `.text`."""
+
     if hasattr(envelope, "json"):
         corpo = envelope.json()
-        if inspect.isawaitable(corpo):
-            corpo = await corpo
-    else:
-        texto = envelope.text
-        if inspect.isawaitable(texto):
-            texto = await texto
-        corpo = json.loads(texto)
+        return await corpo if inspect.isawaitable(corpo) else corpo
+    texto = envelope.text
+    if inspect.isawaitable(texto):
+        texto = await texto
+    return json.loads(texto)
+
+
+async def _resposta_do_corpo(envelope: object, formato: type[object]) -> object:
+    corpo = await corpo_do_envelope(envelope)
     if not isinstance(corpo, dict):
         raise RespostaDaOpenAIInesperada()
     chamadas = _chamadas_de_ferramenta(corpo)

@@ -5,7 +5,7 @@ A posse percorre a cadeia no serviço: conta, viagem, proposta, dia, parada e tr
 
 from fastapi import APIRouter, Depends, Request
 
-from app.rotas.cotas import cota_google
+from app.rotas.cotas import cota_google, cota_google_so_medindo
 from app.autenticacao import obter_usuario_atual
 from app.esquemas.tipos import Identificador
 from app.esquemas.deslocamento import (
@@ -14,15 +14,18 @@ from app.esquemas.deslocamento import (
     DisponibilidadeDoDia,
     PedidoDoDia,
 )
+from app.esquemas.preencher_hospedagens import PreenchimentoDeHospedagens
 from app.esquemas.roteiro_completo import RoteiroCompleto
 from app.esquemas.trajeto import AtualizacaoDeTrajeto, CadastroDeTrajeto, TrajetoSaida
 from app.esquemas.usuario import UsuarioSaida
 from app.servicos.roteiro_completo import RoteiroCompletoServico
 from app.servicos.deslocamento import DeslocamentoServico
+from app.servicos.preencher_hospedagens import PreencherHospedagensServico
 from app.servicos.trajeto import TrajetoServico
 from app.rotas.respostas import RESPOSTAS_DE_AUSENCIA
 from app.rotas.planejamento.dependencias import (
     obter_servico_de_deslocamento,
+    obter_servico_de_preenchimento,
     obter_servico_de_roteiro_completo,
     obter_servico_de_trajeto,
 )
@@ -49,6 +52,24 @@ async def cadastrar_trajeto(
     """Liga duas paradas seguidas do dia da viagem do token."""
 
     return await servico.cadastrar(usuario.id, id_da_viagem, id_da_proposta, id_do_dia, dados)
+
+
+@roteador.post(
+    "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/hospedagens/faltantes",
+    dependencies=[Depends(cota_google_so_medindo)],
+    response_model=PreenchimentoDeHospedagens,
+    summary="Sugerir hospedagem nos destinos que estão sem (desligado por padrão)",
+    responses=RESPOSTAS_DE_CONFLITO,
+)
+async def preencher_hospedagens_faltantes(
+    id_da_viagem: Identificador,
+    id_da_proposta: Identificador,
+    usuario: UsuarioSaida = Depends(obter_usuario_atual),
+    servico: PreencherHospedagensServico = Depends(obter_servico_de_preenchimento),
+) -> PreenchimentoDeHospedagens:
+    """Idempotente. Sem `VIAGEN_PREENCHER_HOSPEDAGEM_ATIVA` responde os destinos como `desligado`, sem Google e sem gravar."""
+
+    return await servico.preencher(usuario.id, id_da_viagem, id_da_proposta)
 
 
 @roteador.get(

@@ -19,6 +19,7 @@ from app.esquemas.geracao import GeracaoSaida
 from app.esquemas.geracao_roteiro import DiaGerado, GeracaoDeRoteiroSaida, ParadaGerada
 from app.esquemas.pendencia import Ajuste, Conflito, Diagnostico, ObrigatorioSaida, Pendencia
 from app.esquemas.proposta import PropostaSaida
+from app.ia.hospedagem_da_geracao import completar_hospedagens
 from app.ia.cliente import (
     UsoDaGeracao,
     UsoDaSubstituicao,
@@ -305,6 +306,11 @@ class GeracaoDeRoteiroServico:
             time.perf_counter() - relogio,
         )
         apoio, uso = _preparar_apoio(contexto, uso, ancoras, obrigatorios)
+        # T20: destino com pernoite sem hotel recebe um já confirmado pelo mapa (sem chamada nova).
+        completada, incluidas, avisos_de_hotel = completar_hospedagens(uso.saida, contexto.destinos, ancoras, apoio.ancoradas)
+        uso = replace(uso, saida=completada)
+        apoio.ancoradas.update(incluidas)
+        apoio.avisos.extend(avisos_de_hotel)
         if garantia is not None:
             apoio.avisos.extend(garantia.avisos)
             com_coordenada = [
@@ -406,7 +412,8 @@ class GeracaoDeRoteiroServico:
             )
         recuperadas = sum(len(dia.paradas) for dia in saida.dias) - antes
         saida = await self._renumerar(id_do_solicitante, id_da_viagem, saida)
-        saida = _com_aviso_de_descarte(saida, len(descartes) - max(recuperadas, 0))
+        retiradas = sum(descarte.tipo != "hospedagem" for descarte in descartes)  # T20: o hotel tem aviso próprio
+        saida = _com_aviso_de_descarte(saida, retiradas - max(recuperadas, 0))
         situacao = _situacao_em_memoria(saida, obrigatorios, garantia, obrigatorias_ids)
         return await self._finalizar(
             id_do_solicitante,
@@ -728,6 +735,7 @@ class GeracaoDeRoteiroServico:
                 for descarte in descartes or []:
                     if not (
                         descarte.motivo in {"cidade", "permanencia"}
+                        and descarte.tipo != "hospedagem"  # T20: nunca pedir "outro hotel" na cidade do dia (era a cidade errada)
                         and descarte.cidade_alvo
                         and descarte.tipo is not None
                         and descarte.numero_do_dia in dia_id
@@ -856,8 +864,13 @@ class GeracaoDeRoteiroServico:
             )
         except RecursoNaoEncontrado:
             raise
-        except (IntegrityError, OperationalError):
-            _registro.warning("falha ao gravar a segunda tentativa de locais")
+        except (IntegrityError, OperationalError) as erro:
+            # Só o tipo e o nome da restrição (nunca valores): é o que falta para diagnosticar.
+            _registro.warning(
+                "falha ao gravar a segunda tentativa de locais tipo=%s restricao=%s",
+                type(erro).__name__,
+                getattr(getattr(getattr(erro, "orig", None), "diag", None), "constraint_name", None),
+            )
             return saida
         if editado:
             # T14-74: a pessoa mexeu no rascunho durante a rodada. Nada foi gravado; o aviso vale só para esta resposta.
@@ -1255,15 +1268,22 @@ class GeracaoDeRoteiroServico:
                 return {}, True
             repositorio = ParadaRepository(sessao)
             aplicadas: dict[uuid.UUID, Parada] = {}
+            # T20: a vaga guarda a ordem que a parada tinha na resposta da IA; se outra parada já a ocupa, a nova vai para o fim do
+            # dia (a renumeração final ordena por horário). Antes, a colisão derrubava a gravação de toda a rodada.
+            ocupadas = {(p.id_do_dia, p.ordem_no_dia) for dia in dias_da_geracao for p in dia.paradas}
             for identificador, copia in copias.items():
                 if identificador not in confirmadas:
                     continue
                 ligado = identificacao.ligacoes.get(identificador)
                 if identificador in novas:
+                    ordem = copia.ordem_no_dia
+                    if (copia.id_do_dia, ordem) in ocupadas:
+                        ordem = 1 + max(n for dia_id, n in ocupadas if dia_id == copia.id_do_dia)
+                    ocupadas.add((copia.id_do_dia, ordem))
                     parada = Parada(
                         id=identificador,
                         id_do_dia=copia.id_do_dia,
-                        ordem_no_dia=copia.ordem_no_dia,
+                        ordem_no_dia=ordem,
                         cidade=copia.cidade,
                         pais=copia.pais,
                         hora_de_inicio=copia.hora_de_inicio,

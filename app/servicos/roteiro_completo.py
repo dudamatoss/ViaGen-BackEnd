@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.erros import RecursoNaoEncontrado
 from app.esquemas.hospedagem import (
     DestinoDaHospedagem,
+    DestinoSemHospedagem,
     HospedagemDoRoteiro,
     LugarDoRoteiro as _Lugar,
     ParadaDaHospedagem,
@@ -38,6 +39,7 @@ from app.repositorios.viagem import ViagemRepository
 from app.repositorios.paginacao import listar_todas
 from app.mapas.identificacao import AMBIGUO, destino_da_parada
 from app.servicos.base import Servico
+from app.servicos.blocos_de_destino import calcular_blocos, combina
 from app.servicos.pendencias import origem_da_parada, situacao_da_proposta
 from app.servicos.disponibilidade_de_deslocamento import aviso_de_horarios_sobrepostos, avaliar_dia
 from app.servicos.situacao_do_roteiro import (
@@ -106,7 +108,7 @@ class RoteiroCompletoServico(Servico):
         chegada = lugares.get(viagem.id_lugar_aeroporto_chegada) if viagem.id_lugar_aeroporto_chegada else None
         saida = lugares.get(viagem.id_lugar_aeroporto_saida) if viagem.id_lugar_aeroporto_saida else None
         dias_do_plano = [DiaDoPlano(d.numero_do_dia, paradas_por_dia[d.id]) for d in dias]
-        contexto = construir_contexto(dias_do_plano, lugares, viagem)
+        contexto = construir_contexto(dias_do_plano, lugares, viagem, destinos)
         planos = contexto.planos
         gravados = {
             (t.id_do_dia, t.papel): t for t in await self._trechos.listar_dos_dias([d.id for d in dias])
@@ -161,6 +163,15 @@ class RoteiroCompletoServico(Servico):
             destinos=[DestinoDoRoteiro.model_validate(d, from_attributes=True) for d in destinos],
             dias=dias_saida,
             hospedagens=_hospedagens(dias_do_plano, lugares, destinos),
+            destinos_sem_hospedagem=[
+                DestinoSemHospedagem(
+                    ordem_do_destino=bloco.destino.ordem_do_destino,
+                    nome_destino=bloco.destino.nome_destino,
+                    cidade=bloco.destino.cidade,
+                    dias=list(bloco.dias),
+                )
+                for bloco in contexto.sem_hospedagem
+            ],
         )
 
     @staticmethod
@@ -304,27 +315,53 @@ def _hospedagens(dias, lugares, destinos) -> list[HospedagemDoRoteiro]:
     hotel em vários dias. A identidade é `mesmo_hotel` (mesmo lugar; com um lado sem lugar, nome normalizado e cidade; nunca similaridade):
     ocorrências consecutivas do mesmo hotel viram UM item, com a 1ª parada e os `dias` em que ele vale. O mesmo hotel depois
     de outro diferente é um período novo.
+
+    T20: o período não passa do bloco do destino, e o 1º hotel do bloco vale desde o início dele. D2: o mesmo hotel com parada
+    em dois blocos contíguos é um item só, com os dias dos dois.
     """
 
     ordenados = sorted(dias, key=lambda item: item.numero_do_dia)
-    periodos: list[tuple[Any, int, list[int]]] = []  # (1ª parada, dia dela, [])
+    blocos = calcular_blocos(ordenados, destinos, lugares)
+    paradas = [
+        (blocos.da_hospedagem(parada, dia.numero_do_dia), dia.numero_do_dia, parada.ordem_no_dia, str(parada.id), parada)
+        for dia in ordenados
+        for parada in dia.paradas
+        if parada.tipo_da_parada == "hospedagem"
+    ]
+    periodos: list[dict[str, Any]] = []
     faixa: list[Any] = []
-    for dia in ordenados:
-        for parada in sorted(dia.paradas, key=lambda item: (item.ordem_no_dia, str(item.id))):
-            if parada.tipo_da_parada != "hospedagem":
-                continue
-            if faixa and cabe_na_faixa(faixa, parada, faixa[-1]):
-                faixa.append(parada)  # o mesmo hotel repetido em seguida: continua o período
-                continue
-            faixa = [parada]
-            periodos.append((parada, dia.numero_do_dia, []))
-    ultimo_dia = ordenados[-1].numero_do_dia if ordenados else 0
+    for bloco, numero, _ordem, _id, parada in sorted(paradas, key=lambda item: item[:4]):
+        if faixa and bloco - periodos[-1]["ultimo_bloco"] in (0, 1) and cabe_na_faixa(faixa, parada, faixa[-1]):
+            faixa.append(parada)  # o mesmo hotel repetido em seguida: continua o período
+            periodos[-1]["ultimo_bloco"] = bloco
+            continue
+        faixa = [parada]
+        abre_o_bloco = not periodos or periodos[-1]["ultimo_bloco"] != bloco
+        periodos.append(
+            {
+                "parada": parada,
+                "numero": numero,
+                "inicio": blocos.blocos[bloco].dias[0] if abre_o_bloco else numero,
+                "primeiro_bloco": bloco,
+                "ultimo_bloco": bloco,
+            }
+        )
     resultado: list[HospedagemDoRoteiro] = []
-    for indice, (parada, primeiro, _vazio) in enumerate(periodos):
-        fim = periodos[indice + 1][1] - 1 if indice + 1 < len(periodos) else ultimo_dia
-        numeros = [d.numero_do_dia for d in ordenados if primeiro <= d.numero_do_dia <= max(fim, primeiro)]
+    for indice, periodo in enumerate(periodos):
+        parada, inicio = periodo["parada"], periodo["inicio"]
+        seguinte = periodos[indice + 1] if indice + 1 < len(periodos) else None
+        if seguinte is not None and seguinte["primeiro_bloco"] == periodo["ultimo_bloco"]:
+            fim = seguinte["inicio"] - 1
+        else:
+            fim = blocos.blocos[periodo["ultimo_bloco"]].dias[-1]
+        numeros = [d.numero_do_dia for d in ordenados if inicio <= d.numero_do_dia <= max(fim, inicio)]
         lugar = lugares.get(parada.id_lugar) if parada.id_lugar else None
         alvo = destino_da_parada(parada, list(destinos)) if destinos else None
+        if alvo is None:
+            # Cidade vizinha, grafia local ou destino-país: vale o destino do bloco, se a cidade não for de outro destino.
+            do_bloco = blocos.blocos[periodo["primeiro_bloco"]].destino
+            if do_bloco is not None and not any(combina(parada.cidade, parada.pais, d) for d in destinos):
+                alvo = do_bloco
         origem = origem_efetiva(parada)
         resultado.append(
             HospedagemDoRoteiro(
@@ -336,7 +373,7 @@ def _hospedagens(dias, lugares, destinos) -> list[HospedagemDoRoteiro]:
                     )
                 ),
                 parada=ParadaDaHospedagem(
-                    id=parada.id, numero_do_dia=primeiro, ordem_no_dia=parada.ordem_no_dia, nome=parada.nome_da_parada
+                    id=parada.id, numero_do_dia=periodo["numero"], ordem_no_dia=parada.ordem_no_dia, nome=parada.nome_da_parada
                 ),
                 lugar=None if lugar is None else _Lugar.model_validate(lugar, from_attributes=True),
                 origem=origem,

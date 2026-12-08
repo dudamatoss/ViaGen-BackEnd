@@ -113,3 +113,12 @@ class HospedagemDoRoteiro(EsquemaSaida):
         default_factory=list,
         description="Números dos dias em que este hotel vale (período contíguo, ordenado). `parada` é a 1ª ocorrência dele.",
     )
+
+
+class DestinoSemHospedagem(EsquemaSaida):
+    """Tarefa 20: bloco de um destino com pernoite e sem nenhuma hospedagem no roteiro."""
+
+    ordem_do_destino: int
+    nome_destino: str
+    cidade: str | None = None
+    dias: list[int] = Field(description="Dias do bloco (contíguos, ordenados).")

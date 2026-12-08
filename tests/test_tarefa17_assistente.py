@@ -68,9 +68,10 @@ def test_site_do_google_maps_vira_fonte_clicavel_rotulada_e_a_frase_do_servidor_
     assert "oficial" not in servidor and "vende" not in servidor and "Consultado" not in servidor
 
 
-def test_sem_detalhes_do_lugar_nao_ha_fonte_nem_site_inventado(monkeypatch):
+def test_T20_pergunta_de_ingresso_sem_detalhes_leva_o_site_do_mapa_sem_chamar_de_oficial(monkeypatch):
     resultado, _memoria = _perguntar_ingresso(monkeypatch, "Não consegui confirmar onde comprar.", detalhes=False)
-    assert resultado.fontes == [] and "louvre.fr" not in resultado.mensagem_do_assistente.texto_da_mensagem
+    assert [(f.url, f.origem, f.oficial) for f in resultado.fontes] == [("https://www.louvre.fr/", "google_maps", False)]
+    assert "oficial" not in resultado.mensagem_do_assistente.texto_da_mensagem
 
 
 def test_site_http_ou_invalido_do_google_nao_vira_fonte(monkeypatch):

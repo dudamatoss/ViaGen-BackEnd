@@ -339,7 +339,8 @@ class DeslocamentoServico(Servico):
         ids = [p.id_lugar for dia in paradas_por_dia for p in dia.paradas if p.id_lugar is not None]
         ids += [i for i in (viagem.id_lugar_aeroporto_chegada, viagem.id_lugar_aeroporto_saida) if i is not None]
         lugares = {lugar.id: lugar for lugar in await self._lugares.buscar_por_ids(ids)}
-        return construir_contexto(paradas_por_dia, lugares, viagem)
+        destinos = await listar_todas(self._destinos.listar, id_da_viagem, DestinoRepository.LIMITE_MAXIMO)
+        return construir_contexto(paradas_por_dia, lugares, viagem, destinos)
 
     async def _gravar_extras(
         self,

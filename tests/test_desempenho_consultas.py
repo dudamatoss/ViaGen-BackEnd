@@ -103,6 +103,9 @@ def medir_roteiro_completo(dias_n: int) -> tuple[int, str]:
             parada.pop("situacao_do_deslocamento")
             parada.pop("origem")  # T18: aditivos da parada
             parada.pop("obrigatoria")
+    corpo.pop("destinos_sem_hospedagem")  # T20: aditivo, e o aviso do destino sem hotel nos dias dele
+    for dia in corpo["dias"]:
+        dia["avisos"] = [aviso for aviso in dia["avisos"] if not aviso.startswith("Sem hospedagem definida")]
     texto = json.dumps(corpo, sort_keys=True, default=str, ensure_ascii=False)
     return _consultas(*repositorios) + servico._sessao.execute.await_count, hashlib.sha256(texto.encode()).hexdigest()
 

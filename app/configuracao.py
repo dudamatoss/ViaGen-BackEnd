@@ -92,6 +92,8 @@ class Limites(BaseSettings):
     viagen_busca_web_ativa: bool = False
     viagen_limite_busca_web_dia: int = Field(default=15, ge=1, le=100000)
     viagen_busca_web_contexto: str = Field(default="low", pattern="^(low|medium|high)$")
+    # Tarefa 20 (F1): preencher destinos sem hotel (usa Google Places e grava no roteiro). Desligado por padrão.
+    viagen_preencher_hospedagem_ativa: bool = False
 
 
     @field_validator("viagen_proxies_confiaveis")

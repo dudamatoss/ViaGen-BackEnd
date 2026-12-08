@@ -376,3 +376,10 @@ Quando o turno traz o site do Google Maps, o BE acrescenta ao FIM de `texto_da_m
 2. `Não confirmei o valor nem o canal de venda.` (só se a pessoa perguntou valor/compra e não há fonte web). **Não** esconder.
 Linha da busca web: `Fonte: <domínio> (consultado em dd/mm/aaaa).` (inalterada).
 `informacoes_ausentes` do servidor são NOMES curtos do que falta (`"Valor atual"`, `"Canal de venda"`): o cliente exibe `Não confirmado: Valor atual`. Sem fonte da busca web o BE também remove da fala do modelo valores monetários, "grátis" e "site oficial"/canal de venda (frase fixa `Não consegui confirmar o valor atual.` / `Não consegui confirmar onde comprar.` quando nada sobra). A chave que a ferramenta entrega ao modelo é `site_informado_pelo_google_maps`.
+
+## Tarefa 20 (hospedagem por destino e fonte oficial) — tudo aditivo
+
+- **`RoteiroCompleto.destinos_sem_hospedagem`**: `[{ordem_do_destino, nome_destino, cidade, dias}]`, destinos com pernoite e sem hotel. `hospedagens[].dias` passou a respeitar o destino: um hotel nunca se estende a outra cidade (o mesmo hotel escolhido em dois destinos seguidos é um item só). Os dias sem hotel trazem o aviso "Sem hospedagem definida nesta cidade…".
+- **`POST /viagens/{id_da_viagem}/propostas/{id_da_proposta}/hospedagens/faltantes`** (sem corpo): `{preenchidas[], pendentes[{ordem_do_destino, cidade, dias, motivo}], dias_desatualizados[]}`. `motivo`: `desligado`, `destino_sem_localidade`, `nenhum_hotel_confirmado`, `cota_do_google`, `google_indisponivel`. Desligado por padrão (`VIAGEN_PREENCHER_HOSPEDAGEM_ATIVA=false`): responde `desligado`, sem Google e sem gravar. 409 `conflito` (já em andamento), 409 `execucao_recusada` (`proposta_encerrada` ou `roteiro_mudou`). Não calcula rota: o FE relê o roteiro e recalcula `dias_desatualizados`.
+- **`fontes[].oficial`** (turno e histórico): `true` só em fonte da web no domínio que o Google Maps informa para o lugar perguntado. Ausente no histórico antigo = `false`.
+- O último dia só termina no aeroporto de saída se ele estiver a até 100 km das atividades (senão há aviso).

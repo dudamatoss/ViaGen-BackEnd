@@ -192,7 +192,9 @@ def _fontes(mensagem: Mensagem) -> list[FonteDaMensagem]:
         if url is None or not isinstance(titulo, str) or not titulo.strip():
             continue
         origem = item.get("origem") if item.get("origem") in ("google_maps", "web", "mapa_do_lugar") else "web"
-        fontes.append(FonteDaMensagem(titulo=titulo.strip()[:200], url=url, origem=origem))
+        # T20: o selo gravado pelo servidor volta na releitura; só `true` literal e só em fonte da web.
+        oficial = origem == "web" and item.get("oficial") is True
+        fontes.append(FonteDaMensagem(titulo=titulo.strip()[:200], url=url, origem=origem, oficial=oficial))
     return fontes
 
 

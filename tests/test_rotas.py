@@ -133,6 +133,10 @@ def test_registro_reune_saude_e_os_dominios():
             {"POST"},
         ),
         (
+            "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/hospedagens/faltantes",
+            {"POST"},
+        ),
+        (
             "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/roteiro-completo",
             {"GET"},
         ),
@@ -239,6 +243,7 @@ def test_aplicacao_publica_saude_cadastro_e_documentacao_local():
         "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/paradas",
         "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/paradas/{id_da_parada}",
         "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/trajetos",
+        "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/hospedagens/faltantes",
         "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/roteiro-completo",
         "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/acoes-de-deslocamento",
         "/viagens/{id_da_viagem}/propostas/{id_da_proposta}/dias/{id_do_dia}/acoes-de-deslocamento",
